@@ -219,15 +219,21 @@ def test_textos_personalizados_salvos_e_aplicados(client, enviar, config_bot):
     assert enviar('/start').json['text'] == 'Olá! Como podemos ajudar?'
 
 
-def test_teste_com_telas_ilimitadas(client, enviar, monkeypatch):
+def test_teste_com_telas_ilimitadas_e_convite_sem_expiracao(client, enviar, monkeypatch):
     entrar(client, '1', 'admin')
     endpoint = '/api/system/settings'
-    assert client.post(endpoint, json={'AUTO_BOT_SCREENS': 0}).json['success']
+    assert client.post(endpoint, json={'AUTO_BOT_SCREENS': 0, 'AUTO_BOT_VALIDITY': 0}).json['success']
     assert client.get(endpoint).json['AUTO_BOT_SCREENS'] == 0
-    assert 'Telas simultâneas: ilimitadas' in enviar('Solicitar teste').json['text']
+    assert client.get(endpoint).json['AUTO_BOT_VALIDITY'] == 0
+    condicoes = enviar('Solicitar teste').json['text']
+    assert 'Telas simultâneas: ilimitadas' in condicoes
+    assert 'sem expiração' in condicoes
     monkeypatch.setattr('app.extensions.media_server.get_libraries', lambda: [{'title': 'Filmes'}])
-    url(enviar('Confirmar teste'))
-    assert Invitation.query.one().screen_limit == 0
+    convite = url(enviar('Confirmar teste'))
+    assert url(enviar('Confirmar teste')) == convite
+    registro = Invitation.query.one()
+    assert registro.screen_limit == 0 and registro.expires_at is None
+    assert registro.trial_duration_minutes == 120
     for campo, valor in [('AUTO_BOT_SCREENS', -1), ('AUTO_BOT_SCREENS', 7), ('AUTO_BOT_SCREENS', 0.5),
-                         ('AUTO_BOT_DURATION', 0), ('AUTO_BOT_VALIDITY', 0)]:
+                         ('AUTO_BOT_DURATION', 0), ('AUTO_BOT_VALIDITY', -1), ('AUTO_BOT_VALIDITY', 0.5)]:
         assert client.post(endpoint, json={campo: valor}).status_code == 400

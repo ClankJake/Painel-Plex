@@ -37,10 +37,15 @@
         </template>
     </fieldset>
     <div class="grid gap-4 sm:grid-cols-3">
-        {% for id, titulo, minimo, maximo in [('AUTO_BOT_DURATION', _('Duração do teste (min)'), 1, 43200), ('AUTO_BOT_VALIDITY', _('Validade do convite (min)'), 1, 10080), ('AUTO_BOT_SCREENS', _('Telas simultâneas (0 = ilimitadas)'), 0, 6)] %}
+        {% for id, titulo, minimo, maximo, dica in [('AUTO_BOT_DURATION', _('Duração do teste (min)'), 1, 43200, ''), ('AUTO_BOT_VALIDITY', _('Validade do convite (min)'), 0, 10080, _('0 = não expira')), ('AUTO_BOT_SCREENS', _('Telas simultâneas'), 0, 6, _('0 = ilimitadas'))] %}
         <div>
             <label class="{{ rotulo }}" for="{{ id }}">{{ titulo }}</label>
-            <input class="{{ campo }}" id="{{ id }}" type="number" min="{{ minimo }}" max="{{ maximo }}">
+            <div class="relative">
+                <input class="{{ campo }}{% if dica %} pr-32{% endif %}" id="{{ id }}" type="number" min="{{ minimo }}" max="{{ maximo }}"{% if dica %} aria-describedby="{{ id }}-dica"{% endif %}>
+                {% if dica %}
+                <span id="{{ id }}-dica" class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-gray-500 dark:text-gray-400">{{ dica }}</span>
+                {% endif %}
+            </div>
         </div>
         {% endfor %}
     </div>

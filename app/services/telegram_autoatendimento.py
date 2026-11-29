@@ -29,7 +29,7 @@ MENSAGENS = {
     'conta': ('Resumo da conta', 'Conta: {nome}\nSituação: {situacao}\nVencimento: {vencimento}\nTelas: {telas}'),
     'renovar': ('Renovação', 'Consulte as opções de renovação e pague pelo painel.'),
     'suporte': ('Suporte', 'Converse com a equipe de suporte.'),
-    'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. Resgate em até {validade} min.'),
+    'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. Validade do convite (min): {validade}.'),
     'convite': ('Convite disponível', 'Seu convite está pronto.'),
     'fechado': ('Testes desativados', 'Os testes estão fechados no momento.'),
     'utilizado': ('Teste já utilizado', 'Este Telegram já utilizou um teste.'),
@@ -95,10 +95,14 @@ def validar(config):
     if config.get('AUTO_BOT_TRIAL'):
         if not bibliotecas(config):
             return 'Escolha pelo menos uma biblioteca para o teste.'
-        for key, minimum, maximum in [('AUTO_BOT_DURATION', 1, 43200), ('AUTO_BOT_VALIDITY', 1, 10080), ('AUTO_BOT_SCREENS', 0, 6)]:
+        for key, label, minimum, maximum in [
+            ('AUTO_BOT_DURATION', 'Duração do teste (min)', 1, 43200),
+            ('AUTO_BOT_VALIDITY', 'Validade do convite (min)', 0, 10080),
+            ('AUTO_BOT_SCREENS', 'Telas simultâneas', 0, 6),
+        ]:
             value = config.get(key)
             if type(value) is not int or not minimum <= value <= maximum:
-                return 'Confira a duração, a validade e o limite de telas do teste.'
+                return f'{label}: informe um número inteiro de {minimum} a {maximum}.'
     return None
 
 
@@ -139,7 +143,7 @@ def teste(config, chat, confirmar):
     if not confirmar:
         logger.debug("Telegram: condições de teste preparadas para confirmação.")
         return (mensagem(config, 'condicoes', duracao=config['AUTO_BOT_DURATION'], telas=config['AUTO_BOT_SCREENS'] or 'ilimitadas',
-                         bibliotecas=', '.join(bibliotecas(config)), validade=config['AUTO_BOT_VALIDITY']),
+                         bibliotecas=', '.join(bibliotecas(config)), validade=config['AUTO_BOT_VALIDITY'] or 'sem expiração'),
                 {'keyboard': [['Confirmar teste'], ['Voltar']], 'resize_keyboard': True})
     historico = Invitation.query.filter_by(telegram_id=chat).order_by(Invitation.created_at.desc())
     usados = historico.filter(Invitation.use_count > 0, Invitation.trial_duration_minutes > 0)
