@@ -24,6 +24,34 @@ ACOES = {'Solicitar teste': '/teste', 'Renovar acesso': '/renovar',
 BOTOES = {'keyboard': [list(ACOES)[:2], list(ACOES)[2:]], 'resize_keyboard': True}
 
 
+MENSAGENS = {
+    'menu': ('Boas-vindas', 'Olá! Como podemos ajudar?'),
+    'conta': ('Resumo da conta', 'Conta: {nome}\nSituação: {situacao}\nVencimento: {vencimento}\nTelas: {telas}'),
+    'renovar': ('Renovação', 'Consulte as opções de renovação e pague pelo painel.'),
+    'suporte': ('Suporte', 'Converse com a equipe de suporte.'),
+    'condicoes': ('Condições do teste', 'Teste de {duracao} min, com {telas} tela(s). Bibliotecas: {bibliotecas}. Resgate em até {validade} min.'),
+    'convite': ('Convite disponível', 'Seu convite está pronto.'),
+    'fechado': ('Testes desativados', 'Os testes estão fechados no momento.'),
+    'utilizado': ('Teste já utilizado', 'Este Telegram já utilizou um teste.'),
+    'existente': ('Conta existente', 'Você já tem uma conta. Use Minha conta ou Renovar acesso.'),
+    'revogado': ('Convite revogado', 'Seu convite foi revogado. Entre em contato com o suporte.'),
+    'bibliotecas': ('Bibliotecas indisponíveis', 'As bibliotecas do teste estão indisponíveis. Fale com o suporte.'),
+    'falha': ('Falha ao emitir convite', 'Não foi possível emitir o convite. Fale com o suporte.'),
+    'vincular': ('Conta sem vínculo', 'Acesse Minha conta no painel e toque em Vincular Telegram para confirmar sua identidade.'),
+    'confirmar': ('Confirmação no painel', 'Volte ao painel para confirmar o vínculo.'),
+    'vinculado': ('Conta vinculada', 'Conta vinculada. Escolha uma opção.'),
+    'conflito': ('Telegram em uso', 'Este Telegram já está vinculado a outra conta.'),
+    'expirado': ('Link de vínculo expirado', 'Link inválido ou expirado. Gere outro em Minha conta no painel.'),
+}
+VARIAVEL = re.compile(r'\{(\w+)\}')
+
+
+def mensagem(config, chave, **valores):
+    personalizado = config.get('AUTO_BOT_MESSAGES', {}).get(chave, '').strip()
+    texto = personalizado or MENSAGENS[chave][1]
+    return VARIAVEL.sub(lambda m: str(valores[m[1]]), texto)[:4096]
+
+
 def segredo(config):
     return hmac.new(current_app.secret_key.encode(), config['TELEGRAM_BOT_TOKEN'].encode(),
                     hashlib.sha256).hexdigest()
@@ -34,6 +62,16 @@ def endereco(config, endpoint, **kwargs):
 
 
 def validar(config):
+    textos = config.get('AUTO_BOT_MESSAGES', {})
+    if not isinstance(textos, dict):
+        return 'Confira as mensagens do autoatendimento.'
+    for chave, texto in textos.items():
+        if chave not in MENSAGENS or not isinstance(texto, str) or len(texto) > 4096:
+            return 'Cada mensagem do autoatendimento pode ter até 4096 caracteres.'
+        permitidas = VARIAVEL.findall(MENSAGENS[chave][1])
+        if any(nome not in permitidas for nome in VARIAVEL.findall(texto)):
+            return f'Confira as variáveis da mensagem “{MENSAGENS[chave][0]}”.'
+
     for key in ('AUTO_BOT_ENABLED', 'AUTO_BOT_TRIAL'):
         if not isinstance(config.get(key, False), bool):
             return 'Selecione uma opção válida de autoatendimento.'
@@ -97,25 +135,24 @@ def _resgate_liberado(convite):
 def teste(config, chat, confirmar):
     if not config.get('AUTO_BOT_TRIAL'):
         logger.info("Telegram: teste solicitado com a oferta de testes desativada.")
-        return 'Os testes estão fechados no momento.', BOTOES
+        return mensagem(config, 'fechado'), BOTOES
     if not confirmar:
         logger.debug("Telegram: condições de teste preparadas para confirmação.")
-        return (f"Teste de {config['AUTO_BOT_DURATION']} min, com {config['AUTO_BOT_SCREENS']} tela(s). "
-                f"Bibliotecas: {', '.join(bibliotecas(config))}. "
-                f"Resgate em até {config['AUTO_BOT_VALIDITY']} min.",
+        return (mensagem(config, 'condicoes', duracao=config['AUTO_BOT_DURATION'], telas=config['AUTO_BOT_SCREENS'],
+                         bibliotecas=', '.join(bibliotecas(config)), validade=config['AUTO_BOT_VALIDITY']),
                 {'keyboard': [['Confirmar teste'], ['Voltar']], 'resize_keyboard': True})
     historico = Invitation.query.filter_by(telegram_id=chat).order_by(Invitation.created_at.desc())
     usados = historico.filter(Invitation.use_count > 0, Invitation.trial_duration_minutes > 0)
     if any(not _resgate_liberado(convite) for convite in usados):
         logger.info("Telegram: novo teste recusado: já existe um resgate anterior.")
-        return 'Este Telegram já utilizou um teste.', BOTOES
+        return mensagem(config, 'utilizado'), BOTOES
     if TelegramVinculo.query.filter_by(chat_id=chat).first() or extensions.data_manager.get_user_profile_by_telegram(chat):
         logger.info("Telegram: novo teste recusado: conta existente.")
-        return 'Você já tem uma conta. Use Minha conta ou Renovar acesso.', BOTOES
+        return mensagem(config, 'existente'), BOTOES
     anterior = historico.filter_by(note='Autoatendimento no Telegram').first()
     if anterior and not anterior.use_count and anterior.deleted_at:
         logger.info("Telegram: pedido de teste recusado: convite revogado.")
-        return 'Seu convite foi revogado. Entre em contato com o suporte.', BOTOES
+        return mensagem(config, 'revogado'), BOTOES
     if anterior and not anterior.use_count and not convite_expirado(anterior.expires_at):
         logger.info("Telegram: convite de teste válido reutilizado.")
         code = anterior.code
@@ -128,7 +165,7 @@ def teste(config, chat, confirmar):
         libs = [disponiveis.get(nome.casefold()) for nome in bibliotecas(config)]
         if not libs or not all(libs):
             logger.warning("Telegram: falha ao emitir convite: bibliotecas do teste indisponíveis.")
-            return 'As bibliotecas do teste estão indisponíveis. Fale com o suporte.', BOTOES
+            return mensagem(config, 'bibliotecas'), BOTOES
         try:
             result = extensions.media_server.create_invitation(
                 library_titles=libs, screens=config['AUTO_BOT_SCREENS'], allow_downloads=False,
@@ -141,11 +178,11 @@ def teste(config, chat, confirmar):
             existente = Invitation.query.filter_by(code=code, telegram_id=chat, deleted_at=None, use_count=0).first()
             if not existente or convite_expirado(existente.expires_at):
                 logger.warning("Telegram: falha ao emitir o convite de teste no servidor de mídia.")
-                return 'Não foi possível emitir o convite. Fale com o suporte.', BOTOES
+                return mensagem(config, 'falha'), BOTOES
             logger.info("Telegram: convite de teste recuperado após solicitação simultânea.")
         else:
             logger.info("Telegram: novo convite de teste emitido.")
-    return 'Seu convite está pronto.', link('Ativar meu teste', endereco(config, 'main.claim_invite_page', code=code))
+    return mensagem(config, 'convite'), link('Ativar meu teste', endereco(config, 'main.claim_invite_page', code=code))
 
 
 def vincular_chat_confirmado(media_user_id, chat, desafio=None):
@@ -185,42 +222,42 @@ def vincular_chat_confirmado(media_user_id, chat, desafio=None):
     return 'vinculado'
 
 
-def confirmar_vinculo(chave, chat):
+def confirmar_vinculo(config, chave, chat):
     digest = hashlib.sha256(chave.encode()).hexdigest()
     desafio = TelegramVinculo.query.filter_by(desafio=digest).first()
     if desafio:
         resultado = vincular_chat_confirmado(desafio.media_user_id, chat, desafio=digest)
         if resultado == 'vinculado':
-            return 'Conta vinculada. Escolha uma opção.', BOTOES
+            return mensagem(config, 'vinculado'), BOTOES
         if resultado == 'conflito':
             logger.info("Telegram: vínculo recusado: chat já associado a outra conta.")
-            return 'Este Telegram já está vinculado a outra conta.', BOTOES
+            return mensagem(config, 'conflito'), BOTOES
     logger.info("Telegram: pedido de vínculo recusado: link inválido ou expirado.")
-    return 'Link inválido ou expirado. Gere outro em Minha conta no painel.', BOTOES
+    return mensagem(config, 'expirado'), BOTOES
 
 
 def responder(config, chat, texto):
     if texto.startswith('/start vincular_'):
-        return confirmar_vinculo(texto.removeprefix('/start vincular_'), chat)
+        return confirmar_vinculo(config, texto.removeprefix('/start vincular_'), chat)
     comando = ACOES.get(texto, texto)
     if comando in ('/teste', 'Confirmar teste'):
         return teste(config, chat, comando == 'Confirmar teste')
     if comando == '/suporte':
         logger.info("Telegram: opção de suporte solicitada.")
-        return 'Converse com a equipe de suporte.', link('Abrir suporte', 'https://t.me/' + config['AUTO_BOT_SUPPORT'].lstrip('@'))
+        return mensagem(config, 'suporte'), link('Abrir suporte', 'https://t.me/' + config['AUTO_BOT_SUPPORT'].lstrip('@'))
     if comando not in ('/conta', '/renovar'):
         logger.debug("Telegram: menu principal preparado.")
-        return 'Olá! Como podemos ajudar?', BOTOES
+        return mensagem(config, 'menu'), BOTOES
     vinculo = TelegramVinculo.query.filter_by(chat_id=chat).first()
     perfil = extensions.db.session.get(UserProfile, vinculo.media_user_id) if vinculo else None
     if not perfil:
         logger.info("Telegram: consulta de conta ou renovação requer vínculo com o painel.")
-        return ('Acesse Minha conta no painel e toque em Vincular Telegram para confirmar sua identidade.',
+        return (mensagem(config, 'vincular'),
                 link('Abrir Minha conta', endereco(config, 'main.account_page')))
     if comando == '/renovar':
         token = extensions.data_manager.garantir_payment_token(perfil.media_user_id)
         logger.info("Telegram: link de renovação preparado.")
-        return 'Consulte as opções de renovação e pague pelo painel.', link(
+        return mensagem(config, 'renovar'), link(
             'Renovar acesso', endereco(config, 'main.payment_page', token=token))
     situacao = 'Ativa' if perfil.status == 'active' else 'Inativa'
     teste_atual = estado_do_teste(perfil)
@@ -240,5 +277,5 @@ def responder(config, chat, texto):
         except ValueError:
             vencimento = None
     logger.info("Telegram: resumo da conta preparado.")
-    return (f"Conta: {perfil.username}\nSituação: {situacao}\nVencimento: {vencimento or 'Não definido'}\n"
-            f"Telas: {perfil.screen_limit or 'Sem limite'}", BOTOES)
+    return mensagem(config, 'conta', nome=perfil.username, situacao=situacao,
+                    vencimento=vencimento or 'Não definido', telas=perfil.screen_limit or 'Sem limite'), BOTOES

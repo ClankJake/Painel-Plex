@@ -68,6 +68,10 @@ export function populateForm(config) {
     }
     const conectar = document.getElementById('conectar-auto-bot');
     if (conectar) conectar.disabled = !config.AUTO_BOT_ENABLED;
+    for (const campo of document.querySelectorAll('[data-mensagem-bot]')) {
+        campo.value = config.AUTO_BOT_MESSAGES?.[campo.dataset.mensagemBot] || '';
+        campo.disabled = false;
+    }
     carregarBibliotecasDoTeste();
     toggleHmacSection();
 }

@@ -15,7 +15,7 @@ from ..config import load_or_create_config
 from ..extensions import db, limiter
 from ..services import telegram_vinculo
 from ..models import TelegramVinculo, UserProfile, agora_utc
-from ..services.telegram_autoatendimento import endereco, responder, segredo
+from ..services.telegram_autoatendimento import endereco, mensagem, responder, segredo
 
 logger = logging.getLogger(__name__)
 telegram_bp = Blueprint('telegram', __name__)
@@ -107,7 +107,7 @@ def receber():
         return '', 204
     if config.get('TELEGRAM_ENABLED') and telegram_vinculo.receber_inicio(config, texto.strip(), chat['id']):
         logger.info("Telegram: início do vínculo recebido; aguardando confirmação na página do convite.")
-        return jsonify(method='sendMessage', chat_id=chat['id'], text='Volte ao painel para confirmar o vínculo.')
+        return jsonify(method='sendMessage', chat_id=chat['id'], text=mensagem(config, 'confirmar'))
     if not config.get('AUTO_BOT_ENABLED'):
         return '', 204
     logger.debug("Telegram: mensagem privada recebida pelo webhook.")

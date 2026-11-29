@@ -204,3 +204,16 @@ def test_log_de_falha_de_conexao_omite_token(config_bot, monkeypatch, caplog):
     assert _api(config_bot, 'getMe') is None
     assert 'getMe' in caplog.text and 'Timeout' in caplog.text
     assert config_bot['TELEGRAM_BOT_TOKEN'] not in caplog.text
+
+
+def test_textos_personalizados_salvos_e_aplicados(client, enviar, config_bot):
+    entrar(client, '1', 'admin')
+    textos = {'menu': 'Bem-vindo!', 'condicoes': 'Teste de {duracao} minutos para {bibliotecas}.'}
+    endpoint = '/api/system/settings'
+    assert client.post(endpoint, json={'AUTO_BOT_MESSAGES': textos}).json['success']
+    assert client.get(endpoint).json['AUTO_BOT_MESSAGES'] == textos
+    assert enviar('/start').json['text'] == 'Bem-vindo!'
+    assert enviar('/teste').json['text'] == 'Teste de 120 minutos para Filmes.'
+    assert client.post(endpoint, json={'AUTO_BOT_MESSAGES': {'menu': '{senha}'}}).status_code == 400
+    assert client.post(endpoint, json={'AUTO_BOT_MESSAGES': {}}).json['success']
+    assert enviar('/start').json['text'] == 'Olá! Como podemos ajudar?'

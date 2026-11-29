@@ -14,7 +14,7 @@
 {% endmacro %}
 <section class="mt-6 space-y-4 border-t border-gray-200 dark:border-gray-700 pt-5" aria-labelledby="auto-bot-titulo">
     <h3 id="auto-bot-titulo" class="text-lg font-bold text-gray-900 dark:text-white">{{ _('Autoatendimento no Telegram') }}</h3>
-    {{ chave('AUTO_BOT_ENABLED', _('Ativar autoatendimento'), _('Usa o Token do Bot informado acima para atender os assinantes em conversa privada.')) }}
+    {{ chave('AUTO_BOT_ENABLED', _('Ativar autoatendimento'), _('Usa o Token do Bot da subaba Assinatura para atender os assinantes em conversa privada.')) }}
     <div>
         <label class="{{ rotulo }}" for="AUTO_BOT_SUPPORT">{{ _('Contato de suporte no Telegram') }}</label>
         <input class="{{ campo }}" id="AUTO_BOT_SUPPORT" placeholder="@suporte" autocapitalize="none" spellcheck="false">
@@ -44,5 +44,20 @@
         </div>
         {% endfor %}
     </div>
+    <details class="space-y-3">
+        <summary class="cursor-pointer font-semibold">{{ _('Mensagens do bot') }}</summary>
+        <p class="text-sm text-gray-500">{{ _('Deixe o campo vazio para usar a mensagem padrão exibida nele.') }}</p>
+        <div class="grid gap-4 md:grid-cols-2">
+            {% for chave, (titulo, padrao) in mensagens_bot.items() %}
+            <div>
+                <label class="{{ rotulo }}" for="auto-msg-{{ chave }}">{{ _(titulo) }}</label>
+                <textarea id="auto-msg-{{ chave }}" data-mensagem-bot="{{ chave }}" class="{{ campo }}" rows="3" maxlength="4096" disabled placeholder="{{ padrao }}"></textarea>
+                {% if variaveis_bot(padrao) %}
+                <p class="text-xs text-gray-500">{{ _('Variáveis disponíveis') }} · {% for nome in variaveis_bot(padrao) %}<code>{{ '{' ~ nome ~ '}' }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </details>
     <button class="btn bg-blue-600 hover:bg-blue-500 text-white rounded-xl px-4 py-2.5 font-semibold disabled:opacity-50" id="conectar-auto-bot" type="button" disabled data-url="{{ url_for('telegram.conectar') }}">{{ _('Salvar alterações e conectar bot') }}</button>
 </section>

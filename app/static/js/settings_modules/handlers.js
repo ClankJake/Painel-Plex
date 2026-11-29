@@ -340,6 +340,12 @@ async function handleSaveSettings(e, conectar = null) {
             }
         }
     }
+    const mensagens = document.querySelectorAll('[data-mensagem-bot]:enabled');
+    if (mensagens.length) {
+        newConfig.AUTO_BOT_MESSAGES = Object.fromEntries(Array.from(mensagens)
+            .filter(campo => campo.value.trim())
+            .map(campo => [campo.dataset.mensagemBot, campo.value.trim()]));
+    }
     if (!conectar) {
         newConfig.SCREEN_PRICES = screenPrices;
         newConfig.XP_LEVEL_TABLE = collectLevelsFromEditor();
