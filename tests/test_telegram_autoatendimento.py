@@ -217,3 +217,17 @@ def test_textos_personalizados_salvos_e_aplicados(client, enviar, config_bot):
     assert client.post(endpoint, json={'AUTO_BOT_MESSAGES': {'menu': '{senha}'}}).status_code == 400
     assert client.post(endpoint, json={'AUTO_BOT_MESSAGES': {}}).json['success']
     assert enviar('/start').json['text'] == 'Olá! Como podemos ajudar?'
+
+
+def test_teste_com_telas_ilimitadas(client, enviar, monkeypatch):
+    entrar(client, '1', 'admin')
+    endpoint = '/api/system/settings'
+    assert client.post(endpoint, json={'AUTO_BOT_SCREENS': 0}).json['success']
+    assert client.get(endpoint).json['AUTO_BOT_SCREENS'] == 0
+    assert 'Telas simultâneas: ilimitadas' in enviar('Solicitar teste').json['text']
+    monkeypatch.setattr('app.extensions.media_server.get_libraries', lambda: [{'title': 'Filmes'}])
+    url(enviar('Confirmar teste'))
+    assert Invitation.query.one().screen_limit == 0
+    for campo, valor in [('AUTO_BOT_SCREENS', -1), ('AUTO_BOT_SCREENS', 7), ('AUTO_BOT_SCREENS', 0.5),
+                         ('AUTO_BOT_DURATION', 0), ('AUTO_BOT_VALIDITY', 0)]:
+        assert client.post(endpoint, json={campo: valor}).status_code == 400

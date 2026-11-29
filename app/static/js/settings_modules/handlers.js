@@ -320,6 +320,8 @@ async function handleSaveSettings(e, conectar = null) {
 
                 if (field.type === 'checkbox') {
                     newConfig[key] = el.checked;
+                } else if (key === 'AUTO_BOT_SCREENS') {
+                    newConfig[key] = el.value === '' ? field.default : Number(el.value);
                 } else if (field.type === 'number') {
                     newConfig[key] = parseInt(el.value, 10) || 0;
                 } else if (field.type === 'decimal') {

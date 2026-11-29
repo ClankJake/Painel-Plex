@@ -37,10 +37,10 @@
         </template>
     </fieldset>
     <div class="grid gap-4 sm:grid-cols-3">
-        {% for id, titulo, maximo in [('AUTO_BOT_DURATION', _('Duração do teste (min)'), 43200), ('AUTO_BOT_VALIDITY', _('Validade do convite (min)'), 10080), ('AUTO_BOT_SCREENS', _('Telas simultâneas'), 6)] %}
+        {% for id, titulo, minimo, maximo in [('AUTO_BOT_DURATION', _('Duração do teste (min)'), 1, 43200), ('AUTO_BOT_VALIDITY', _('Validade do convite (min)'), 1, 10080), ('AUTO_BOT_SCREENS', _('Telas simultâneas (0 = ilimitadas)'), 0, 6)] %}
         <div>
             <label class="{{ rotulo }}" for="{{ id }}">{{ titulo }}</label>
-            <input class="{{ campo }}" id="{{ id }}" type="number" min="1" max="{{ maximo }}">
+            <input class="{{ campo }}" id="{{ id }}" type="number" min="{{ minimo }}" max="{{ maximo }}">
         </div>
         {% endfor %}
     </div>

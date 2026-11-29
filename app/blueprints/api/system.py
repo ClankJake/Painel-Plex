@@ -403,6 +403,8 @@ def _handle_settings():
 
                 if field == 'TELEGRAM_BOT_TOKEN' and isinstance(value, str):
                     value = value.strip()
+                if field == 'AUTO_BOT_SCREENS' and str(value).strip() not in ('0', '1', '2', '3', '4', '5', '6'):
+                    return jsonify(success=False, message=_('Informe um número inteiro de 0 a 6 para as telas simultâneas.')), 400
                 if field in numeric_fields: 
                     # 🚀 OTIMIZAÇÃO: Conversão segura (Evita ValueError e corrupção da DB)
                     try: 
