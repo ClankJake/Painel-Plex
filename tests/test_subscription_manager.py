@@ -2,6 +2,7 @@
 """Renovações: data base, âncora do dia de faturação e cálculo do vencimento."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 
 import pytest
 from tzlocal import get_localzone
@@ -311,6 +312,28 @@ class TestAddDaysToSubscription:
 
 
 class TestRenewSubscription:
+    def test_reativacao_redefine_o_dia_de_cobranca(self, manager, monkeypatch):
+        fuso = get_localzone()
+        relogio = Mock(wraps=datetime)
+        relogio.now.return_value = datetime(2026, 12, 3, 8, 11, tzinfo=fuso)
+        monkeypatch.setattr(subscription_module, "datetime", relogio)
+        perfil = manager.data_manager.profiles["1"]
+        perfil.update(status="inactive", billing_day=25,
+                      expiration_date="2026-11-25T23:59:00-03:00")
+
+        vencimento = manager.renew_subscription(
+            1, 1, base_mode="today", is_reactivation=True, expiration_time_str="23:59"
+        )
+
+        esperado = datetime(2027, 1, 3, 23, 59, tzinfo=fuso)
+        assert vencimento == esperado
+        assert perfil["expiration_date"] == esperado.isoformat()
+        assert perfil["billing_day"] == 3
+        assert manager.scheduler.jobs[perfil["expiration_job_id"]]["run_date"] == esperado
+
+        seguinte = manager.renew_subscription(1, 1, base_mode="expiry_date")
+        assert seguinte == datetime(2027, 2, 3, 23, 59, tzinfo=fuso)
+
     def test_renovacao_mensal_completa(self, manager):
         nova = manager.renew_subscription(1, months_to_add=1)
 

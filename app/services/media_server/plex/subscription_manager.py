@@ -128,10 +128,7 @@ class PlexSubscriptionManager:
         now = datetime.now(get_localzone())
         base_date = self._calculate_base_date(profile, base_mode, base_date_str, now)
 
-        # 🗓️ Âncora do dia de faturação: define-se na PRIMEIRA renovação e nunca mais
-        # muda, salvo se o administrador escolher explicitamente uma data base nova.
-        # É isto que impede a "erosão" do dia ao passar por meses curtos.
-        billing_day = self._resolve_billing_day(profile, base_date, base_date_str)
+        billing_day = self._resolve_billing_day(profile, base_date, base_date_str, is_reactivation)
 
         new_expiration_date = self._calculate_new_expiration_date(
             base_date, months_to_add, expiration_time_str, billing_day=billing_day
@@ -294,16 +291,15 @@ class PlexSubscriptionManager:
 
         return base_date
 
-    def _resolve_billing_day(self, profile, base_date, base_date_str):
+    def _resolve_billing_day(self, profile, base_date, base_date_str, is_reactivation=False):
         """
         Determina o "dia de aniversário" da assinatura — o dia do mês em que o
         vencimento deve cair sempre que o calendário permitir.
 
         Regras, por ordem de prioridade:
 
-        1. Se o administrador definiu explicitamente uma data base nova
-           ('base_date_str'), essa passa a ser a nova âncora. É uma escolha
-           deliberada e deve sobrepor-se ao histórico.
+        1. Uma reativação inicia um novo ciclo de cobrança no dia da data base.
+           Uma data base escolhida pelo administrador também redefine esse dia.
         2. Se o utilizador já tem um 'billing_day' guardado, mantém-se. É este o
            ponto que trava a erosão: mesmo que o vencimento atual tenha sido
            truncado para 28 ao passar por fevereiro, a âncora original (ex: 31)
@@ -311,7 +307,7 @@ class PlexSubscriptionManager:
         3. Caso contrário (primeira renovação, ou perfis antigos ainda sem valor),
            adota-se o dia da data base atual.
         """
-        if base_date_str:
+        if is_reactivation or base_date_str:
             return base_date.day
 
         existing = profile.get('billing_day')
