@@ -4,10 +4,7 @@ import json
 import logging
 import hmac
 import re
-from datetime import datetime, timezone
 from urllib.parse import urlsplit
-
-from tzlocal import get_localzone
 
 from flask import current_app, url_for
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import extensions
 from ..models import ExclusaoDePerfil, Invitation, TelegramVinculo, UserProfile, agora_utc
 from .media_server.invitations import convite_expirado, teste_anterior_a_exclusao
-from ..utils.periodo_de_teste import estado_do_teste, fim_do_teste
+from .resumo_da_conta import dados_da_conta
 
 logger = logging.getLogger(__name__)
 
@@ -263,23 +260,5 @@ def responder(config, chat, texto):
         logger.info("Telegram: link de renovação preparado.")
         return mensagem(config, 'renovar'), link(
             'Renovar acesso', endereco(config, 'main.payment_page', token=token))
-    situacao = 'Ativa' if perfil.status == 'active' else 'Inativa'
-    teste_atual = estado_do_teste(perfil)
-    if teste_atual:
-        situacao = 'Em teste' if teste_atual == 'a_decorrer' else 'Teste encerrado'
-    if extensions.data_manager.get_blocked_user(perfil.media_user_id):
-        situacao = 'Bloqueada'
-    vencimento = None
-    if teste_atual:
-        vencimento = fim_do_teste(perfil).astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M')
-    elif perfil.expiration_date:
-        try:
-            fim = datetime.fromisoformat(perfil.expiration_date)
-            if not fim.tzinfo:
-                fim = fim.replace(tzinfo=timezone.utc)
-            vencimento = fim.astimezone(get_localzone()).strftime('%d/%m/%Y')
-        except ValueError:
-            vencimento = None
     logger.info("Telegram: resumo da conta preparado.")
-    return mensagem(config, 'conta', nome=perfil.username, situacao=situacao,
-                    vencimento=vencimento or 'Não definido', telas=perfil.screen_limit or 'Sem limite'), BOTOES
+    return mensagem(config, 'conta', **dados_da_conta(perfil)), BOTOES

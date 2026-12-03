@@ -65,6 +65,12 @@ Daí saem as diferenças que você vai notar na interface. Onde um recurso não 
 
 ### Notificações
 -   **Cinco canais**: **Telegram**, **WhatsApp** (via Evolution API, GOWA ou WAHA), **Discord**, **Webhook genérico** e **notificação push**.
+-   **Autoatendimento no WhatsApp pelo GOWA**. Envie `menu` em uma conversa privada para consultar a situação da conta, o vencimento e as telas, receber o link do site de pedidos ou ver os cinco pedidos mais recentes no Seerr. As consultas pessoais usam o número cadastrado em **Minha conta**. O site de pedidos também pode ser usado sem integração com o Seerr.
+
+    Para ativar, abra **Configurações → Notificações → WhatsApp**, selecione **GOWA**, ative o WhatsApp e marque **Responder ao menu em conversas privadas**. Informe o endereço público do site de pedidos e um segredo de webhook que você tenha gerado. Salve as configurações.
+
+    Na instância do GOWA que já envia as notificações, adicione a URL exibida pelo painel (`https://SEU-PAINEL/api/whatsapp/webhook`) a `WHATSAPP_WEBHOOK` e configure o mesmo `WHATSAPP_WEBHOOK_SECRET`. Se você filtra eventos, inclua `message`. Aplique as alterações no GOWA e envie `menu` de outro celular para testar. Em instalações com vários números, configure o webhook no dispositivo que atende pelo painel.
+
 -   **Push no celular e no navegador**: Com o painel instalado no Android ou no iPhone (adicionado à tela de início), ou apenas com as notificações do navegador ligadas no computador, os avisos chegam **mesmo com o painel fechado**. Cada pessoa liga no próprio aparelho, pelo sino do painel. O **administrador** é avisado de cada pagamento confirmado e de cada pedido de conteúdo novo à espera de aprovação; o **usuário**, do vencimento, da renovação e do andamento dos pedidos dele. Não precisa de conta em serviço nenhum: o painel gera as próprias chaves na primeira vez que você liga a opção (Configurações > Notificações > Push). Só exige que o painel esteja em **HTTPS** — é o que o navegador pede.
     > 🛡️ A senha de uma conta recriada e o link de "esqueci minha senha" **nunca** vão por push: eles aparecem na tela de bloqueio, à vista de quem estiver perto. Continuam indo pelos canais pessoais.
 -   **Mensagens personalizáveis** por evento: vencimento, renovação, reativação, fim de teste, credenciais de acesso, recuperação de senha e avisos em massa.

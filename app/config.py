@@ -208,6 +208,9 @@ def load_or_create_config():
             "RECOMMENDATIONS_RESPECT_PRIVACY": True,
             "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
             "WHATSAPP_ENABLED": False,
+            "WHATSAPP_AUTO_ENABLED": False,
+            "WHATSAPP_REQUESTS_URL": "",
+            "WHATSAPP_WEBHOOK_SECRET": "",
             "WHATSAPP_PROVIDER": "evolution",
             "WHATSAPP_API_URL": "",
             "WHATSAPP_API_KEY": "",
@@ -426,6 +429,9 @@ def load_or_create_config():
             _set_default("RECOMMENDATIONS_GENRE_LOOKUP_LIMIT", 40)
             # Tabela de níveis personalizável. Lista vazia = usa a tabela padrão do código.
             _set_default("WHATSAPP_ENABLED", False)
+            _set_default("WHATSAPP_AUTO_ENABLED", False)
+            _set_default("WHATSAPP_REQUESTS_URL", "")
+            _set_default("WHATSAPP_WEBHOOK_SECRET", "")
             _set_default("WHATSAPP_PROVIDER", "evolution")
             _set_default("WHATSAPP_API_URL", "")
             _set_default("WHATSAPP_API_KEY", "")

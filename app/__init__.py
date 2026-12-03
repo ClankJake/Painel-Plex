@@ -614,6 +614,8 @@ def create_app() -> Flask:
 
     from .blueprints.telegram import telegram_bp
     app.register_blueprint(telegram_bp, url_prefix='/api/telegram')
+    from .blueprints.whatsapp import whatsapp_bp
+    app.register_blueprint(whatsapp_bp, url_prefix='/api/whatsapp')
     app.register_blueprint(main_bp)
     app.register_blueprint(auth_bp, url_prefix='/auth')
     app.register_blueprint(redirect_bp)

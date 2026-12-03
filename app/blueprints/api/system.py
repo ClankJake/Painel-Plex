@@ -316,6 +316,7 @@ def _handle_settings():
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
             'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
             'BULK_SEND_INTERVAL_SECONDS',
+            'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_REQUESTS_URL', 'WHATSAPP_WEBHOOK_SECRET',
             'WHATSAPP_ENABLED', 'WHATSAPP_PROVIDER', 'WHATSAPP_API_URL', 'WHATSAPP_API_KEY', 'WHATSAPP_INSTANCE', 'WHATSAPP_DEFAULT_COUNTRY_CODE', 'WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE', 'WHATSAPP_EXPIRATION_MESSAGE_TEMPLATE', 'WHATSAPP_RENEWAL_MESSAGE_TEMPLATE', 'WHATSAPP_REACTIVATION_MESSAGE_TEMPLATE', 'WHATSAPP_TRIAL_END_MESSAGE_TEMPLATE', 'WHATSAPP_TRIAL_EXTENDED_MESSAGE_TEMPLATE', 'WHATSAPP_BULK_MESSAGE_TEMPLATE',
             'TELEGRAM_MEDIA_REQUEST_MESSAGE_TEMPLATE', 'WHATSAPP_MEDIA_REQUEST_MESSAGE_TEMPLATE', 'DISCORD_MEDIA_REQUEST_MESSAGE_TEMPLATE',
             'PRORATION_ENABLED', 'PRORATION_MIN_CHARGE', 'PRORATION_MIN_DAYS', 'PRORATION_FREE_BELOW_MINIMUM',
@@ -447,7 +448,8 @@ def _handle_settings():
             config_to_update['PLEX_URL'] = new_data['plex_url']
             
         from ...services.telegram_autoatendimento import validar
-        erro_bot = validar(config_to_update)
+        from ...services.whatsapp_autoatendimento import validar as validar_whatsapp
+        erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400
         if not save_app_config(config_to_update):
@@ -615,7 +617,7 @@ def _handle_settings():
         'MERCADOPAGO_ACCESS_TOKEN', 'MERCADOPAGO_WEBHOOK_SECRET', 'GATES2B_AUTH_TOKEN', 'OVERSEERR_API_KEY',
         # A chave da API de WhatsApp é uma credencial: nunca deve viajar em claro
         # para o navegador, tal como as restantes.
-        'WHATSAPP_API_KEY',
+        'WHATSAPP_API_KEY', 'WHATSAPP_WEBHOOK_SECRET',
         # 🛡️ A chave PRIVADA do VAPID assina cada notificação em nome deste
         # painel. Quem a tiver consegue entregar notificações que os aparelhos
         # aceitam como sendo daqui.

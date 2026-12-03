@@ -677,7 +677,13 @@ class NotifierManager:
                 logger.warning("[ID: %s] Falha ao enviar imagem por WhatsApp. Reenviando como texto.", request_id)
                 # segue para o envio de texto abaixo
 
-        url, headers, payload = self._build_whatsapp_request(config, normalized, message)
+        self.enviar_texto_whatsapp(normalized, message, request_id, config)
+
+    def enviar_texto_whatsapp(self, numero_internacional, message, request_id, config, dispositivo=None):
+        """Envia texto a um número já internacional, inclusive o JID recebido do GOWA."""
+        url, headers, payload = self._build_whatsapp_request(config, numero_internacional, message)
+        if dispositivo:
+            headers["X-Device-Id"] = dispositivo
 
         try:
             response = self._http.post(url, json=payload, headers=headers, timeout=HTTP_TIMEOUT)

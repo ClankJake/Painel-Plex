@@ -115,6 +115,7 @@ function syncWhatsappProviderFields() {
     const provider = document.getElementById('WHATSAPP_PROVIDER')?.value;
     const wrapper = document.getElementById('whatsapp-custom-payload-wrapper');
     if (wrapper) wrapper.classList.toggle('hidden', provider !== 'custom');
+    document.getElementById('whatsapp-auto-gowa')?.classList.toggle('hidden', provider !== 'gowa');
 }
 
 async function handleTestWhatsapp() {
