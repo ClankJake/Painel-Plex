@@ -199,7 +199,9 @@ def setup():
 def settings_page():
     """Página de configurações do sistema (Exclusivo Admin)."""
     from ..services.telegram_autoatendimento import MENSAGENS, VARIAVEL
-    return render_template('settings.html', mensagens_bot=MENSAGENS, variaveis_bot=VARIAVEL.findall)
+    from ..services.whatsapp_autoatendimento import MENSAGENS as mensagens_whatsapp
+    return render_template('settings.html', mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
+                           variaveis_bot=VARIAVEL.findall)
 
 @main_bp.route('/account')
 @login_required

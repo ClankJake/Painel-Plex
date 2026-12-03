@@ -1,16 +1,19 @@
-"""Recebimento de mensagens assinadas pelo GOWA."""
+"""Recebimento de mensagens privadas pelo provedor de WhatsApp do painel."""
 import hashlib
-import hmac
 import logging
 from threading import Lock
 from urllib.parse import quote
 
-from flask import Blueprint, request
+from flask import Blueprint, jsonify, request, url_for
+from flask_login import login_required
 
+from .auth import admin_required
 from .. import extensions
 from ..config import load_or_create_config
+from ..services.gowa import aplicar_webhook
 from ..services.notifier_manager import NotificationError
-from ..services.whatsapp_autoatendimento import mensagem_privada, responder
+from ..services.whatsapp_autoatendimento import responder, url_para_compartilhar, validar
+from ..services.whatsapp_webhooks import PROVEDORES, autenticado, mensagem_privada
 
 logger = logging.getLogger(__name__)
 whatsapp_bp = Blueprint('whatsapp', __name__)
@@ -18,36 +21,50 @@ _em_andamento = set()
 _trava = Lock()
 
 
+@whatsapp_bp.post('/gowa/aplicar')
+@login_required
+@admin_required
+def aplicar_no_gowa():
+    if not request.is_json:
+        return jsonify(success=False, message='Envie a solicitação pelo painel.'), 415
+    config = load_or_create_config()
+    if not (config.get('WHATSAPP_ENABLED') and config.get('WHATSAPP_AUTO_ENABLED')
+            and config.get('WHATSAPP_PROVIDER') == 'gowa'):
+        return jsonify(success=False, message='Ative o WhatsApp e o autoatendimento pelo GOWA.'), 400
+    erro = validar(config)
+    if erro:
+        return jsonify(success=False, message=erro), 400
+    base = url_para_compartilhar(config.get('APP_BASE_URL'))
+    if not base:
+        return jsonify(success=False, message='Configure a URL pública do painel antes de aplicar o webhook.'), 400
+    mensagem, status = aplicar_webhook(config, base.rstrip('/') + url_for('whatsapp.receber'))
+    return jsonify(success=status == 200, message=mensagem), status
+
+
 @whatsapp_bp.post('/webhook')
 @extensions.limiter.exempt
 def receber():
     config = load_or_create_config()
-    if not (config.get('WHATSAPP_ENABLED') and config.get('WHATSAPP_AUTO_ENABLED')
-            and config.get('WHATSAPP_PROVIDER') == 'gowa'):
+    provedor = config.get('WHATSAPP_PROVIDER')
+    if not (config.get('WHATSAPP_ENABLED') and config.get('WHATSAPP_AUTO_ENABLED') and provedor in PROVEDORES):
         return '', 204
-    segredo = config.get('WHATSAPP_WEBHOOK_SECRET')
-    if not segredo or segredo.strip().lower() == 'secret':
-        return '', 403
-    assinatura = request.headers.get('X-Hub-Signature-256', '')
-    if len(assinatura) != 71 or not assinatura.startswith('sha256='):
-        return '', 403
     request.max_content_length = 1024 * 1024
-    digest = hmac.digest(segredo.encode(), request.get_data(), 'sha256').hex()
-    if not hmac.compare_digest(assinatura.encode(), f'sha256={digest}'.encode()):
+    if not autenticado(provedor, config.get('WHATSAPP_WEBHOOK_SECRET'), request):
         return '', 403
 
     evento = request.get_json(silent=True)
-    mensagem = mensagem_privada(evento)
+    instancia = (config.get('WHATSAPP_INSTANCE') or '').strip()
+    mensagem = mensagem_privada(evento, provedor, instancia)
     if not mensagem:
         return '', 204
-    telefone, texto, mensagem_id = mensagem
-    sessao = evento.get('session_id')
+    destino, texto, mensagem_id = mensagem
+    sessao = evento.get('session_id') if provedor == 'gowa' else None
     if sessao is not None and not isinstance(sessao, str):
         return '', 204
-    origem = f"{evento.get('device_id', '')}|{telefone}|{mensagem_id}"
-    chave = 'gowa:' + hashlib.sha256(origem.encode()).hexdigest()
-    # O GOWA repete a entrega se a consulta ou o envio demorar. O cache
-    # conserva os sucessos e a trava cobre o intervalo antes da resposta.
+    dispositivo = evento.get('device_id', '') if provedor == 'gowa' else instancia
+    origem = f"{provedor}|{dispositivo}|{destino}|{mensagem_id}"
+    chave = 'wa:' + hashlib.sha256(origem.encode()).hexdigest()
+    # A confirmação de envio cobre também os reenvios do webhook.
     with _trava:
         if extensions.cache.get(chave):
             return '', 204
@@ -55,13 +72,13 @@ def receber():
             return '', 503
         _em_andamento.add(chave)
     try:
-        resposta = responder(config, telefone, texto)
+        resposta = responder(config, destino, texto)
         if resposta:
             extensions.notifier_manager.enviar_texto_whatsapp(
-                telefone, resposta, chave[:17], config, dispositivo=quote(sessao, safe='@') if sessao else None)
+                destino, resposta, chave[:17], config, dispositivo=quote(sessao, safe='@') if sessao else None)
             extensions.cache.set(chave, True, timeout=86400)
     except NotificationError:
-        logger.warning("GOWA: falha ao entregar resposta do autoatendimento.")
+        logger.warning("WhatsApp (%s): falha ao atender a mensagem recebida.", provedor)
         return '', 502
     finally:
         with _trava:

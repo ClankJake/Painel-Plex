@@ -12,7 +12,7 @@ import { collectOnlineMediaSources } from './online_media.js';
 import { initAuditListeners } from './audit.js';
 import { ligarOuvintesDoSobre } from './about.js';
 import { initApiKeys } from './api_keys.js';
-import { showToast, fetchAPI, setButtonLoading, restoreButton as restoreButtonState, escapeHTML } from '../utils.js';
+import { showToast, fetchAPI, setButtonLoading, restoreButton as restoreButtonState, escapeHTML, copyToClipboard } from '../utils.js';
 import { aguardarReinicio } from '../reinicio.js';
 
 let pinCheckInterval = null;
@@ -78,6 +78,10 @@ async function handleSyncProfiles() {
 }
 
 
+function segredoHex(bytes) {
+    return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * Sub-abas internas das mensagens (Assinatura / Pedidos).
  *
@@ -115,7 +119,10 @@ function syncWhatsappProviderFields() {
     const provider = document.getElementById('WHATSAPP_PROVIDER')?.value;
     const wrapper = document.getElementById('whatsapp-custom-payload-wrapper');
     if (wrapper) wrapper.classList.toggle('hidden', provider !== 'custom');
-    document.getElementById('whatsapp-auto-gowa')?.classList.toggle('hidden', provider !== 'gowa');
+    document.getElementById('whatsapp-auto-campos')?.classList.toggle('hidden', provider === 'custom');
+    for (const dica of document.querySelectorAll('[data-provedor-auto]')) {
+        dica.classList.toggle('hidden', dica.dataset.provedorAuto !== provider);
+    }
 }
 
 async function handleTestWhatsapp() {
@@ -350,6 +357,12 @@ async function handleSaveSettings(e, conectar = null) {
             .map(campo => [campo.dataset.mensagemBot, campo.value.trim()]));
     }
     if (!conectar) {
+        const textos = document.querySelectorAll('[data-mensagem-whatsapp]:enabled');
+        if (textos.length) {
+            newConfig.WHATSAPP_AUTO_MESSAGES = Object.fromEntries(Array.from(textos)
+                .filter(el => el.value.trim())
+                .map(el => [el.dataset.mensagemWhatsapp, el.value.trim()]));
+        }
         newConfig.SCREEN_PRICES = screenPrices;
         newConfig.XP_LEVEL_TABLE = collectLevelsFromEditor();
         newConfig.XP_RESET_MONTHS = collectResetMonths();
@@ -382,6 +395,7 @@ async function handleSaveSettings(e, conectar = null) {
             await ui.loadSettings();
         }
         showToast(result.message, result.success ? 'success' : 'error');
+        return result.success;
     } catch (error) {
         showToast(error.message || i18n.unknownError || 'Erro desconhecido.', 'error');
     } finally {
@@ -574,10 +588,44 @@ export function initializeEventListeners() {
     if (dom.clearLogsButton) dom.clearLogsButton.addEventListener('click', ui.clearLogs);
     if (dom.efiUseMtlsCheckbox) dom.efiUseMtlsCheckbox.addEventListener('change', ui.toggleHmacSection);
     
+    const aplicarGowa = document.getElementById('aplicar-webhook-gowa');
+    aplicarGowa?.addEventListener('click', async (event) => {
+        aplicarGowa.disabled = true;
+        try {
+            if (await handleSaveSettings(event)) {
+                const resultado = await fetchAPI(aplicarGowa.dataset.url, 'POST', {});
+                showToast(resultado.message, 'success');
+            }
+        } catch (erro) {
+            showToast(erro.message, 'error');
+        } finally {
+            aplicarGowa.disabled = false;
+        }
+    });
+    const segredoWa = document.getElementById('WHATSAPP_WEBHOOK_SECRET');
+    const copiarWa = document.getElementById('copiar-segredo-whatsapp');
+    segredoWa?.addEventListener('input', () => {
+        copiarWa.disabled = !segredoWa.value || segredoWa.value === '*'.repeat(Number(segredoWa.dataset.originalLength || 0));
+    });
+    document.getElementById('gerar-segredo-whatsapp')?.addEventListener('click', () => {
+        segredoWa.value = segredoHex(32);
+        segredoWa.type = 'text';
+        segredoWa.dispatchEvent(new Event('input'));
+    });
+    copiarWa?.addEventListener('click', async () => {
+        const copiado = await copyToClipboard(segredoWa.value);
+        if (copiado) showToast('Segredo copiado.', 'success');
+        else {
+            segredoWa.type = 'text';
+            segredoWa.select();
+            showToast('Copie o segredo selecionado.', 'info');
+        }
+    });
+
     if (dom.generateHmacButton) {
         dom.generateHmacButton.addEventListener('click', () => {
             // Gera um HASH hexadecimal seguro aleatório
-            const randomString = Array.from(crypto.getRandomValues(new Uint8Array(20))).map(b => b.toString(16).padStart(2, '0')).join('');
+            const randomString = segredoHex(20);
             if(dom.hmacInput) {
                 dom.hmacInput.value = randomString;
                 // Animação de feedback para mostrar que gerou

@@ -1,0 +1,28 @@
+{% set campo = 'block w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow' %}
+{% set rotulo = 'block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1' %}
+{% macro chave(id, titulo, descricao) %}
+<label for="{{ id }}" class="flex items-center justify-between gap-4 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700/50 cursor-pointer">
+    <span>
+        <span class="block font-semibold text-gray-900 dark:text-white">{{ titulo }}</span>
+        <span class="block text-xs text-gray-500 dark:text-gray-400">{{ descricao }}</span>
+    </span>
+    <span class="relative inline-flex shrink-0">
+        <input type="checkbox" role="switch" id="{{ id }}" class="sr-only peer">
+        <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
+    </span>
+</label>
+{% endmacro %}
+{% macro editor(modelos, variaveis_bot, prefixo, atributo) %}
+        <p class="text-sm text-gray-500">{{ _('Deixe o campo vazio para usar a mensagem padrão exibida nele.') }}</p>
+        <div class="grid gap-4 md:grid-cols-2">
+            {% for chave, (titulo, padrao) in modelos.items() %}
+            <div>
+                <label class="{{ rotulo }}" for="{{ prefixo }}-{{ chave }}">{{ _(titulo) }}</label>
+                <textarea id="{{ prefixo }}-{{ chave }}" data-{{ atributo }}="{{ chave }}" class="{{ campo }}" rows="3" maxlength="4096" disabled placeholder="{{ padrao }}"></textarea>
+                {% if variaveis_bot(padrao) %}
+                <p class="text-xs text-gray-500">{{ _('Variáveis disponíveis') }} · {% for nome in variaveis_bot(padrao) %}<code>{{ '{' ~ nome ~ '}' }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+{% endmacro %}

@@ -72,6 +72,15 @@ export function populateForm(config) {
         campo.value = config.AUTO_BOT_MESSAGES?.[campo.dataset.mensagemBot] || '';
         campo.disabled = false;
     }
+    for (const campo of document.querySelectorAll('[data-mensagem-whatsapp]')) {
+        campo.value = config.WHATSAPP_AUTO_MESSAGES?.[campo.dataset.mensagemWhatsapp] || '';
+        campo.disabled = false;
+    }
+    const segredoWa = document.getElementById('WHATSAPP_WEBHOOK_SECRET');
+    if (segredoWa) {
+        segredoWa.type = 'password';
+        document.getElementById('copiar-segredo-whatsapp').disabled = true;
+    }
     carregarBibliotecasDoTeste();
     toggleHmacSection();
 }

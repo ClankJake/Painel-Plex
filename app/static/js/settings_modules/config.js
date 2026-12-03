@@ -116,7 +116,6 @@ export const fieldMap = {
     'BULK_SEND_INTERVAL_SECONDS': { type: 'decimal', default: 0.2 },
     'WHATSAPP_ENABLED': { type: 'checkbox', default: false },
     'WHATSAPP_AUTO_ENABLED': { type: 'checkbox', default: false },
-    'WHATSAPP_REQUESTS_URL': { type: 'text', default: '' },
     'WHATSAPP_WEBHOOK_SECRET': { type: 'password', default: '' },
     'WHATSAPP_PROVIDER': { type: 'text', default: 'evolution' },
     'WHATSAPP_API_URL': { type: 'text', default: '' },

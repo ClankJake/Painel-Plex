@@ -470,6 +470,7 @@
                     <nav class="flex gap-2 overflow-x-auto pb-2 msg-subtabs-scroll" data-msg-group="whatsapp" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;">
                         <button type="button" class="msg-subtab-button tab-button active whitespace-nowrap flex-shrink-0" data-msg-tab="sub">{{ _('Assinatura') }}</button>
                         <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="req">{{ _('Pedidos (Seerr)') }}</button>
+                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="auto">{{ _('Autoatendimento') }}</button>
                     </nav>
                     <div class="msg-subtab-panel" data-msg-group="whatsapp" data-msg-panel="sub">
 
@@ -525,30 +526,9 @@
                         <div>
                             <label for="WHATSAPP_INSTANCE" class="block mb-1.5 text-sm font-semibold text-gray-700 dark:text-gray-300">{{ _('Instância / Sessão') }}</label>
                             <input type="text" id="WHATSAPP_INSTANCE" class="block w-full p-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-emerald-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _('Obrigatório na Evolution API; usado como "session" no WAHA.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _('Informe a instância na Evolution API, a sessão no WAHA ou o ID do dispositivo para aplicar o webhook em um GOWA com vários números.') }}</p>
                         </div>
                     </div>
-
-                    <fieldset id="whatsapp-auto-gowa" class="hidden space-y-3 rounded-xl border border-gray-200 dark:border-gray-700 p-4">
-                        <legend class="px-2 font-semibold">{{ _('Autoatendimento pelo GOWA') }}</legend>
-                        <label class="flex items-center gap-2 text-sm" for="WHATSAPP_AUTO_ENABLED">
-                            <input id="WHATSAPP_AUTO_ENABLED" type="checkbox">
-                            {{ _('Responder ao menu em conversas privadas') }}
-                        </label>
-                        <div>
-                            <label for="WHATSAPP_REQUESTS_URL" class="block mb-1 text-sm font-semibold">{{ _('Site de pedidos') }}</label>
-                            <input type="url" id="WHATSAPP_REQUESTS_URL" placeholder="https://pedidos.exemplo.com" class="block w-full p-2.5 text-sm rounded-xl border dark:bg-gray-900 dark:border-gray-600">
-                            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ _('Use o endereço que os usuários abrem para pedir filmes e séries.') }}</p>
-                        </div>
-                        <div>
-                            <label for="WHATSAPP_WEBHOOK_SECRET" class="block mb-1 text-sm font-semibold">{{ _('Segredo do webhook do GOWA') }}</label>
-                            <input type="password" id="WHATSAPP_WEBHOOK_SECRET" autocomplete="new-password" class="block w-full p-2.5 text-sm rounded-xl border dark:bg-gray-900 dark:border-gray-600">
-                            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ _('Use o mesmo valor de WHATSAPP_WEBHOOK_SECRET no GOWA.') }}</p>
-                        </div>
-                        <p class="text-sm">{{ _('No GOWA, configure WHATSAPP_WEBHOOK com este endereço para receber o evento message.') }}</p>
-                        <code class="block break-all text-xs">{{ (config.get('APP_BASE_URL') or request.url_root).rstrip('/') }}{{ url_for('whatsapp.receber') }}</code>
-                        <p class="text-sm">{{ _('Depois de salvar, envie menu ao número do painel para consultar sua conta, abrir o site de pedidos ou acompanhar seus pedidos no Seerr.') }}</p>
-                    </fieldset>
 
                     <div id="whatsapp-custom-payload-wrapper" class="hidden">
                         <label for="WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE" class="block mb-1.5 text-sm font-semibold text-gray-700 dark:text-gray-300">{{ _('Payload JSON personalizado') }}</label>
@@ -638,6 +618,9 @@
                 
                     
                                     </div>
+                    <div class="msg-subtab-panel hidden" data-msg-group="whatsapp" data-msg-panel="auto">
+                        {% include 'settings/whatsapp_autoatendimento.html' %}
+                    </div>
                     <div class="msg-subtab-panel hidden" data-msg-group="whatsapp" data-msg-panel="req">
 <div class="space-y-4 pt-4 mt-2 border-t border-gray-200 dark:border-gray-700/50">
                         <div>

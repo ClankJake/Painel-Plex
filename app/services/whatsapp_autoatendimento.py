@@ -1,4 +1,4 @@
-"""Consultas do menu privado do WhatsApp pelo GOWA."""
+"""Mensagens e consultas do menu privado do WhatsApp."""
 import re
 from urllib.parse import urlsplit
 
@@ -6,71 +6,74 @@ from .. import extensions
 from ..models import UserProfile
 from .notifier_manager import NotifierManager
 from .resumo_da_conta import dados_da_conta
+from .whatsapp_webhooks import PROVEDORES
 
-MENU = ("Como podemos ajudar? Responda com o número da opção.\n"
-        "1 — Consultar minha conta\n2 — Receber o link do site de pedidos\n"
-        "3 — Acompanhar meus pedidos")
-JID_TELEFONE = re.compile(r'([1-9][0-9]{7,14})@s\.whatsapp\.net')
+VARIAVEL = re.compile(r'\{(\w+)\}')
+MENSAGENS = {
+    'menu': ('Menu principal', 'Como podemos ajudar? Responda com o número da opção.\n'
+             '1 — Consultar minha conta\n2 — Receber o link do site de pedidos\n3 — Acompanhar meus pedidos'),
+    'conta': ('Resumo da conta', 'Minha conta · {nome}\nSituação: {situacao}\n'
+              'Vencimento: {vencimento}\nTelas simultâneas: {telas}'),
+    'site': ('Link do site de pedidos', 'Faça seu pedido pelo site:\n{url}'),
+    'sem_site': ('Site indisponível', 'O site de pedidos ainda não foi configurado.'),
+    'sem_conta': ('Conta não identificada', 'Não foi possível identificar sua conta por este número. '
+                  'Confira o telefone com DDI em Minha conta no painel.'),
+    'pedidos': ('Pedidos recentes', 'Seus pedidos recentes\n{pedidos}'),
+    'item': ('Cada pedido da lista', '• {titulo} — {situacao}'),
+    'vazio': ('Lista de pedidos vazia', 'Você ainda não tem pedidos.'),
+    'desativado': ('Consulta de pedidos desativada', 'A consulta de pedidos está desativada no painel.'),
+    'falha': ('Falha na consulta de pedidos', 'Não foi possível consultar seus pedidos agora. Tente novamente mais tarde.'),
+}
+
+
+def mensagem(config, chave, **valores):
+    modelo = config.get('WHATSAPP_AUTO_MESSAGES', {}).get(chave, '').strip() or MENSAGENS[chave][1]
+    return VARIAVEL.sub(lambda m: str(valores[m[1]]), modelo)[:4096]
 
 
 def validar(config):
     ativo = config.get('WHATSAPP_AUTO_ENABLED', False)
     if not isinstance(ativo, bool):
         return 'Escolha se deseja ativar o autoatendimento no WhatsApp.'
+    textos = config.get('WHATSAPP_AUTO_MESSAGES', {})
+    if not isinstance(textos, dict):
+        return 'Confira as mensagens do autoatendimento no WhatsApp.'
+    for chave, texto in textos.items():
+        if chave not in MENSAGENS or not isinstance(texto, str) or len(texto) > 4096:
+            return 'Cada mensagem do WhatsApp pode ter até 4096 caracteres.'
+        titulo, padrao = MENSAGENS[chave]
+        if set(VARIAVEL.findall(texto)) - set(VARIAVEL.findall(padrao)):
+            return f'Confira as variáveis da mensagem “{titulo}” do WhatsApp.'
+
     segredo = config.get('WHATSAPP_WEBHOOK_SECRET', '')
     if not isinstance(segredo, str):
-        return 'Informe o segredo do webhook do GOWA.'
-    if ativo and config.get('WHATSAPP_ENABLED') and config.get('WHATSAPP_PROVIDER') == 'gowa':
+        return 'Informe o segredo do webhook do WhatsApp.'
+    provedor = config.get('WHATSAPP_PROVIDER')
+    if ativo and config.get('WHATSAPP_ENABLED') and provedor in PROVEDORES:
         if not segredo.strip() or segredo.strip().lower() == 'secret':
-            return 'Configure um segredo próprio para o webhook do GOWA.'
-        if not config.get('WHATSAPP_API_URL'):
-            return 'Informe a URL da API do GOWA para enviar as respostas.'
-    url = config.get('WHATSAPP_REQUESTS_URL', '')
-    if url == '':
-        return None
-    if isinstance(url, str) and not re.search(r'[\s\\\x00-\x1f]', url):
-        try:
-            partes = urlsplit(url)
-            if partes.scheme in ('https', 'http') and partes.hostname and partes.username is None:
-                partes.port  # Também valida uma porta explícita.
-                return None
-        except ValueError:
-            pass
-    return 'Informe a URL completa do site de pedidos, sem credenciais.'
+            return 'Configure um segredo próprio para o webhook do WhatsApp.'
+        url_api = config.get('WHATSAPP_API_URL')
+        if not isinstance(url_api, str) or not url_api.strip():
+            return 'Informe a URL da API do WhatsApp para enviar as respostas.'
+        instancia = config.get('WHATSAPP_INSTANCE', '')
+        if not isinstance(instancia, str):
+            return 'Informe uma instância ou sessão de WhatsApp válida.'
+        if provedor == 'evolution' and not instancia.strip():
+            return 'Informe a instância da Evolution API na subaba Assinatura.'
 
 
-def mensagem_privada(evento):
-    """Extrai telefone, texto e ID dos formatos de mensagem do GOWA 7 e 8/9."""
-    if not isinstance(evento, dict):
+def url_para_compartilhar(url):
+    """Preserva o endereço do painel ou do Seerr sem expor credenciais da integração."""
+    if not isinstance(url, str) or not url.strip() or re.search(r'[\s\\\x00-\x1f]', url.strip()):
         return None
-    if evento.get('event') == 'message':
-        dados = evento.get('payload')
-        if not isinstance(dados, dict) or dados.get('is_from_me', False) is not False:
-            return None
-        origem = dados.get('from')
-        conversa = dados.get('chat_id')
-        dispositivo = evento.get('device_id')
-        if not isinstance(conversa, str) or origem == dispositivo:
-            return None
-        # Algumas versões mantêm o LID do chat mesmo após resolver o telefone.
-        chat_lid = conversa.endswith('@lid') and conversa == dados.get('from_lid')
-        if not chat_lid and not (JID_TELEFONE.fullmatch(conversa) and conversa in (origem, dispositivo)):
-            return None
-        texto, identificador = dados.get('body'), dados.get('id')
-    elif 'event' not in evento and isinstance(evento.get('message'), dict):
-        origem = evento.get('from')  # Em grupos, contém "remetente in grupo".
-        if (evento.get('is_from_me', False) is not False or not evento.get('chat_id')
-                or evento['chat_id'] != evento.get('sender_id')):
-            return None
-        texto, identificador = evento['message'].get('text'), evento['message'].get('id')
-    else:
+    try:
+        partes = urlsplit(url.strip())
+        if partes.scheme in ('https', 'http') and partes.hostname and partes.username is None:
+            partes.port
+            return partes._replace(query='', fragment='').geturl()
+    except ValueError:
         return None
-    numero = JID_TELEFONE.fullmatch(origem) if isinstance(origem, str) else None
-    if not numero or not isinstance(texto, str) or not texto.strip():
-        return None
-    if not isinstance(identificador, str) or not identificador.strip():
-        return None
-    return numero[1], texto.strip(), identificador
+    return None
 
 
 def _perfil_do_numero(numero, config):
@@ -89,32 +92,31 @@ def _perfil_do_numero(numero, config):
 def responder(config, numero, texto):
     comando = texto.casefold().strip().removeprefix('/')
     if comando in ('2', 'site', 'link', 'site de pedidos'):
-        url = config.get('WHATSAPP_REQUESTS_URL')
-        return f'Faça seu pedido pelo site:\n{url}' if url else 'O site de pedidos ainda não foi configurado.'
+        url = url_para_compartilhar(config.get('OVERSEERR_URL'))
+        return mensagem(config, 'site', url=url) if url else mensagem(config, 'sem_site')
     consultar_conta = comando in ('1', 'conta', 'minha conta', 'consulta', 'consultas', 'vencimento', 'telas')
     consultar_pedidos = comando in ('3', 'pedidos', 'meus pedidos')
     if not (consultar_conta or consultar_pedidos):
         if comando in ('oi', 'olá', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'menu', 'ajuda', 'iniciar') or comando.isdecimal():
-            return MENU
+            return mensagem(config, 'menu')
         return None
 
-    perfil = _perfil_do_numero(numero, config)
+    if numero.endswith('@lid'):
+        numero = extensions.notifier_manager.telefone_do_lid_waha(config, numero)
+    perfil = _perfil_do_numero(numero, config) if numero else None
     if perfil is None:
-        return ('Não foi possível identificar sua conta por este número. '
-                'Confira o telefone com DDI em Minha conta no painel.')
+        return mensagem(config, 'sem_conta')
     if consultar_conta:
-        dados = dados_da_conta(perfil)
-        return ('Minha conta\nSituação: {situacao}\nVencimento: {vencimento}\n'
-                'Telas simultâneas: {telas}').format(**dados)
+        return mensagem(config, 'conta', **dados_da_conta(perfil))
     if not config.get('OVERSEERR_ENABLED'):
-        return 'A consulta de pedidos está desativada no painel.'
+        return mensagem(config, 'desativado')
     resultado = extensions.overseerr_manager.get_user_requests(
         perfil.email, username=perfil.username, limit=5,
         conta_de_midia=(config.get('MEDIA_SERVER_TYPE', 'plex'), perfil.media_user_id))
     if not resultado.get('success'):
-        return 'Não foi possível consultar seus pedidos agora. Tente novamente mais tarde.'
+        return mensagem(config, 'falha')
     pedidos = resultado['requests']
     if not pedidos:
-        return 'Você ainda não tem pedidos.'
-    return 'Seus pedidos recentes\n' + '\n'.join(
-        f"• {pedido['title']} — {pedido['status_text']}" for pedido in pedidos)
+        return mensagem(config, 'vazio')
+    itens = [mensagem(config, 'item', titulo=p['title'], situacao=p['status_text']) for p in pedidos]
+    return mensagem(config, 'pedidos', pedidos='\n'.join(itens))

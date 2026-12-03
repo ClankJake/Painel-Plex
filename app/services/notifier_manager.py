@@ -1,12 +1,12 @@
 # app/services/notifier_manager.py
 
-import base64
 import json
 import logging
 import uuid
 import time
 import html
 import re
+from urllib.parse import quote
 from datetime import datetime, timezone
 from tzlocal import get_localzone
 
@@ -18,6 +18,7 @@ from telebot import types
 from urllib3.util.retry import Retry
 from flask_babel import gettext as _
 
+from .gowa import cabecalhos as cabecalhos_gowa
 from ..config import load_or_create_config
 from ..utils.log_sanitizer import mask_url_credentials
 
@@ -570,13 +571,7 @@ class NotifierManager:
             #   • "utilizador:senha" -> Basic Auth (o correto para o GOWA)
             #   • qualquer outro     -> Bearer (proxies/forks que exijam token)
             url = f"{base_url}/send/message"
-            headers = {"Content-Type": "application/json"}
-            if api_key:
-                if ':' in api_key:
-                    encoded = base64.b64encode(api_key.encode('utf-8')).decode('ascii')
-                    headers["Authorization"] = f"Basic {encoded}"
-                else:
-                    headers["Authorization"] = f"Bearer {api_key}"
+            headers = cabecalhos_gowa(api_key)
             payload = {"phone": f"{phone}@s.whatsapp.net", "message": message}
 
         elif provider == "waha":
@@ -587,7 +582,7 @@ class NotifierManager:
                 headers["X-Api-Key"] = api_key
             payload = {
                 "session": instance or "default",
-                "chatId": f"{phone}@c.us",
+                "chatId": phone if phone.endswith("@lid") else f"{phone}@c.us",
                 "text": message,
             }
 
@@ -625,12 +620,7 @@ class NotifierManager:
 
         elif provider == "gowa":
             url = f"{base_url}/send/image"
-            headers = {"Content-Type": "application/json"}
-            if api_key:
-                if ':' in api_key:
-                    headers["Authorization"] = f"Basic {base64.b64encode(api_key.encode('utf-8')).decode('ascii')}"
-                else:
-                    headers["Authorization"] = f"Bearer {api_key}"
+            headers = cabecalhos_gowa(api_key)
             payload = {"phone": f"{phone}@s.whatsapp.net", "caption": caption, "image_url": image_url}
 
         elif provider == "waha":
@@ -679,9 +669,30 @@ class NotifierManager:
 
         self.enviar_texto_whatsapp(normalized, message, request_id, config)
 
-    def enviar_texto_whatsapp(self, numero_internacional, message, request_id, config, dispositivo=None):
-        """Envia texto a um número já internacional, inclusive o JID recebido do GOWA."""
-        url, headers, payload = self._build_whatsapp_request(config, numero_internacional, message)
+    def telefone_do_lid_waha(self, config, lid):
+        """Resolve o identificador privado no WAHA usando a mesma sessão do envio."""
+        sessao = (config.get('WHATSAPP_INSTANCE') or '').strip() or 'default'
+        base = config['WHATSAPP_API_URL'].strip().rstrip('/')
+        chave = (config.get('WHATSAPP_API_KEY') or '').strip()
+        url = f"{base}/api/{quote(sessao, safe='')}/lids/{quote(lid, safe='@')}"
+        try:
+            resposta = self._http.get(url, headers={'X-Api-Key': chave} if chave else {},
+                                      timeout=HTTP_TIMEOUT, allow_redirects=False)
+            if resposta.status_code in (404, 422):
+                return None
+            resposta.raise_for_status()
+            dados = resposta.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise NotificationError("Falha ao consultar o telefone no WAHA.") from exc
+        if not isinstance(dados, dict) or dados.get('lid') != lid:
+            return None
+        pn = dados.get('pn')
+        numero = re.fullmatch(r'([1-9][0-9]{7,14})@(?:c\.us|s\.whatsapp\.net)', pn) if isinstance(pn, str) else None
+        return numero[1] if numero else None
+
+    def enviar_texto_whatsapp(self, destinatario, message, request_id, config, dispositivo=None):
+        """Envia texto ao número internacional ou à conversa privada identificada pelo WAHA."""
+        url, headers, payload = self._build_whatsapp_request(config, destinatario, message)
         if dispositivo:
             headers["X-Device-Id"] = dispositivo
 
