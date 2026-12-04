@@ -19,6 +19,7 @@ from urllib3.util.retry import Retry
 from flask_babel import gettext as _
 
 from .gowa import cabecalhos as cabecalhos_gowa
+from .gowa_botoes import MensagemInterativa
 from ..config import load_or_create_config
 from ..utils.log_sanitizer import mask_url_credentials
 
@@ -689,6 +690,39 @@ class NotifierManager:
         pn = dados.get('pn')
         numero = re.fullmatch(r'([1-9][0-9]{7,14})@(?:c\.us|s\.whatsapp\.net)', pn) if isinstance(pn, str) else None
         return numero[1] if numero else None
+
+    def enviar_resposta_whatsapp(self, destinatario, resposta, request_id, config, dispositivo=None):
+        if isinstance(resposta, MensagemInterativa):
+            # O GOWA limita o corpo em bytes. Preserve a mensagem personalizada inteira em texto.
+            if len(resposta.texto.encode('utf-8')) <= 4096:
+                if self._enviar_botoes_gowa(destinatario, resposta, config, dispositivo):
+                    return
+            resposta = resposta.texto
+        self.enviar_texto_whatsapp(destinatario, resposta, request_id, config, dispositivo)
+
+    def _enviar_botoes_gowa(self, destinatario, resposta, config, dispositivo):
+        url = config['WHATSAPP_API_URL'].strip().rstrip('/') + '/send/interactive'
+        headers = cabecalhos_gowa((config.get('WHATSAPP_API_KEY') or '').strip())
+        if dispositivo:
+            headers['X-Device-Id'] = dispositivo
+        payload = {'phone': destinatario, 'body': resposta.texto, 'buttons': resposta.botoes}
+        # Sem retry automático de POST: um timeout pode ocorrer depois do envio.
+        try:
+            retorno = requests.post(url, json=payload, headers=headers, timeout=HTTP_TIMEOUT, allow_redirects=False)
+        except requests.RequestException:
+            raise NotificationError('GOWA: falha de conexão ao enviar os botões.') from None
+        if retorno.status_code in (400, 404, 405, 413, 415, 422, 501):
+            return False
+        if not 200 <= retorno.status_code < 300:
+            raise NotificationError(f'GOWA: HTTP {retorno.status_code} ao enviar os botões.')
+        try:
+            dados = retorno.json()
+        except ValueError:
+            dados = None
+        resultado = dados.get('results') if isinstance(dados, dict) and dados.get('code') == 'SUCCESS' else None
+        if not isinstance(resultado, dict) or not resultado.get('message_id'):
+            raise NotificationError('GOWA: envio dos botões sem confirmação.')
+        return True
 
     def enviar_texto_whatsapp(self, destinatario, message, request_id, config, dispositivo=None):
         """Envia texto ao número internacional ou à conversa privada identificada pelo WAHA."""

@@ -148,16 +148,19 @@ def test_configuracao_no_painel(client, gowa, config_file):
         sessao['_fresh'] = True
     pagina = client.get('/settings')
     assert b'WHATSAPP_AUTO_ENABLED' in pagina.data and ROTA.encode() in pagina.data
+    assert b'WHATSAPP_GOWA_BUTTONS' in pagina.data
     settings = '/api/system/settings'
     assert client.get(settings).json['WHATSAPP_WEBHOOK_SECRET'] == {'is_set': True, 'length': len(SEGREDO)}
     for invalido in ({'WHATSAPP_WEBHOOK_SECRET': 'secret'}, {'WHATSAPP_AUTO_ENABLED': 'true'},
+                     {'WHATSAPP_GOWA_BUTTONS': 'false'},
                      {'WHATSAPP_AUTO_MESSAGES': {'conta': '{chave_invalida}'}}):
         assert client.post(settings, json=invalido).status_code == 400
-    assert client.post(settings, json={'OVERSEERR_URL': 'https://site.example/pedidos',
+    assert client.post(settings, json={'OVERSEERR_URL': 'https://site.example/pedidos', 'WHATSAPP_GOWA_BUTTONS': True,
                                        'WHATSAPP_AUTO_MESSAGES': {'site': 'Peça aqui {url}'}}).status_code == 200
     entregar, saida = gowa
     assert entregar(evento('site')).status_code == 204
     assert saida.call_args.kwargs['json']['message'] == 'Peça aqui https://site.example/pedidos'
+    assert client.get(settings).json['WHATSAPP_GOWA_BUTTONS'] is True
     assert client.get(settings).json['WHATSAPP_AUTO_MESSAGES']['site'] == 'Peça aqui {url}'
     assert client.post(settings, json={'WHATSAPP_AUTO_MESSAGES': {}}).status_code == 200
     entregar(evento('site'))
@@ -199,7 +202,7 @@ def post_provedor(client, provedor, evento, segredo=SEGREDO):
 @pytest.mark.parametrize('provedor', ['evolution', 'waha'])
 def test_menu_dos_provedores(client, gowa, config_file, provedor):
     _, saida = gowa
-    config_file(WHATSAPP_PROVIDER=provedor, WHATSAPP_INSTANCE='painel',
+    config_file(WHATSAPP_PROVIDER=provedor, WHATSAPP_INSTANCE='painel', WHATSAPP_GOWA_BUTTONS=True,
                 WHATSAPP_API_URL='https://provedor.example', WHATSAPP_API_KEY='credencial-envio',
                 WHATSAPP_AUTO_MESSAGES={'menu': 'Olá, escolha uma consulta!'})
     if provedor == 'evolution':
@@ -505,3 +508,140 @@ def test_configurar_oferta_independente_do_telegram(gowa, client, config_file, d
     condicoes = saida.call_args.kwargs['json']['message']
     assert all(valor in condicoes for valor in ('90 min', 'ilimitadas', 'Séries', 'sem expiração'))
     assert not Invitation.query.count()
+
+
+@pytest.fixture
+def botoes_gowa(gowa, config_file, monkeypatch):
+    config_file(WHATSAPP_GOWA_BUTTONS=True)
+    aceite = Mock(status_code=200)
+    aceite.json.return_value = {'code': 'SUCCESS', 'results': {'message_id': 'enviada'}}
+    interativo = Mock(return_value=aceite)
+    monkeypatch.setattr('app.services.notifier_manager.requests.post', interativo)
+    receber, textos = gowa
+    return receber, textos, interativo
+
+
+def test_menu_clicavel_e_consultas(botoes_gowa, db_session, config_file, monkeypatch):
+    receber, textos, interativo = botoes_gowa
+    db_session.add(UserProfile(media_user_id='77', username='ana', phone_number=NUMERO))
+    db_session.commit()
+    monkeypatch.setattr(extensions.overseerr_manager, 'get_user_requests',
+                        lambda *args, **kwargs: {'success': True, 'requests': []})
+    config_file(WHATSAPP_AUTO_MESSAGES={'menu': 'Escolha uma consulta.'})
+    evento_menu = evento('menu')
+    assert receber(evento_menu).status_code == 204
+    assert receber(evento_menu).status_code == 204
+    interativo.assert_called_once()
+    args, kwargs = interativo.call_args
+    assert args == ('https://gowa.example/send/interactive',)
+    assert kwargs['headers']['X-Device-Id'] == 'painel'
+    assert kwargs['headers']['Authorization'].startswith('Basic ')
+    assert kwargs['allow_redirects'] is False
+    dados = kwargs['json']
+    assert dados['phone'] == NUMERO and dados['body'] == 'Escolha uma consulta.'
+    lista, = dados['buttons']
+    assert lista['name'] == 'single_select' and lista['params']['title'] == 'Escolher opção'
+    opcoes = lista['params']['sections'][0]['rows']
+    assert [opcao['title'] for opcao in opcoes] == ['Minha conta', 'Site de pedidos', 'Meus pedidos']
+    textos.assert_not_called()
+    for opcao, esperado in zip(opcoes, ['Minha conta · ana', 'https://pedidos.example', 'Você ainda não tem pedidos.']):
+        # O comando é o ID enviado pelo painel, mesmo que o corpo imite outro botão.
+        clique = evento('CONFIRMAR TESTE', selection={'kind': 'list', 'selected_id': opcao['id']})
+        assert receber(clique).status_code == 204
+        assert esperado in textos.call_args.kwargs['json']['message'].splitlines()
+    assert textos.call_count == 3
+
+
+def test_clique_de_teste_exige_oferta_do_remetente_e_reutiliza_convite(botoes_gowa, oferta_whatsapp, db_session):
+    from app.models import Invitation
+
+    receber, textos, interativo = botoes_gowa
+    receber(evento('menu'))
+    linhas = interativo.call_args.kwargs['json']['buttons'][0]['params']['sections'][0]['rows']
+    teste, = [linha for linha in linhas if linha['title'] == 'Solicitar teste']
+    receber(evento('', interactive_reply={'kind': 'list', 'id': teste['id']}))
+    condicoes = interativo.call_args.kwargs['json']
+    assert '120 min' in condicoes['body'] and 'CONFIRMAR TESTE' in condicoes['body']
+    botao, = condicoes['buttons']
+    assert botao['name'] == 'quick_reply' and botao['params']['display_text'] == 'Confirmar teste'
+    identificador = botao['params']['id']
+    resposta = {'kind': 'native_flow', 'name': 'quick_reply', 'response_json': json.dumps({'id': identificador})}
+    outro = '5511988884444@s.whatsapp.net'
+    receber(evento('', chat_id=outro, interactive_reply=resposta, **{'from': outro}))
+    assert interativo.call_args.kwargs['json']['body'] == condicoes['body']
+    assert Invitation.query.count() == 0
+    clique = evento('', interactive_reply=resposta)
+    assert receber(clique).status_code == 204
+    assert receber(clique).status_code == 204
+    textos.assert_called_once()
+    convite = Invitation.query.one()
+    assert textos.call_args.kwargs['json']['message'].endswith('/invite/' + convite.code)
+    receber(evento('', selection={'kind': 'interactive', 'selected_id': identificador}))
+    assert textos.call_args.kwargs['json']['message'].endswith('/invite/' + convite.code)
+    assert Invitation.query.count() == 1
+    assert extensions.data_manager.reserve_invitation_use(convite.code, 'ana', '77')
+    receber(evento('', interactive_reply=resposta))
+    assert 'já utilizou' in textos.call_args.kwargs['json']['message']
+
+
+def test_recusa_do_interativo_envia_texto_uma_vez(botoes_gowa, config_file):
+    receber, textos, interativo = botoes_gowa
+    config_file(WHATSAPP_INSTANCE='secundaria')
+    interativo.return_value.status_code = 404
+    msg = evento('menu')
+    del msg['session_id']
+    assert receber(msg).status_code == 204
+    assert receber(msg).status_code == 204
+    interativo.assert_called_once()
+    textos.assert_called_once()
+    assert textos.call_args.args == ('https://gowa.example/send/message',)
+    assert interativo.call_args.kwargs['json']['body'] == textos.call_args.kwargs['json']['message']
+    for chamada in (textos, interativo):
+        assert chamada.call_args.kwargs['headers']['X-Device-Id'] == 'secundaria'
+
+
+def test_sem_segundo_envio_quando_entrega_incerta(botoes_gowa):
+    from requests import Timeout
+
+    receber, textos, interativo = botoes_gowa
+    for codigo in (401, 403, 429, 500, 307):
+        interativo.return_value.status_code = codigo
+        assert receber(evento('menu')).status_code == 502
+    interativo.return_value.status_code = 200
+    interativo.return_value.json.return_value = {}
+    assert receber(evento('menu')).status_code == 502
+    interativo.side_effect = Timeout()
+    assert receber(evento('menu')).status_code == 502
+    textos.assert_not_called()
+
+
+def test_cliques_desconhecidos_grupos_e_recurso_desligado(botoes_gowa, config_file):
+    receber, textos, interativo = botoes_gowa
+    for campos in [
+        {'selection': {'selected_id': 'outro.id'}},
+        {'interactive_reply': {'kind': 'native_flow', 'name': 'quick_reply', 'response_json': '{'}},
+        {'interactive_reply': {'kind': 'native_flow', 'name': 'quick_reply', 'response_json': '[]'}},
+        {'interactive_reply': {'kind': 'list', 'id': []}},
+        {'selection': None},
+        {'chat_id': '123@g.us', 'selection': {'kind': 'list', 'selected_id': 'painel.site'}},
+        {'is_from_me': True, 'selection': {'kind': 'list', 'selected_id': 'painel.site'}},
+    ]:
+        assert receber(evento('2', **campos)).status_code == 204
+    assert receber(evento('', selection={'selected_id': 'painel.site'}), segredo='outro').status_code == 403
+    config_file(WHATSAPP_GOWA_BUTTONS=False)
+    assert receber(evento('2', selection={'selected_id': 'painel.site'})).status_code == 204
+    textos.assert_not_called()
+    interativo.assert_not_called()
+
+
+def test_menu_texto_e_corpo_longo_preservam_a_mensagem(botoes_gowa, oferta_whatsapp, config_file):
+    receber, textos, interativo = botoes_gowa
+    receber(evento('menu texto'))
+    assert '4 —' in textos.call_args.kwargs['json']['message']
+    receber(evento('4'))
+    assert 'CONFIRMAR TESTE' in textos.call_args.kwargs['json']['message']
+    modelo = 'á' * 3000
+    config_file(WHATSAPP_AUTO_TRIAL=False, WHATSAPP_AUTO_MESSAGES={'menu': modelo})
+    receber(evento('menu'))
+    assert textos.call_args.kwargs['json']['message'] == modelo
+    interativo.assert_not_called()

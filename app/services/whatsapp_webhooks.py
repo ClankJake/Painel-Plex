@@ -2,6 +2,8 @@
 import hmac
 import re
 
+from .gowa_botoes import comando_do_clique
+
 PROVEDORES = ('gowa', 'evolution', 'waha')
 JID_TELEFONE = re.compile(r'([1-9][0-9]{7,14})@s\.whatsapp\.net')
 LID = re.compile(r'[0-9]{1,20}@lid')
@@ -31,7 +33,7 @@ def _telefone(jid):
     return numero[1] if numero else None
 
 
-def _gowa(evento):
+def _gowa(evento, botoes_ativos):
     """Extrai telefone, texto e ID dos formatos de mensagem do GOWA 7 e 8/9."""
     if evento.get('event') == 'message':
         dados = evento.get('payload')
@@ -47,6 +49,8 @@ def _gowa(evento):
         if not chat_lid and not (JID_TELEFONE.fullmatch(conversa) and conversa in (origem, dispositivo)):
             return None
         texto, identificador = dados.get('body'), dados.get('id')
+        if 'selection' in dados or 'interactive_reply' in dados:
+            texto = comando_do_clique(dados) if botoes_ativos else None
     elif 'event' not in evento and isinstance(evento.get('message'), dict):
         origem = evento.get('from')  # Em grupos, contém "remetente in grupo".
         if (evento.get('is_from_me', False) is not False or not evento.get('chat_id')
@@ -92,11 +96,11 @@ def _waha(evento, sessao):
     return destino, dados.get('body'), dados.get('id')
 
 
-def mensagem_privada(evento, provedor, instancia):
+def mensagem_privada(evento, provedor, instancia, *, botoes_gowa=False):
     if not isinstance(evento, dict):
         return None
     if provedor == 'gowa':
-        mensagem = _gowa(evento)
+        mensagem = _gowa(evento, botoes_gowa)
     elif provedor == 'waha':
         mensagem = _waha(evento, instancia or 'default')
     elif provedor == 'evolution' and instancia:

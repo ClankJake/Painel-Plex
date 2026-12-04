@@ -8,14 +8,15 @@ from flask import url_for
 from .. import extensions
 from ..models import UserProfile
 from . import convites_autoatendimento as convites
+from . import gowa_botoes
 from .notifier_manager import NotifierManager
 from .resumo_da_conta import dados_da_conta
 from .whatsapp_webhooks import PROVEDORES
 
 VARIAVEL = re.compile(r'\{(\w+)\}')
+OPCOES_NUMERADAS = '1 — Consultar minha conta\n2 — Receber o link do site de pedidos\n3 — Acompanhar meus pedidos'
 MENSAGENS = {
-    'menu': ('Menu principal', 'Como podemos ajudar? Responda com o número da opção.\n'
-             '1 — Consultar minha conta\n2 — Receber o link do site de pedidos\n3 — Acompanhar meus pedidos'),
+    'menu': ('Menu principal', 'Como podemos ajudar? Responda com o número da opção.\n' + OPCOES_NUMERADAS),
     'opcao_teste': ('Opção de teste no menu', '4 — Solicitar convite de teste'),
     'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. Validade do convite (min): {validade}.'),
     'confirmacao': ('Como confirmar o teste', 'Para receber seu convite, responda CONFIRMAR TESTE em até 10 minutos.'),
@@ -42,8 +43,8 @@ MENSAGENS = {
 }
 
 
-def mensagem(config, chave, **valores):
-    modelo = config.get('WHATSAPP_AUTO_MESSAGES', {}).get(chave, '').strip() or MENSAGENS[chave][1]
+def mensagem(config, chave, *, padrao=None, **valores):
+    modelo = config.get('WHATSAPP_AUTO_MESSAGES', {}).get(chave, '').strip() or padrao or MENSAGENS[chave][1]
     return VARIAVEL.sub(lambda m: str(valores[m[1]]), modelo)[:4096]
 
 
@@ -51,6 +52,8 @@ def validar(config):
     ativo = config.get('WHATSAPP_AUTO_ENABLED', False)
     if not isinstance(ativo, bool):
         return 'Escolha se deseja ativar o autoatendimento no WhatsApp.'
+    if not isinstance(config.get('WHATSAPP_GOWA_BUTTONS', False), bool):
+        return 'Escolha se deseja usar botões no GOWA.'
     if not isinstance(config.get('WHATSAPP_AUTO_TRIAL', False), bool):
         return 'Escolha se deseja oferecer testes no WhatsApp.'
     if ativo and config.get('WHATSAPP_AUTO_TRIAL'):
@@ -126,7 +129,7 @@ def _com_rodape(texto, rodape):
     return texto[:4095 - len(rodape)] + '\n' + rodape
 
 
-def _teste(config, numero, confirmar):
+def _teste(config, numero, confirmar, usar_botao):
     if not config.get('WHATSAPP_AUTO_TRIAL'):
         return mensagem(config, 'fechado')
     base = _base_dos_convites(config)
@@ -142,7 +145,9 @@ def _teste(config, numero, confirmar):
     oferta = convites.condicoes(config, 'WHATSAPP_AUTO')
     if not confirmar or extensions.cache.get(chave) != oferta:
         extensions.cache.set(chave, oferta, timeout=600)
-        return _com_rodape(mensagem(config, 'condicoes', **oferta), mensagem(config, 'confirmacao'))
+        instrucao = 'Em até 10 minutos, toque em Confirmar teste ou responda CONFIRMAR TESTE.' if usar_botao else None
+        texto = _com_rodape(mensagem(config, 'condicoes', **oferta), mensagem(config, 'confirmacao', padrao=instrucao))
+        return gowa_botoes.confirmacao(texto) if usar_botao else texto
 
     def tem_conta():
         return next(_titulares(numero, config), None) is not None
@@ -156,18 +161,21 @@ def _teste(config, numero, confirmar):
 def responder(config, numero, texto):
     comando = texto.casefold().strip().removeprefix('/')
     if comando in ('4', 'teste', 'convite', 'solicitar teste', 'gerar convite', 'confirmar teste'):
-        return _teste(config, numero, comando == 'confirmar teste')
+        return _teste(config, numero, comando == 'confirmar teste', gowa_botoes.ativos(config) and comando != '4')
     if comando in ('2', 'site', 'link', 'site de pedidos'):
         url = url_para_compartilhar(config.get('OVERSEERR_URL'))
         return mensagem(config, 'site', url=url) if url else mensagem(config, 'sem_site')
     consultar_conta = comando in ('1', 'conta', 'minha conta', 'consulta', 'consultas', 'vencimento', 'telas')
     consultar_pedidos = comando in ('3', 'pedidos', 'meus pedidos')
     if not (consultar_conta or consultar_pedidos):
-        if comando in ('oi', 'olá', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'menu', 'ajuda', 'iniciar') or comando.isdecimal():
-            menu = mensagem(config, 'menu')
+        menu_em_texto = comando == 'menu texto' and config.get('WHATSAPP_PROVIDER') == 'gowa'
+        if menu_em_texto or comando in ('oi', 'olá', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'menu', 'ajuda', 'iniciar') or comando.isdecimal():
+            usar_botoes = gowa_botoes.ativos(config) and not menu_em_texto
+            instrucao = 'Toque em Escolher opção ou envie o número.\n' + OPCOES_NUMERADAS if usar_botoes else None
+            menu = mensagem(config, 'menu', padrao=instrucao)
             if config.get('WHATSAPP_AUTO_TRIAL'):
-                return _com_rodape(menu, mensagem(config, 'opcao_teste'))
-            return menu
+                menu = _com_rodape(menu, mensagem(config, 'opcao_teste'))
+            return gowa_botoes.menu(config, menu) if usar_botoes else menu
         return None
 
     if numero.endswith('@lid'):

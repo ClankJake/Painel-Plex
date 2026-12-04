@@ -10,6 +10,7 @@ from flask_login import login_required
 from .auth import admin_required
 from .. import extensions
 from ..config import load_or_create_config
+from ..services import gowa_botoes
 from ..services.gowa import aplicar_webhook
 from ..services.notifier_manager import NotificationError
 from ..services.whatsapp_autoatendimento import responder, url_para_compartilhar, validar
@@ -54,7 +55,7 @@ def receber():
 
     evento = request.get_json(silent=True)
     instancia = (config.get('WHATSAPP_INSTANCE') or '').strip()
-    mensagem = mensagem_privada(evento, provedor, instancia)
+    mensagem = mensagem_privada(evento, provedor, instancia, botoes_gowa=gowa_botoes.ativos(config))
     if not mensagem:
         return '', 204
     destino, texto, mensagem_id = mensagem
@@ -74,8 +75,10 @@ def receber():
     try:
         resposta = responder(config, destino, texto)
         if resposta:
-            extensions.notifier_manager.enviar_texto_whatsapp(
-                destino, resposta, chave[:17], config, dispositivo=quote(sessao, safe='@') if sessao else None)
+            id_dispositivo = (sessao or instancia) if provedor == 'gowa' else None
+            cabecalho_dispositivo = quote(id_dispositivo, safe='@') if id_dispositivo else None
+            extensions.notifier_manager.enviar_resposta_whatsapp(
+                destino, resposta, chave[:17], config, cabecalho_dispositivo)
             extensions.cache.set(chave, True, timeout=86400)
     except NotificationError:
         logger.warning("WhatsApp (%s): falha ao atender a mensagem recebida.", provedor)

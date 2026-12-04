@@ -209,6 +209,7 @@ def load_or_create_config():
             "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
             "WHATSAPP_ENABLED": False,
             "WHATSAPP_AUTO_ENABLED": False,
+            "WHATSAPP_GOWA_BUTTONS": False,
             "WHATSAPP_AUTO_TRIAL": False,
             "WHATSAPP_AUTO_LIBRARIES": '',
             "WHATSAPP_AUTO_DURATION": 120,
@@ -435,6 +436,7 @@ def load_or_create_config():
             # Tabela de níveis personalizável. Lista vazia = usa a tabela padrão do código.
             _set_default("WHATSAPP_ENABLED", False)
             _set_default("WHATSAPP_AUTO_ENABLED", False)
+            _set_default("WHATSAPP_GOWA_BUTTONS", False)
             _set_default("WHATSAPP_AUTO_TRIAL", False)
             for campo in ('LIBRARIES', 'DURATION', 'VALIDITY', 'SCREENS'):
                 _set_default('WHATSAPP_AUTO_' + campo, config['AUTO_BOT_' + campo])
