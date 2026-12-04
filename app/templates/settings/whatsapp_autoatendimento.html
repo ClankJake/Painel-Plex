@@ -1,4 +1,4 @@
-{% from 'settings/campos_autoatendimento.html' import campo, rotulo, chave, editor %}
+{% from 'settings/campos_autoatendimento.html' import campo, rotulo, chave, editor, oferta %}
 <section class="space-y-4 pt-4" aria-labelledby="whatsapp-auto-titulo">
     <h3 id="whatsapp-auto-titulo" class="text-lg font-bold text-gray-900 dark:text-white">{{ _('Autoatendimento no WhatsApp') }}</h3>
     <p data-provedor-auto="custom" class="hidden text-sm text-gray-500">{{ _('Selecione GOWA, Evolution API ou WAHA na subaba Assinatura para usar o autoatendimento.') }}</p>
@@ -25,6 +25,8 @@
             <p data-provedor-auto="evolution" class="hidden mt-1 text-sm">{{ _('Na Evolution API, configure o webhook da instância com esta URL e o evento MESSAGES_UPSERT. Desative Webhook por eventos e adicione o cabeçalho X-Webhook-Secret com o segredo do painel.') }}</p>
             <p data-provedor-auto="waha" class="hidden mt-1 text-sm">{{ _('No WAHA, configure esta URL no webhook da sessão, selecione o evento message e use o segredo do painel em hmac.key.') }}</p>
         </div>
+        {{ chave('WHATSAPP_AUTO_TRIAL', _('Aceitar solicitações de teste'), _('Adiciona a opção 4 ao menu. O usuário confere as condições e confirma para receber um convite de uso único.')) }}
+        {{ oferta('WHATSAPP_AUTO', 'whatsapp-bibliotecas-do-teste') }}
         <details class="space-y-3">
             <summary class="cursor-pointer font-semibold">{{ _('Mensagens do autoatendimento') }}</summary>
             {{ editor(mensagens_whatsapp, variaveis_bot, 'whatsapp-msg', 'mensagem-whatsapp') }}

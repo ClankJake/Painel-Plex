@@ -1,4 +1,4 @@
-{% from 'settings/campos_autoatendimento.html' import campo, rotulo, chave, editor %}
+{% from 'settings/campos_autoatendimento.html' import campo, rotulo, chave, editor, oferta %}
 <section class="mt-6 space-y-4 border-t border-gray-200 dark:border-gray-700 pt-5" aria-labelledby="auto-bot-titulo">
     <h3 id="auto-bot-titulo" class="text-lg font-bold text-gray-900 dark:text-white">{{ _('Autoatendimento no Telegram') }}</h3>
     {{ chave('AUTO_BOT_ENABLED', _('Ativar autoatendimento'), _('Usa o Token do Bot da subaba Assinatura para atender os assinantes em conversa privada.')) }}
@@ -7,35 +7,7 @@
         <input class="{{ campo }}" id="AUTO_BOT_SUPPORT" placeholder="@suporte" autocapitalize="none" spellcheck="false">
     </div>
     {{ chave('AUTO_BOT_TRIAL', _('Aceitar solicitações de teste'), _('Permite emitir convites com as condições definidas abaixo.')) }}
-    <fieldset id="bibliotecas-do-teste" data-url="{{ url_for('invites_api.bibliotecas_para_convites') }}">
-        <legend class="{{ rotulo }}">{{ _('Bibliotecas do teste') }}</legend>
-        <input type="hidden" id="AUTO_BOT_LIBRARIES" disabled>
-        <div data-lista class="grid gap-2 sm:grid-cols-2"></div>
-        <p data-estado class="text-sm text-gray-500" role="status">{{ _('Carregando bibliotecas…') }}</p>
-        <button data-recarregar type="button" class="hidden text-sm font-semibold text-blue-600">{{ _('Tentar novamente') }}</button>
-        <template>
-            <label class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700 cursor-pointer">
-                <span data-nome class="text-sm font-medium break-words"></span>
-                <span class="relative inline-flex shrink-0">
-                    <input type="checkbox" role="switch" class="sr-only peer">
-                    <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
-                </span>
-            </label>
-        </template>
-    </fieldset>
-    <div class="grid gap-4 sm:grid-cols-3">
-        {% for id, titulo, minimo, maximo, dica in [('AUTO_BOT_DURATION', _('Duração do teste (min)'), 1, 43200, ''), ('AUTO_BOT_VALIDITY', _('Validade do convite (min)'), 0, 10080, _('0 = não expira')), ('AUTO_BOT_SCREENS', _('Telas simultâneas'), 0, 6, _('0 = ilimitadas'))] %}
-        <div>
-            <label class="{{ rotulo }}" for="{{ id }}">{{ titulo }}</label>
-            <div class="relative">
-                <input class="{{ campo }}{% if dica %} pr-32{% endif %}" id="{{ id }}" type="number" min="{{ minimo }}" max="{{ maximo }}"{% if dica %} aria-describedby="{{ id }}-dica"{% endif %}>
-                {% if dica %}
-                <span id="{{ id }}-dica" class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-gray-500 dark:text-gray-400">{{ dica }}</span>
-                {% endif %}
-            </div>
-        </div>
-        {% endfor %}
-    </div>
+    {{ oferta('AUTO_BOT', 'bibliotecas-do-teste') }}
     <details class="space-y-3">
         <summary class="cursor-pointer font-semibold">{{ _('Mensagens do bot') }}</summary>
         {{ editor(mensagens_bot, variaveis_bot, 'auto-msg', 'mensagem-bot') }}

@@ -317,6 +317,8 @@ def _handle_settings():
             'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
             'BULK_SEND_INTERVAL_SECONDS',
             'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_AUTO_MESSAGES', 'WHATSAPP_WEBHOOK_SECRET',
+            'WHATSAPP_AUTO_TRIAL', 'WHATSAPP_AUTO_LIBRARIES', 'WHATSAPP_AUTO_DURATION',
+            'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'WHATSAPP_ENABLED', 'WHATSAPP_PROVIDER', 'WHATSAPP_API_URL', 'WHATSAPP_API_KEY', 'WHATSAPP_INSTANCE', 'WHATSAPP_DEFAULT_COUNTRY_CODE', 'WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE', 'WHATSAPP_EXPIRATION_MESSAGE_TEMPLATE', 'WHATSAPP_RENEWAL_MESSAGE_TEMPLATE', 'WHATSAPP_REACTIVATION_MESSAGE_TEMPLATE', 'WHATSAPP_TRIAL_END_MESSAGE_TEMPLATE', 'WHATSAPP_TRIAL_EXTENDED_MESSAGE_TEMPLATE', 'WHATSAPP_BULK_MESSAGE_TEMPLATE',
             'TELEGRAM_MEDIA_REQUEST_MESSAGE_TEMPLATE', 'WHATSAPP_MEDIA_REQUEST_MESSAGE_TEMPLATE', 'DISCORD_MEDIA_REQUEST_MESSAGE_TEMPLATE',
             'PRORATION_ENABLED', 'PRORATION_MIN_CHARGE', 'PRORATION_MIN_DAYS', 'PRORATION_FREE_BELOW_MINIMUM',
@@ -369,6 +371,7 @@ def _handle_settings():
         
         numeric_fields = [
             'AUTO_BOT_DURATION', 'AUTO_BOT_VALIDITY', 'AUTO_BOT_SCREENS',
+            'WHATSAPP_AUTO_DURATION', 'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'DAYS_TO_REMOVE_BLOCKED_USER', 'DAYS_TO_NOTIFY_EXPIRATION',
             'CLEANUP_PENDING_PAYMENTS_DAYS', 'IMAGE_CACHE_MAX_AGE_DAYS',
             'PAYMENT_LINK_GRACE_PERIOD_DAYS', 'PAYMENT_TOKEN_VALIDITY_DAYS',
@@ -404,9 +407,11 @@ def _handle_settings():
 
                 if field == 'TELEGRAM_BOT_TOKEN' and isinstance(value, str):
                     value = value.strip()
-                if field == 'AUTO_BOT_VALIDITY' and not str(value).strip().isdecimal():
+                if field in ('AUTO_BOT_DURATION', 'WHATSAPP_AUTO_DURATION') and not str(value).strip().isdecimal():
+                    return jsonify(success=False, message=_('Informe a duração do teste em minutos inteiros.')), 400
+                if field in ('AUTO_BOT_VALIDITY', 'WHATSAPP_AUTO_VALIDITY') and not str(value).strip().isdecimal():
                     return jsonify(success=False, message=_('Informe a validade do convite em minutos inteiros, ou 0 para não expirar.')), 400
-                if field == 'AUTO_BOT_SCREENS' and str(value).strip() not in ('0', '1', '2', '3', '4', '5', '6'):
+                if field in ('AUTO_BOT_SCREENS', 'WHATSAPP_AUTO_SCREENS') and str(value).strip() not in ('0', '1', '2', '3', '4', '5', '6'):
                     return jsonify(success=False, message=_('Informe um número inteiro de 0 a 6 para as telas simultâneas.')), 400
                 if field in numeric_fields: 
                     # 🚀 OTIMIZAÇÃO: Conversão segura (Evita ValueError e corrupção da DB)

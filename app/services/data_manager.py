@@ -1470,6 +1470,7 @@ class DataManager:
             use_count=details.get('use_count', 0), 
             claimed_by_users=json.dumps(details.get('claimed_by_users', [])),
             telegram_id=details.get('telegram_id'),
+            origem_autoatendimento=details.get('origem_autoatendimento'),
             discord_id=details.get('discord_id'),
             note=details.get('note'),
         )
@@ -1663,6 +1664,9 @@ class DataManager:
         atualizadas = db.session.query(Invitation).filter(
             Invitation.code == code,
             Invitation.use_count < Invitation.max_uses,
+            Invitation.deleted_at.is_(None),
+            (Invitation.expires_at.is_(None)) | (Invitation.expires_at == '') |
+            (func.julianday(Invitation.expires_at) > func.julianday('now')),
         ).update(
             {
                 Invitation.use_count: Invitation.use_count + 1,
@@ -1856,6 +1860,8 @@ class DataManager:
 
         apagados = Invitation.query.filter(
             Invitation.created_at < limite,
+            # A revogação de um teste continua a impedir a reemissão pelo bot.
+            (Invitation.origem_autoatendimento.is_(None)) | (Invitation.deleted_at.is_(None)),
             # Ninguém entrou por ele. As duas colunas porque os convites
             # anteriores ao `claimed_by_ids` só têm a primeira preenchida.
             Invitation.use_count == 0,

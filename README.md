@@ -69,6 +69,10 @@ Daí saem as diferenças que você vai notar na interface. Onde um recurso não 
 
     Em **Configurações → Notificações → WhatsApp → Assinatura**, ative o canal e escolha o provedor. Na subaba **Autoatendimento**, ligue **Responder ao menu em conversas privadas**, clique em **Gerar segredo HEX** e copie o valor antes de salvar. Em **Mensagens do autoatendimento**, personalize o menu, as respostas e o formato de cada pedido. Deixe um campo vazio para usar o texto padrão.
 
+    Para oferecer testes, ligue **Aceitar solicitações de teste** nessa mesma subaba. Escolha as bibliotecas, a duração, as telas simultâneas e a validade do convite. O usuário envia **4**, lê as condições e responde **CONFIRMAR TESTE** em até dez minutos para receber o link da URL pública HTTPS do painel. O convite permite um único resgate. Pedidos repetidos do mesmo número recebem o link válido, mesmo se o provedor mudar. Um número com conta, teste já resgatado ou convite revogado não recebe outro teste. Uma exclusão permanente do perfil pelo administrador libera a elegibilidade de um teste resgatado.
+
+    A emissão automática permite até **3 novos convites por contato em 24 horas** e **30 por hora no painel**, somando WhatsApp e Telegram. Reenviar o mesmo link não consome a cota. O administrador pode criar convites manualmente pelo painel.
+
     Use a URL de webhook exibida no painel e o mesmo segredo no provedor:
 
     | Provedor | Configuração do webhook |

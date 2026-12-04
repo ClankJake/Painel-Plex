@@ -315,7 +315,7 @@ async function handleSaveSettings(e, conectar = null) {
     for (const [id, field] of Object.entries(fieldMap)) {
         if (conectar && !id.startsWith('AUTO_BOT_') && !['APP_BASE_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ENABLED', 'TELEGRAM_CHAT_ID'].includes(id)) continue;
         const el = document.getElementById(id);
-        if (id === 'AUTO_BOT_LIBRARIES' && el?.disabled) continue;
+        if (['AUTO_BOT_LIBRARIES', 'WHATSAPP_AUTO_LIBRARIES'].includes(id) && el?.disabled) continue;
         if (el) {
             if (field.type === 'price') {
                 const priceValue = parseFloat(el.value.replace(',', '.'));
@@ -328,7 +328,7 @@ async function handleSaveSettings(e, conectar = null) {
 
                 if (field.type === 'checkbox') {
                     newConfig[key] = el.checked;
-                } else if (key === 'AUTO_BOT_SCREENS' || key === 'AUTO_BOT_VALIDITY') {
+                } else if (['AUTO_BOT_SCREENS', 'AUTO_BOT_VALIDITY', 'WHATSAPP_AUTO_SCREENS', 'WHATSAPP_AUTO_VALIDITY'].includes(key)) {
                     newConfig[key] = el.value === '' ? field.default : Number(el.value);
                 } else if (field.type === 'number') {
                     newConfig[key] = parseInt(el.value, 10) || 0;

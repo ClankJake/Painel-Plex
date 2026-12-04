@@ -88,10 +88,15 @@ export function populateForm(config) {
 let consultaBibliotecas = 0;
 
 async function carregarBibliotecasDoTeste() {
-    const painel = document.getElementById('bibliotecas-do-teste');
-    if (!painel) return;
+    const paineis = Array.from(document.querySelectorAll('[data-bibliotecas-teste]'));
+    if (!paineis.length) return;
     const consulta = ++consultaBibliotecas;
-    const campo = document.getElementById('AUTO_BOT_LIBRARIES');
+    const requisicao = fetchAPI(paineis[0].dataset.url);
+    await Promise.all(paineis.map(painel => preencherBibliotecas(painel, consulta, requisicao)));
+}
+
+async function preencherBibliotecas(painel, consulta, requisicao) {
+    const campo = painel.querySelector('input[type="hidden"]');
     const lista = painel.querySelector('[data-lista]');
     const estado = painel.querySelector('[data-estado]');
     const repetir = painel.querySelector('[data-recarregar]');
@@ -100,9 +105,9 @@ async function carregarBibliotecasDoTeste() {
     lista.replaceChildren();
     repetir.classList.add('hidden');
     estado.textContent = 'Carregando bibliotecas…';
-    repetir.onclick = carregarBibliotecasDoTeste;
+    repetir.onclick = () => preencherBibliotecas(painel, consulta, fetchAPI(painel.dataset.url));
     try {
-        const { libraries } = await fetchAPI(painel.dataset.url);
+        const { libraries } = await requisicao;
         if (consulta !== consultaBibliotecas) return;
         if (!libraries.length) throw new Error();
         const nomes = new Map(libraries.map(nome => [nome.toLowerCase(), nome]));

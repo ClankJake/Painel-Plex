@@ -330,3 +330,178 @@ def test_aplicar_gowa_protege_webhook_existente_e_segredo(client, gowa, config_f
                                                   webhook_events='message.ack,message', webhook_insecure_skip_verify=False)
     assert patch.call_args.kwargs['headers']['Authorization'].startswith('Basic ')
     assert patch.call_args.kwargs['allow_redirects'] is False
+
+
+@pytest.fixture
+def oferta_whatsapp(config_file, monkeypatch):
+    from app.services.whatsapp_autoatendimento import responder
+
+    config = config_file(WHATSAPP_AUTO_TRIAL=True, WHATSAPP_AUTO_LIBRARIES='Filmes',
+                         WHATSAPP_AUTO_DURATION=120, WHATSAPP_AUTO_VALIDITY=30, WHATSAPP_AUTO_SCREENS=1,
+                         APP_BASE_URL='https://painel.example')
+    monkeypatch.setattr(extensions.media_server, 'get_libraries', lambda: [{'title': 'Filmes'}])
+    # A cache de confirmação é compartilhada pelos workers.
+    extensions.cache.clear()
+    return lambda texto, numero=NUMERO: responder(config, numero, texto)
+
+
+def test_convite_privado_reutilizado_nos_tres_provedores(client, gowa, oferta_whatsapp, config_file, db_session):
+    from app.models import Invitation
+
+    entregar, saida = gowa
+    config_file(WHATSAPP_AUTO_MESSAGES={'convite': 'Aqui está seu teste.'})
+    entregar(evento('menu'))
+    assert '4 — Solicitar convite' in saida.call_args.kwargs['json']['message']
+    entregar(evento('4', chat_id='123@g.us'))
+    entregar(evento('confirmar teste'), segredo='incorreto')
+    assert saida.call_count == 1
+    entregar(evento('4'))
+    assert '120 min' in saida.call_args.kwargs['json']['message']
+    assert 'CONFIRMAR TESTE' in saida.call_args.kwargs['json']['message']
+    assert not Invitation.query.count()
+    entregar(evento('CONFIRMAR TESTE'))
+    resposta = saida.call_args.kwargs['json']['message']
+    convite = Invitation.query.one()
+    assert resposta == 'Aqui está seu teste.\nhttps://painel.example/invite/' + convite.code
+    assert convite.screen_limit == convite.max_uses == 1 and not convite.allow_downloads
+    assert convite.trial_duration_minutes == 120 and json.loads(convite.libraries) == ['Filmes']
+    assert not convite.telegram_id and NUMERO not in convite.origem_autoatendimento
+    config_file(WHATSAPP_PROVIDER='evolution', WHATSAPP_INSTANCE='painel')
+    post_provedor(client, 'evolution', {'event': 'messages.upsert', 'instance': 'painel', 'data': {
+        'key': {'remoteJid': JID, 'fromMe': False, 'id': uuid4().hex}, 'message': {'conversation': 'confirmar teste'}}})
+    assert saida.call_args.kwargs['json']['text'] == resposta
+
+    config_file(WHATSAPP_PROVIDER='waha')
+    post_provedor(client, 'waha', {'event': 'message', 'session': 'painel', 'payload': {
+        'id': uuid4().hex, 'fromMe': False, 'from': NUMERO + '@c.us', 'body': 'confirmar teste'}})
+    assert saida.call_args.kwargs['json']['text'] == resposta
+    assert Invitation.query.count() == 1
+    assert extensions.data_manager.reserve_invitation_use(convite.code, 'ana', '22')
+    assert not extensions.data_manager.reserve_invitation_use(convite.code, 'outro', '23')
+    assert 'já utilizou' in oferta_whatsapp('confirmar teste')
+
+
+def test_confirmacao_pessoal_conta_existente_e_lid(oferta_whatsapp, db_session, monkeypatch):
+    from app.models import Invitation
+
+    oferta_whatsapp('4')
+    outro = '5511988887778'
+    # Um número não pode confirmar com a autorização de outro.
+    assert 'CONFIRMAR TESTE' in oferta_whatsapp('confirmar teste', outro)
+    extensions.cache.clear()
+    assert 'CONFIRMAR TESTE' in oferta_whatsapp('confirmar teste')
+    monkeypatch.setattr(extensions.notifier_manager, 'telefone_do_lid_waha', lambda *_: None)
+    assert 'confirmar seu número' in oferta_whatsapp('confirmar teste', '123@lid')
+    db_session.add_all([UserProfile(media_user_id='21', username='ana', phone_number=NUMERO),
+                        UserProfile(media_user_id='22', username='bruno', phone_number='(11) 98888-7777')])
+    db_session.commit()
+    assert 'já tem uma conta' in oferta_whatsapp('confirmar teste')
+    assert not Invitation.query.count()
+
+
+def test_limite_por_numero_revogacao_e_limpeza(oferta_whatsapp, db_session):
+    from datetime import datetime, timedelta, timezone
+    from app.models import Invitation
+
+    oferta_whatsapp('4')
+    codigos = set()
+    agora = datetime.now(timezone.utc)
+    for _ in range(3):
+        link = oferta_whatsapp('confirmar teste')
+        assert link == oferta_whatsapp('confirmar teste')
+        code = link.rsplit('/', 1)[-1]
+        assert code not in codigos
+        codigos.add(code)
+        convite = db_session.get(Invitation, code)
+        convite.expires_at = (agora - timedelta(minutes=1)).isoformat()
+        db_session.commit()
+        assert not extensions.data_manager.reserve_invitation_use(code, 'bruno')
+    assert 'limite' in oferta_whatsapp('confirmar teste')
+    for convite in Invitation.query.all():
+        convite.created_at = (agora - timedelta(hours=25)).isoformat()
+    db_session.commit()
+    assert extensions.data_manager.limpar_convites_antigos(1) == 3
+    novo = oferta_whatsapp('confirmar teste').rsplit('/', 1)[-1]
+    assert novo not in codigos
+    assert extensions.data_manager.delete_invitation(novo)
+    assert not extensions.data_manager.reserve_invitation_use(novo, 'bruno')
+    convite = db_session.get(Invitation, novo)
+    convite.created_at = (agora - timedelta(days=20)).isoformat()
+    db_session.commit()
+    assert not extensions.data_manager.limpar_convites_antigos(1)
+    assert 'revogado' in oferta_whatsapp('confirmar teste')
+
+
+@pytest.mark.parametrize('mesma_pessoa', [True, False])
+def test_emissao_simultanea_respeita_contato_e_cota_global(app, oferta_whatsapp, config_file, db_session,
+                                                          monkeypatch, mesma_pessoa):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from threading import Barrier
+    from app.models import Invitation
+    from app.services import convites_autoatendimento as convites
+    from app.services.telegram_autoatendimento import responder as telegram
+
+    # Lê o saldo em duas sessões antes de qualquer uma delas poder emitir.
+    barreira = Barrier(2)
+    def bibliotecas():
+        barreira.wait(timeout=10)
+        return [{'title': 'Filmes'}]
+    monkeypatch.setattr(extensions.media_server, 'get_libraries', bibliotecas)
+    cfg = config_file(AUTO_BOT_TRIAL=True, AUTO_BOT_LIBRARIES='Filmes')
+    oferta_whatsapp('4')
+    if not mesma_pessoa:
+        for n in range(convites.MAX_TOTAL_POR_HORA - 1):
+            db_session.add(Invitation(code=str(n), origem_autoatendimento='telegram:' + str(n),
+                                      libraries='[]', screen_limit=1, allow_downloads=False,
+                                      created_at=datetime.now(timezone.utc).isoformat()))
+        db_session.commit()
+
+    def confirmar(indice):
+        with app.test_request_context():
+            if mesma_pessoa or indice == 0:
+                return oferta_whatsapp('confirmar teste')
+            texto, botoes = telegram(cfg, '1234567', 'Confirmar teste')
+            if 'inline_keyboard' in botoes:
+                return botoes['inline_keyboard'][0][0]['url']
+            return texto
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        respostas = list(executor.map(confirmar, range(2)))
+    if mesma_pessoa:
+        assert respostas[0] == respostas[1] and '/invite/' in respostas[0]
+        assert Invitation.query.count() == 1
+    else:
+        assert sum('limite' in resposta for resposta in respostas) == 1
+        assert sum('/invite/' in resposta for resposta in respostas) == 1
+        assert Invitation.query.count() == convites.MAX_TOTAL_POR_HORA
+
+
+def test_configurar_oferta_independente_do_telegram(gowa, client, config_file, db_session):
+    from flask import g
+    from app.models import Invitation
+
+    entregar, saida = gowa
+    entregar(evento('menu'))
+    assert '4 —' not in saida.call_args.kwargs['json']['message']
+    entregar(evento('confirmar teste'))
+    assert 'fechados' in saida.call_args.kwargs['json']['message']
+    config_file(ADMIN_USER_ID='1', TELEGRAM_BOT_TOKEN='', APP_BASE_URL='https://painel.example')
+    g.pop('_login_user', None)
+    with client.session_transaction() as sessao:
+        sessao.update(_user_id='1', _fresh=True, user_details={'id': '1', 'username': 'dono', 'role': 'admin'})
+    rota = '/api/system/settings'
+    assert client.post(rota, json={'WHATSAPP_AUTO_TRIAL': True}).status_code == 400
+    oferta = dict(WHATSAPP_AUTO_TRIAL=True, WHATSAPP_AUTO_DURATION=90, WHATSAPP_AUTO_LIBRARIES='Séries',
+                  WHATSAPP_AUTO_SCREENS=0, WHATSAPP_AUTO_VALIDITY=0)
+    assert client.post(rota, json=oferta).json['success']
+    for dados in ({'WHATSAPP_AUTO_DURATION': 0.5}, {'WHATSAPP_AUTO_VALIDITY': -1},
+                  {'APP_BASE_URL': 'http://painel.example'}, {'WHATSAPP_AUTO_SCREENS': 7},
+                  {'WHATSAPP_AUTO_LIBRARIES': ''}, {'WHATSAPP_AUTO_TRIAL': 'false'}):
+        assert client.post(rota, json=dados).status_code == 400
+    config = client.get(rota).json
+    assert not config['AUTO_BOT_TRIAL'] and all(config[chave] == valor for chave, valor in oferta.items())
+    entregar(evento('4'))
+    condicoes = saida.call_args.kwargs['json']['message']
+    assert all(valor in condicoes for valor in ('90 min', 'ilimitadas', 'Séries', 'sem expiração'))
+    assert not Invitation.query.count()

@@ -1,6 +1,5 @@
 """Menu privado do bot de autoatendimento."""
 import hashlib
-import json
 import logging
 import hmac
 import re
@@ -10,8 +9,8 @@ from flask import current_app, url_for
 from sqlalchemy.exc import IntegrityError
 
 from .. import extensions
-from ..models import ExclusaoDePerfil, Invitation, TelegramVinculo, UserProfile, agora_utc
-from .media_server.invitations import convite_expirado, teste_anterior_a_exclusao
+from ..models import TelegramVinculo, UserProfile, agora_utc
+from . import convites_autoatendimento as convites
 from .resumo_da_conta import dados_da_conta
 
 logger = logging.getLogger(__name__)
@@ -33,6 +32,7 @@ MENSAGENS = {
     'existente': ('Conta existente', 'Você já tem uma conta. Use Minha conta ou Renovar acesso.'),
     'revogado': ('Convite revogado', 'Seu convite foi revogado. Entre em contato com o suporte.'),
     'bibliotecas': ('Bibliotecas indisponíveis', 'As bibliotecas do teste estão indisponíveis. Fale com o suporte.'),
+    'limite': ('Limite de convites', 'O limite de novos convites foi atingido. Tente novamente mais tarde.'),
     'falha': ('Falha ao emitir convite', 'Não foi possível emitir o convite. Fale com o suporte.'),
     'vincular': ('Conta sem vínculo', 'Acesse Minha conta no painel e toque em Vincular Telegram para confirmar sua identidade.'),
     'confirmar': ('Confirmação no painel', 'Volte ao painel para confirmar o vínculo.'),
@@ -90,99 +90,31 @@ def validar(config):
     if not re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{4,31}', config.get('AUTO_BOT_SUPPORT') or ''):
         return 'Informe o nome de usuário do suporte no Telegram.'
     if config.get('AUTO_BOT_TRIAL'):
-        if not bibliotecas(config):
-            return 'Escolha pelo menos uma biblioteca para o teste.'
-        for key, label, minimum, maximum in [
-            ('AUTO_BOT_DURATION', 'Duração do teste (min)', 1, 43200),
-            ('AUTO_BOT_VALIDITY', 'Validade do convite (min)', 0, 10080),
-            ('AUTO_BOT_SCREENS', 'Telas simultâneas', 0, 6),
-        ]:
-            value = config.get(key)
-            if type(value) is not int or not minimum <= value <= maximum:
-                return f'{label}: informe um número inteiro de {minimum} a {maximum}.'
-    return None
-
-
-def bibliotecas(config):
-    return [name.strip() for name in config.get('AUTO_BOT_LIBRARIES', '').splitlines() if name.strip()]
+        return convites.validar_oferta(config, 'AUTO_BOT')
 
 
 def link(label, url):
     return {'inline_keyboard': [[{'text': label, 'url': url}]]}
 
 
-def _resgate_liberado(convite):
-    # Usar o ID do resgate evita liberar um teste só porque a pessoa editou
-    # o contato no perfil. Convites antigos podem conter apenas o username.
-    try:
-        identidades = json.loads(convite.claimed_by_ids or '[]')
-        coluna = ExclusaoDePerfil.media_user_id
-        if not identidades:
-            identidades = json.loads(convite.claimed_by_users or '[]')
-            coluna = ExclusaoDePerfil.username
-    except (ValueError, TypeError):
-        return False
-    if not isinstance(identidades, list):
-        return False
-    pessoas = {str(valor) for valor in identidades if valor}
-    if len(pessoas) < convite.use_count:
-        return False
-    exclusoes = ExclusaoDePerfil.query.filter(coluna.in_(pessoas)).all()
-    liberados = {getattr(e, coluna.key) for e in exclusoes
-                 if teste_anterior_a_exclusao(convite.claimed_at, e)}
-    return pessoas.issubset(liberados)
-
-
 def teste(config, chat, confirmar):
     if not config.get('AUTO_BOT_TRIAL'):
-        logger.info("Telegram: teste solicitado com a oferta de testes desativada.")
         return mensagem(config, 'fechado'), BOTOES
     if not confirmar:
-        logger.debug("Telegram: condições de teste preparadas para confirmação.")
-        return (mensagem(config, 'condicoes', duracao=config['AUTO_BOT_DURATION'], telas=config['AUTO_BOT_SCREENS'] or 'ilimitadas',
-                         bibliotecas=', '.join(bibliotecas(config)), validade=config['AUTO_BOT_VALIDITY'] or 'sem expiração'),
+        return (mensagem(config, 'condicoes', **convites.condicoes(config, 'AUTO_BOT')),
                 {'keyboard': [['Confirmar teste'], ['Voltar']], 'resize_keyboard': True})
-    historico = Invitation.query.filter_by(telegram_id=chat).order_by(Invitation.created_at.desc())
-    usados = historico.filter(Invitation.use_count > 0, Invitation.trial_duration_minutes > 0)
-    if any(not _resgate_liberado(convite) for convite in usados):
-        logger.info("Telegram: novo teste recusado: já existe um resgate anterior.")
-        return mensagem(config, 'utilizado'), BOTOES
-    if TelegramVinculo.query.filter_by(chat_id=chat).first() or extensions.data_manager.get_user_profile_by_telegram(chat):
-        logger.info("Telegram: novo teste recusado: conta existente.")
-        return mensagem(config, 'existente'), BOTOES
-    anterior = historico.filter_by(note='Autoatendimento no Telegram').first()
-    if anterior and not anterior.use_count and anterior.deleted_at:
-        logger.info("Telegram: pedido de teste recusado: convite revogado.")
-        return mensagem(config, 'revogado'), BOTOES
-    if anterior and not anterior.use_count and not convite_expirado(anterior.expires_at):
+
+    def tem_conta():
+        return TelegramVinculo.query.filter_by(chat_id=chat).first() or extensions.data_manager.get_user_profile_by_telegram(chat)
+
+    estado, code = convites.emitir(config, 'AUTO_BOT', 'telegram:' + chat, tem_conta, telegram_id=chat)
+    if not code:
+        logger.info("Telegram: pedido de convite recusado (%s).", estado)
+        return mensagem(config, estado), BOTOES
+    if estado == 'reutilizado':
         logger.info("Telegram: convite de teste válido reutilizado.")
-        code = anterior.code
     else:
-        # Duas entregas simultâneas da confirmação disputam a mesma chave primária.
-        origem = f"auto-teste:{chat}:{anterior.code if anterior else ''}"
-        code = hmac.new(current_app.secret_key.encode(), origem.encode(), hashlib.sha256).hexdigest()[:32]
-        disponiveis = {lib['title'].casefold(): lib['title']
-                       for lib in extensions.media_server.get_libraries() or [] if lib.get('title')}
-        libs = [disponiveis.get(nome.casefold()) for nome in bibliotecas(config)]
-        if not libs or not all(libs):
-            logger.warning("Telegram: falha ao emitir convite: bibliotecas do teste indisponíveis.")
-            return mensagem(config, 'bibliotecas'), BOTOES
-        try:
-            result = extensions.media_server.create_invitation(
-                library_titles=libs, screens=config['AUTO_BOT_SCREENS'], allow_downloads=False,
-                expires_in_minutes=config['AUTO_BOT_VALIDITY'], trial_duration_minutes=config['AUTO_BOT_DURATION'],
-                custom_code=code, max_uses=1, telegram_id=chat, note='Autoatendimento no Telegram')
-        except IntegrityError:
-            extensions.db.session.rollback()
-            result = {'success': False}
-        if not result.get('success'):
-            existente = Invitation.query.filter_by(code=code, telegram_id=chat, deleted_at=None, use_count=0).first()
-            if not existente or convite_expirado(existente.expires_at):
-                logger.warning("Telegram: falha ao emitir o convite de teste no servidor de mídia.")
-                return mensagem(config, 'falha'), BOTOES
-            logger.info("Telegram: convite de teste recuperado após solicitação simultânea.")
-        else:
-            logger.info("Telegram: novo convite de teste emitido.")
+        logger.info("Telegram: novo convite de teste emitido.")
     return mensagem(config, 'convite'), link('Ativar meu teste', endereco(config, 'main.claim_invite_page', code=code))
 
 

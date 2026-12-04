@@ -209,6 +209,11 @@ def load_or_create_config():
             "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
             "WHATSAPP_ENABLED": False,
             "WHATSAPP_AUTO_ENABLED": False,
+            "WHATSAPP_AUTO_TRIAL": False,
+            "WHATSAPP_AUTO_LIBRARIES": '',
+            "WHATSAPP_AUTO_DURATION": 120,
+            "WHATSAPP_AUTO_VALIDITY": 30,
+            "WHATSAPP_AUTO_SCREENS": 1,
             "WHATSAPP_AUTO_MESSAGES": {},
             "WHATSAPP_WEBHOOK_SECRET": "",
             "WHATSAPP_PROVIDER": "evolution",
@@ -430,6 +435,9 @@ def load_or_create_config():
             # Tabela de níveis personalizável. Lista vazia = usa a tabela padrão do código.
             _set_default("WHATSAPP_ENABLED", False)
             _set_default("WHATSAPP_AUTO_ENABLED", False)
+            _set_default("WHATSAPP_AUTO_TRIAL", False)
+            for campo in ('LIBRARIES', 'DURATION', 'VALIDITY', 'SCREENS'):
+                _set_default('WHATSAPP_AUTO_' + campo, config['AUTO_BOT_' + campo])
             _set_default("WHATSAPP_AUTO_MESSAGES", {})
             _remover_obsoleta("WHATSAPP_REQUESTS_URL")
             _set_default("WHATSAPP_WEBHOOK_SECRET", "")

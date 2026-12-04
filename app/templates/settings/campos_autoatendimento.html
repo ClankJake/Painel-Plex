@@ -26,3 +26,35 @@
             {% endfor %}
         </div>
 {% endmacro %}
+{% macro oferta(prefixo, painel) %}
+    <fieldset id="{{ painel }}" data-bibliotecas-teste data-url="{{ url_for('invites_api.bibliotecas_para_convites') }}">
+        <legend class="{{ rotulo }}">{{ _('Bibliotecas do teste') }}</legend>
+        <input type="hidden" id="{{ prefixo }}_LIBRARIES" disabled>
+        <div data-lista class="grid gap-2 sm:grid-cols-2"></div>
+        <p data-estado class="text-sm text-gray-500" role="status">{{ _('Carregando bibliotecas…') }}</p>
+        <button data-recarregar type="button" class="hidden text-sm font-semibold text-blue-600">{{ _('Tentar novamente') }}</button>
+        <template>
+            <label class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700 cursor-pointer">
+                <span data-nome class="text-sm font-medium break-words"></span>
+                <span class="relative inline-flex shrink-0">
+                    <input type="checkbox" role="switch" class="sr-only peer">
+                    <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
+                </span>
+            </label>
+        </template>
+    </fieldset>
+    <div class="grid gap-4 sm:grid-cols-3">
+        {% for id, titulo, minimo, maximo, dica in [(prefixo ~ '_DURATION', _('Duração do teste (min)'), 1, 43200, ''), (prefixo ~ '_VALIDITY', _('Validade do convite (min)'), 0, 10080, _('0 = não expira')), (prefixo ~ '_SCREENS', _('Telas simultâneas'), 0, 6, _('0 = ilimitadas'))] %}
+        <div>
+            <label class="{{ rotulo }}" for="{{ id }}">{{ titulo }}</label>
+            <div class="relative">
+                <input class="{{ campo }}{% if dica %} pr-32{% endif %}" id="{{ id }}" type="number" min="{{ minimo }}" max="{{ maximo }}"{% if dica %} aria-describedby="{{ id }}-dica"{% endif %}>
+                {% if dica %}
+                <span id="{{ id }}-dica" class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-gray-500 dark:text-gray-400">{{ dica }}</span>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    <p class="text-sm text-gray-500 dark:text-gray-400">{{ _('Cada contato pode gerar até 3 convites em 24 horas. WhatsApp e Telegram, juntos, podem gerar até 30 por hora. Solicitações repetidas recebem o mesmo convite enquanto ele estiver válido.') }}</p>
+{% endmacro %}

@@ -1,9 +1,13 @@
 """Mensagens e consultas do menu privado do WhatsApp."""
+import hashlib
 import re
 from urllib.parse import urlsplit
 
+from flask import url_for
+
 from .. import extensions
 from ..models import UserProfile
+from . import convites_autoatendimento as convites
 from .notifier_manager import NotifierManager
 from .resumo_da_conta import dados_da_conta
 from .whatsapp_webhooks import PROVEDORES
@@ -12,6 +16,18 @@ VARIAVEL = re.compile(r'\{(\w+)\}')
 MENSAGENS = {
     'menu': ('Menu principal', 'Como podemos ajudar? Responda com o número da opção.\n'
              '1 — Consultar minha conta\n2 — Receber o link do site de pedidos\n3 — Acompanhar meus pedidos'),
+    'opcao_teste': ('Opção de teste no menu', '4 — Solicitar convite de teste'),
+    'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. Validade do convite (min): {validade}.'),
+    'confirmacao': ('Como confirmar o teste', 'Para receber seu convite, responda CONFIRMAR TESTE em até 10 minutos.'),
+    'convite': ('Link do convite', 'Ative seu teste pelo link abaixo.'),
+    'fechado': ('Testes desativados', 'Os testes estão fechados no momento.'),
+    'utilizado': ('Teste já utilizado', 'Este número já utilizou um teste.'),
+    'existente': ('Conta existente', 'Este número já tem uma conta. Envie 1 para consultá-la.'),
+    'revogado': ('Convite revogado', 'Seu convite foi revogado. Entre em contato com o suporte.'),
+    'bibliotecas': ('Bibliotecas do teste indisponíveis', 'As bibliotecas do teste estão indisponíveis. Fale com o suporte.'),
+    'limite': ('Limite de convites', 'O limite de novos convites foi atingido. Tente novamente mais tarde.'),
+    'falha_teste': ('Falha ao emitir convite', 'Não foi possível emitir o convite. Fale com o suporte.'),
+    'sem_numero': ('Número do WhatsApp não identificado', 'Não foi possível confirmar seu número de WhatsApp para gerar o convite.'),
     'conta': ('Resumo da conta', 'Minha conta · {nome}\nSituação: {situacao}\n'
               'Vencimento: {vencimento}\nTelas simultâneas: {telas}'),
     'site': ('Link do site de pedidos', 'Faça seu pedido pelo site:\n{url}'),
@@ -35,6 +51,14 @@ def validar(config):
     ativo = config.get('WHATSAPP_AUTO_ENABLED', False)
     if not isinstance(ativo, bool):
         return 'Escolha se deseja ativar o autoatendimento no WhatsApp.'
+    if not isinstance(config.get('WHATSAPP_AUTO_TRIAL', False), bool):
+        return 'Escolha se deseja oferecer testes no WhatsApp.'
+    if ativo and config.get('WHATSAPP_AUTO_TRIAL'):
+        if not _base_dos_convites(config):
+            return 'Configure a URL pública HTTPS do painel para enviar convites pelo WhatsApp.'
+        erro = convites.validar_oferta(config, 'WHATSAPP_AUTO')
+        if erro:
+            return erro
     textos = config.get('WHATSAPP_AUTO_MESSAGES', {})
     if not isinstance(textos, dict):
         return 'Confira as mensagens do autoatendimento no WhatsApp.'
@@ -76,21 +100,63 @@ def url_para_compartilhar(url):
     return None
 
 
-def _perfil_do_numero(numero, config):
-    # Telefones antigos podem ter DDI, prefixo 00 ou máscara. Use o mesmo
-    # destino das notificações e recuse a consulta se houver dois titulares.
+def _base_dos_convites(config):
+    base = url_para_compartilhar(config.get('APP_BASE_URL'))
+    if base and base.startswith('https://') and base == config['APP_BASE_URL'].strip():
+        return base.rstrip('/')
+
+
+def _titulares(numero, config):
     contatos = extensions.db.session.query(UserProfile.media_user_id, UserProfile.phone_number)
-    titular = None
     for uid, telefone in contatos.filter(UserProfile.phone_number.isnot(None)).yield_per(256):
         if NotifierManager.normalize_phone(telefone, config) == numero:
-            if titular is not None:
-                return None
-            titular = uid
-    return extensions.db.session.get(UserProfile, titular) if titular is not None else None
+            yield uid
+
+
+def _perfil_do_numero(numero, config):
+    titulares = _titulares(numero, config)
+    primeiro = next(titulares, None)
+    if primeiro is not None and next(titulares, None) is None:
+        return extensions.db.session.get(UserProfile, primeiro)
+
+
+def _com_rodape(texto, rodape):
+    if len(rodape) >= 4095:
+        return rodape[:4096]
+    return texto[:4095 - len(rodape)] + '\n' + rodape
+
+
+def _teste(config, numero, confirmar):
+    if not config.get('WHATSAPP_AUTO_TRIAL'):
+        return mensagem(config, 'fechado')
+    base = _base_dos_convites(config)
+    if not base or convites.validar_oferta(config, 'WHATSAPP_AUTO'):
+        return mensagem(config, 'falha_teste')
+    if numero.endswith('@lid'):
+        numero = extensions.notifier_manager.telefone_do_lid_waha(config, numero)
+    if not numero or not re.fullmatch(r'[1-9][0-9]{7,14}', numero):
+        return mensagem(config, 'sem_numero')
+
+    origem = 'whatsapp:' + hashlib.sha256(numero.encode()).hexdigest()
+    chave = 'confirmar-teste:' + origem
+    oferta = convites.condicoes(config, 'WHATSAPP_AUTO')
+    if not confirmar or extensions.cache.get(chave) != oferta:
+        extensions.cache.set(chave, oferta, timeout=600)
+        return _com_rodape(mensagem(config, 'condicoes', **oferta), mensagem(config, 'confirmacao'))
+
+    def tem_conta():
+        return next(_titulares(numero, config), None) is not None
+
+    estado, code = convites.emitir(config, 'WHATSAPP_AUTO', origem, tem_conta)
+    if not code:
+        return mensagem(config, 'falha_teste' if estado == 'falha' else estado)
+    return _com_rodape(mensagem(config, 'convite'), base + url_for('main.claim_invite_page', code=code))
 
 
 def responder(config, numero, texto):
     comando = texto.casefold().strip().removeprefix('/')
+    if comando in ('4', 'teste', 'convite', 'solicitar teste', 'gerar convite', 'confirmar teste'):
+        return _teste(config, numero, comando == 'confirmar teste')
     if comando in ('2', 'site', 'link', 'site de pedidos'):
         url = url_para_compartilhar(config.get('OVERSEERR_URL'))
         return mensagem(config, 'site', url=url) if url else mensagem(config, 'sem_site')
@@ -98,7 +164,10 @@ def responder(config, numero, texto):
     consultar_pedidos = comando in ('3', 'pedidos', 'meus pedidos')
     if not (consultar_conta or consultar_pedidos):
         if comando in ('oi', 'olá', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'menu', 'ajuda', 'iniciar') or comando.isdecimal():
-            return mensagem(config, 'menu')
+            menu = mensagem(config, 'menu')
+            if config.get('WHATSAPP_AUTO_TRIAL'):
+                return _com_rodape(menu, mensagem(config, 'opcao_teste'))
+            return menu
         return None
 
     if numero.endswith('@lid'):
