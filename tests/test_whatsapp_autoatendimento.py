@@ -51,7 +51,7 @@ def test_menu_link_e_reentrega(gowa):
     assert kwargs['headers']['Authorization'] == 'Basic dXN1YXJpbzpzZW5oYQ=='
     assert kwargs['headers']['X-Device-Id'] == 'painel'
     assert entregar(evento('2')).status_code == 204
-    assert 'https://pedidos.example' in saida.call_args.kwargs['json']['message']
+    assert saida.call_args.kwargs['json']['message'].splitlines()[-1] == 'https://pedidos.example'
 
 
 def test_refaz_envio_apos_falha(gowa):
