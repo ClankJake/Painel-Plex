@@ -1,5 +1,7 @@
+import hashlib
 import hmac
 import json
+import re
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -149,6 +151,15 @@ def test_configuracao_no_painel(client, gowa, config_file):
     pagina = client.get('/settings')
     assert b'WHATSAPP_AUTO_ENABLED' in pagina.data and ROTA.encode() in pagina.data
     assert b'WHATSAPP_GOWA_BUTTONS' in pagina.data
+    # Mesmo se o PWA ainda servir handlers.js da versão anterior, o import
+    # relativo de config.js deve carregar os campos da versão do formulário.
+    mapa = re.search(r'<script type="importmap">(.*?)</script>', pagina.get_data(as_text=True), re.S)
+    assert mapa is not None
+    campos = '/static/js/settings_modules/config.js'
+    url_campos = json.loads(mapa[1])['imports'][campos]
+    modulo = client.get(url_campos)
+    assert modulo.status_code == 200 and b'WHATSAPP_GOWA_BUTTONS' in modulo.data
+    assert url_campos == campos + '?v=' + hashlib.sha256(modulo.data).hexdigest()[:16]
     settings = '/api/system/settings'
     assert client.get(settings).json['WHATSAPP_WEBHOOK_SECRET'] == {'is_set': True, 'length': len(SEGREDO)}
     for invalido in ({'WHATSAPP_WEBHOOK_SECRET': 'secret'}, {'WHATSAPP_AUTO_ENABLED': 'true'},
@@ -584,7 +595,7 @@ def test_clique_de_teste_exige_oferta_do_remetente_e_reutiliza_convite(botoes_go
     assert 'já utilizou' in textos.call_args.kwargs['json']['message']
 
 
-def test_recusa_do_interativo_envia_texto_uma_vez(botoes_gowa, config_file):
+def test_recusa_do_interativo_envia_texto_uma_vez(botoes_gowa, config_file, caplog):
     receber, textos, interativo = botoes_gowa
     config_file(WHATSAPP_INSTANCE='secundaria')
     interativo.return_value.status_code = 404
@@ -595,6 +606,7 @@ def test_recusa_do_interativo_envia_texto_uma_vez(botoes_gowa, config_file):
     interativo.assert_called_once()
     textos.assert_called_once()
     assert textos.call_args.args == ('https://gowa.example/send/message',)
+    assert 'HTTP 404' in caplog.text and NUMERO not in caplog.text
     assert interativo.call_args.kwargs['json']['body'] == textos.call_args.kwargs['json']['message']
     for chamada in (textos, interativo):
         assert chamada.call_args.kwargs['headers']['X-Device-Id'] == 'secundaria'

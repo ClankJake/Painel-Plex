@@ -696,7 +696,10 @@ class NotifierManager:
             # O GOWA limita o corpo em bytes. Preserve a mensagem personalizada inteira em texto.
             if len(resposta.texto.encode('utf-8')) <= 4096:
                 if self._enviar_botoes_gowa(destinatario, resposta, config, dispositivo):
+                    logger.info("[ID: %s] GOWA aceitou a mensagem com botões.", request_id)
                     return
+            else:
+                logger.warning("[ID: %s] GOWA: mensagem acima de 4096 bytes. Usando texto.", request_id)
             resposta = resposta.texto
         self.enviar_texto_whatsapp(destinatario, resposta, request_id, config, dispositivo)
 
@@ -712,6 +715,7 @@ class NotifierManager:
         except requests.RequestException:
             raise NotificationError('GOWA: falha de conexão ao enviar os botões.') from None
         if retorno.status_code in (400, 404, 405, 413, 415, 422, 501):
+            logger.warning("GOWA recusou o envio dos botões (HTTP %s). Usando texto.", retorno.status_code)
             return False
         if not 200 <= retorno.status_code < 300:
             raise NotificationError(f'GOWA: HTTP {retorno.status_code} ao enviar os botões.')

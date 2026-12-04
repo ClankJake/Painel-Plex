@@ -1,5 +1,6 @@
 """Mensagens e consultas do menu privado do WhatsApp."""
 import hashlib
+import logging
 import re
 from urllib.parse import urlsplit
 
@@ -12,6 +13,8 @@ from . import gowa_botoes
 from .notifier_manager import NotifierManager
 from .resumo_da_conta import dados_da_conta
 from .whatsapp_webhooks import PROVEDORES
+
+logger = logging.getLogger(__name__)
 
 VARIAVEL = re.compile(r'\{(\w+)\}')
 OPCOES_NUMERADAS = '1 — Consultar minha conta\n2 — Receber o link do site de pedidos\n3 — Acompanhar meus pedidos'
@@ -171,6 +174,8 @@ def responder(config, numero, texto):
         menu_em_texto = comando == 'menu texto' and config.get('WHATSAPP_PROVIDER') == 'gowa'
         if menu_em_texto or comando in ('oi', 'olá', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'menu', 'ajuda', 'iniciar') or comando.isdecimal():
             usar_botoes = gowa_botoes.ativos(config) and not menu_em_texto
+            if comando == 'menu' and config.get('WHATSAPP_PROVIDER') == 'gowa' and not usar_botoes:
+                logger.info("GOWA: menu numérico selecionado porque os botões estão desativados na configuração salva.")
             instrucao = 'Toque em Escolher opção ou envie o número.\n' + OPCOES_NUMERADAS if usar_botoes else None
             menu = mensagem(config, 'menu', padrao=instrucao)
             if config.get('WHATSAPP_AUTO_TRIAL'):

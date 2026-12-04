@@ -2,7 +2,10 @@
 
 import logging
 from datetime import datetime, timezone
-from flask import Blueprint, render_template, redirect, url_for, flash, request, session
+from hashlib import sha256
+from pathlib import Path
+
+from flask import Blueprint, current_app, render_template, redirect, url_for, flash, request, session
 from flask_login import login_required, current_user
 from flask_babel import get_locale, gettext as _
 from tzlocal import get_localzone
@@ -200,8 +203,12 @@ def settings_page():
     """Página de configurações do sistema (Exclusivo Admin)."""
     from ..services.telegram_autoatendimento import MENSAGENS, VARIAVEL
     from ..services.whatsapp_autoatendimento import MENSAGENS as mensagens_whatsapp
+    # Um módulo antigo pode ignorar uma chave nova mesmo depois de o HTML já exibi-la.
+    campos = 'js/settings_modules/config.js'
+    versao = sha256(Path(current_app.static_folder, campos).read_bytes()).hexdigest()[:16]
+    importacoes = {url_for('static', filename=campos): url_for('static', filename=campos, v=versao)}
     return render_template('settings.html', mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
-                           variaveis_bot=VARIAVEL.findall)
+                           variaveis_bot=VARIAVEL.findall, importacoes=importacoes)
 
 @main_bp.route('/account')
 @login_required
