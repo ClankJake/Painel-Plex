@@ -204,9 +204,11 @@ def settings_page():
     from ..services.telegram_autoatendimento import MENSAGENS, VARIAVEL
     from ..services.whatsapp_autoatendimento import MENSAGENS as mensagens_whatsapp
     # Um módulo antigo pode ignorar uma chave nova mesmo depois de o HTML já exibi-la.
-    campos = 'js/settings_modules/config.js'
-    versao = sha256(Path(current_app.static_folder, campos).read_bytes()).hexdigest()[:16]
-    importacoes = {url_for('static', filename=campos): url_for('static', filename=campos, v=versao)}
+    importacoes = {}
+    for modulo in ('config', 'ui', 'handlers'):
+        caminho = f'js/settings_modules/{modulo}.js'
+        versao = sha256(Path(current_app.static_folder, caminho).read_bytes()).hexdigest()[:16]
+        importacoes[url_for('static', filename=caminho)] = url_for('static', filename=caminho, v=versao)
     return render_template('settings.html', mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
                            variaveis_bot=VARIAVEL.findall, importacoes=importacoes)
 

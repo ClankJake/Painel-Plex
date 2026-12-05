@@ -36,6 +36,16 @@ export async function loadSettings() {
     }
 }
 
+export function sincronizarAutoatendimento() {
+    for (const atendimento of document.querySelectorAll('[data-agente]')) {
+        const agente = document.getElementById(atendimento.dataset.agente);
+        atendimento.disabled = !agente.checked;
+        if (atendimento.disabled) atendimento.checked = false;
+        const conectar = document.getElementById(atendimento.dataset.conectar);
+        conectar.disabled = !atendimento.checked || conectar.getAttribute('aria-busy') === 'true';
+    }
+}
+
 export function populateForm(config) {
     for (const [id, field] of Object.entries(fieldMap)) {
         const el = document.getElementById(id);
@@ -66,8 +76,7 @@ export function populateForm(config) {
         selector.dataset.savedLevel = selector.value;
         selector.disabled = false;
     }
-    const conectar = document.getElementById('conectar-auto-bot');
-    if (conectar) conectar.disabled = !config.AUTO_BOT_ENABLED;
+    sincronizarAutoatendimento();
     for (const campo of document.querySelectorAll('[data-mensagem-bot]')) {
         campo.value = config.AUTO_BOT_MESSAGES?.[campo.dataset.mensagemBot] || '';
         campo.disabled = false;

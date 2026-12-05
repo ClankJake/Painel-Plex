@@ -1,14 +1,14 @@
 {% set campo = 'block w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow' %}
 {% set rotulo = 'block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1' %}
-{% macro chave(id, titulo, descricao) %}
+{% macro chave(id, titulo, descricao, agente=none, conectar=none) %}
 <label for="{{ id }}" class="flex items-center justify-between gap-4 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700/50 cursor-pointer">
     <span>
         <span class="block font-semibold text-gray-900 dark:text-white">{{ titulo }}</span>
         <span class="block text-xs text-gray-500 dark:text-gray-400">{{ descricao }}</span>
     </span>
     <span class="relative inline-flex shrink-0">
-        <input type="checkbox" role="switch" id="{{ id }}" class="sr-only peer">
-        <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
+        <input type="checkbox" role="switch" id="{{ id }}" class="sr-only peer"{% if agente %} data-agente="{{ agente }}" data-conectar="{{ conectar }}" disabled{% endif %}>
+        <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-disabled:opacity-50 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
     </span>
 </label>
 {% endmacro %}

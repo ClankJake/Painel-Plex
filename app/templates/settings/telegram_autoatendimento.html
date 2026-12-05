@@ -1,7 +1,7 @@
 {% from 'settings/campos_autoatendimento.html' import campo, rotulo, chave, editor, oferta %}
 <section class="mt-6 space-y-4 border-t border-gray-200 dark:border-gray-700 pt-5" aria-labelledby="auto-bot-titulo">
     <h3 id="auto-bot-titulo" class="text-lg font-bold text-gray-900 dark:text-white">{{ _('Autoatendimento no Telegram') }}</h3>
-    {{ chave('AUTO_BOT_ENABLED', _('Ativar autoatendimento'), _('Usa o Token do Bot da subaba Assinatura para atender os assinantes em conversa privada.')) }}
+    {{ chave('AUTO_BOT_ENABLED', _('Ativar autoatendimento'), _('O atendimento usa o Token do Bot da subaba Assinatura. Desligar o agente Telegram nessa subaba também desativa o autoatendimento.'), 'TELEGRAM_ENABLED', 'conectar-auto-bot') }}
     <div>
         <label class="{{ rotulo }}" for="AUTO_BOT_SUPPORT">{{ _('Contato de suporte no Telegram') }}</label>
         <input class="{{ campo }}" id="AUTO_BOT_SUPPORT" placeholder="@suporte" autocapitalize="none" spellcheck="false">

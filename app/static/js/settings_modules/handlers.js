@@ -304,7 +304,10 @@ async function handleSaveSettings(e, conectar = null) {
     if (!dom.saveButton) return;
 
     if (dom.saveButton.disabled) return;
-    if (conectar) conectar.disabled = true;
+    if (conectar) {
+        conectar.setAttribute('aria-busy', 'true');
+        conectar.disabled = true;
+    }
     const originalText = dom.saveButton.textContent;
     dom.saveButton.disabled = true;
     dom.saveButton.innerHTML = `${getSpinner()} ${i18n.saving || 'Salvando...'}`;
@@ -399,7 +402,10 @@ async function handleSaveSettings(e, conectar = null) {
     } catch (error) {
         showToast(error.message || i18n.unknownError || 'Erro desconhecido.', 'error');
     } finally {
-        if (conectar) conectar.disabled = !document.getElementById('AUTO_BOT_ENABLED').checked;
+        if (conectar) {
+            conectar.removeAttribute('aria-busy');
+            ui.sincronizarAutoatendimento();
+        }
         dom.saveButton.disabled = false;
         dom.saveButton.textContent = originalText;
     }
@@ -538,10 +544,11 @@ export function initializeEventListeners() {
     conectarBot?.addEventListener('click', (event) => {
         handleSaveSettings(event, conectarBot);
     });
-    const autoAtivo = document.getElementById('AUTO_BOT_ENABLED');
-    autoAtivo?.addEventListener('change', () => {
-        conectarBot.disabled = !autoAtivo.checked;
-    });
+    for (const atendimento of document.querySelectorAll('[data-agente]')) {
+        const agente = document.getElementById(atendimento.dataset.agente);
+        agente.addEventListener('change', ui.sincronizarAutoatendimento);
+        atendimento.addEventListener('change', ui.sincronizarAutoatendimento);
+    }
     if (dom.form) dom.form.addEventListener('submit', handleSaveSettings);
     
     if (dom.saveBulkTemplatesButton) {
@@ -590,6 +597,7 @@ export function initializeEventListeners() {
     
     const aplicarGowa = document.getElementById('aplicar-webhook-gowa');
     aplicarGowa?.addEventListener('click', async (event) => {
+        aplicarGowa.setAttribute('aria-busy', 'true');
         aplicarGowa.disabled = true;
         try {
             if (await handleSaveSettings(event)) {
@@ -599,7 +607,8 @@ export function initializeEventListeners() {
         } catch (erro) {
             showToast(erro.message, 'error');
         } finally {
-            aplicarGowa.disabled = false;
+            aplicarGowa.removeAttribute('aria-busy');
+            ui.sincronizarAutoatendimento();
         }
     });
     const segredoWa = document.getElementById('WHATSAPP_WEBHOOK_SECRET');

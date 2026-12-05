@@ -24,7 +24,7 @@ from ...extensions import media_server, stats_manager, efi_manager, mercado_pago
 # "'NoneType' object has no attribute ...". Importamos o MÓDULO e acedemos ao
 # atributo em tempo de execução, quando já está preenchido.
 from ... import extensions as _ext
-from ...config import load_or_create_config, save_app_config, is_configured
+from ...config import desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
 from ...logging_config import LOG_LEVELS, apply_log_level
 from ...models import User
 from ..auth import admin_required, login_required
@@ -401,6 +401,10 @@ def _handle_settings():
             if field in new_data:
                 value = new_data[field]
                 
+                if (field in ('TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
+                        and not isinstance(value, bool)):
+                    return jsonify(success=False, message=_('Selecione uma opção válida para o canal e o autoatendimento.')), 400
+
                 # Ignora as chaves escondidas pela interface
                 if isinstance(value, dict) and "is_set" in value:
                     continue
@@ -454,6 +458,7 @@ def _handle_settings():
             
         from ...services.telegram_autoatendimento import validar
         from ...services.whatsapp_autoatendimento import validar as validar_whatsapp
+        desativar_autoatendimento_sem_agente(config_to_update)
         erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400

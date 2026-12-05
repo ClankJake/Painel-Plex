@@ -3,7 +3,7 @@
     <h3 id="whatsapp-auto-titulo" class="text-lg font-bold text-gray-900 dark:text-white">{{ _('Autoatendimento no WhatsApp') }}</h3>
     <p data-provedor-auto="custom" class="hidden text-sm text-gray-500">{{ _('Selecione GOWA, Evolution API ou WAHA na subaba Assinatura para usar o autoatendimento.') }}</p>
     <div id="whatsapp-auto-campos" class="space-y-4">
-        {{ chave('WHATSAPP_AUTO_ENABLED', _('Responder ao menu em conversas privadas'), _('Com o WhatsApp ativo, envie menu ao número do painel para consultar a conta e os pedidos.')) }}
+        {{ chave('WHATSAPP_AUTO_ENABLED', _('Responder ao menu em conversas privadas'), _('Envie menu em conversa privada para consultar a conta e os pedidos. Desligar o WhatsApp na subaba Assinatura também desativa o autoatendimento.'), 'WHATSAPP_ENABLED', 'aplicar-webhook-gowa') }}
         <div data-provedor-auto="gowa" class="hidden">
             {{ chave('WHATSAPP_GOWA_BUTTONS', _('Usar botões no GOWA'), _('Requer GOWA 9.8 ou superior. Salve as configurações e envie “menu” de outro número para ver as opções. Para ver o menu numérico, envie “menu texto”.')) }}
         </div>
@@ -22,7 +22,7 @@
             <code class="block break-all text-sm">{{ (config.get('APP_BASE_URL') or request.url_root).rstrip('/') }}{{ url_for('whatsapp.receber') }}</code>
             <p data-provedor-auto="gowa" class="hidden mt-1 text-sm">{{ _('No GOWA, adicione esta URL a WHATSAPP_WEBHOOK, inclua o evento message e defina WHATSAPP_WEBHOOK_SECRET com o segredo do painel.') }}</p>
             <div data-provedor-auto="gowa" class="hidden mt-2">
-                <button id="aplicar-webhook-gowa" type="button" data-url="{{ url_for('whatsapp.aplicar_no_gowa') }}" class="btn bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 text-sm">{{ _('Salvar e aplicar no GOWA') }}</button>
+                <button id="aplicar-webhook-gowa" type="button" disabled data-url="{{ url_for('whatsapp.aplicar_no_gowa') }}" class="btn bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 text-sm">{{ _('Salvar e aplicar no GOWA') }}</button>
                 <p class="mt-1 text-xs text-gray-500">{{ _('Em versões com webhook por dispositivo, este botão configura a URL e o segredo no número selecionado. O webhook do dispositivo tem prioridade sobre o global.') }}</p>
             </div>
             <p data-provedor-auto="evolution" class="hidden mt-1 text-sm">{{ _('Na Evolution API, configure o webhook da instância com esta URL e o evento MESSAGES_UPSERT. Desative Webhook por eventos e adicione o cabeçalho X-Webhook-Secret com o segredo do painel.') }}</p>

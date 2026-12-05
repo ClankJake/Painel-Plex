@@ -17,6 +17,17 @@ CONFIG_DIR = os.environ.get('PAINEL_PLEX_CONFIG_DIR') or os.path.join(
 )
 CONFIG_FILE = os.path.join(CONFIG_DIR, 'config.json')
 
+def desativar_autoatendimento_sem_agente(config):
+    """Desliga os atendimentos cujos canais estão desativados, inclusive em configurações antigas."""
+    alterado = False
+    for agente, atendimento in (('TELEGRAM_ENABLED', 'AUTO_BOT_ENABLED'),
+                               ('WHATSAPP_ENABLED', 'WHATSAPP_AUTO_ENABLED')):
+        if config.get(agente) is not True and config.get(atendimento, False) is not False:
+            config[atendimento] = False
+            alterado = True
+    return alterado
+
+
 def load_or_create_config():
     """
     Carrega a configuração do config.json ou cria um ficheiro padrão se não existir.
@@ -584,7 +595,7 @@ def load_or_create_config():
 
             # Persiste no disco qualquer valor que tenha sido preenchido/corrigido nesta migração,
             # para que a correção não precise ser refeita a cada arranque.
-            if config_was_modified:
+            if desativar_autoatendimento_sem_agente(config) or config_was_modified:
                 save_app_config(config)
 
             log_file_path = config.get("LOG_FILE")
