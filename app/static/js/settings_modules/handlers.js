@@ -12,7 +12,7 @@ import { collectOnlineMediaSources } from './online_media.js';
 import { initAuditListeners } from './audit.js';
 import { ligarOuvintesDoSobre } from './about.js';
 import { initApiKeys } from './api_keys.js';
-import { showToast, fetchAPI, setButtonLoading, restoreButton as restoreButtonState, escapeHTML } from '../utils.js';
+import { showToast, fetchAPI, setButtonLoading, restoreButton as restoreButtonState, escapeHTML, copyToClipboard } from '../utils.js';
 import { aguardarReinicio } from '../reinicio.js';
 
 let pinCheckInterval = null;
@@ -78,6 +78,10 @@ async function handleSyncProfiles() {
 }
 
 
+function segredoHex(bytes) {
+    return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
  * Sub-abas internas das mensagens (Assinatura / Pedidos).
  *
@@ -115,6 +119,10 @@ function syncWhatsappProviderFields() {
     const provider = document.getElementById('WHATSAPP_PROVIDER')?.value;
     const wrapper = document.getElementById('whatsapp-custom-payload-wrapper');
     if (wrapper) wrapper.classList.toggle('hidden', provider !== 'custom');
+    document.getElementById('whatsapp-auto-campos')?.classList.toggle('hidden', provider === 'custom');
+    for (const dica of document.querySelectorAll('[data-provedor-auto]')) {
+        dica.classList.toggle('hidden', dica.dataset.provedorAuto !== provider);
+    }
 }
 
 async function handleTestWhatsapp() {
@@ -296,7 +304,10 @@ async function handleSaveSettings(e, conectar = null) {
     if (!dom.saveButton) return;
 
     if (dom.saveButton.disabled) return;
-    if (conectar) conectar.disabled = true;
+    if (conectar) {
+        conectar.setAttribute('aria-busy', 'true');
+        conectar.disabled = true;
+    }
     const originalText = dom.saveButton.textContent;
     dom.saveButton.disabled = true;
     dom.saveButton.innerHTML = `${getSpinner()} ${i18n.saving || 'Salvando...'}`;
@@ -307,7 +318,7 @@ async function handleSaveSettings(e, conectar = null) {
     for (const [id, field] of Object.entries(fieldMap)) {
         if (conectar && !id.startsWith('AUTO_BOT_') && !['APP_BASE_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ENABLED', 'TELEGRAM_CHAT_ID'].includes(id)) continue;
         const el = document.getElementById(id);
-        if (id === 'AUTO_BOT_LIBRARIES' && el?.disabled) continue;
+        if (['AUTO_BOT_LIBRARIES', 'WHATSAPP_AUTO_LIBRARIES'].includes(id) && el?.disabled) continue;
         if (el) {
             if (field.type === 'price') {
                 const priceValue = parseFloat(el.value.replace(',', '.'));
@@ -320,7 +331,7 @@ async function handleSaveSettings(e, conectar = null) {
 
                 if (field.type === 'checkbox') {
                     newConfig[key] = el.checked;
-                } else if (key === 'AUTO_BOT_SCREENS' || key === 'AUTO_BOT_VALIDITY') {
+                } else if (['AUTO_BOT_SCREENS', 'AUTO_BOT_VALIDITY', 'WHATSAPP_AUTO_SCREENS', 'WHATSAPP_AUTO_VALIDITY'].includes(key)) {
                     newConfig[key] = el.value === '' ? field.default : Number(el.value);
                 } else if (field.type === 'number') {
                     newConfig[key] = parseInt(el.value, 10) || 0;
@@ -349,6 +360,12 @@ async function handleSaveSettings(e, conectar = null) {
             .map(campo => [campo.dataset.mensagemBot, campo.value.trim()]));
     }
     if (!conectar) {
+        const textos = document.querySelectorAll('[data-mensagem-whatsapp]:enabled');
+        if (textos.length) {
+            newConfig.WHATSAPP_AUTO_MESSAGES = Object.fromEntries(Array.from(textos)
+                .filter(el => el.value.trim())
+                .map(el => [el.dataset.mensagemWhatsapp, el.value.trim()]));
+        }
         newConfig.SCREEN_PRICES = screenPrices;
         newConfig.XP_LEVEL_TABLE = collectLevelsFromEditor();
         newConfig.XP_RESET_MONTHS = collectResetMonths();
@@ -381,10 +398,14 @@ async function handleSaveSettings(e, conectar = null) {
             await ui.loadSettings();
         }
         showToast(result.message, result.success ? 'success' : 'error');
+        return result.success;
     } catch (error) {
         showToast(error.message || i18n.unknownError || 'Erro desconhecido.', 'error');
     } finally {
-        if (conectar) conectar.disabled = !document.getElementById('AUTO_BOT_ENABLED').checked;
+        if (conectar) {
+            conectar.removeAttribute('aria-busy');
+            ui.sincronizarAutoatendimento();
+        }
         dom.saveButton.disabled = false;
         dom.saveButton.textContent = originalText;
     }
@@ -523,10 +544,11 @@ export function initializeEventListeners() {
     conectarBot?.addEventListener('click', (event) => {
         handleSaveSettings(event, conectarBot);
     });
-    const autoAtivo = document.getElementById('AUTO_BOT_ENABLED');
-    autoAtivo?.addEventListener('change', () => {
-        conectarBot.disabled = !autoAtivo.checked;
-    });
+    for (const atendimento of document.querySelectorAll('[data-agente]')) {
+        const agente = document.getElementById(atendimento.dataset.agente);
+        agente.addEventListener('change', ui.sincronizarAutoatendimento);
+        atendimento.addEventListener('change', ui.sincronizarAutoatendimento);
+    }
     if (dom.form) dom.form.addEventListener('submit', handleSaveSettings);
     
     if (dom.saveBulkTemplatesButton) {
@@ -573,10 +595,46 @@ export function initializeEventListeners() {
     if (dom.clearLogsButton) dom.clearLogsButton.addEventListener('click', ui.clearLogs);
     if (dom.efiUseMtlsCheckbox) dom.efiUseMtlsCheckbox.addEventListener('change', ui.toggleHmacSection);
     
+    const aplicarGowa = document.getElementById('aplicar-webhook-gowa');
+    aplicarGowa?.addEventListener('click', async (event) => {
+        aplicarGowa.setAttribute('aria-busy', 'true');
+        aplicarGowa.disabled = true;
+        try {
+            if (await handleSaveSettings(event)) {
+                const resultado = await fetchAPI(aplicarGowa.dataset.url, 'POST', {});
+                showToast(resultado.message, 'success');
+            }
+        } catch (erro) {
+            showToast(erro.message, 'error');
+        } finally {
+            aplicarGowa.removeAttribute('aria-busy');
+            ui.sincronizarAutoatendimento();
+        }
+    });
+    const segredoWa = document.getElementById('WHATSAPP_WEBHOOK_SECRET');
+    const copiarWa = document.getElementById('copiar-segredo-whatsapp');
+    segredoWa?.addEventListener('input', () => {
+        copiarWa.disabled = !segredoWa.value || segredoWa.value === '*'.repeat(Number(segredoWa.dataset.originalLength || 0));
+    });
+    document.getElementById('gerar-segredo-whatsapp')?.addEventListener('click', () => {
+        segredoWa.value = segredoHex(32);
+        segredoWa.type = 'text';
+        segredoWa.dispatchEvent(new Event('input'));
+    });
+    copiarWa?.addEventListener('click', async () => {
+        const copiado = await copyToClipboard(segredoWa.value);
+        if (copiado) showToast('Segredo copiado.', 'success');
+        else {
+            segredoWa.type = 'text';
+            segredoWa.select();
+            showToast('Copie o segredo selecionado.', 'info');
+        }
+    });
+
     if (dom.generateHmacButton) {
         dom.generateHmacButton.addEventListener('click', () => {
             // Gera um HASH hexadecimal seguro aleatório
-            const randomString = Array.from(crypto.getRandomValues(new Uint8Array(20))).map(b => b.toString(16).padStart(2, '0')).join('');
+            const randomString = segredoHex(20);
             if(dom.hmacInput) {
                 dom.hmacInput.value = randomString;
                 // Animação de feedback para mostrar que gerou
