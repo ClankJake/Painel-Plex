@@ -287,7 +287,7 @@ class PlexInviteManager(InvitationLifecycle):
             # forma de o repor. Agora manda o que aconteceu de facto.
             profile_data['overseerr_access'] = self._dar_acesso_aos_pedidos(plex_account)
 
-        self.data_manager.set_user_profile(plex_account.id, profile_data)
+        self.data_manager.set_user_profile(plex_account.id, profile_data, whatsapp_do_convite=invitation.get('whatsapp_numero'))
         new_profile = self.data_manager.get_user_profile(plex_account.id)
 
         config = load_or_create_config()

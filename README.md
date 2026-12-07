@@ -77,6 +77,8 @@ Daí saem as diferenças que você vai notar na interface. Onde um recurso não 
 
     A emissão automática permite até **3 novos convites por contato em 24 horas** e **30 por hora no painel**, somando WhatsApp e Telegram. Reenviar o mesmo link não consome a cota. O administrador pode criar convites manualmente pelo painel.
 
+    O convite de teste solicitado pelo WhatsApp guarda o número da conversa. Após o resgate, o painel vincula esse número ao perfil e envia uma confirmação com a duração do teste e a data e hora de término no fuso do painel. O texto pode ser editado em **Mensagens do autoatendimento → Confirmação do resgate do teste**.
+
     Use a URL de webhook exibida no painel e o mesmo segredo no provedor:
 
     | Provedor | Configuração do webhook |

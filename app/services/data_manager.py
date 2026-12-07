@@ -985,8 +985,34 @@ class DataManager:
             return {p.media_user_id: self._row_to_dict(p) for p in profiles}
         except Exception: return {}
 
+    def titulares_do_whatsapp(self, numero, config):
+        from .notifier_manager import NotifierManager
+
+        contatos = db.session.query(UserProfile.media_user_id, UserProfile.phone_number)
+        for uid, telefone in contatos.filter(UserProfile.phone_number.isnot(None)).yield_per(256):
+            if telefone == numero or NotifierManager.normalize_phone(telefone, config) == numero:
+                yield uid
+
+    def _contato_do_convite_whatsapp(self, media_user_id, numero, dados):
+        from ..config import load_or_create_config
+        from .notifier_manager import NotifierManager
+
+        # A verificação e a criação do perfil usam a mesma transação de escrita
+        # no SQLite, inclusive quando a conta ainda não tem uma linha.
+        perfil = UserProfile.query.filter_by(media_user_id=media_user_id)
+        perfil.update({UserProfile.phone_number: UserProfile.phone_number}, synchronize_session=False)
+        atual = perfil.with_entities(UserProfile.phone_number).scalar()
+        config = load_or_create_config()
+        dados = dados.copy()
+        dados.pop('phone_number', None)
+        if atual and atual != numero and NotifierManager.normalize_phone(atual, config) != numero:
+            return dados
+        if not any(uid != normalize_user_id(media_user_id) for uid in self.titulares_do_whatsapp(numero, config)):
+            dados['phone_number'] = numero
+        return dados
+
     @db_transaction
-    def set_user_profile(self, media_user_id, profile_data):
+    def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None):
         """Cria ou atualiza o perfil local de um utilizador.
 
         ⚠️ **Criar exige um `username`** — a coluna é NOT NULL. Quem chama isto
@@ -995,6 +1021,8 @@ class DataManager:
         `IntegrityError` sobre um INSERT de trinta colunas, que não diz a
         ninguém o que faltava. Diz-se aqui.
         """
+        if whatsapp_do_convite:
+            profile_data = self._contato_do_convite_whatsapp(media_user_id, whatsapp_do_convite, profile_data)
         profile = UserProfile.query.get(media_user_id)
         if not profile:
             if not (profile_data or {}).get('username'):
@@ -1468,6 +1496,8 @@ class DataManager:
             claimed_by_users=json.dumps(details.get('claimed_by_users', [])),
             telegram_id=details.get('telegram_id'),
             origem_autoatendimento=details.get('origem_autoatendimento'),
+            whatsapp_numero=details.get('whatsapp_numero'),
+            whatsapp_sessao_gowa=details.get('whatsapp_sessao_gowa'),
             discord_id=details.get('discord_id'),
             note=details.get('note'),
         )

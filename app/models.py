@@ -168,6 +168,8 @@ class Invitation(db.Model):
     __tablename__ = 'invitations'
     # Identifica quem pediu o teste, independentemente de quem resgatar o link.
     origem_autoatendimento = db.Column(db.String, nullable=True)
+    whatsapp_numero = db.Column(db.String(15), nullable=True)
+    whatsapp_sessao_gowa = db.Column(db.String, nullable=True)
     code = db.Column(db.String, primary_key=True)
     libraries = db.Column(db.String, nullable=False)
     screen_limit = db.Column(db.Integer, nullable=False)

@@ -2,15 +2,16 @@
 import hashlib
 import logging
 import re
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from flask import url_for
+from tzlocal import get_localzone
 
 from .. import extensions
 from ..models import UserProfile
+from ..utils.periodo_de_teste import fim_do_teste
 from . import convites_autoatendimento as convites
 from . import gowa_botoes
-from .notifier_manager import NotifierManager
 from .resumo_da_conta import dados_da_conta
 from .whatsapp_webhooks import PROVEDORES
 
@@ -24,9 +25,11 @@ MENSAGENS = {
     'opcao_pagamento': ('Opção de pagamento no menu', '5 — Receber link de pagamento'),
     'pagamento': ('Mensagem com o link de pagamento', 'Abra o link abaixo para renovar seu acesso.'),
     'sem_pagamento': ('Link de pagamento indisponível', 'O link de pagamento está indisponível no momento. Fale com o suporte.'),
-    'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. Validade do convite (min): {validade}.'),
+    'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. '
+                  'Validade do convite (min): {validade}. O número desta conversa ficará vinculado à conta que resgatar o convite.'),
     'confirmacao': ('Como confirmar o teste', 'Para receber seu convite, responda CONFIRMAR TESTE em até 10 minutos.'),
     'convite': ('Link do convite', 'Ative seu teste pelo link abaixo.'),
+    'resgate_concluido': ('Confirmação do resgate do teste', 'Convite resgatado! Seu teste de {duracao} min está ativo até {fim}.'),
     'fechado': ('Testes desativados', 'Os testes estão fechados no momento.'),
     'utilizado': ('Teste já utilizado', 'Este número já utilizou um teste.'),
     'existente': ('Conta existente', 'Este número já tem uma conta. Envie 1 para consultá-la.'),
@@ -115,15 +118,8 @@ def _base_publica_do_painel(config):
         return base.rstrip('/')
 
 
-def _titulares(numero, config):
-    contatos = extensions.db.session.query(UserProfile.media_user_id, UserProfile.phone_number)
-    for uid, telefone in contatos.filter(UserProfile.phone_number.isnot(None)).yield_per(256):
-        if NotifierManager.normalize_phone(telefone, config) == numero:
-            yield uid
-
-
 def _perfil_do_numero(numero, config):
-    titulares = _titulares(numero, config)
+    titulares = extensions.data_manager.titulares_do_whatsapp(numero, config)
     primeiro = next(titulares, None)
     if primeiro is not None and next(titulares, None) is None:
         return extensions.db.session.get(UserProfile, primeiro)
@@ -135,7 +131,36 @@ def _com_rodape(texto, rodape):
     return texto[:4095 - len(rodape)] + '\n' + rodape
 
 
-def _teste(config, numero, confirmar, usar_botao):
+def _origem_do_numero(numero):
+    return 'whatsapp:' + hashlib.sha256(numero.encode()).hexdigest()
+
+
+def confirmar_resgate(config, convite, usuario):
+    numero = convite.get('whatsapp_numero')
+    uid = usuario.get('media_user_id')
+    if (not numero or convite.get('origem_autoatendimento') != _origem_do_numero(numero)
+            or not usuario.get('is_trial') or not uid or str(uid) not in (convite.get('claimed_by_ids') or [])):
+        return False
+    perfil = _perfil_do_numero(numero, config)
+    if perfil is None or str(perfil.media_user_id) != str(uid) or perfil.phone_number != numero:
+        return False
+    fim = fim_do_teste(perfil)
+    if not fim:
+        return False
+    provedor = config.get('WHATSAPP_PROVIDER')
+    if config.get('WHATSAPP_ENABLED') and config.get('WHATSAPP_AUTO_ENABLED') and provedor in PROVEDORES:
+        try:
+            texto = mensagem(config, 'resgate_concluido', duracao=convite['trial_duration_minutes'],
+                             fim=fim.astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M'))
+            sessao = (config.get('WHATSAPP_INSTANCE') or convite.get('whatsapp_sessao_gowa')) if provedor == 'gowa' else None
+            extensions.notifier_manager.enviar_texto_whatsapp(numero, texto, 'resgate', config,
+                                                              quote(sessao, safe='@') if sessao else None)
+        except Exception:
+            logger.warning("Falha ao enviar a confirmação de resgate pelo WhatsApp.")
+    return True
+
+
+def _teste(config, numero, confirmar, usar_botao, sessao_gowa):
     if not config.get('WHATSAPP_AUTO_TRIAL'):
         return mensagem(config, 'fechado')
     base = _base_publica_do_painel(config)
@@ -146,7 +171,7 @@ def _teste(config, numero, confirmar, usar_botao):
     if not numero or not re.fullmatch(r'[1-9][0-9]{7,14}', numero):
         return mensagem(config, 'sem_numero')
 
-    origem = 'whatsapp:' + hashlib.sha256(numero.encode()).hexdigest()
+    origem = _origem_do_numero(numero)
     chave = 'confirmar-teste:' + origem
     oferta = convites.condicoes(config, 'WHATSAPP_AUTO')
     if not confirmar or extensions.cache.get(chave) != oferta:
@@ -156,18 +181,20 @@ def _teste(config, numero, confirmar, usar_botao):
         return gowa_botoes.confirmacao(texto) if usar_botao else texto
 
     def tem_conta():
-        return next(_titulares(numero, config), None) is not None
+        return next(extensions.data_manager.titulares_do_whatsapp(numero, config), None) is not None
 
-    estado, code = convites.emitir(config, 'WHATSAPP_AUTO', origem, tem_conta)
+    estado, code = convites.emitir(config, 'WHATSAPP_AUTO', origem, tem_conta, whatsapp_numero=numero,
+                                  sessao_gowa=sessao_gowa)
     if not code:
         return mensagem(config, 'falha_teste' if estado == 'falha' else estado)
     return _com_rodape(mensagem(config, 'convite'), base + url_for('main.claim_invite_page', code=code))
 
 
-def responder(config, numero, texto):
+def responder(config, numero, texto, *, sessao_gowa=None):
     comando = texto.casefold().strip().removeprefix('/')
     if comando in ('4', 'teste', 'convite', 'solicitar teste', 'gerar convite', 'confirmar teste'):
-        return _teste(config, numero, comando == 'confirmar teste', gowa_botoes.ativos(config) and comando != '4')
+        return _teste(config, numero, comando == 'confirmar teste', gowa_botoes.ativos(config) and comando != '4',
+                      sessao_gowa)
     if comando in ('2', 'site', 'link', 'site de pedidos'):
         url = url_para_compartilhar(config.get('OVERSEERR_URL'))
         return mensagem(config, 'site', url=url) if url else mensagem(config, 'sem_site')

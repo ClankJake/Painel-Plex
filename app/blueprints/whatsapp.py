@@ -73,9 +73,9 @@ def receber():
             return '', 503
         _em_andamento.add(chave)
     try:
-        resposta = responder(config, destino, texto)
+        id_dispositivo = (sessao or instancia) if provedor == 'gowa' else None
+        resposta = responder(config, destino, texto, sessao_gowa=id_dispositivo)
         if resposta:
-            id_dispositivo = (sessao or instancia) if provedor == 'gowa' else None
             cabecalho_dispositivo = quote(id_dispositivo, safe='@') if id_dispositivo else None
             extensions.notifier_manager.enviar_resposta_whatsapp(
                 destino, resposta, chave[:17], config, cabecalho_dispositivo)

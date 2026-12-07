@@ -360,6 +360,8 @@ class InvitationLifecycle:
             "claimed_by_users": [],
             "note": (kwargs.get('note') or '').strip() or None,
             "origem_autoatendimento": kwargs.get("origem_autoatendimento"),
+            "whatsapp_numero": kwargs.get("whatsapp_numero"),
+            "whatsapp_sessao_gowa": kwargs.get("whatsapp_sessao_gowa"),
             **contactos,
         }
 

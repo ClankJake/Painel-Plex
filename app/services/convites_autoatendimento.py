@@ -82,9 +82,19 @@ def _consultar(origem, telegram_id, tem_conta):
         return 'limite', None
 
 
-def emitir(config, prefixo, origem, tem_conta, telegram_id=None):
+@db_transaction
+def _completar_convite_antigo(code, origem, numero, sessao_gowa):
+    # O hash antigo só pode ser associado ao telefone quando o próprio contato volta.
+    Invitation.query.filter_by(code=code, origem_autoatendimento=origem, whatsapp_numero=None,
+                               use_count=0, deleted_at=None).update(
+        {Invitation.whatsapp_numero: numero, Invitation.whatsapp_sessao_gowa: sessao_gowa})
+
+
+def emitir(config, prefixo, origem, tem_conta, telegram_id=None, *, whatsapp_numero=None, sessao_gowa=None):
     estado = _consultar(origem, telegram_id, tem_conta)
     if estado:
+        if whatsapp_numero and estado[0] == 'reutilizado':
+            _completar_convite_antigo(estado[1], origem, whatsapp_numero, sessao_gowa)
         return estado
     # A consulta de rede fica fora da transação de escrita.
     disponiveis = {lib['title'].casefold(): lib['title']
@@ -92,11 +102,11 @@ def emitir(config, prefixo, origem, tem_conta, telegram_id=None):
     libs = [disponiveis.get(nome.casefold()) for nome in bibliotecas(config, prefixo)]
     if not libs or not all(libs):
         return 'bibliotecas', None
-    return _emitir_se_disponivel(config, prefixo, origem, tem_conta, telegram_id, libs)
+    return _emitir_se_disponivel(config, prefixo, origem, tem_conta, telegram_id, libs, whatsapp_numero, sessao_gowa)
 
 
 @db_transaction
-def _emitir_se_disponivel(config, prefixo, origem, tem_conta, telegram_id, libs):
+def _emitir_se_disponivel(config, prefixo, origem, tem_conta, telegram_id, libs, whatsapp_numero, sessao_gowa):
     # No SQLite, iniciar a escrita antes de reler as cotas serializa os workers.
     # O UPDATE vazio adquire a trava inclusive quando ainda não existe convite.
     sessao = extensions.db.session
@@ -109,6 +119,7 @@ def _emitir_se_disponivel(config, prefixo, origem, tem_conta, telegram_id, libs)
         library_titles=libs, screens=config[prefixo + '_SCREENS'], allow_downloads=False,
         expires_in_minutes=config[prefixo + '_VALIDITY'], trial_duration_minutes=config[prefixo + '_DURATION'],
         max_uses=1, telegram_id=telegram_id, origem_autoatendimento=origem,
+        whatsapp_numero=whatsapp_numero, whatsapp_sessao_gowa=sessao_gowa,
         note='Autoatendimento no Telegram' if telegram_id else 'Autoatendimento no WhatsApp')
     if resultado.get('success'):
         return 'convite', resultado['code']

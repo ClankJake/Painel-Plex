@@ -469,6 +469,7 @@ def test_convite_privado_reutilizado_nos_tres_provedores(client, gowa, oferta_wh
     assert convite.screen_limit == convite.max_uses == 1 and not convite.allow_downloads
     assert convite.trial_duration_minutes == 120 and json.loads(convite.libraries) == ['Filmes']
     assert not convite.telegram_id and NUMERO not in convite.origem_autoatendimento
+    assert convite.whatsapp_numero == NUMERO and convite.whatsapp_sessao_gowa == 'painel'
     config_file(WHATSAPP_PROVIDER='evolution', WHATSAPP_INSTANCE='painel')
     post_provedor(client, 'evolution', {'event': 'messages.upsert', 'instance': 'painel', 'data': {
         'key': {'remoteJid': JID, 'fromMe': False, 'id': uuid4().hex}, 'message': {'conversation': 'confirmar teste'}}})
@@ -482,6 +483,89 @@ def test_convite_privado_reutilizado_nos_tres_provedores(client, gowa, oferta_wh
     assert extensions.data_manager.reserve_invitation_use(convite.code, 'ana', '22')
     assert not extensions.data_manager.reserve_invitation_use(convite.code, 'outro', '23')
     assert 'já utilizou' in oferta_whatsapp('confirmar teste')
+
+
+@pytest.mark.parametrize('servidor,provedor,cenario', [
+    ('plex', 'gowa', 'normal'), ('jellyfin', 'waha', 'normal'), ('plex', 'evolution', 'normal'),
+    ('jellyfin', 'gowa', 'falha_no_envio'), ('plex', 'gowa', 'contato_em_uso'), ('plex', 'gowa', 'desligado'),
+])
+def test_resgate_vincula_numero_e_confirma_o_teste(client, gowa, oferta_whatsapp, db_session, config_file,
+                                                  monkeypatch, servidor, provedor, cenario):
+    from types import SimpleNamespace
+    from requests import ConnectionError
+    from tzlocal import get_localzone
+    from app.blueprints.api import invites
+    from app.models import Invitation
+    from app.services.media_server.plex.invite_manager import PlexInviteManager
+    from app.services.media_server.jellyfin.account_manager import JellyfinAccountManager
+    from app.utils.periodo_de_teste import fim_do_teste
+
+    receber, saida = gowa
+    receber(evento('4'))
+    receber(evento('confirmar teste'))
+    convite = Invitation.query.one()
+    assert saida.call_count == 2 and '/invite/' in saida.call_args.kwargs['json']['message']
+    saida.reset_mock()
+    # A oferta mudou depois da emissão. Vale o tempo concedido no convite.
+    config_file(WHATSAPP_AUTO_DURATION=90, WHATSAPP_PROVIDER=provedor, WHATSAPP_ENABLED=cenario != 'desligado',
+                WHATSAPP_INSTANCE='painel' if provedor != 'gowa' else '',
+                WHATSAPP_AUTO_MESSAGES={'resgate_concluido': 'Teste ativado por {duracao} min, até {fim}.'})
+    uid = '88' if servidor == 'plex' else 'd' * 32
+    conta = SimpleNamespace(id=uid, username='ana', email='ana@example.test', password='senha-de-teste')
+    if servidor == 'plex':
+        gestor = PlexInviteManager(None, Mock(), extensions.data_manager, Mock(), None, None)
+        monkeypatch.setattr(gestor, 'send_invite', Mock(return_value={'success': True}))
+        monkeypatch.setattr(gestor, '_accept_invite_v2', Mock(return_value={'success': True}))
+        monkeypatch.setattr(gestor, '_apply_online_media_preferences', Mock())
+    else:
+        gestor = JellyfinAccountManager(SimpleNamespace(api=SimpleNamespace(base_url='https://jellyfin.example')),
+                                        Mock(), extensions.data_manager, Mock())
+        monkeypatch.setattr(gestor, 'create_account', Mock(return_value={'success': True, 'user_id': uid}))
+    monkeypatch.setattr(invites, 'media_server', gestor)
+    monkeypatch.setattr(gestor, 'conta_a_partir_de_credenciais', lambda dados: (conta, None))
+    if cenario == 'falha_no_envio':
+        saida.side_effect = ConnectionError()
+    if cenario == 'contato_em_uso':
+        extensions.data_manager.set_user_profile('99', {'username': 'bia', 'phone_number': NUMERO[2:]})
+    pedido = {'code': convite.code, 'whatsapp': '14155552671'}
+    assert NUMERO.encode() not in client.get('/api/invites/details/' + convite.code).data
+    resposta = client.post('/api/invites/claim', json=pedido)
+    assert resposta.json['success'] and NUMERO.encode() not in resposta.data
+    perfil = db_session.get(UserProfile, uid)
+    if cenario == 'contato_em_uso':
+        assert perfil.phone_number is None
+        saida.assert_not_called()
+        return
+    assert perfil.phone_number == NUMERO
+    assert 'whatsapp' not in resposta.json['user_data']['contact_channels']
+    assert client.post('/api/invites/claim/contacts', json={'whatsapp': '14155552671'}).json['success']
+    assert perfil.phone_number == NUMERO
+    assert not client.post('/api/invites/claim', json=pedido).json['success']
+    if cenario == 'desligado':
+        saida.assert_not_called()
+        return
+    saida.assert_called_once()
+    corpo = saida.call_args.kwargs['json']
+    fim = fim_do_teste(perfil).astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M')
+    assert (corpo.get('message') or corpo['text']) == f'Teste ativado por 120 min, até {fim}.'
+    assert NUMERO in (corpo.get('phone') or corpo.get('number') or corpo['chatId'])
+    if provedor == 'gowa':
+        assert saida.call_args.kwargs['headers']['X-Device-Id'] == 'painel'
+
+
+def test_convite_antigo_recupera_numero_apenas_quando_o_remetente_volta(gowa, oferta_whatsapp, db_session):
+    from app.models import Invitation
+
+    receber, saida = gowa
+    receber(evento('4'))
+    receber(evento('confirmar teste'))
+    antigo = Invitation.query.one()
+    antigo.whatsapp_numero = antigo.whatsapp_sessao_gowa = None
+    db_session.commit()
+    receber(evento('confirmar teste'))
+    assert Invitation.query.one().code == antigo.code
+    assert antigo.whatsapp_numero == NUMERO
+    assert saida.call_args.kwargs['json']['message'].endswith('/invite/' + antigo.code)
 
 
 def test_confirmacao_pessoal_conta_existente_e_lid(oferta_whatsapp, db_session, monkeypatch):
