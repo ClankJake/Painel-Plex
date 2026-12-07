@@ -16,7 +16,7 @@ from ..models import (
     UnlockedAchievement, ShortLink, Coupon, CouponUsage, Task, StreamTerminationLog,
     PushSubscription, ExclusaoDePerfil, agora_utc
 )
-from sqlalchemy import func, String
+from sqlalchemy import case, func, or_, String
 from sqlalchemy.exc import IntegrityError
 from flask_babel import gettext as _, ngettext
 from collections import defaultdict
@@ -1273,20 +1273,17 @@ class DataManager:
         incómodo: o link que a pessoa acabou de receber está sempre bom, e o que
         ela recebeu há três meses já não.
         """
-        perfil = UserProfile.query.get(media_user_id)
-        if not perfil:
-            return None
-
         agora = datetime.now(timezone.utc).replace(tzinfo=None)
-        expirado = perfil.payment_token_expires_at and perfil.payment_token_expires_at < agora
-
-        if not perfil.payment_token or expirado:
-            perfil.payment_token = secrets.token_urlsafe(32)
-
-        # A validade é sempre estendida, mesmo quando o token se mantém: o que
-        # conta é a data do ÚLTIMO link enviado.
-        perfil.payment_token_expires_at = _validade_do_payment_token()
-        return perfil.payment_token
+        perfil = UserProfile.query.filter_by(media_user_id=media_user_id)
+        precisa_de_token = or_(UserProfile.payment_token.is_(None), UserProfile.payment_token == '',
+                               UserProfile.payment_token_expires_at < agora)
+        # Decidir na própria escrita evita que duas solicitações simultâneas
+        # emitam links diferentes e invalidem o primeiro antes da entrega.
+        perfil.update({
+            UserProfile.payment_token: case((precisa_de_token, secrets.token_urlsafe(32)), else_=UserProfile.payment_token),
+            UserProfile.payment_token_expires_at: _validade_do_payment_token(),
+        }, synchronize_session=False)
+        return perfil.with_entities(UserProfile.payment_token).scalar()
 
     @db_transaction
     def rodar_payment_token(self, media_user_id):

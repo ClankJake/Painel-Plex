@@ -15,6 +15,7 @@ OPCOES = {
     'painel.site': ('Site de pedidos', '2'),
     'painel.pedidos': ('Meus pedidos', '3'),
     'painel.teste': ('Solicitar teste', 'solicitar teste'),
+    'painel.pagamento': ('Link de pagamento', '5'),
 }
 CONFIRMAR = 'painel.confirmar_teste'
 

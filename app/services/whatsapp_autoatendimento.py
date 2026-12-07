@@ -21,6 +21,9 @@ OPCOES_NUMERADAS = '1 — Consultar minha conta\n2 — Receber o link do site de
 MENSAGENS = {
     'menu': ('Menu principal', 'Como podemos ajudar? Responda com o número da opção.\n' + OPCOES_NUMERADAS),
     'opcao_teste': ('Opção de teste no menu', '4 — Solicitar convite de teste'),
+    'opcao_pagamento': ('Opção de pagamento no menu', '5 — Receber link de pagamento'),
+    'pagamento': ('Mensagem com o link de pagamento', 'Abra o link abaixo para renovar seu acesso.'),
+    'sem_pagamento': ('Link de pagamento indisponível', 'O link de pagamento está indisponível no momento. Fale com o suporte.'),
     'condicoes': ('Condições do teste', 'Teste de {duracao} min. Telas simultâneas: {telas}. Bibliotecas: {bibliotecas}. Validade do convite (min): {validade}.'),
     'confirmacao': ('Como confirmar o teste', 'Para receber seu convite, responda CONFIRMAR TESTE em até 10 minutos.'),
     'convite': ('Link do convite', 'Ative seu teste pelo link abaixo.'),
@@ -60,7 +63,7 @@ def validar(config):
     if not isinstance(config.get('WHATSAPP_AUTO_TRIAL', False), bool):
         return 'Escolha se deseja oferecer testes no WhatsApp.'
     if ativo and config.get('WHATSAPP_AUTO_TRIAL'):
-        if not _base_dos_convites(config):
+        if not _base_publica_do_painel(config):
             return 'Configure a URL pública HTTPS do painel para enviar convites pelo WhatsApp.'
         erro = convites.validar_oferta(config, 'WHATSAPP_AUTO')
         if erro:
@@ -106,7 +109,7 @@ def url_para_compartilhar(url):
     return None
 
 
-def _base_dos_convites(config):
+def _base_publica_do_painel(config):
     base = url_para_compartilhar(config.get('APP_BASE_URL'))
     if base and base.startswith('https://') and base == config['APP_BASE_URL'].strip():
         return base.rstrip('/')
@@ -135,7 +138,7 @@ def _com_rodape(texto, rodape):
 def _teste(config, numero, confirmar, usar_botao):
     if not config.get('WHATSAPP_AUTO_TRIAL'):
         return mensagem(config, 'fechado')
-    base = _base_dos_convites(config)
+    base = _base_publica_do_painel(config)
     if not base or convites.validar_oferta(config, 'WHATSAPP_AUTO'):
         return mensagem(config, 'falha_teste')
     if numero.endswith('@lid'):
@@ -170,16 +173,19 @@ def responder(config, numero, texto):
         return mensagem(config, 'site', url=url) if url else mensagem(config, 'sem_site')
     consultar_conta = comando in ('1', 'conta', 'minha conta', 'consulta', 'consultas', 'vencimento', 'telas')
     consultar_pedidos = comando in ('3', 'pedidos', 'meus pedidos')
-    if not (consultar_conta or consultar_pedidos):
+    solicitar_pagamento = comando in ('5', 'pagamento', 'pagar', 'renovar', 'renovar acesso', 'link de pagamento',
+                                      'receber link de pagamento', 'gerar link de pagamento')
+    if not (consultar_conta or consultar_pedidos or solicitar_pagamento):
         menu_em_texto = comando == 'menu texto' and config.get('WHATSAPP_PROVIDER') == 'gowa'
         if menu_em_texto or comando in ('oi', 'olá', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'menu', 'ajuda', 'iniciar') or comando.isdecimal():
             usar_botoes = gowa_botoes.ativos(config) and not menu_em_texto
             if comando == 'menu' and config.get('WHATSAPP_PROVIDER') == 'gowa' and not usar_botoes:
                 logger.info("GOWA: menu numérico selecionado porque os botões estão desativados na configuração salva.")
             instrucao = 'Toque em Escolher opção ou envie o número.\n' + OPCOES_NUMERADAS if usar_botoes else None
-            menu = mensagem(config, 'menu', padrao=instrucao)
+            opcoes = mensagem(config, 'opcao_pagamento')
             if config.get('WHATSAPP_AUTO_TRIAL'):
-                menu = _com_rodape(menu, mensagem(config, 'opcao_teste'))
+                opcoes = _com_rodape(mensagem(config, 'opcao_teste'), opcoes)
+            menu = _com_rodape(mensagem(config, 'menu', padrao=instrucao), opcoes)
             return gowa_botoes.menu(config, menu) if usar_botoes else menu
         return None
 
@@ -188,6 +194,12 @@ def responder(config, numero, texto):
     perfil = _perfil_do_numero(numero, config) if numero else None
     if perfil is None:
         return mensagem(config, 'sem_conta')
+    if solicitar_pagamento:
+        base = _base_publica_do_painel(config)
+        token = extensions.data_manager.garantir_payment_token(perfil.media_user_id) if base else None
+        if not token:
+            return mensagem(config, 'sem_pagamento')
+        return _com_rodape(mensagem(config, 'pagamento'), f'{base}/pay/{token}')
     if consultar_conta:
         return mensagem(config, 'conta', **dados_da_conta(perfil))
     if not config.get('OVERSEERR_ENABLED'):

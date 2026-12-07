@@ -50,10 +50,88 @@ def test_menu_link_e_reentrega(gowa):
     assert args == ('https://gowa.example/send/message',)
     assert kwargs['json']['phone'] == JID
     assert '3 — Acompanhar meus pedidos' in kwargs['json']['message']
+    assert '5 — Receber link de pagamento' in kwargs['json']['message']
     assert kwargs['headers']['Authorization'] == 'Basic dXN1YXJpbzpzZW5oYQ=='
     assert kwargs['headers']['X-Device-Id'] == 'painel'
     assert entregar(evento('2')).status_code == 204
     assert saida.call_args.kwargs['json']['message'].splitlines()[-1] == 'https://pedidos.example'
+
+
+def test_pagamento_somente_da_conta_identificada(client, gowa, config_file, db_session):
+    from datetime import timedelta
+    from app.models import PixPayment, agora_utc
+
+    receber, saida = gowa
+    config_file(APP_BASE_URL='https://painel.example',
+                WHATSAPP_AUTO_MESSAGES={'pagamento': 'Renove sua assinatura aqui.'})
+    perfil = UserProfile(media_user_id='77', username='ana', phone_number=NUMERO,
+                         payment_token='antigo', payment_token_expires_at=agora_utc() - timedelta(days=1))
+    db_session.add(perfil)
+    db_session.commit()
+    assert receber(evento('5', chat_id='123@g.us')).status_code == 204
+    assert receber(evento('pagamento'), segredo='incorreto').status_code == 403
+    saida.assert_not_called()
+    receber(evento('menu'))
+    assert perfil.payment_token == 'antigo'
+    pedido = evento('pagamento')
+    for comando in (pedido, pedido, evento('5')):
+        assert receber(comando).status_code == 204
+    assert saida.call_count == 3  # menu, primeiro pedido e novo pedido pelo número da opção
+    resposta = saida.call_args.kwargs['json']['message']
+    assert saida.call_args_list[-2].kwargs['json']['message'] == resposta
+    assert perfil.payment_token != 'antigo'
+    assert resposta == f'Renove sua assinatura aqui.\nhttps://painel.example/pay/{perfil.payment_token}'
+    assert client.get('/pay/' + perfil.payment_token).status_code == 200
+    assert extensions.data_manager.perfil_por_payment_token('antigo') is None
+    assert PixPayment.query.count() == 0
+
+    db_session.add(UserProfile(media_user_id='78', username='bia', phone_number=NUMERO))
+    db_session.commit()
+    for jid in (JID, '14155552671@s.whatsapp.net'):
+        receber(evento('renovar', chat_id=jid, **{'from': jid}))
+        texto = saida.call_args.kwargs['json']['message']
+        assert 'identificar sua conta' in texto and '/pay/' not in texto
+
+
+@pytest.mark.parametrize('base', ['', 'http://painel.example', 'https://nome:senha@painel.example'])
+def test_pagamento_sem_url_publica(gowa, config_file, db_session, monkeypatch, base):
+    receber, saida = gowa
+    db_session.add(UserProfile(media_user_id='77', username='ana', phone_number=NUMERO))
+    db_session.commit()
+    config_file(APP_BASE_URL=base)
+    emissao = Mock()
+    monkeypatch.setattr(extensions.data_manager, 'garantir_payment_token', emissao)
+    receber(evento('link de pagamento'))
+    assert 'indisponível' in saida.call_args.kwargs['json']['message']
+    emissao.assert_not_called()
+
+
+def test_dois_pedidos_simultaneos_entregam_o_mesmo_link_valido(app, config_file, db_session, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services import data_manager
+    from app.services.whatsapp_autoatendimento import responder
+
+    cfg = config_file(APP_BASE_URL='https://painel.example')
+    db_session.add(UserProfile(media_user_id='77', username='ana', phone_number=NUMERO))
+    db_session.commit()
+    barreira = Barrier(2)
+    validade = data_manager._validade_do_payment_token
+
+    def calcular_validade():
+        barreira.wait(timeout=10)
+        return validade()
+
+    monkeypatch.setattr(data_manager, '_validade_do_payment_token', calcular_validade)
+    def enviar(comando):
+        with app.test_request_context():
+            return responder(cfg, NUMERO, comando)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        respostas = list(executor.map(enviar, ('pagamento', '5')))
+    perfil = db_session.get(UserProfile, '77')
+    assert respostas[0] == respostas[1]
+    assert perfil.payment_token and respostas[0].endswith('/pay/' + perfil.payment_token)
 
 
 def test_refaz_envio_apos_falha(gowa):
@@ -223,14 +301,15 @@ def test_menu_dos_provedores(client, gowa, config_file, provedor):
         identidade = entrada['data']['key']
         campo_chat, campo_sessao = 'remoteJid', 'instance'
         rota = '/message/sendText/painel'
-        esperado = {'number': NUMERO, 'text': 'Olá, escolha uma consulta!'}
+        esperado = {'number': NUMERO, 'text': 'Olá, escolha uma consulta!\n5 — Receber link de pagamento'}
     else:
         entrada = {'event': 'message', 'session': 'painel', 'payload': {
             'id': uuid4().hex, 'from': NUMERO + '@c.us', 'fromMe': False, 'body': 'menu'}}
         identidade = entrada['payload']
         campo_chat, campo_sessao = 'from', 'session'
         rota = '/api/sendText'
-        esperado = {'session': 'painel', 'chatId': NUMERO + '@c.us', 'text': 'Olá, escolha uma consulta!'}
+        esperado = {'session': 'painel', 'chatId': NUMERO + '@c.us',
+                    'text': 'Olá, escolha uma consulta!\n5 — Receber link de pagamento'}
 
     assert post_provedor(client, provedor, entrada, 'incorreto').status_code == 403
     assert client.post(ROTA, json=entrada).status_code == 403
@@ -253,14 +332,18 @@ def test_menu_dos_provedores(client, gowa, config_file, provedor):
     assert 'X-Device-Id' not in saida.call_args.kwargs['headers']
 
 
-def test_evolution_aceita_telefone_alternativo_apenas_em_conversa_lid(client, gowa, config_file):
+def test_evolution_aceita_telefone_alternativo_apenas_em_conversa_lid(client, gowa, config_file, db_session):
     _, saida = gowa
-    config_file(WHATSAPP_PROVIDER='evolution', WHATSAPP_INSTANCE='painel')
+    config_file(WHATSAPP_PROVIDER='evolution', WHATSAPP_INSTANCE='painel', APP_BASE_URL='https://painel.example')
+    db_session.add(UserProfile(media_user_id='8', username='ana', phone_number=NUMERO))
+    db_session.commit()
     chave = {'remoteJid': '111@lid', 'remoteJidAlt': JID, 'fromMe': False, 'id': uuid4().hex}
     entrada = {'event': 'messages.upsert', 'instance': 'painel', 'data': {
-        'key': chave, 'message': {'conversation': '2'}}}
+        'key': chave, 'message': {'conversation': 'pagamento'}}}
     post_provedor(client, 'evolution', entrada)
     assert saida.call_args.kwargs['json']['number'] == NUMERO
+    token = db_session.get(UserProfile, '8').payment_token
+    assert token and saida.call_args.kwargs['json']['text'].endswith('/pay/' + token)
     chave.update(remoteJid='111@g.us', id=uuid4().hex)
     post_provedor(client, 'evolution', entrada)
     saida.assert_called_once()
@@ -269,6 +352,7 @@ def test_evolution_aceita_telefone_alternativo_apenas_em_conversa_lid(client, go
 def test_waha_consulta_conta_com_lid(client, gowa, db_session, config_file, monkeypatch):
     _, saida = gowa
     config_file(WHATSAPP_PROVIDER='waha', WHATSAPP_INSTANCE='', WHATSAPP_API_URL='https://waha.example',
+                APP_BASE_URL='https://painel.example',
                 WHATSAPP_AUTO_MESSAGES={'conta': 'Olá {nome}, você tem {telas} telas.'})
     db_session.add(UserProfile(media_user_id='8', username='ana', phone_number=NUMERO, screen_limit=3))
     db_session.commit()
@@ -282,6 +366,11 @@ def test_waha_consulta_conta_com_lid(client, gowa, db_session, config_file, monk
     post_provedor(client, 'waha', entrada)
     assert consulta.call_args.args == ('https://waha.example/api/default/lids/' + lid,)
     assert saida.call_args.kwargs['json'] == {'chatId': lid, 'session': 'default', 'text': 'Olá ana, você tem 3 telas.'}
+    dados.update(id=uuid4().hex, body='5')
+    post_provedor(client, 'waha', entrada)
+    token = db_session.get(UserProfile, '8').payment_token
+    assert token and saida.call_args.kwargs['json']['text'].endswith('/pay/' + token)
+    assert saida.call_args.kwargs['json']['chatId'] == lid
     dados['id'] = uuid4().hex
     retorno.json.return_value = {'lid': lid, 'pn': None}
     post_provedor(client, 'waha', entrada)
@@ -538,7 +627,8 @@ def test_menu_clicavel_e_consultas(botoes_gowa, db_session, config_file, monkeyp
     db_session.commit()
     monkeypatch.setattr(extensions.overseerr_manager, 'get_user_requests',
                         lambda *args, **kwargs: {'success': True, 'requests': []})
-    config_file(WHATSAPP_AUTO_MESSAGES={'menu': 'Escolha uma consulta.'})
+    config_file(APP_BASE_URL='https://painel.example/assinantes/',
+                WHATSAPP_AUTO_MESSAGES={'menu': 'Escolha uma consulta.', 'opcao_pagamento': '5 — Renovar'})
     evento_menu = evento('menu')
     assert receber(evento_menu).status_code == 204
     assert receber(evento_menu).status_code == 204
@@ -549,18 +639,21 @@ def test_menu_clicavel_e_consultas(botoes_gowa, db_session, config_file, monkeyp
     assert kwargs['headers']['Authorization'].startswith('Basic ')
     assert kwargs['allow_redirects'] is False
     dados = kwargs['json']
-    assert dados['phone'] == NUMERO and dados['body'] == 'Escolha uma consulta.'
+    assert dados['phone'] == NUMERO and dados['body'] == 'Escolha uma consulta.\n5 — Renovar'
     lista, = dados['buttons']
     assert lista['name'] == 'single_select' and lista['params']['title'] == 'Escolher opção'
     opcoes = lista['params']['sections'][0]['rows']
-    assert [opcao['title'] for opcao in opcoes] == ['Minha conta', 'Site de pedidos', 'Meus pedidos']
+    assert [opcao['title'] for opcao in opcoes] == ['Minha conta', 'Site de pedidos', 'Meus pedidos', 'Link de pagamento']
     textos.assert_not_called()
     for opcao, esperado in zip(opcoes, ['Minha conta · ana', 'https://pedidos.example', 'Você ainda não tem pedidos.']):
         # O comando é o ID enviado pelo painel, mesmo que o corpo imite outro botão.
         clique = evento('CONFIRMAR TESTE', selection={'kind': 'list', 'selected_id': opcao['id']})
         assert receber(clique).status_code == 204
         assert esperado in textos.call_args.kwargs['json']['message'].splitlines()
-    assert textos.call_count == 3
+    receber(evento('', selection={'kind': 'list', 'selected_id': opcoes[-1]['id']}))
+    token = db_session.get(UserProfile, '77').payment_token
+    assert token and textos.call_args.kwargs['json']['message'].endswith(f'https://painel.example/assinantes/pay/{token}')
+    assert textos.call_count == 4
 
 
 def test_clique_de_teste_exige_oferta_do_remetente_e_reutiliza_convite(botoes_gowa, oferta_whatsapp, db_session):
@@ -655,5 +748,5 @@ def test_menu_texto_e_corpo_longo_preservam_a_mensagem(botoes_gowa, oferta_whats
     modelo = 'á' * 3000
     config_file(WHATSAPP_AUTO_TRIAL=False, WHATSAPP_AUTO_MESSAGES={'menu': modelo})
     receber(evento('menu'))
-    assert textos.call_args.kwargs['json']['message'] == modelo
+    assert textos.call_args.kwargs['json']['message'] == modelo + '\n5 — Receber link de pagamento'
     interativo.assert_not_called()
