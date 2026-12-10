@@ -166,6 +166,10 @@ class CouponUsage(db.Model):
 
 class Invitation(db.Model):
     __tablename__ = 'invitations'
+    # Identifica quem pediu o teste, independentemente de quem resgatar o link.
+    origem_autoatendimento = db.Column(db.String, nullable=True)
+    whatsapp_numero = db.Column(db.String(15), nullable=True)
+    whatsapp_sessao_gowa = db.Column(db.String, nullable=True)
     code = db.Column(db.String, primary_key=True)
     libraries = db.Column(db.String, nullable=False)
     screen_limit = db.Column(db.Integer, nullable=False)
@@ -205,6 +209,10 @@ class Invitation(db.Model):
     __table_args__ = (
         # PARCIAL: a esmagadora maioria das linhas tem isto a NULL, e um índice
         # completo sobre uma coluna assim indexa sobretudo nada.
+        db.Index('ix_invitations_auto_origem_data', origem_autoatendimento, created_at,
+                 sqlite_where=db.text('origem_autoatendimento IS NOT NULL')),
+        db.Index('ix_invitations_auto_data', created_at,
+                 sqlite_where=db.text('origem_autoatendimento IS NOT NULL')),
         db.Index('ix_invitations_deleted_at', deleted_at,
                  sqlite_where=db.text('deleted_at IS NOT NULL')),
     )

@@ -18,6 +18,7 @@ from ...utils.log_sanitizer import mask_code
 from ...utils.enderecos import endereco_publico
 from ...services import audit
 from ...services import telegram_vinculo
+from ...services.whatsapp_autoatendimento import confirmar_resgate
 from ...services.contactos_do_resgate import guardar_contactos
 from ...services.media_server.invitations import (
     CONTACTOS, ESTADO_HTTP, PEDIDO_INVALIDO,
@@ -494,7 +495,7 @@ def _registar_resgate(code, resultado, username):
     guarda.
     """
     if not resultado.get('success'):
-        return
+        return False
     audit.registar('convite.resgatar', alvo_tipo='convite', alvo_id=code, detalhes={
         'codigo': code,
         'usuario': username,
@@ -507,12 +508,20 @@ def _registar_resgate(code, resultado, username):
     # A nota do convite vai no aviso porque é ela que diz PARA QUEM ele era, e
     # é isso que o torna útil. Uma falha aqui nunca derruba o resgate: a pessoa
     # já tem acesso, e o aviso é sobre isso ter acontecido.
+    convite = {}
     try:
-        convite = data_manager.get_invitation(code) or {}
+        convite = data_manager.get_invitation(code, incluir_apagados=True) or {}
         notifier_manager.send_invite_claimed_admin_notification(
             username, code, convite.get('note'))
     except Exception as e:
         logger.warning(f"Não foi possível avisar o administrador do convite resgatado: {e}")
+    if convite.get('whatsapp_numero'):
+        usuario = resultado.get('user_data') or {}
+        try:
+            return confirmar_resgate(load_or_create_config(), convite, usuario)
+        except Exception:
+            logger.warning("Não foi possível verificar o WhatsApp para confirmar o resgate.")
+    return False
 
 
 @invites_api_bp.route('/claim', methods=['POST'])
@@ -547,7 +556,7 @@ def claim_invite_route():
         return jsonify(erro), _estado_http(erro)
 
     resultado = media_server.claim_invitation(data.get('code'), conta)
-    _registar_resgate(data.get('code'), resultado, getattr(conta, 'username', ''))
+    whatsapp_vinculado = _registar_resgate(data.get('code'), resultado, getattr(conta, 'username', ''))
 
     # ⚠️ **Isto NUNCA pode derrubar o resgate.** A conta já existe e o acesso à
     # mídia — que é o que interessa — já foi dado; o que vem a seguir é só
@@ -557,14 +566,14 @@ def claim_invite_route():
     # convite". É a mesma decisão do `_dar_acesso_aos_pedidos` e do aviso ao
     # administrador, logo acima.
     try:
-        _preparar_recolha_de_contactos(resultado)
+        _preparar_recolha_de_contactos(resultado, whatsapp_vinculado)
     except Exception as e:
         logger.warning(f"Não foi possível preparar a recolha de contactos: {e}")
 
     return jsonify(resultado)
 
 
-def _preparar_recolha_de_contactos(resultado):
+def _preparar_recolha_de_contactos(resultado, whatsapp_vinculado=False):
     """Diz à página que contactos pedir, e marca a sessão para os aceitar.
 
     ⚠️ Corre para TODO resgate, e não só para os de teste.
@@ -582,7 +591,7 @@ def _preparar_recolha_de_contactos(resultado):
         return
 
     user_data = resultado.setdefault('user_data', {})
-    codigo = _marcar_resgate_na_sessao(user_data.get('media_user_id'))
+    codigo = _marcar_resgate_na_sessao(user_data.get('media_user_id'), whatsapp_vinculado)
     if not codigo:
         # Sem identidade não há a quem gravar contactos: o resgate segue na
         # mesma (a conta já existe), só não se oferece o passo.
@@ -592,6 +601,8 @@ def _preparar_recolha_de_contactos(resultado):
 
     config = load_or_create_config()
     user_data['contact_channels'] = [c.canal for c in canais_ativos_no_resgate(config)]
+    if whatsapp_vinculado and 'whatsapp' in user_data['contact_channels']:
+        user_data['contact_channels'].remove('whatsapp')
     if 'telegram' in user_data['contact_channels']:
         user_data['telegram_link'] = telegram_vinculo.link_de_vinculo(config, codigo)
 
@@ -620,7 +631,7 @@ CHAVE_DO_RESGATE = 'resgate_recente'
 VALIDADE_DO_RESGATE = timedelta(hours=2)
 
 
-def _marcar_resgate_na_sessao(media_user_id):
+def _marcar_resgate_na_sessao(media_user_id, whatsapp_vinculado=False):
     """Guarda quem acabou de resgatar, para os passos seguintes da página."""
     if not media_user_id:
         return None
@@ -629,6 +640,7 @@ def _marcar_resgate_na_sessao(media_user_id):
     session[CHAVE_DO_RESGATE] = {
         'media_user_id': str(media_user_id),
         'codigo_telegram': codigo,
+        'whatsapp_vinculado': whatsapp_vinculado,
         'em': datetime.now(timezone.utc).isoformat(),
     }
     return codigo
@@ -700,6 +712,8 @@ def guardar_contactos_do_resgate(validated_data):
         }), 403
 
     dados = validated_data.dict() if hasattr(validated_data, 'dict') else validated_data.model_dump()
+    if marca.get('whatsapp_vinculado'):
+        dados.pop('whatsapp', None)
 
     resultado = guardar_contactos(
         data_manager, marca['media_user_id'], dados, load_or_create_config())

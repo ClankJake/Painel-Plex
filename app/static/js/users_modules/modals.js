@@ -59,7 +59,7 @@ export function showConfirmationModal({ title, message, confirmText, confirmClas
 export function showInviteDetailsModal(details) {
     const {
         code, created_at, expires_at, claimed_at, claimed_by_users, use_count, max_uses,
-        libraries, screen_limit, telegram_id, discord_id, note, trial_duration_minutes,
+        libraries, screen_limit, telegram_id, discord_id, whatsapp_numero, note, trial_duration_minutes,
         allow_downloads, overseerr_access,
     } = details;
     const claimedUsersList = claimed_by_users ? claimed_by_users : [];
@@ -134,6 +134,7 @@ export function showInviteDetailsModal(details) {
                 ${linha(i18n.allowDownloads || 'Downloads', marca(allow_downloads))}
                 ${linha(i18n.overseerrAccess || 'Acesso aos pedidos', marca(overseerr_access))}
                 ${telegram_id ? linha(i18n.preassignedTelegramId || 'ID do Telegram pré-atribuído', `<span class="font-mono">${sanitizeHTML(telegram_id)}</span>`) : ''}
+                ${whatsapp_numero ? linha(i18n.inviteWhatsapp || 'WhatsApp do convite', sanitizeHTML('+' + whatsapp_numero)) : ''}
                 ${discord_id ? linha(i18n.preassignedDiscordId || 'ID do Discord pré-atribuído', `<span class="font-mono">${sanitizeHTML(discord_id)}</span>`) : ''}
                 ${linha(i18n.libraries, `<span class="truncate block" title="${libList}">${libList}</span>`, 'col-span-2')}
             </div>

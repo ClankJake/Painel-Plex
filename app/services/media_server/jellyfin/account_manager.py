@@ -328,7 +328,10 @@ class JellyfinAccountManager(InvitationLifecycle):
 
         acesso_aos_pedidos = self._dar_acesso_aos_pedidos(user_id, username, email, invitation)
         perfil['overseerr_access'] = acesso_aos_pedidos
-        gravado = self.data_manager.set_user_profile(user_id, perfil) or {}
+        gravado = self.data_manager.set_user_profile(user_id, perfil, whatsapp_do_convite=invitation.get('whatsapp_numero')) or {}
+        if invitation.get('whatsapp_numero'):
+            # A página de resgate é pública e pode ser aberta por quem recebeu um link encaminhado.
+            gravado.pop('phone_number', None)
 
         # ⚠️ O "Como começar" da página de convite só mostra o passo dos pedidos
         # quando recebe o ENDEREÇO (ver `invite.js`). O backend do Plex mandava-o

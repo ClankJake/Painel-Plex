@@ -1,12 +1,12 @@
 # app/services/notifier_manager.py
 
-import base64
 import json
 import logging
 import uuid
 import time
 import html
 import re
+from urllib.parse import quote
 from datetime import datetime, timezone
 from tzlocal import get_localzone
 
@@ -18,6 +18,8 @@ from telebot import types
 from urllib3.util.retry import Retry
 from flask_babel import gettext as _
 
+from .gowa import cabecalhos as cabecalhos_gowa
+from .gowa_botoes import MensagemInterativa
 from ..config import load_or_create_config
 from ..utils.log_sanitizer import mask_url_credentials
 
@@ -570,13 +572,7 @@ class NotifierManager:
             #   • "utilizador:senha" -> Basic Auth (o correto para o GOWA)
             #   • qualquer outro     -> Bearer (proxies/forks que exijam token)
             url = f"{base_url}/send/message"
-            headers = {"Content-Type": "application/json"}
-            if api_key:
-                if ':' in api_key:
-                    encoded = base64.b64encode(api_key.encode('utf-8')).decode('ascii')
-                    headers["Authorization"] = f"Basic {encoded}"
-                else:
-                    headers["Authorization"] = f"Bearer {api_key}"
+            headers = cabecalhos_gowa(api_key)
             payload = {"phone": f"{phone}@s.whatsapp.net", "message": message}
 
         elif provider == "waha":
@@ -587,7 +583,7 @@ class NotifierManager:
                 headers["X-Api-Key"] = api_key
             payload = {
                 "session": instance or "default",
-                "chatId": f"{phone}@c.us",
+                "chatId": phone if phone.endswith("@lid") else f"{phone}@c.us",
                 "text": message,
             }
 
@@ -625,12 +621,7 @@ class NotifierManager:
 
         elif provider == "gowa":
             url = f"{base_url}/send/image"
-            headers = {"Content-Type": "application/json"}
-            if api_key:
-                if ':' in api_key:
-                    headers["Authorization"] = f"Basic {base64.b64encode(api_key.encode('utf-8')).decode('ascii')}"
-                else:
-                    headers["Authorization"] = f"Bearer {api_key}"
+            headers = cabecalhos_gowa(api_key)
             payload = {"phone": f"{phone}@s.whatsapp.net", "caption": caption, "image_url": image_url}
 
         elif provider == "waha":
@@ -677,7 +668,71 @@ class NotifierManager:
                 logger.warning("[ID: %s] Falha ao enviar imagem por WhatsApp. Reenviando como texto.", request_id)
                 # segue para o envio de texto abaixo
 
-        url, headers, payload = self._build_whatsapp_request(config, normalized, message)
+        self.enviar_texto_whatsapp(normalized, message, request_id, config)
+
+    def telefone_do_lid_waha(self, config, lid):
+        """Resolve o identificador privado no WAHA usando a mesma sessão do envio."""
+        sessao = (config.get('WHATSAPP_INSTANCE') or '').strip() or 'default'
+        base = config['WHATSAPP_API_URL'].strip().rstrip('/')
+        chave = (config.get('WHATSAPP_API_KEY') or '').strip()
+        url = f"{base}/api/{quote(sessao, safe='')}/lids/{quote(lid, safe='@')}"
+        try:
+            resposta = self._http.get(url, headers={'X-Api-Key': chave} if chave else {},
+                                      timeout=HTTP_TIMEOUT, allow_redirects=False)
+            if resposta.status_code in (404, 422):
+                return None
+            resposta.raise_for_status()
+            dados = resposta.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise NotificationError("Falha ao consultar o telefone no WAHA.") from exc
+        if not isinstance(dados, dict) or dados.get('lid') != lid:
+            return None
+        pn = dados.get('pn')
+        numero = re.fullmatch(r'([1-9][0-9]{7,14})@(?:c\.us|s\.whatsapp\.net)', pn) if isinstance(pn, str) else None
+        return numero[1] if numero else None
+
+    def enviar_resposta_whatsapp(self, destinatario, resposta, request_id, config, dispositivo=None):
+        if isinstance(resposta, MensagemInterativa):
+            # O GOWA limita o corpo em bytes. Preserve a mensagem personalizada inteira em texto.
+            if len(resposta.texto.encode('utf-8')) <= 4096:
+                if self._enviar_botoes_gowa(destinatario, resposta, config, dispositivo):
+                    logger.info("[ID: %s] GOWA aceitou a mensagem com botões.", request_id)
+                    return
+            else:
+                logger.warning("[ID: %s] GOWA: mensagem acima de 4096 bytes. Usando texto.", request_id)
+            resposta = resposta.texto
+        self.enviar_texto_whatsapp(destinatario, resposta, request_id, config, dispositivo)
+
+    def _enviar_botoes_gowa(self, destinatario, resposta, config, dispositivo):
+        url = config['WHATSAPP_API_URL'].strip().rstrip('/') + '/send/interactive'
+        headers = cabecalhos_gowa((config.get('WHATSAPP_API_KEY') or '').strip())
+        if dispositivo:
+            headers['X-Device-Id'] = dispositivo
+        payload = {'phone': destinatario, 'body': resposta.texto, 'buttons': resposta.botoes}
+        # Sem retry automático de POST: um timeout pode ocorrer depois do envio.
+        try:
+            retorno = requests.post(url, json=payload, headers=headers, timeout=HTTP_TIMEOUT, allow_redirects=False)
+        except requests.RequestException:
+            raise NotificationError('GOWA: falha de conexão ao enviar os botões.') from None
+        if retorno.status_code in (400, 404, 405, 413, 415, 422, 501):
+            logger.warning("GOWA recusou o envio dos botões (HTTP %s). Usando texto.", retorno.status_code)
+            return False
+        if not 200 <= retorno.status_code < 300:
+            raise NotificationError(f'GOWA: HTTP {retorno.status_code} ao enviar os botões.')
+        try:
+            dados = retorno.json()
+        except ValueError:
+            dados = None
+        resultado = dados.get('results') if isinstance(dados, dict) and dados.get('code') == 'SUCCESS' else None
+        if not isinstance(resultado, dict) or not resultado.get('message_id'):
+            raise NotificationError('GOWA: envio dos botões sem confirmação.')
+        return True
+
+    def enviar_texto_whatsapp(self, destinatario, message, request_id, config, dispositivo=None):
+        """Envia texto ao número internacional ou à conversa privada identificada pelo WAHA."""
+        url, headers, payload = self._build_whatsapp_request(config, destinatario, message)
+        if dispositivo:
+            headers["X-Device-Id"] = dispositivo
 
         try:
             response = self._http.post(url, json=payload, headers=headers, timeout=HTTP_TIMEOUT)

@@ -1,0 +1,60 @@
+{% set campo = 'block w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow' %}
+{% set rotulo = 'block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1' %}
+{% macro chave(id, titulo, descricao, agente=none, conectar=none) %}
+<label for="{{ id }}" class="flex items-center justify-between gap-4 p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700/50 cursor-pointer">
+    <span>
+        <span class="block font-semibold text-gray-900 dark:text-white">{{ titulo }}</span>
+        <span class="block text-xs text-gray-500 dark:text-gray-400">{{ descricao }}</span>
+    </span>
+    <span class="relative inline-flex shrink-0">
+        <input type="checkbox" role="switch" id="{{ id }}" class="sr-only peer"{% if agente %} data-agente="{{ agente }}" data-conectar="{{ conectar }}" disabled{% endif %}>
+        <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-disabled:opacity-50 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-2 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
+    </span>
+</label>
+{% endmacro %}
+{% macro editor(modelos, variaveis_bot, prefixo, atributo) %}
+        <p class="text-sm text-gray-500">{{ _('Deixe o campo vazio para usar a mensagem padrão exibida nele.') }}</p>
+        <div class="grid gap-4 md:grid-cols-2">
+            {% for chave, (titulo, padrao) in modelos.items() %}
+            <div>
+                <label class="{{ rotulo }}" for="{{ prefixo }}-{{ chave }}">{{ _(titulo) }}</label>
+                <textarea id="{{ prefixo }}-{{ chave }}" data-{{ atributo }}="{{ chave }}" class="{{ campo }}" rows="3" maxlength="4096" disabled placeholder="{{ padrao }}"></textarea>
+                {% if variaveis_bot(padrao) %}
+                <p class="text-xs text-gray-500">{{ _('Variáveis disponíveis') }} · {% for nome in variaveis_bot(padrao) %}<code>{{ '{' ~ nome ~ '}' }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+{% endmacro %}
+{% macro oferta(prefixo, painel) %}
+    <fieldset id="{{ painel }}" data-bibliotecas-teste data-url="{{ url_for('invites_api.bibliotecas_para_convites') }}">
+        <legend class="{{ rotulo }}">{{ _('Bibliotecas do teste') }}</legend>
+        <input type="hidden" id="{{ prefixo }}_LIBRARIES" disabled>
+        <div data-lista class="grid gap-2 sm:grid-cols-2"></div>
+        <p data-estado class="text-sm text-gray-500" role="status">{{ _('Carregando bibliotecas…') }}</p>
+        <button data-recarregar type="button" class="hidden text-sm font-semibold text-blue-600">{{ _('Tentar novamente') }}</button>
+        <template>
+            <label class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 p-3 dark:border-gray-700 cursor-pointer">
+                <span data-nome class="text-sm font-medium break-words"></span>
+                <span class="relative inline-flex shrink-0">
+                    <input type="checkbox" role="switch" class="sr-only peer">
+                    <span class="w-11 h-6 rounded-full bg-gray-300 dark:bg-gray-700 peer-checked:bg-blue-500 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:w-5 after:h-5 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-full"></span>
+                </span>
+            </label>
+        </template>
+    </fieldset>
+    <div class="grid gap-4 sm:grid-cols-3">
+        {% for id, titulo, minimo, maximo, dica in [(prefixo ~ '_DURATION', _('Duração do teste (min)'), 1, 43200, ''), (prefixo ~ '_VALIDITY', _('Validade do convite (min)'), 0, 10080, _('0 = não expira')), (prefixo ~ '_SCREENS', _('Telas simultâneas'), 0, 6, _('0 = ilimitadas'))] %}
+        <div>
+            <label class="{{ rotulo }}" for="{{ id }}">{{ titulo }}</label>
+            <div class="relative">
+                <input class="{{ campo }}{% if dica %} pr-32{% endif %}" id="{{ id }}" type="number" min="{{ minimo }}" max="{{ maximo }}"{% if dica %} aria-describedby="{{ id }}-dica"{% endif %}>
+                {% if dica %}
+                <span id="{{ id }}-dica" class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-gray-500 dark:text-gray-400">{{ dica }}</span>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    <p class="text-sm text-gray-500 dark:text-gray-400">{{ _('Cada contato pode gerar até 3 convites em 24 horas. WhatsApp e Telegram, juntos, podem gerar até 30 por hora. Solicitações repetidas recebem o mesmo convite enquanto ele estiver válido.') }}</p>
+{% endmacro %}

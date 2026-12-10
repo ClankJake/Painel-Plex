@@ -94,6 +94,12 @@ with app.app_context():
             VALUES ('utilizador.apagar_permanentemente', 'utilizador', '999', '2026-09-01',
                     '{"perfil":{"username":"fantasma"}}')
         '''))
+        db.session.execute(text('''
+            INSERT INTO invitations (code, libraries, screen_limit, allow_downloads, created_at,
+                trial_duration_minutes, max_uses, use_count, telegram_id, note)
+            VALUES ('bot-antigo', '[]', 1, 0, '2026-01-01', 120, 1, 0, '44', 'Autoatendimento no Telegram'),
+                   ('manual', '[]', 1, 0, '2026-01-01', 120, 1, 0, '45', 'Manual')
+        '''))
         db.session.commit()
         upgrade()
         erro = None
@@ -106,6 +112,8 @@ with app.app_context():
     print('RESULTADO:' + json.dumps({
         'erro': erro,
         'versao': uma('SELECT version_num FROM alembic_version'),
+        'origem_legada': uma("SELECT origem_autoatendimento FROM invitations WHERE code='bot-antigo'"),
+        'origem_manual': uma("SELECT origem_autoatendimento FROM invitations WHERE code='manual'"),
         'exclusao_anterior': uma("SELECT username FROM exclusoes_de_perfil WHERE media_user_id='999'"),
         'bloqueio_orfao': uma("SELECT COUNT(*) FROM blocked_users WHERE media_user_id='999'"),
         'notificacao_orfa': uma("SELECT COUNT(*) FROM notifications WHERE media_user_id='999'"),
@@ -146,7 +154,9 @@ def test_as_migracoes_correm_ate_ao_fim(resultado):
     assert resultado['erro'] is None, resultado['erro']
     # A revisão de topo. Muda sempre que entra uma migração nova — e é isso
     # que garante que a nova também correu até ao fim, e não só as anteriores.
-    assert resultado['versao'] == 'e8d5ac91f230'
+    assert resultado['versao'] == '71a4c92bc058'
+    assert resultado['origem_legada'] == 'telegram:44'
+    assert resultado['origem_manual'] is None
     assert resultado['exclusao_anterior'] == 'fantasma'
 
 

@@ -470,6 +470,7 @@
                     <nav class="flex gap-2 overflow-x-auto pb-2 msg-subtabs-scroll" data-msg-group="whatsapp" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;">
                         <button type="button" class="msg-subtab-button tab-button active whitespace-nowrap flex-shrink-0" data-msg-tab="sub">{{ _('Assinatura') }}</button>
                         <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="req">{{ _('Pedidos (Seerr)') }}</button>
+                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="auto">{{ _('Autoatendimento') }}</button>
                     </nav>
                     <div class="msg-subtab-panel" data-msg-group="whatsapp" data-msg-panel="sub">
 
@@ -525,7 +526,7 @@
                         <div>
                             <label for="WHATSAPP_INSTANCE" class="block mb-1.5 text-sm font-semibold text-gray-700 dark:text-gray-300">{{ _('Instância / Sessão') }}</label>
                             <input type="text" id="WHATSAPP_INSTANCE" class="block w-full p-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-emerald-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _('Obrigatório na Evolution API; usado como "session" no WAHA.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _('Informe a instância na Evolution API, a sessão no WAHA ou o ID do dispositivo para aplicar o webhook em um GOWA com vários números.') }}</p>
                         </div>
                     </div>
 
@@ -617,6 +618,9 @@
                 
                     
                                     </div>
+                    <div class="msg-subtab-panel hidden" data-msg-group="whatsapp" data-msg-panel="auto">
+                        {% include 'settings/whatsapp_autoatendimento.html' %}
+                    </div>
                     <div class="msg-subtab-panel hidden" data-msg-group="whatsapp" data-msg-panel="req">
 <div class="space-y-4 pt-4 mt-2 border-t border-gray-200 dark:border-gray-700/50">
                         <div>

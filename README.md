@@ -65,6 +65,30 @@ Daí saem as diferenças que você vai notar na interface. Onde um recurso não 
 
 ### Notificações
 -   **Cinco canais**: **Telegram**, **WhatsApp** (via Evolution API, GOWA ou WAHA), **Discord**, **Webhook genérico** e **notificação push**.
+-   **Autoatendimento no WhatsApp**. Envie `menu` ao número do painel para consultar a conta, receber o link do Seerr ou acompanhar seus cinco pedidos recentes. O link é o endereço definido em **Configurações → Conexões → URL do Seerr**. Use um endereço que os assinantes consigam abrir no celular.
+
+    Em **Configurações → Notificações → WhatsApp → Assinatura**, ative o canal e escolha o provedor. Na subaba **Autoatendimento**, ligue **Responder ao menu em conversas privadas**, clique em **Gerar segredo HEX** e copie o valor antes de salvar. Em **Mensagens do autoatendimento**, personalize o menu, as respostas e o formato de cada pedido. Deixe um campo vazio para usar o texto padrão.
+
+    No **GOWA 9.8 ou superior**, ative **Usar botões no GOWA** na subaba **Autoatendimento**. Ao enviar **menu**, o usuário pode tocar em **Escolher opção** e selecionar uma consulta ou um teste. Para o teste, o botão **Confirmar teste** aparece junto às condições. O recurso é experimental no GOWA e a exibição varia entre aparelhos. O usuário também pode enviar **menu texto** e responder com o número da opção. Em versões sem o envio interativo, o painel envia o texto quando o GOWA recusa a rota.
+
+    Para receber o link de pagamento da própria conta, o assinante envia **5**, escreve **pagamento** ou escolhe **Link de pagamento** no menu do GOWA. O painel identifica a conta pelo número da conversa privada e envia o endereço da página de renovação. Configure a **URL Base da Aplicação** com o endereço HTTPS público do painel. O administrador pode editar o texto que acompanha o link em **Mensagens do autoatendimento**.
+
+    Para oferecer testes, ligue **Aceitar solicitações de teste** nessa mesma subaba. Escolha as bibliotecas, a duração, as telas simultâneas e a validade do convite. O usuário envia **4**, lê as condições e responde **CONFIRMAR TESTE** em até dez minutos para receber o link da URL pública HTTPS do painel. O convite permite um único resgate. Pedidos repetidos do mesmo número recebem o link válido, mesmo se o provedor mudar. Um número com conta, teste já resgatado ou convite revogado não recebe outro teste. Uma exclusão permanente do perfil pelo administrador libera a elegibilidade de um teste resgatado.
+
+    A emissão automática permite até **3 novos convites por contato em 24 horas** e **30 por hora no painel**, somando WhatsApp e Telegram. Reenviar o mesmo link não consome a cota. O administrador pode criar convites manualmente pelo painel.
+
+    O convite de teste solicitado pelo WhatsApp guarda o número da conversa. Após o resgate, o painel vincula esse número ao perfil e envia uma confirmação com a duração do teste e a data e hora de término no fuso do painel. O texto pode ser editado em **Mensagens do autoatendimento → Confirmação do resgate do teste**.
+
+    Use a URL de webhook exibida no painel e o mesmo segredo no provedor:
+
+    | Provedor | Configuração do webhook |
+    | --- | --- |
+    | GOWA | Use **Salvar e aplicar no GOWA** se sua versão aceitar webhooks por dispositivo. Se houver vários números, informe o ID em **Instância / Sessão**. Para a configuração manual, adicione a URL a `WHATSAPP_WEBHOOK`, inclua o evento `message` e defina `WHATSAPP_WEBHOOK_SECRET`. |
+    | Evolution API v2 | No webhook da instância configurada no painel, selecione `MESSAGES_UPSERT`, desative **Webhook por eventos** e defina o cabeçalho personalizado `X-Webhook-Secret` com o segredo. |
+    | WAHA | No webhook da sessão configurada no painel, selecione `message` e preencha `hmac.key` com o segredo. A configuração por ambiente usa `WHATSAPP_HOOK_HMAC_KEY`. |
+
+    Salve as configurações do painel, aplique as do provedor e envie `menu` de outro celular. As consultas pessoais exigem que o número esteja cadastrado em um único perfil.
+
 -   **Push no celular e no navegador**: Com o painel instalado no Android ou no iPhone (adicionado à tela de início), ou apenas com as notificações do navegador ligadas no computador, os avisos chegam **mesmo com o painel fechado**. Cada pessoa liga no próprio aparelho, pelo sino do painel. O **administrador** é avisado de cada pagamento confirmado e de cada pedido de conteúdo novo à espera de aprovação; o **usuário**, do vencimento, da renovação e do andamento dos pedidos dele. Não precisa de conta em serviço nenhum: o painel gera as próprias chaves na primeira vez que você liga a opção (Configurações > Notificações > Push). Só exige que o painel esteja em **HTTPS** — é o que o navegador pede.
     > 🛡️ A senha de uma conta recriada e o link de "esqueci minha senha" **nunca** vão por push: eles aparecem na tela de bloqueio, à vista de quem estiver perto. Continuam indo pelos canais pessoais.
 -   **Mensagens personalizáveis** por evento: vencimento, renovação, reativação, fim de teste, credenciais de acesso, recuperação de senha e avisos em massa.

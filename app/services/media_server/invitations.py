@@ -319,6 +319,9 @@ class InvitationLifecycle:
                 # Um convite removido que NINGUÉM resgatou não guarda histórico
                 # nenhum, e a única razão para a linha ficar era essa: o código
                 # volta a estar livre.
+                if existente.get('origem_autoatendimento'):
+                    return {"success": False, "erro": CONFLITO,
+                            "message": _("Este código pertence ao histórico de testes do autoatendimento.")}
                 if existente.get('claimed_by_users'):
                     return {"success": False, "erro": CONFLITO, "message": _(
                         "Este código já foi usado num convite anterior, que foi resgatado. "
@@ -356,6 +359,9 @@ class InvitationLifecycle:
             "use_count": 0,
             "claimed_by_users": [],
             "note": (kwargs.get('note') or '').strip() or None,
+            "origem_autoatendimento": kwargs.get("origem_autoatendimento"),
+            "whatsapp_numero": kwargs.get("whatsapp_numero"),
+            "whatsapp_sessao_gowa": kwargs.get("whatsapp_sessao_gowa"),
             **contactos,
         }
 

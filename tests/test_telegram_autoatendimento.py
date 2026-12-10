@@ -10,7 +10,7 @@ from app.services.telegram_autoatendimento import segredo
 @pytest.fixture()
 def config_bot(config_file, db_session):
     return config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1', ADMIN_USER='dono',
-                       APP_BASE_URL='https://painel.example', AUTO_BOT_ENABLED=True,
+                       APP_BASE_URL='https://painel.example', TELEGRAM_ENABLED=True, AUTO_BOT_ENABLED=True,
                        TELEGRAM_BOT_TOKEN='123:' + 'x' * 32, AUTO_BOT_SUPPORT='@suporte',
                        AUTO_BOT_TRIAL=True, AUTO_BOT_LIBRARIES='Filmes', AUTO_BOT_VALIDITY=30,
                        AUTO_BOT_DURATION=120, AUTO_BOT_SCREENS=1)
@@ -45,6 +45,45 @@ def test_menu_privado(client, enviar):
     assert {b for row in botoes for b in row} == {'Minha conta', 'Renovar acesso', 'Solicitar teste', 'Falar com suporte'}
     assert url(enviar('Falar com suporte')) == 'https://t.me/suporte'
     assert url(enviar('Renovar acesso')).endswith('/account')
+
+
+@pytest.mark.parametrize('agente,atendimento,outro', [
+    ('TELEGRAM_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED'),
+    ('WHATSAPP_ENABLED', 'WHATSAPP_AUTO_ENABLED', 'AUTO_BOT_ENABLED'),
+])
+def test_desligar_agente_exige_reativar_seu_autoatendimento(client, config_file, enviar, agente, atendimento, outro):
+    config_file(WHATSAPP_ENABLED=True, WHATSAPP_AUTO_ENABLED=True, WHATSAPP_PROVIDER='gowa',
+                WHATSAPP_API_URL='https://gowa.example', WHATSAPP_WEBHOOK_SECRET='segredo-de-teste')
+    entrar(client, '1', 'admin')
+    settings = '/api/system/settings'
+    # Um formulário antigo pode enviar a chave do atendimento ainda marcada.
+    assert client.post(settings, json={agente: False, atendimento: True}).json['success']
+    salvo = config_file()
+    assert salvo[atendimento] is False and salvo[outro] is True
+    assert client.get(settings).json[atendimento] is False
+
+    if agente == 'TELEGRAM_ENABLED':
+        assert enviar('Confirmar teste').status_code == 204
+        assert Invitation.query.count() == 0
+        assert client.post('/api/telegram/conectar').status_code == 400
+    else:
+        assert client.post('/api/whatsapp/webhook', json={}).status_code == 204
+        assert client.post('/api/whatsapp/gowa/aplicar', json={}).status_code == 400
+        assert enviar('/start').json['method'] == 'sendMessage'
+
+    assert client.post(settings, json={agente: True}).json['success']
+    assert client.get(settings).json[atendimento] is False
+    assert client.post(settings, json={atendimento: True}).json['success']
+    assert client.get(settings).json[atendimento] is True
+
+
+def test_corrige_configuracao_antiga_sem_reativar_atendimento(config_file):
+    from app.config import load_or_create_config
+
+    config_file(TELEGRAM_ENABLED=False, AUTO_BOT_ENABLED=True, WHATSAPP_ENABLED=False, WHATSAPP_AUTO_ENABLED=True)
+    load_or_create_config()
+    salvo = config_file()
+    assert salvo['AUTO_BOT_ENABLED'] is False and salvo['WHATSAPP_AUTO_ENABLED'] is False
 
 
 def test_teste_repetido_expirado_e_resgatado(enviar, db_session, monkeypatch):

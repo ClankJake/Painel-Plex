@@ -90,7 +90,7 @@ def desvincular():
 @limiter.exempt
 def receber():
     config = load_or_create_config()
-    if not config.get('TELEGRAM_BOT_TOKEN') or not (config.get('AUTO_BOT_ENABLED') or config.get('TELEGRAM_ENABLED')):
+    if config.get('TELEGRAM_ENABLED') is not True or not config.get('TELEGRAM_BOT_TOKEN'):
         return '', 204
     assinatura = request.headers.get('X-Telegram-Bot-Api-Secret-Token', '')
     if not hmac.compare_digest(assinatura.encode(), segredo(config).encode()):
@@ -105,7 +105,7 @@ def receber():
     if (chat.get('type') != 'private' or not isinstance(chat.get('id'), int)
             or chat['id'] <= 0 or chat['id'] != msg.get('from', {}).get('id') or not isinstance(texto, str)):
         return '', 204
-    if config.get('TELEGRAM_ENABLED') and telegram_vinculo.receber_inicio(config, texto.strip(), chat['id']):
+    if telegram_vinculo.receber_inicio(config, texto.strip(), chat['id']):
         logger.info("Telegram: início do vínculo recebido; aguardando confirmação na página do convite.")
         return jsonify(method='sendMessage', chat_id=chat['id'], text=mensagem(config, 'confirmar'))
     if not config.get('AUTO_BOT_ENABLED'):

@@ -24,7 +24,7 @@ from ...extensions import media_server, stats_manager, efi_manager, mercado_pago
 # "'NoneType' object has no attribute ...". Importamos o MÓDULO e acedemos ao
 # atributo em tempo de execução, quando já está preenchido.
 from ... import extensions as _ext
-from ...config import load_or_create_config, save_app_config, is_configured
+from ...config import desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
 from ...logging_config import LOG_LEVELS, apply_log_level
 from ...models import User
 from ..auth import admin_required, login_required
@@ -316,6 +316,9 @@ def _handle_settings():
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
             'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
             'BULK_SEND_INTERVAL_SECONDS',
+            'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_AUTO_MESSAGES', 'WHATSAPP_WEBHOOK_SECRET', 'WHATSAPP_GOWA_BUTTONS',
+            'WHATSAPP_AUTO_TRIAL', 'WHATSAPP_AUTO_LIBRARIES', 'WHATSAPP_AUTO_DURATION',
+            'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'WHATSAPP_ENABLED', 'WHATSAPP_PROVIDER', 'WHATSAPP_API_URL', 'WHATSAPP_API_KEY', 'WHATSAPP_INSTANCE', 'WHATSAPP_DEFAULT_COUNTRY_CODE', 'WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE', 'WHATSAPP_EXPIRATION_MESSAGE_TEMPLATE', 'WHATSAPP_RENEWAL_MESSAGE_TEMPLATE', 'WHATSAPP_REACTIVATION_MESSAGE_TEMPLATE', 'WHATSAPP_TRIAL_END_MESSAGE_TEMPLATE', 'WHATSAPP_TRIAL_EXTENDED_MESSAGE_TEMPLATE', 'WHATSAPP_BULK_MESSAGE_TEMPLATE',
             'TELEGRAM_MEDIA_REQUEST_MESSAGE_TEMPLATE', 'WHATSAPP_MEDIA_REQUEST_MESSAGE_TEMPLATE', 'DISCORD_MEDIA_REQUEST_MESSAGE_TEMPLATE',
             'PRORATION_ENABLED', 'PRORATION_MIN_CHARGE', 'PRORATION_MIN_DAYS', 'PRORATION_FREE_BELOW_MINIMUM',
@@ -368,6 +371,7 @@ def _handle_settings():
         
         numeric_fields = [
             'AUTO_BOT_DURATION', 'AUTO_BOT_VALIDITY', 'AUTO_BOT_SCREENS',
+            'WHATSAPP_AUTO_DURATION', 'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'DAYS_TO_REMOVE_BLOCKED_USER', 'DAYS_TO_NOTIFY_EXPIRATION',
             'CLEANUP_PENDING_PAYMENTS_DAYS', 'IMAGE_CACHE_MAX_AGE_DAYS',
             'PAYMENT_LINK_GRACE_PERIOD_DAYS', 'PAYMENT_TOKEN_VALIDITY_DAYS',
@@ -397,15 +401,21 @@ def _handle_settings():
             if field in new_data:
                 value = new_data[field]
                 
+                if (field in ('TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
+                        and not isinstance(value, bool)):
+                    return jsonify(success=False, message=_('Selecione uma opção válida para o canal e o autoatendimento.')), 400
+
                 # Ignora as chaves escondidas pela interface
                 if isinstance(value, dict) and "is_set" in value:
                     continue
 
                 if field == 'TELEGRAM_BOT_TOKEN' and isinstance(value, str):
                     value = value.strip()
-                if field == 'AUTO_BOT_VALIDITY' and not str(value).strip().isdecimal():
+                if field in ('AUTO_BOT_DURATION', 'WHATSAPP_AUTO_DURATION') and not str(value).strip().isdecimal():
+                    return jsonify(success=False, message=_('Informe a duração do teste em minutos inteiros.')), 400
+                if field in ('AUTO_BOT_VALIDITY', 'WHATSAPP_AUTO_VALIDITY') and not str(value).strip().isdecimal():
                     return jsonify(success=False, message=_('Informe a validade do convite em minutos inteiros, ou 0 para não expirar.')), 400
-                if field == 'AUTO_BOT_SCREENS' and str(value).strip() not in ('0', '1', '2', '3', '4', '5', '6'):
+                if field in ('AUTO_BOT_SCREENS', 'WHATSAPP_AUTO_SCREENS') and str(value).strip() not in ('0', '1', '2', '3', '4', '5', '6'):
                     return jsonify(success=False, message=_('Informe um número inteiro de 0 a 6 para as telas simultâneas.')), 400
                 if field in numeric_fields: 
                     # 🚀 OTIMIZAÇÃO: Conversão segura (Evita ValueError e corrupção da DB)
@@ -447,7 +457,9 @@ def _handle_settings():
             config_to_update['PLEX_URL'] = new_data['plex_url']
             
         from ...services.telegram_autoatendimento import validar
-        erro_bot = validar(config_to_update)
+        from ...services.whatsapp_autoatendimento import validar as validar_whatsapp
+        desativar_autoatendimento_sem_agente(config_to_update)
+        erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400
         if not save_app_config(config_to_update):
@@ -615,7 +627,7 @@ def _handle_settings():
         'MERCADOPAGO_ACCESS_TOKEN', 'MERCADOPAGO_WEBHOOK_SECRET', 'GATES2B_AUTH_TOKEN', 'OVERSEERR_API_KEY',
         # A chave da API de WhatsApp é uma credencial: nunca deve viajar em claro
         # para o navegador, tal como as restantes.
-        'WHATSAPP_API_KEY',
+        'WHATSAPP_API_KEY', 'WHATSAPP_WEBHOOK_SECRET',
         # 🛡️ A chave PRIVADA do VAPID assina cada notificação em nome deste
         # painel. Quem a tiver consegue entregar notificações que os aparelhos
         # aceitam como sendo daqui.

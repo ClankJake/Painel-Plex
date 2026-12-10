@@ -10,6 +10,8 @@ from typing import Dict, Any, Optional, List
 from flask_babel import gettext as _
 from ..config import load_or_create_config
 from ..utils.log_sanitizer import mask_email
+from ..utils.identity import same_user
+from .media_server.jellyfin.identity import mesma_conta
 
 logger = logging.getLogger(__name__)
 
@@ -371,7 +373,7 @@ class OverseerrManager:
     # --- LÓGICA DE PEDIDOS (OTIMIZADA) ---
 
     def get_user_requests(self, email: str, limit: int = 10, filter: str = 'all', skip: int = 0,
-                          username: str = None) -> Dict[str, Any]:
+                          username: str = None, *, conta_de_midia=None) -> Dict[str, Any]:
         """
         Busca os pedidos de um utilizador. 
         Otimizado com processamento paralelo para buscar as imagens do TMDB rapidamente.
@@ -383,9 +385,20 @@ class OverseerrManager:
             return {"success": False, "message": _("Integração com o sistema de pedidos desativada.")}
 
         user = self.find_user(email=email, username=username)
-        if not user:
+        if not user or not user.get("id"):
             return {"success": False, "message": _("Usuário não encontrado no sistema de pedidos.")}
-        
+
+        # No WhatsApp, uma coincidência de nome ou e-mail no Seerr não basta
+        # para entregar o histórico de pedidos a um telefone.
+        if conta_de_midia is not None:
+            servidor, identificador = conta_de_midia
+            corresponde = (
+                (servidor == 'plex' and same_user(identificador, user.get('plexId')))
+                or (servidor == 'jellyfin' and mesma_conta(identificador, user.get('jellyfinUserId')))
+            )
+            if not corresponde:
+                return {"success": False, "message": _("Não foi possível confirmar sua conta no Seerr.")}
+
         params = {
             "take": limit, "skip": skip, "filter": filter,
             "sort": "added", "requestedBy": user.get("id")

@@ -17,6 +17,17 @@ CONFIG_DIR = os.environ.get('PAINEL_PLEX_CONFIG_DIR') or os.path.join(
 )
 CONFIG_FILE = os.path.join(CONFIG_DIR, 'config.json')
 
+def desativar_autoatendimento_sem_agente(config):
+    """Desliga os atendimentos cujos canais estão desativados, inclusive em configurações antigas."""
+    alterado = False
+    for agente, atendimento in (('TELEGRAM_ENABLED', 'AUTO_BOT_ENABLED'),
+                               ('WHATSAPP_ENABLED', 'WHATSAPP_AUTO_ENABLED')):
+        if config.get(agente) is not True and config.get(atendimento, False) is not False:
+            config[atendimento] = False
+            alterado = True
+    return alterado
+
+
 def load_or_create_config():
     """
     Carrega a configuração do config.json ou cria um ficheiro padrão se não existir.
@@ -208,6 +219,15 @@ def load_or_create_config():
             "RECOMMENDATIONS_RESPECT_PRIVACY": True,
             "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
             "WHATSAPP_ENABLED": False,
+            "WHATSAPP_AUTO_ENABLED": False,
+            "WHATSAPP_GOWA_BUTTONS": False,
+            "WHATSAPP_AUTO_TRIAL": False,
+            "WHATSAPP_AUTO_LIBRARIES": '',
+            "WHATSAPP_AUTO_DURATION": 120,
+            "WHATSAPP_AUTO_VALIDITY": 30,
+            "WHATSAPP_AUTO_SCREENS": 1,
+            "WHATSAPP_AUTO_MESSAGES": {},
+            "WHATSAPP_WEBHOOK_SECRET": "",
             "WHATSAPP_PROVIDER": "evolution",
             "WHATSAPP_API_URL": "",
             "WHATSAPP_API_KEY": "",
@@ -426,6 +446,14 @@ def load_or_create_config():
             _set_default("RECOMMENDATIONS_GENRE_LOOKUP_LIMIT", 40)
             # Tabela de níveis personalizável. Lista vazia = usa a tabela padrão do código.
             _set_default("WHATSAPP_ENABLED", False)
+            _set_default("WHATSAPP_AUTO_ENABLED", False)
+            _set_default("WHATSAPP_GOWA_BUTTONS", False)
+            _set_default("WHATSAPP_AUTO_TRIAL", False)
+            for campo in ('LIBRARIES', 'DURATION', 'VALIDITY', 'SCREENS'):
+                _set_default('WHATSAPP_AUTO_' + campo, config['AUTO_BOT_' + campo])
+            _set_default("WHATSAPP_AUTO_MESSAGES", {})
+            _remover_obsoleta("WHATSAPP_REQUESTS_URL")
+            _set_default("WHATSAPP_WEBHOOK_SECRET", "")
             _set_default("WHATSAPP_PROVIDER", "evolution")
             _set_default("WHATSAPP_API_URL", "")
             _set_default("WHATSAPP_API_KEY", "")
@@ -567,7 +595,7 @@ def load_or_create_config():
 
             # Persiste no disco qualquer valor que tenha sido preenchido/corrigido nesta migração,
             # para que a correção não precise ser refeita a cada arranque.
-            if config_was_modified:
+            if desativar_autoatendimento_sem_agente(config) or config_was_modified:
                 save_app_config(config)
 
             log_file_path = config.get("LOG_FILE")

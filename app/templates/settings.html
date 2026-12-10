@@ -3,6 +3,7 @@
 {% block title %}{{ _('Configurações') }} - {{ app_title }}{% endblock %}
 
 {% block extra_head %}
+<script type="importmap">{{ {'imports': importacoes}|tojson }}</script>
 <style>
     /* ⚠️ NÃO REDEFINIR AQUI AS CLASSES DAS ABAS.
 
