@@ -209,9 +209,15 @@ class FakeDataManager:
                 return profile
         return None
 
+    def pode_indicar(self, media_user_id):
+        perfil = self.get_user_profile(media_user_id) or {}
+        return (bool(perfil) and (not perfil.get("trial_end_date") or bool(perfil.get("expiration_date")))
+                and self.user_has_completed_payment(media_user_id, assinatura_paga=True))
+
     def get_user_profile_by_referral_code(self, code):
         for profile in self.profiles.values():
-            if (profile.get("referral_code") or "").upper() == str(code).strip().upper():
+            if ((profile.get("referral_code") or "").upper() == str(code).strip().upper()
+                    and self.pode_indicar(profile["media_user_id"])):
                 return profile
         return None
 
@@ -228,6 +234,8 @@ class FakeDataManager:
 
     # --- Indicações (equivalentes em memória das operações atómicas) ---
     def set_user_referral_code(self, media_user_id, code):
+        if not self.pode_indicar(media_user_id):
+            return None
         profile = self.profiles.setdefault(_id(media_user_id), {"media_user_id": _id(media_user_id)})
         if not profile.get("referral_code"):
             profile["referral_code"] = code
@@ -259,6 +267,8 @@ class FakeDataManager:
         return max(0.0, perfil.get('referral_credit', 0) - self.get_reserved_referral_credit(media_user_id))
 
     def vincular_indicacao(self, indicado, indicador):
+        if not self.pode_indicar(indicador):
+            return False
         atual = indicador
         vistos = {_id(indicado)}
         while atual is not None:
@@ -273,6 +283,7 @@ class FakeDataManager:
     def entregar_recompensa(self, indicado, indicador, limite, *, credito=None, calcular_vencimento=None):
         perfil = self.profiles[_id(indicado)]
         if (perfil.get("referral_rewarded") or not self.user_has_completed_payment(indicado)
+                or not self.pode_indicar(indicador)
                 or (limite and self.count_rewarded_referrals(indicador) >= limite)):
             return None
         if credito is not None:

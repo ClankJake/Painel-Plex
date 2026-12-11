@@ -1177,8 +1177,10 @@ def get_my_referral_info():
     except (TypeError, ValueError):
         return jsonify({"success": False, "message": _("Usuário inválido.")}), 400
 
-    code = extensions.referral_manager.get_or_create_code(media_user_id)
     stats = extensions.referral_manager.get_referral_stats(media_user_id)
+    code = stats['code']
+    if stats['pode_indicar'] and not code:
+        code = stats['code'] = extensions.referral_manager.get_or_create_code(media_user_id)
 
     # O link aponta para a página pública de convite, com o código anexado.
     base_url = (config.get("APP_BASE_URL") or request.host_url).rstrip('/')

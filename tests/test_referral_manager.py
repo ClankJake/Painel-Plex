@@ -58,6 +58,8 @@ class TestGeracaoDeCodigos:
     def test_codigo_criado_na_primeira_utilizacao(self, cenario):
         gestor, dm, _subs = cenario
 
+        assert gestor.get_or_create_code(2) is None
+        dm.paid_users.add("2")
         codigo = gestor.get_or_create_code(2)
 
         assert len(codigo) == CODE_LENGTH
@@ -142,7 +144,7 @@ class TestRegisterReferral:
                 1: {"media_user_id": 1, "username": "ana", "referral_code": "ABCD2345"},
                 2: {"media_user_id": 2, "username": "bruno"},
             },
-            paid_users=[2],
+            paid_users=[1, 2],
         )
 
         resultado = ReferralManager(dm).register_referral(2, "ABCD2345")
@@ -306,7 +308,7 @@ class TestGetReferralStats:
             1: {"media_user_id": 1, "username": "ana", "referral_code": "ABCD2345", "referral_credit": 10.0},
             2: {"media_user_id": 2, "username": "bruno", "referred_by": 1, "referral_rewarded": True},
             3: {"media_user_id": 3, "username": "carla", "referred_by": 1, "referral_rewarded": False},
-        })
+        }, paid_users=[1])
 
         stats = ReferralManager(dm).get_referral_stats(1)
 
@@ -360,13 +362,7 @@ class TestConsumeCredit:
 
 
 class TestRecompensaRetida:
-    """🎁 A recompensa só é ENTREGUE a quem já é assinante.
-
-    A indicação conta e fica registada — o mérito de ter trazido alguém é de
-    quem indicou. O que espera é a entrega, até ele próprio pagar. Sem isto,
-    uma conta de TESTE (que num servidor de contas locais não custa nada de
-    criar e nada liga à mesma pessoa) acumulava dias e crédito sem nunca pagar.
-    """
+    """Indicações registradas pela regra antiga aguardam a assinatura de quem indicou."""
 
     def _cenario(self, configurar, quem_pagou):
         configurar()
@@ -501,10 +497,10 @@ class TestRecompensaRetida:
 @pytest.mark.integration
 class TestIndicacoesNoBanco:
     def test_bloqueia_ciclo_longo_e_permite_indicador_com_ancestral_excluido(self, data_manager):
-        for uid in ('ana', 'bia', 'carla'):
-            data_manager.set_user_profile(uid, {'username': uid})
-        assert data_manager.vincular_indicacao('bia', 'ana')
-        assert data_manager.vincular_indicacao('carla', 'bia')
+        data_manager.set_user_profile('ana', {'username': 'ana'})
+        data_manager.set_user_profile('bia', {'username': 'bia', 'referred_by': 'ana'})
+        data_manager.set_user_profile('carla', {'username': 'carla', 'referred_by': 'bia'})
+        data_manager.add_manual_payment('carla', 'carla', 10, 'Assinatura', '2026-01-01')
         assert not data_manager.vincular_indicacao('ana', 'carla')
         data_manager.delete_user_profile('ana')
         data_manager.set_user_profile('dani', {'username': 'dani'})
@@ -522,10 +518,11 @@ class TestIndicacoesNoBanco:
         configurar(REFERRAL_MAX_REWARDS_PER_USER=1, REFERRAL_REWARD_TYPE=tipo)
         vencimento = datetime.now(timezone.utc) + timedelta(days=30)
         data_manager.set_user_profile('ana', {'username': 'ana', 'expiration_date': vencimento.isoformat()})
+        data_manager.add_manual_payment('ana', 'ana', 10, 'Assinatura', '2026-01-01')
         for uid in ('bia', 'carla'):
             data_manager.set_user_profile(uid, {'username': uid})
             assert data_manager.vincular_indicacao(uid, 'ana')
-        for uid in ('ana', 'bia', 'carla'):
+        for uid in ('bia', 'carla'):
             data_manager.add_manual_payment(uid, uid, 10, 'Assinatura', '2026-01-01')
         db_session.commit()
         perfil_antigo = data_manager.get_user_profile('ana')
@@ -607,6 +604,7 @@ def test_link_publico_preserva_convites_pessoais(client, data_manager, config_fi
 
     config_file(IS_CONFIGURED=True, REFERRAL_ENABLED=True, REFERRAL_DEFAULT_INVITE_CODE='CONVITE123')
     data_manager.set_user_profile('ana', {'username': 'Ana', 'referral_code': 'ANA10'})
+    data_manager.add_manual_payment('ana', 'Ana', 10, 'Assinatura', '2026-01-01')
     convite = {'code': 'CONVITE123'}
     monkeypatch.setattr(extensions.media_server.invites, 'get_invitation_by_code', lambda code: (convite, ''))
 
@@ -621,3 +619,71 @@ def test_link_publico_preserva_convites_pessoais(client, data_manager, config_fi
     assert client.get('/r/desconhecido').status_code == 404
     with client.session_transaction() as sessao:
         assert 'pending_referral_code' not in sessao
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize('codigo_antigo', [None, 'ANA10'])
+def test_indicacao_so_abre_apos_converter_teste_em_assinatura(
+    client, data_manager, db_session, config_file, codigo_antigo
+):
+    from datetime import datetime, timedelta, timezone
+    from app.models import PixPayment
+    from tests.test_users_api_authorization import _autenticar
+
+    config_file(IS_CONFIGURED=True, REFERRAL_ENABLED=True)
+    fim_do_teste = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    data_manager.set_user_profile('17', {
+        'username': 'Ana', 'trial_end_date': fim_do_teste, 'referral_code': codigo_antigo,
+    })
+    data_manager.set_user_profile('18', {'username': 'Bia', 'trial_end_date': fim_do_teste})
+    visitante = client.application.test_client()
+    _autenticar(client, '17', 'user')
+    _autenticar(visitante, '18', 'user')
+
+    def verificar_bloqueio():
+        info = client.get('/api/users/referral/me').get_json()
+        assert info['enabled'] and not info['pode_indicar']
+        assert info['code'] is None and info['link'] is None
+        assert data_manager.set_user_referral_code('17', 'NOVOCOD') is None
+        assert data_manager.get_user_profile('17')['referral_code'] == codigo_antigo
+        assert not data_manager.vincular_indicacao('18', '17')
+        if codigo_antigo:
+            with visitante.application.app_context():
+                assert visitante.get('/r/ANA10').status_code == 404
+                with visitante.session_transaction() as sessao:
+                    assert 'pending_referral_code' not in sessao
+                rejeitada = visitante.post('/api/users/referral/claim', json={'code': codigo_antigo})
+                assert rejeitada.status_code == 400
+            assert data_manager.get_user_profile('18')['referred_by'] is None
+
+    verificar_bloqueio()
+    data_manager.add_manual_payment('17', 'Ana', 0, 'Cupom integral', '2026-01-01')
+    upgrade = data_manager.add_manual_payment('17', 'Ana', 5, 'Upgrade', '2026-01-02')
+    db_session.get(PixPayment, upgrade['txid']).is_proration = True
+    cobranca = data_manager.add_manual_payment('17', 'Ana', 20, 'Assinatura', '2026-01-03')
+    pagamento = db_session.get(PixPayment, cobranca['txid'])
+    pagamento.status = 'ATIVA'
+    db_session.commit()
+
+    # Encerrar o teste e emitir a cobrança ainda não confirma a assinatura.
+    data_manager.set_user_profile('17', {'trial_end_date': None})
+    verificar_bloqueio()
+
+    pagamento.status = 'CONCLUIDA'
+    db_session.commit()
+    data_manager.set_user_profile('17', {'expiration_date': '2026-02-03'})
+    info = client.get('/api/users/referral/me').get_json()
+    assert info['pode_indicar'] and info['code']
+    if codigo_antigo:
+        assert info['code'] == codigo_antigo
+    assert info['link'].endswith('/r/' + info['code'])
+    with visitante.application.app_context():
+        assert visitante.get('/r/' + info['code']).status_code == 200
+        assert visitante.post('/api/users/referral/claim', json={'code': info['code']}).status_code == 200
+        assert data_manager.get_user_profile('18')['referred_by'] == '17'
+        assert not visitante.get('/api/users/referral/me').get_json()['pode_indicar']
+
+    # Uma conta que volte a estar em teste não pode indicar com um link já emitido.
+    data_manager.set_user_profile('17', {'expiration_date': None, 'trial_end_date': fim_do_teste})
+    assert not client.get('/api/users/referral/me').get_json()['link']
+    assert visitante.get('/r/' + info['code']).status_code == 404

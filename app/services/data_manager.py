@@ -779,11 +779,12 @@ class DataManager:
             return None
 
     def get_user_profile_by_referral_code(self, code):
-        """Localiza o dono de um código de indicação (case-insensitive)."""
+        """Localiza quem pode indicar pelo código, inclusive para links já emitidos."""
         if not code:
             return None
         try:
             profile = UserProfile.query.filter(
+                self._requisitos_para_indicar(),
                 func.upper(UserProfile.referral_code) == str(code).strip().upper()
             ).first()
             return self._row_to_dict(profile) if profile else None
@@ -801,6 +802,25 @@ class DataManager:
             consulta = consulta.where(PixPayment.value > 0, PixPayment.is_proration.is_(False))
         return consulta.exists()
 
+    @classmethod
+    def _requisitos_para_indicar(cls):
+        # Como em estado_do_teste, um vencimento de assinatura substitui os
+        # dados do teste. Só o fim do teste, por si só, não libera o programa.
+        fora_de_teste = or_(
+            func.coalesce(UserProfile.trial_end_date, '') == '',
+            func.coalesce(UserProfile.expiration_date, '') != '',
+        )
+        return fora_de_teste & cls._pagamento_confirmado(UserProfile.media_user_id, assinatura_paga=True)
+
+    @classmethod
+    def _indicador_habilitado(cls, media_user_id):
+        return select(UserProfile.media_user_id).where(
+            UserProfile.media_user_id == media_user_id, cls._requisitos_para_indicar()
+        ).correlate(None).exists()
+
+    def pode_indicar(self, media_user_id):
+        return bool(db.session.scalar(select(self._indicador_habilitado(media_user_id))))
+
     def get_users_referred_by(self, media_user_id):
         campos = db.session.query(
             UserProfile.media_user_id, UserProfile.username, UserProfile.referred_by, UserProfile.referral_rewarded,
@@ -815,7 +835,7 @@ class DataManager:
         # UNION elimina repetições, inclusive em ciclos de dados antigos.
         perfil = UserProfile.__table__
         cadeia = select(perfil.c.media_user_id, perfil.c.referred_by).where(
-            perfil.c.media_user_id == indicador
+            perfil.c.media_user_id == indicador, self._requisitos_para_indicar()
         ).cte('cadeia', recursive=True)
         cadeia = cadeia.union(select(perfil.c.media_user_id, perfil.c.referred_by).join(
             cadeia, perfil.c.media_user_id == cadeia.c.referred_by
@@ -860,7 +880,7 @@ class DataManager:
         """
         uid = media_user_id
         updated = UserProfile.query.filter(
-            UserProfile.media_user_id == uid,
+            UserProfile.media_user_id == uid, self._requisitos_para_indicar(),
             (UserProfile.referral_code.is_(None)) | (UserProfile.referral_code == '')
         ).update({UserProfile.referral_code: code}, synchronize_session=False)
 
@@ -869,7 +889,7 @@ class DataManager:
 
         # Já tinha código (ou o perfil não existe): devolve o que está gravado.
         row = db.session.query(UserProfile.referral_code).filter(
-            UserProfile.media_user_id == uid
+            UserProfile.media_user_id == uid, self._requisitos_para_indicar()
         ).first()
         return row[0] if row else None
 
@@ -960,7 +980,7 @@ class DataManager:
             UserProfile.referred_by == indicador,
             UserProfile.referral_rewarded.is_(False),
             self._pagamento_confirmado(indicado, assinatura_paga=True),
-            self._pagamento_confirmado(indicador),
+            self._indicador_habilitado(indicador),
         )
         if limite:
             total = select(func.count()).select_from(UserProfile).where(

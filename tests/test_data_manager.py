@@ -70,6 +70,7 @@ class TestPerfis:
     def test_procura_por_codigo_de_indicacao(self, data_manager):
         data_manager.set_user_profile(1, {"username": "ana", "referral_code": "ABCD2345"})
 
+        data_manager.add_manual_payment(1, "ana", 10, "Assinatura", "2026-01-01")
         assert data_manager.get_user_profile_by_referral_code("abcd2345")["media_user_id"] == "1"
         assert data_manager.get_user_profile_by_referral_code("ZZZZ") is None
 
@@ -84,6 +85,7 @@ class TestPerfis:
     def test_codigo_de_indicacao_so_e_atribuido_uma_vez(self, data_manager):
         data_manager.set_user_profile(1, {"username": "ana"})
 
+        data_manager.add_manual_payment(1, "ana", 10, "Assinatura", "2026-01-01")
         assert data_manager.set_user_referral_code(1, "ABCD2345") == "ABCD2345"
         # Um segundo pedido (ex: dois separadores abertos) mantém o código original.
         assert data_manager.set_user_referral_code(1, "WXYZ6789") == "ABCD2345"

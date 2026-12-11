@@ -57,7 +57,7 @@ Daí saem as diferenças que você vai notar na interface. Onde um recurso não 
 -   **Cobrança consistente**: O dia de vencimento é preservado ao longo das renovações, mesmo passando por meses curtos como fevereiro.
 
 ### Engajamento
--   **Indique e Ganhe**: Cada usuário recebe um link próprio. Quando um amigo assina por ele, o indicador ganha dias grátis ou crédito — configurável pelo administrador.
+-   **Indique e Ganhe**: O link pessoal é liberado após a primeira assinatura paga. Quando um amigo assina por ele, o indicador ganha dias grátis ou crédito — configurável pelo administrador.
 -   **Gamificação**: Sistema de XP e níveis totalmente personalizáveis (adicione, remova ou renomeie níveis), com conquistas e reset periódico por temporada.
 -   **Wrapped**: Retrospectiva anual em modo história, com os destaques do ano do usuário e cartão compartilhável (o nome do seu servidor aparece no lugar certo, seja Plex ou Jellyfin).
 -   **Estatísticas Detalhadas**: Gráficos e rankings de conteúdo mais assistido, atividade por dia da semana e gêneros favoritos. Num painel Plex elas vêm do Tautulli quando ele está configurado e **do próprio servidor quando não está**; num painel Jellyfin vêm sempre do próprio servidor, e ficam exatas com o plugin Playback Reporting.

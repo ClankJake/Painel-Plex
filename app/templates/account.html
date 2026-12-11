@@ -201,13 +201,9 @@
                 <section id="referral-card" aria-labelledby="referral-title" class="hidden bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-emerald-200 dark:border-emerald-800 overflow-hidden">
                     <header class="bg-emerald-800 px-5 py-4 text-white">
                         <h3 id="referral-title" class="font-bold text-xl">{{ _('Indique e Ganhe') }}</h3>
-                        <p id="referral-reward-text" class="mt-1 text-sm text-emerald-50"></p>
+                        <p id="referral-reward-text" class="mt-1 text-sm text-emerald-50">{{ _('Seu link de indicação será liberado após a confirmação da sua primeira assinatura paga.') }}</p>
                     </header>
-                    <div class="p-5">
-                        <div id="referral-hold-notice" class="hidden mb-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 px-3 py-2.5">
-                            <p id="referral-hold-text" class="text-xs text-amber-800 dark:text-amber-300"></p>
-                        </div>
-
+                    <div id="referral-actions" class="hidden p-5">
                         <label for="referral-link" class="block text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1.5">{{ _('Seu link de indicação') }}</label>
                         <div class="flex gap-2">
                             <input id="referral-link" type="text" readonly class="flex-1 min-w-0 p-2.5 text-sm rounded-lg border bg-white border-emerald-200 text-gray-700 dark:bg-gray-900/50 dark:border-emerald-800/50 dark:text-gray-300">
@@ -623,8 +619,6 @@
         data-i18n-referral-processing-label="{{ _('Aguarda recompensa') }}"
         data-i18n-referral-limit="{{ _('Você recebeu {count} de {limit} recompensas disponíveis.') }}"
         data-i18n-referral-credit-reserved="{{ _('{value} em cobranças abertas') }}"
-        data-i18n-referral-hold="{{ _('Suas indicações já contam. A recompensa é liberada assim que você fizer o seu primeiro pagamento.') }}"
-        data-i18n-referral-hold-waiting="{{ _('Você já tem {count} recompensa(s) conquistada(s) esperando. Ela é liberada assim que você fizer o seu primeiro pagamento.') }}"
         data-payment-status-url="{{ url_for('payments_api.get_payment_status_route', txid='__TXID__') }}"
         >
 </script>

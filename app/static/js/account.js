@@ -123,8 +123,12 @@ async function loadReferralCard() {
 
     try {
         const data = await fetchAPI(state.urls.referralInfoUrl);
-        // O card só aparece se o administrador tiver o sistema ativo e houver link.
-        if (!data.success || data.enabled === false || !data.link) return;
+        if (!data.success || !data.enabled) return;
+        if (!data.pode_indicar) {
+            card.classList.remove('hidden');
+            return;
+        }
+        if (!data.link) return;
 
         document.getElementById('referral-link').value = data.link;
 
@@ -152,21 +156,6 @@ async function loadReferralCard() {
             const limite = document.getElementById('referral-limit');
             limite.textContent = state.i18n.referralLimit.replace('{count}', data.total_confirmed).replace('{limit}', data.max_rewards);
             limite.classList.remove('hidden');
-        }
-
-        const aviso = document.getElementById('referral-hold-notice');
-        const avisoTexto = document.getElementById('referral-hold-text');
-        if (aviso && avisoTexto) {
-            if (data.pode_receber === false) {
-                const retidas = Number(data.retidas || 0);
-                avisoTexto.textContent = retidas > 0
-                    ? (state.i18n.referralHoldWaiting || 'Você já tem {count} recompensa(s) conquistada(s) esperando. Ela é liberada assim que você fizer o seu primeiro pagamento.')
-                        .replace('{count}', retidas)
-                    : (state.i18n.referralHold || 'Suas indicações já contam. A recompensa é liberada assim que você fizer o seu primeiro pagamento.');
-                aviso.classList.remove('hidden');
-            } else {
-                aviso.classList.add('hidden');
-            }
         }
 
         document.getElementById('referral-total').textContent = data.total_referred || 0;
@@ -202,6 +191,7 @@ async function loadReferralCard() {
             showToast(ok ? (state.i18n.referralLinkCopied || 'Link copiado!') : (state.i18n.error || 'Erro'), ok ? 'success' : 'error');
         });
 
+        document.getElementById('referral-actions').classList.remove('hidden');
         card.classList.remove('hidden');
     } catch (error) {
         // Silencioso: o programa de indicações é um extra e nunca deve estragar a
