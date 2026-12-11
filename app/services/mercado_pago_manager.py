@@ -114,7 +114,8 @@ class MercadoPagoManager:
         else:
             return {"status": "OFFLINE", "message": _("Ativado, mas falha na configuração (verifique o Access Token).")}
 
-    def create_pix_payment(self, user_info, price, screens, coupon_code=None):
+    def create_pix_payment(self, user_info, price, screens, coupon_code=None, *,
+                          referral_credit_used=0.0, is_proration=False):
         """
         Cria uma cobrança PIX no Mercado Pago com detalhes adicionais para maior
         segurança e taxa de aprovação, utilizando o SDK oficial.
@@ -198,7 +199,9 @@ class MercadoPagoManager:
                     provider='MERCADOPAGO',
                     screens=screens,
                     external_reference=external_reference,
-                    coupon_code=coupon_code
+                    coupon_code=coupon_code,
+                    referral_credit_used=referral_credit_used,
+                    is_proration=is_proration,
                 )
                 
                 return {

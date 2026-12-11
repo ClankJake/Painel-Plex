@@ -24,7 +24,7 @@ from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
-from ...utils.periodo_de_teste import teste_a_decorrer
+from ...utils.periodo_de_teste import estado_do_teste, fim_do_teste, teste_a_decorrer
 from ..auth import MAX_PALAVRA_PASSE, MIN_PALAVRA_PASSE
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,7 @@ def get_account_details():
     # de onde o cabeçalho (base.html) o lê em todas as outras páginas.
     thumb = _avatar_atualizado(media_user_id)
 
-    is_on_trial = teste_a_decorrer(profile)
+    trial_end = fim_do_teste(profile)
 
     # A "Minha Conta" do administrador não tem assinatura, nem vencimento, nem
     # limite de telas — ele é o dono do servidor. Em vez de mostrar campos
@@ -198,8 +198,8 @@ def get_account_details():
         "expiration_info": expiration_info, 
         "is_blocked": is_blocked_info is not None, 
         "block_reason": is_blocked_info.get('block_reason') if is_blocked_info else None,
-        "trial_end_date": profile.get('trial_end_date'),
-        "is_on_trial": is_on_trial,
+        "trial_end_date": trial_end.isoformat() if trial_end else None,
+        "is_on_trial": not e_administrador and estado_do_teste(profile) == "a_decorrer",
         "hide_from_leaderboard": profile.get('hide_from_leaderboard', False),
         "notification_settings": {
             "telegram_enabled": config.get("TELEGRAM_ENABLED", False),
@@ -1177,14 +1177,18 @@ def get_my_referral_info():
     except (TypeError, ValueError):
         return jsonify({"success": False, "message": _("Usuário inválido.")}), 400
 
-    code = extensions.referral_manager.get_or_create_code(media_user_id)
     stats = extensions.referral_manager.get_referral_stats(media_user_id)
+    code = stats['code']
+    if stats['pode_indicar'] and not code:
+        code = stats['code'] = extensions.referral_manager.get_or_create_code(media_user_id)
 
     # O link aponta para a página pública de convite, com o código anexado.
     base_url = (config.get("APP_BASE_URL") or request.host_url).rstrip('/')
     stats['link'] = f"{base_url}/r/{code}" if code else None
 
-    return jsonify({"success": True, **stats})
+    response = jsonify({"success": True, **stats})
+    response.cache_control.no_store = True
+    return response
 
 
 @users_api_bp.route('/referral/claim', methods=['POST'])
@@ -1196,8 +1200,8 @@ def claim_referral_code():
     uma vez por utilizador; a recompensa só é paga quando ele efetuar a primeira
     compra (ver ReferralManager.reward_referrer_on_payment).
     """
-    data = request.json or {}
-    code = str(data.get('code', '')).strip()
+    data = request.get_json(silent=True)
+    code = data.get('code') if isinstance(data, dict) else None
 
     try:
         media_user_id = normalize_user_id(current_user.id)

@@ -26,7 +26,27 @@ class PlexSubscriptionManager:
         self.scheduler = scheduler 
         self.plex_manager = None # Injetado pelo PlexManager após a inicialização
 
-    def add_days_to_subscription(self, media_user_id, days):
+    @staticmethod
+    def _vencimento_com_dias(vencimento, days):
+        local_tz = get_localzone()
+        now = datetime.now(local_tz)
+
+        base_date = None
+        if vencimento:
+            try:
+                parsed = datetime.fromisoformat(vencimento)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=local_tz)
+                base_date = parsed.astimezone(local_tz)
+            except (ValueError, TypeError):
+                base_date = None
+
+        if not base_date or base_date < now:
+            base_date = now
+
+        return base_date + timedelta(days=int(days))
+
+    def add_days_to_subscription(self, media_user_id, days, *, indicado=None, limite=0):
         """
         Soma dias diretamente ao vencimento de um utilizador, sem passar pelo fluxo
         de renovação paga. Usado por recompensas (ex: sistema de indicações).
@@ -39,27 +59,31 @@ class PlexSubscriptionManager:
         if not days or int(days) <= 0:
             return None
 
+        if indicado is not None:
+            perfil = self.data_manager.entregar_recompensa(
+                indicado, media_user_id, limite,
+                calcular_vencimento=lambda atual: self._vencimento_com_dias(atual, days),
+            )
+            if perfil is None:
+                return None
+            vencimento = datetime.fromisoformat(perfil['expiration_date'])
+            try:
+                self._clear_trial_data(perfil, media_user_id)
+                self._replace_expiration_job(perfil, media_user_id, vencimento)
+                if perfil.get('expiration_job_id'):
+                    self.data_manager.registrar_tarefa_de_vencimento(
+                        media_user_id, perfil['expiration_date'], perfil['expiration_job_id']
+                    )
+                self._unblock_user_if_needed(media_user_id)
+            except Exception:
+                logger.exception("Falha ao sincronizar o acesso após a entrega dos dias de indicação.")
+            return vencimento
+
         profile = self.data_manager.get_user_profile(media_user_id)
         if not profile:
             raise ValueError("Perfil de usuário não encontrado.")
 
-        local_tz = get_localzone()
-        now = datetime.now(local_tz)
-
-        base_date = None
-        if profile.get('expiration_date'):
-            try:
-                parsed = datetime.fromisoformat(profile['expiration_date'])
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=local_tz)
-                base_date = parsed.astimezone(local_tz)
-            except (ValueError, TypeError):
-                base_date = None
-
-        if not base_date or base_date < now:
-            base_date = now
-
-        new_expiration_date = base_date + timedelta(days=int(days))
+        new_expiration_date = self._vencimento_com_dias(profile.get('expiration_date'), days)
 
         profile['expiration_date'] = new_expiration_date.isoformat()
 
@@ -82,7 +106,8 @@ class PlexSubscriptionManager:
         logger.info(f"[Referral] {days} dia(s) somados a '{profile.get('username')}'. Novo vencimento: {new_expiration_date.strftime('%d/%m/%Y')}.")
         return new_expiration_date
 
-    def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False):
+    def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
+                           *, pagamento_com_credito=None):
         """
         Renova a subscrição de um utilizador, calcula a nova data de vencimento
         e reagenda a sua tarefa de expiração.
@@ -147,8 +172,11 @@ class PlexSubscriptionManager:
         if is_reactivation:
             profile['last_reactivation_time'] = time.time()
 
-        # 5. Salvar na Base de Dados
-        self.data_manager.set_user_profile(media_user_id, profile)
+        # O perfil já usa a identidade final mesmo quando houve recriação da conta.
+        if pagamento_com_credito:
+            self.data_manager.salvar_renovacao_com_credito(media_user_id, profile, **pagamento_com_credito)
+        else:
+            self.data_manager.set_user_profile(media_user_id, profile)
 
         # 5b. Levar o limite de telas ao servidor, onde ele o saiba impor.
         # Tem de ser DEPOIS da gravação: a fachada relê o perfil, e antes daqui

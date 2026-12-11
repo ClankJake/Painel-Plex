@@ -24,6 +24,7 @@ Duas notas sobre o desenho:
 """
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple, runtime_checkable
 
 
@@ -182,7 +183,8 @@ class SubscriptionScheduler(Protocol):
 
     def renew_subscription(self, media_user_id: Any, months_to_add: int, **kwargs: Any) -> Dict[str, Any]: ...
 
-    def add_days_to_subscription(self, media_user_id: Any, days: int) -> Dict[str, Any]: ...
+    def add_days_to_subscription(self, media_user_id: Any, days: int, *, indicado: Any = None,
+                                 limite: int = 0) -> Optional[datetime]: ...
 
     def schedule_user_expiration(self, media_user_id: Any, expiration_date: Any) -> Any: ...
 

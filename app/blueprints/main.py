@@ -10,6 +10,7 @@ from flask_login import login_required, current_user
 from flask_babel import get_locale, gettext as _
 from tzlocal import get_localzone
 
+from ..services.referral_manager import normalizar_codigo
 from ..models import TelegramVinculo, UserProfile, agora_utc
 from .auth import admin_required  # Otimizado: Importação direta do módulo irmão auth.py
 from ..config import is_configured, load_or_create_config
@@ -84,6 +85,7 @@ def claim_invite_page(code):
     return render_template('invite.html', invite_code=code, referrer_name=get_pending_referrer_name())
 
 @main_bp.route('/r/<string:ref_code>')
+@extensions.limiter.limit("60 per hour", override_defaults=False, deduct_when=lambda response: response.status_code == 404)
 def referral_landing(ref_code):
     """
     Página de entrada de um link de indicação ("Indique e Ganhe").
@@ -103,13 +105,13 @@ def referral_landing(ref_code):
     if not config.get("REFERRAL_ENABLED", False):
         return redirect(url_for('main.index'))
 
-    ref_code = str(ref_code).strip().upper()
+    ref_code = normalizar_codigo(ref_code)
 
     # Valida o código antes de mostrar o que quer que seja: um código inválido não
     # deve levar ninguém a criar expectativas de recompensa.
-    referrer = extensions.data_manager.get_user_profile_by_referral_code(ref_code)
+    referrer = extensions.data_manager.get_user_profile_by_referral_code(ref_code) if ref_code else None
     if not referrer:
-        logger.info(f"Link de indicação com código inválido: {ref_code}")
+        session.pop('pending_referral_code', None)
         return render_template(
             'referral_landing.html',
             error=_("Este link de indicação não é válido ou expirou."),
@@ -126,11 +128,13 @@ def referral_landing(ref_code):
     invite_code = str(config.get("REFERRAL_DEFAULT_INVITE_CODE", "") or "").strip()
     invite_available = False
     if invite_code:
-        invitation, invite_msg = extensions.media_server.invites.get_invitation_by_code(invite_code)
-        invite_available = invitation is not None
+        invitation, _motivo = extensions.media_server.invites.get_invitation_by_code(invite_code)
+        invite_available = bool(invitation and not any(
+            invitation.get(campo) for campo in ('telegram_id', 'discord_id', 'whatsapp_numero', 'origem_autoatendimento')
+        ))
         if not invite_available:
             logger.warning(
-                f"O convite padrão de indicações ('{invite_code}') não é válido: {invite_msg}. "
+                "O convite padrão de indicações está indisponível. "
                 f"Verifique as Configurações -> Gamificação -> Indique e Ganhe."
             )
 

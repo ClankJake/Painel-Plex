@@ -88,27 +88,7 @@ class PricingManager:
         if not config.get("REFERRAL_ENABLED", False):
             return empty
 
-        try:
-            profile = self.data_manager.get_user_profile(media_user_id)
-        except Exception:
-            return empty
-
-        if not profile:
-            return empty
-
-        balance = round(float(profile.get('referral_credit') or 0), 2)
-        if balance <= 0:
-            return empty
-
-        # 🛡️ Desconta o crédito já comprometido em cobranças abertas: sem isto,
-        # gerar duas cobranças ao mesmo tempo dava o desconto completo nas duas e
-        # o utilizador gastava o mesmo saldo a dobrar.
-        try:
-            reserved = round(float(self.data_manager.get_reserved_referral_credit(media_user_id) or 0), 2)
-        except Exception:
-            reserved = 0.0
-
-        available = round(max(0.0, balance - reserved), 2)
+        available = self.data_manager.get_available_referral_credit(media_user_id)
         if available <= 0:
             return empty
 

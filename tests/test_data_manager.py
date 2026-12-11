@@ -70,6 +70,7 @@ class TestPerfis:
     def test_procura_por_codigo_de_indicacao(self, data_manager):
         data_manager.set_user_profile(1, {"username": "ana", "referral_code": "ABCD2345"})
 
+        data_manager.add_manual_payment(1, "ana", 10, "Assinatura", "2026-01-01")
         assert data_manager.get_user_profile_by_referral_code("abcd2345")["media_user_id"] == "1"
         assert data_manager.get_user_profile_by_referral_code("ZZZZ") is None
 
@@ -84,6 +85,7 @@ class TestPerfis:
     def test_codigo_de_indicacao_so_e_atribuido_uma_vez(self, data_manager):
         data_manager.set_user_profile(1, {"username": "ana"})
 
+        data_manager.add_manual_payment(1, "ana", 10, "Assinatura", "2026-01-01")
         assert data_manager.set_user_referral_code(1, "ABCD2345") == "ABCD2345"
         # Um segundo pedido (ex: dois separadores abertos) mantém o código original.
         assert data_manager.set_user_referral_code(1, "WXYZ6789") == "ABCD2345"
@@ -117,18 +119,15 @@ class TestPerfis:
         data_manager.set_user_profile(1, {"username": "ana"})
         data_manager.set_user_profile(2, {"username": "bruno", "referred_by": 1})
 
-        # É esta condição que impede o mesmo pagamento, processado duas vezes em
-        # paralelo, de pagar a recompensa a dobrar.
-        assert data_manager.claim_referral_reward(2) is True
-        assert data_manager.claim_referral_reward(2) is False
-
-        assert data_manager.release_referral_reward(2) is True
-        assert data_manager.claim_referral_reward(2) is True
+        for uid in (1, 2):
+            data_manager.add_manual_payment(uid, str(uid), 10, "mensalidade", "2026-01-01")
+        assert data_manager.entregar_recompensa(2, 1, 0, credito=5) is not None
+        assert data_manager.entregar_recompensa(2, 1, 0, credito=5) is None
+        assert data_manager.get_user_profile(1)["referral_credit"] == 5
 
     def test_recompensa_sem_indicacao_nao_e_reservada(self, data_manager):
         data_manager.set_user_profile(3, {"username": "carla"})
-
-        assert data_manager.claim_referral_reward(3) is False
+        assert data_manager.entregar_recompensa(3, 1, 0, credito=5) is None
 
     def test_contagem_de_indicacoes_recompensadas(self, data_manager):
         data_manager.set_user_profile(1, {"username": "ana"})

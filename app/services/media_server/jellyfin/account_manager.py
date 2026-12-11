@@ -287,7 +287,7 @@ class JellyfinAccountManager(InvitationLifecycle):
         # e o perfil ficava sem o vínculo: a pessoa entrava e nunca mais recebia
         # um aviso de vencimento, porque o painel não sabia por onde lhe falar.
         # A mesma família do `agendar_fim_do_teste` e do
-        # `resolver_indicacao_pendente`, que também só existiam no backend do
+        # `registrar_indicacao_pendente`, que também só existiam no backend do
         # Plex.
         perfil.update(self.resolver_contactos_do_convite(invitation, username))
 
@@ -319,19 +319,13 @@ class JellyfinAccountManager(InvitationLifecycle):
             perfil['trial_end_date'] = fim_utc.isoformat()
             perfil['trial_job_id'] = id_da_tarefa
 
-        # 🐛 E a indicação pendente não era resolvida em lado nenhum: o
-        # `referred_by` ficava sempre vazio, por isso o "Indique e Ganhe"
-        # nunca podia pagar a quem tinha indicado.
-        quem_indicou = self.resolver_indicacao_pendente(user_id, username)
-        if quem_indicou:
-            perfil['referred_by'] = quem_indicou
-
         acesso_aos_pedidos = self._dar_acesso_aos_pedidos(user_id, username, email, invitation)
         perfil['overseerr_access'] = acesso_aos_pedidos
         gravado = self.data_manager.set_user_profile(user_id, perfil, whatsapp_do_convite=invitation.get('whatsapp_numero')) or {}
         if invitation.get('whatsapp_numero'):
             # A página de resgate é pública e pode ser aberta por quem recebeu um link encaminhado.
             gravado.pop('phone_number', None)
+        self.registrar_indicacao_pendente(user_id)
 
         # ⚠️ O "Como começar" da página de convite só mostra o passo dos pedidos
         # quando recebe o ENDEREÇO (ver `invite.js`). O backend do Plex mandava-o

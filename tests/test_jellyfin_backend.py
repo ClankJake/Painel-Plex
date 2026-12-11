@@ -960,6 +960,7 @@ class TestOQueOResgateGrava:
         # nunca podia pagar a quem indicou.
         config_file(REFERRAL_ENABLED=True)
         data_manager.set_user_profile(OUTRO, {'username': 'bruno'})
+        data_manager.add_manual_payment(OUTRO, 'bruno', 10, 'Assinatura', '2026-01-01')
         data_manager.set_user_referral_code(OUTRO, 'BRUNO10')
 
         backend = self._backend(data_manager)
@@ -977,6 +978,7 @@ class TestOQueOResgateGrava:
         # 🛡️ Usar o próprio código numa segunda conta é o abuso mais óbvio.
         config_file(REFERRAL_ENABLED=True)
         data_manager.set_user_profile(GUID, {'username': 'ana'})
+        data_manager.add_manual_payment(GUID, 'ana', 10, 'Assinatura', '2026-01-01')
         data_manager.set_user_referral_code(GUID, 'ANA10')
         backend = self._backend(data_manager)
 

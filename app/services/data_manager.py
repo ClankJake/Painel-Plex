@@ -16,7 +16,7 @@ from ..models import (
     UnlockedAchievement, ShortLink, Coupon, CouponUsage, Task, StreamTerminationLog,
     PushSubscription, ExclusaoDePerfil, agora_utc
 )
-from sqlalchemy import case, func, or_, String
+from sqlalchemy import case, func, or_, select, String
 from sqlalchemy.exc import IntegrityError
 from flask_babel import gettext as _, ngettext
 from collections import defaultdict
@@ -779,24 +779,81 @@ class DataManager:
             return None
 
     def get_user_profile_by_referral_code(self, code):
-        """Localiza o dono de um código de indicação (case-insensitive)."""
+        """Localiza quem pode indicar pelo código, inclusive para links já emitidos."""
         if not code:
             return None
         try:
             profile = UserProfile.query.filter(
+                self._requisitos_para_indicar(),
                 func.upper(UserProfile.referral_code) == str(code).strip().upper()
             ).first()
             return self._row_to_dict(profile) if profile else None
         except Exception:
             return None
 
+    @staticmethod
+    def _pagamento_confirmado(media_user_id, *, assinatura_paga=False):
+        consulta = select(PixPayment.txid).where(
+            PixPayment.media_user_id == media_user_id,
+            PixPayment.status == 'CONCLUIDA',
+            PixPayment.deleted_at.is_(None),
+        )
+        if assinatura_paga:
+            consulta = consulta.where(PixPayment.value > 0, PixPayment.is_proration.is_(False))
+        return consulta.exists()
+
+    @classmethod
+    def _requisitos_para_indicar(cls):
+        # Como em estado_do_teste, um vencimento de assinatura substitui os
+        # dados do teste. Só o fim do teste, por si só, não libera o programa.
+        fora_de_teste = or_(
+            func.coalesce(UserProfile.trial_end_date, '') == '',
+            func.coalesce(UserProfile.expiration_date, '') != '',
+        )
+        return fora_de_teste & cls._pagamento_confirmado(UserProfile.media_user_id, assinatura_paga=True)
+
+    @classmethod
+    def _indicador_habilitado(cls, media_user_id):
+        return select(UserProfile.media_user_id).where(
+            UserProfile.media_user_id == media_user_id, cls._requisitos_para_indicar()
+        ).correlate(None).exists()
+
+    def pode_indicar(self, media_user_id):
+        return bool(db.session.scalar(select(self._indicador_habilitado(media_user_id))))
+
     def get_users_referred_by(self, media_user_id):
-        """Lista os utilizadores indicados por alguém."""
-        try:
-            profiles = UserProfile.query.filter(UserProfile.referred_by == media_user_id).all()
-            return [self._row_to_dict(p) for p in profiles]
-        except Exception:
-            return []
+        campos = db.session.query(
+            UserProfile.media_user_id, UserProfile.username, UserProfile.referred_by, UserProfile.referral_rewarded,
+            self._pagamento_confirmado(UserProfile.media_user_id, assinatura_paga=True).label('pagou'),
+        ).filter(UserProfile.referred_by == media_user_id).order_by(
+            UserProfile.username, UserProfile.media_user_id
+        )
+        return [dict(row._mapping) for row in campos]
+
+    @db_transaction
+    def vincular_indicacao(self, indicado, indicador):
+        # UNION elimina repetições, inclusive em ciclos de dados antigos.
+        perfil = UserProfile.__table__
+        cadeia = select(perfil.c.media_user_id, perfil.c.referred_by).where(
+            perfil.c.media_user_id == indicador, self._requisitos_para_indicar()
+        ).cte('cadeia', recursive=True)
+        cadeia = cadeia.union(select(perfil.c.media_user_id, perfil.c.referred_by).join(
+            cadeia, perfil.c.media_user_id == cadeia.c.referred_by
+        ))
+        # A cadeia tem de chegar a uma raiz e não pode passar pelo indicado.
+        # A consulta e a atribuição usam a mesma instrução de escrita do SQLite.
+        resultado = db.session.execute(perfil.update().where(
+            perfil.c.media_user_id == indicado,
+            perfil.c.referred_by.is_(None),
+            perfil.c.referral_rewarded.is_(False),
+            ~self._pagamento_confirmado(indicado),
+            ~select(cadeia.c.media_user_id).where(cadeia.c.media_user_id == indicado).exists(),
+            select(cadeia.c.media_user_id).where(
+                ~select(perfil.c.media_user_id).where(perfil.c.media_user_id == cadeia.c.referred_by)
+                .correlate(cadeia).exists()
+            ).exists(),
+        ).values(referred_by=indicador).returning(perfil.c.media_user_id))
+        return resultado.scalar_one_or_none() is not None
 
     # ------------------------------------------------------------------
     # OPERAÇÕES ATÓMICAS DO PROGRAMA DE INDICAÇÕES
@@ -823,7 +880,7 @@ class DataManager:
         """
         uid = media_user_id
         updated = UserProfile.query.filter(
-            UserProfile.media_user_id == uid,
+            UserProfile.media_user_id == uid, self._requisitos_para_indicar(),
             (UserProfile.referral_code.is_(None)) | (UserProfile.referral_code == '')
         ).update({UserProfile.referral_code: code}, synchronize_session=False)
 
@@ -832,7 +889,7 @@ class DataManager:
 
         # Já tinha código (ou o perfil não existe): devolve o que está gravado.
         row = db.session.query(UserProfile.referral_code).filter(
-            UserProfile.media_user_id == uid
+            UserProfile.media_user_id == uid, self._requisitos_para_indicar()
         ).first()
         return row[0] if row else None
 
@@ -888,62 +945,72 @@ class DataManager:
             return available
         return 0.0
 
+    def _consulta_credito_reservado(self, media_user_id, exclude_txid=None,
+                                   max_age_hours=RESERVED_CREDIT_MAX_AGE_HOURS):
+        corte = (datetime.now(timezone.utc) - timedelta(hours=max_age_hours)).isoformat()
+        consulta = select(func.coalesce(func.sum(PixPayment.referral_credit_used), 0.0)).where(
+            PixPayment.media_user_id == media_user_id,
+            PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
+            PixPayment.referral_credit_used > 0,
+            PixPayment.created_at >= corte,
+            PixPayment.deleted_at.is_(None),
+        )
+        if exclude_txid:
+            consulta = consulta.where(PixPayment.txid != exclude_txid)
+        return consulta
+
     def get_reserved_referral_credit(self, media_user_id, exclude_txid=None,
                                      max_age_hours=RESERVED_CREDIT_MAX_AGE_HOURS):
-        """
-        Crédito já comprometido em cobranças geradas e ainda por pagar.
+        consulta = self._consulta_credito_reservado(media_user_id, exclude_txid, max_age_hours)
+        return round(db.session.scalar(consulta), 2)
 
-        Sem isto, um utilizador com R$ 20 de saldo podia abrir duas cobranças ao
-        mesmo tempo, cada uma com os R$ 20 descontados, e pagar as duas: recebia
-        R$ 40 de desconto com R$ 20 de crédito.
-
-        Só contam as cobranças RECENTES: um QR Code PIX abandonado fica 'ATIVA'
-        até à limpeza automática (dias depois) e, sem esta janela, o crédito de
-        quem desistiu de um pagamento ficaria retido todo esse tempo.
-        """
-        try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(hours=int(max_age_hours))).isoformat()
-            query = db.session.query(
-                func.coalesce(func.sum(PixPayment.referral_credit_used), 0.0)
-            ).filter(
-                PixPayment.media_user_id == media_user_id,
-                PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                PixPayment.referral_credit_used > 0,
-                PixPayment.created_at >= cutoff,
-                PixPayment.deleted_at.is_(None),
-            )
-            if exclude_txid:
-                query = query.filter(PixPayment.txid != exclude_txid)
-            return round(float(query.scalar() or 0.0), 2)
-        except Exception:
-            return 0.0
+    def get_available_referral_credit(self, media_user_id):
+        # Saldo e reservas precisam refletir o mesmo instante se um webhook
+        # estiver confirmando outra cobrança durante a cotação.
+        reservado = self._consulta_credito_reservado(media_user_id).scalar_subquery()
+        disponivel = select(UserProfile.referral_credit - reservado).where(UserProfile.media_user_id == media_user_id)
+        return max(0.0, round(db.session.scalar(disponivel) or 0.0, 2))
 
     @db_transaction
-    def claim_referral_reward(self, media_user_id):
-        """
-        Marca — de forma atómica — que a recompensa pela indicação DESTE utilizador
-        já foi paga, e devolve True apenas a quem 'ganhou a corrida'.
+    def entregar_recompensa(self, indicado, indicador, limite, *, credito=None, calcular_vencimento=None):
+        """Confirma os dois pagamentos, o teto e a entrega em uma única transação."""
+        candidatos = UserProfile.query.filter(
+            UserProfile.media_user_id == indicado,
+            UserProfile.media_user_id != indicador,
+            UserProfile.referred_by == indicador,
+            UserProfile.referral_rewarded.is_(False),
+            self._pagamento_confirmado(indicado, assinatura_paga=True),
+            self._indicador_habilitado(indicador),
+        )
+        if limite:
+            total = select(func.count()).select_from(UserProfile).where(
+                UserProfile.referred_by == indicador, UserProfile.referral_rewarded.is_(True)
+            ).scalar_subquery()
+            candidatos = candidatos.filter(total < limite)
 
-        É esta condição no UPDATE (e não uma leitura prévia do campo) que garante
-        que a recompensa é entregue exatamente uma vez, mesmo que o pagamento seja
-        processado duas vezes em simultâneo.
-        """
-        return bool(UserProfile.query.filter(
-            UserProfile.media_user_id == media_user_id,
-            UserProfile.referred_by.isnot(None),
-            UserProfile.referral_rewarded.is_(False)
-        ).update({UserProfile.referral_rewarded: True}, synchronize_session=False))
+        if not candidatos.update({UserProfile.referral_rewarded: True}, synchronize_session=False):
+            return None
+
+        # O UPDATE acima já adquiriu a trava de escrita do SQLite. Leia o saldo
+        # ou vencimento atual dentro da mesma transação, inclusive entre workers.
+        perfil = UserProfile.query.populate_existing().filter_by(media_user_id=indicador).one()
+        if calcular_vencimento is None:
+            perfil.referral_credit = round(perfil.referral_credit + credito, 2)
+            return {}
+
+        vencimento = calcular_vencimento(perfil.expiration_date)
+        anterior = {campo: getattr(perfil, campo) for campo in (
+            'trial_job_id', 'trial_end_date', 'expiration_job_id', 'username'
+        )}
+        perfil.expiration_date = vencimento.isoformat()
+        perfil.trial_end_date = perfil.trial_job_id = None
+        return {**anterior, 'expiration_date': perfil.expiration_date}
 
     @db_transaction
-    def release_referral_reward(self, media_user_id):
-        """
-        Desfaz a marca de recompensa paga. Usado quando a entrega falha a meio:
-        sem isto, o indicado ficava marcado como 'já recompensado' e quem o
-        indicou nunca receberia nada.
-        """
-        return bool(UserProfile.query.filter(
-            UserProfile.media_user_id == media_user_id
-        ).update({UserProfile.referral_rewarded: False}, synchronize_session=False))
+    def registrar_tarefa_de_vencimento(self, media_user_id, vencimento, job_id):
+        return UserProfile.query.filter_by(
+            media_user_id=media_user_id, expiration_date=vencimento
+        ).update({UserProfile.expiration_job_id: job_id}, synchronize_session=False)
 
     def count_rewarded_referrals(self, media_user_id):
         """Quantas indicações deste utilizador já foram efetivamente recompensadas."""
@@ -955,14 +1022,9 @@ class DataManager:
         except Exception:
             return 0
 
-    def user_has_completed_payment(self, media_user_id):
-        """Indica se o utilizador já tem algum pagamento confirmado no histórico."""
-        try:
-            return bool(PixPayment.query.filter_by(
-                media_user_id=media_user_id, status='CONCLUIDA'
-            ).filter(PixPayment.deleted_at.is_(None)).first())
-        except Exception:
-            return False
+    def user_has_completed_payment(self, media_user_id, *, assinatura_paga=False):
+        consulta = self._pagamento_confirmado(media_user_id, assinatura_paga=assinatura_paga)
+        return bool(db.session.scalar(select(consulta)))
 
     @db_transaction
     def reset_all_users_xp(self):
@@ -1013,6 +1075,28 @@ class DataManager:
 
     @db_transaction
     def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None):
+        if whatsapp_do_convite:
+            profile_data = self._contato_do_convite_whatsapp(media_user_id, whatsapp_do_convite, profile_data)
+        return self._salvar_perfil(media_user_id, profile_data)
+
+    @db_transaction
+    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code):
+        """O débito, o vencimento e o recibo da renovação gratuita têm o mesmo commit."""
+        reservado = self._consulta_credito_reservado(media_user_id).scalar_subquery()
+        saldo = UserProfile.referral_credit
+        if not UserProfile.query.filter(
+            UserProfile.media_user_id == media_user_id, func.round(saldo - reservado, 2) >= credito
+        ).update({UserProfile.referral_credit: func.round(saldo - credito, 2)}, synchronize_session=False):
+            raise ValueError("Saldo de indicação insuficiente para renovar.")
+        self._salvar_perfil(media_user_id, profile_data)
+        db.session.add(PixPayment(
+            txid=txid, media_user_id=media_user_id, username=profile_data['username'],
+            value=0.0, provider='Manual', status='CONCLUIDA', screens=profile_data.get('screen_limit'),
+            created_at=datetime.now(timezone.utc).isoformat(), coupon_code=coupon_code,
+            description="Renovação com crédito de indicação", referral_credit_used=credito,
+        ))
+
+    def _salvar_perfil(self, media_user_id, profile_data):
         """Cria ou atualiza o perfil local de um utilizador.
 
         ⚠️ **Criar exige um `username`** — a coluna é NOT NULL. Quem chama isto
@@ -1021,10 +1105,9 @@ class DataManager:
         `IntegrityError` sobre um INSERT de trinta colunas, que não diz a
         ninguém o que faltava. Diz-se aqui.
         """
-        if whatsapp_do_convite:
-            profile_data = self._contato_do_convite_whatsapp(media_user_id, whatsapp_do_convite, profile_data)
         profile = UserProfile.query.get(media_user_id)
-        if not profile:
+        novo = profile is None
+        if novo:
             if not (profile_data or {}).get('username'):
                 raise ValueError(
                     f"Não se cria um perfil sem 'username' (media_user_id={media_user_id})."
@@ -1043,6 +1126,9 @@ class DataManager:
             profile.payment_token_expires_at = _validade_do_payment_token()
         
         for key, value in profile_data.items():
+            # Depois da criação, estes campos pertencem às operações de indicação.
+            if not novo and key in ('referred_by', 'referral_code', 'referral_rewarded', 'referral_credit'):
+                continue
             if hasattr(profile, key):
                 setattr(profile, key, value)
         
@@ -1350,8 +1436,18 @@ class DataManager:
             raise
 
     @db_transaction
-    def create_pix_payment(self, txid, media_user_id, username, value, provider, screens, external_reference, coupon_code=None):
-        payment = PixPayment.query.get(txid) or PixPayment(txid=txid)
+    def create_pix_payment(self, txid, media_user_id, username, value, provider, screens, external_reference, coupon_code=None,
+                           *, referral_credit_used=0.0, is_proration=False):
+        payment = PixPayment.query.get(txid)
+        if payment is not None:
+            # Um retorno repetido do provedor não reabre uma cobrança confirmada.
+            if (payment.media_user_id != normalize_user_id(media_user_id)
+                    or payment.value != value or payment.provider != provider
+                    or payment.screens != screens or payment.coupon_code != coupon_code
+                    or payment.is_proration != is_proration or payment.referral_credit_used != referral_credit_used):
+                raise ValueError("Os dados da cobrança diferem do registro existente.")
+            return self._row_to_dict(payment)
+        payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration)
         payment.media_user_id = media_user_id
         payment.username = username
         payment.value = value
@@ -1397,6 +1493,21 @@ class DataManager:
         if not incluir_apagados:
             consulta = consulta.filter(PixPayment.deleted_at.is_(None))
         return self._row_to_dict(consulta.first())
+
+    @db_transaction
+    def concluir_pagamento_pix(self, txid):
+        """Confirma a cobrança e debita o crédito reservado exatamente uma vez."""
+        processando = PixPayment.query.filter_by(txid=txid, status='PROCESSANDO')
+        if not processando.update({PixPayment.status: 'CONCLUIDA'}, synchronize_session=False):
+            return False
+        pagamento = db.session.get(PixPayment, txid)
+        if pagamento.referral_credit_used:
+            saldo = UserProfile.referral_credit
+            UserProfile.query.filter_by(media_user_id=pagamento.media_user_id).update(
+                {saldo: func.max(0.0, func.round(saldo - pagamento.referral_credit_used, 2))},
+                synchronize_session=False,
+            )
+        return True
 
     @db_transaction
     def update_pix_payment_status(self, txid, status):

@@ -209,9 +209,15 @@ class FakeDataManager:
                 return profile
         return None
 
+    def pode_indicar(self, media_user_id):
+        perfil = self.get_user_profile(media_user_id) or {}
+        return (bool(perfil) and (not perfil.get("trial_end_date") or bool(perfil.get("expiration_date")))
+                and self.user_has_completed_payment(media_user_id, assinatura_paga=True))
+
     def get_user_profile_by_referral_code(self, code):
         for profile in self.profiles.values():
-            if (profile.get("referral_code") or "").upper() == str(code).strip().upper():
+            if ((profile.get("referral_code") or "").upper() == str(code).strip().upper()
+                    and self.pode_indicar(profile["media_user_id"])):
                 return profile
         return None
 
@@ -223,10 +229,13 @@ class FakeDataManager:
         }
 
     def get_users_referred_by(self, media_user_id):
-        return [p for p in self.profiles.values() if _id(p.get("referred_by")) == _id(media_user_id)]
+        return [dict(p, pagou=self.user_has_completed_payment(p["media_user_id"]))
+                for p in self.profiles.values() if _id(p.get("referred_by")) == _id(media_user_id)]
 
     # --- Indicações (equivalentes em memória das operações atómicas) ---
     def set_user_referral_code(self, media_user_id, code):
+        if not self.pode_indicar(media_user_id):
+            return None
         profile = self.profiles.setdefault(_id(media_user_id), {"media_user_id": _id(media_user_id)})
         if not profile.get("referral_code"):
             profile["referral_code"] = code
@@ -253,19 +262,34 @@ class FakeDataManager:
     def get_reserved_referral_credit(self, media_user_id, exclude_txid=None):
         return float(self.reserved_credit.get(_id(media_user_id), 0.0))
 
-    def claim_referral_reward(self, media_user_id):
-        profile = self.profiles.get(_id(media_user_id))
-        if not profile or not profile.get("referred_by") or profile.get("referral_rewarded"):
+    def get_available_referral_credit(self, media_user_id):
+        perfil = self.get_user_profile(media_user_id) or {}
+        return max(0.0, perfil.get('referral_credit', 0) - self.get_reserved_referral_credit(media_user_id))
+
+    def vincular_indicacao(self, indicado, indicador):
+        if not self.pode_indicar(indicador):
             return False
-        profile["referral_rewarded"] = True
+        atual = indicador
+        vistos = {_id(indicado)}
+        while atual is not None:
+            if _id(atual) in vistos:
+                return False
+            vistos.add(_id(atual))
+            atual = self.profiles[_id(atual)].get("referred_by")
+
+        self.profiles[_id(indicado)].update(referred_by=indicador, referral_rewarded=False)
         return True
 
-    def release_referral_reward(self, media_user_id):
-        profile = self.profiles.get(_id(media_user_id))
-        if not profile:
-            return False
-        profile["referral_rewarded"] = False
-        return True
+    def entregar_recompensa(self, indicado, indicador, limite, *, credito=None, calcular_vencimento=None):
+        perfil = self.profiles[_id(indicado)]
+        if (perfil.get("referral_rewarded") or not self.user_has_completed_payment(indicado)
+                or not self.pode_indicar(indicador)
+                or (limite and self.count_rewarded_referrals(indicador) >= limite)):
+            return None
+        if credito is not None:
+            self.add_referral_credit(indicador, credito)
+        perfil["referral_rewarded"] = True
+        return {}
 
     def count_rewarded_referrals(self, media_user_id):
         return len([
@@ -273,7 +297,7 @@ class FakeDataManager:
             if _id(p.get("referred_by")) == _id(media_user_id) and p.get("referral_rewarded")
         ])
 
-    def user_has_completed_payment(self, media_user_id):
+    def user_has_completed_payment(self, media_user_id, *, assinatura_paga=False):
         return _id(media_user_id) in self.paid_users
 
     def reset_all_users_xp(self):

@@ -264,15 +264,6 @@ class PlexInviteManager(InvitationLifecycle):
         # com as chaves do PERFIL (`telegram_user`, `discord_user_id`).
         profile_data.update(contactos)
 
-        # 🎁 INDIQUE E GANHE: se o utilizador chegou através de um link de indicação
-        # (/r/CODIGO), o código ficou guardado na sessão. É neste momento — quando o
-        # perfil é criado de facto — que a indicação é associada.
-        # A recompensa NÃO é paga aqui: só quando ele efetuar o primeiro pagamento.
-        referred_by = self.resolver_indicacao_pendente(plex_account.id, plex_account.username)
-        if referred_by:
-            profile_data['referred_by'] = referred_by
-            profile_data['referral_rewarded'] = False
-
         is_trial = False
         if invitation.get("trial_duration_minutes", 0) > 0:
             is_trial = True
@@ -288,6 +279,7 @@ class PlexInviteManager(InvitationLifecycle):
             profile_data['overseerr_access'] = self._dar_acesso_aos_pedidos(plex_account)
 
         self.data_manager.set_user_profile(plex_account.id, profile_data, whatsapp_do_convite=invitation.get('whatsapp_numero'))
+        self.registrar_indicacao_pendente(plex_account.id)
         new_profile = self.data_manager.get_user_profile(plex_account.id)
 
         config = load_or_create_config()
