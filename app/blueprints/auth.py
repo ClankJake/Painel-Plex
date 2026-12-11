@@ -22,8 +22,9 @@ from flask_limiter.util import get_remote_address
 from ..services.password_reset import (
     aplicar_reposicao, pedir_reposicao, servidor_repoe_palavras_passe,
 )
+from ..services.media_server.reativacao import confirmar_retorno
 from ..utils import tentativas_de_login
-from ..utils.identity import normalize_user_id
+from ..utils.identity import normalize_user_id, same_user
 from ..utils.navigation import endpoint_inicial_do_utilizador
 
 # --- Configurações e Constantes ---
@@ -613,10 +614,8 @@ def _autorizar_e_iniciar_sessao(account, config, plex_token=None):
             data_manager.set_user_profile(normalize_user_id(account.id), new_profile)
             user_profile = new_profile
 
-        if user_profile and user_profile.get('status') == 'inactive':
-            logger.info(f"Utilizador '{account.username}' está ativo no Plex mas inativo localmente. A atualizar para 'ativo'.")
-            user_profile['status'] = 'active'
-            data_manager.set_user_profile(user_profile['media_user_id'], user_profile)
+        if same_user(user_profile.get('media_user_id'), account.id):
+            confirmar_retorno(media_server, data_manager, user_profile)
 
         return _login_user_session(account, 'user', endpoint_inicial_do_utilizador())
     else:

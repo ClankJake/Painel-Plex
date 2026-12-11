@@ -11,6 +11,7 @@ from apscheduler.jobstores.base import JobLookupError
 from sqlalchemy.exc import OperationalError
 
 from ....config import load_or_create_config
+from ..reativacao import reimportar_no_seerr
 
 logger = logging.getLogger(__name__)
 
@@ -172,11 +173,18 @@ class PlexSubscriptionManager:
         if is_reactivation:
             profile['last_reactivation_time'] = time.time()
 
+        # O convite pendente precisa sobreviver mesmo sem notificações configuradas.
+        if restauro:
+            profile['pending_invite_link'] = restauro.get('link_pendente')
+
         # O perfil já usa a identidade final mesmo quando houve recriação da conta.
         if pagamento_com_credito:
             self.data_manager.salvar_renovacao_com_credito(media_user_id, profile, **pagamento_com_credito)
         else:
             self.data_manager.set_user_profile(media_user_id, profile)
+
+        if restauro and restauro.get('success'):
+            reimportar_no_seerr(self.plex_manager, profile)
 
         # 5b. Levar o limite de telas ao servidor, onde ele o saiba impor.
         # Tem de ser DEPOIS da gravação: a fachada relê o perfil, e antes daqui
@@ -250,15 +258,7 @@ class PlexSubscriptionManager:
             user_info = (self.plex_manager.get_user_by_id(media_user_id)
                          or {'id': media_user_id, 'username': profile.get('username')})
 
-            # 🔗 O link pendente é o que faz aparecer o botão de confirmação
-            # manual na página de pagamento. Só existe onde sobra mesmo alguma
-            # coisa por aceitar (o convite do Plex); onde a conta é local não há
-            # nada a confirmar, e mostrar o botão à toa seria pedir à pessoa que
-            # fizesse um passo que não existe.
             latest_profile = self.data_manager.get_user_profile(media_user_id) or profile
-            latest_profile['pending_invite_link'] = restauro.get('link_pendente')
-            self.data_manager.set_user_profile(media_user_id, latest_profile)
-
             notificador = self.plex_manager.notifier_manager
             notificador.send_reactivation_notification(
                 user_info, new_expiration_date, latest_profile, restauro.get('link')

@@ -19,6 +19,7 @@ from .subscription_manager import PlexSubscriptionManager
 from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
 from ..base import MediaServerCapabilities
+from ..reativacao import confirmar_retorno
 
 # Importação da instância global do scheduler
 from ....extensions import scheduler as global_scheduler
@@ -87,6 +88,7 @@ class PlexManager:
         self.stats_manager = stats_manager
         self.notifier_manager = notifier_manager
         self.overseerr_manager = overseerr_manager
+        self.requests_manager = overseerr_manager
         self.app = None
 
     def init_app(self, app):
@@ -519,13 +521,17 @@ class PlexManager:
                 username = (utilizador.get('username') or '').strip()
 
                 if not email:
-                    # Nem todos os amigos do Plex expõem o email (depende das
-                    # definições de privacidade da conta deles).
                     resumo["sem_email_no_plex"] += 1
-                    continue
 
                 perfil = self.data_manager.get_user_profile(media_user_id)
                 if not perfil:
+                    continue
+
+                # O convite pode ter sido aceito pelo e-mail, sem passar pelo painel.
+                if perfil.get('pending_invite_link') and not self.data_manager.get_blocked_user(media_user_id):
+                    perfil = confirmar_retorno(self, self.data_manager, perfil)
+
+                if not email:
                     continue
 
                 email_atual = (perfil.get('email') or '').strip()

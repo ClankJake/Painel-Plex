@@ -22,6 +22,7 @@ from ...models import UserProfile
 from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit
+from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
 from ...utils.periodo_de_teste import estado_do_teste, fim_do_teste, teste_a_decorrer
@@ -121,11 +122,15 @@ def finalize_reactivation_route():
             profile.username = plex_user_obj.username
             profile.email = plex_user_obj.email
 
+        reativando = profile.status == 'inactive' or bool(profile.pending_invite_link)
         profile.status = 'active'
         profile.pending_invite_link = None
         extensions.db.session.commit()
         extensions.media_server.invalidate_user_cache()
-        
+        if reativando:
+            perfil_atual = extensions.data_manager.get_user_profile(profile.media_user_id)
+            reimportar_no_seerr(extensions.media_server, perfil_atual)
+
         logger.info(f"Reativação finalizada com sucesso para o utilizador público: {profile.username}")
         return jsonify({"success": True, "message": _("Conta reativada com sucesso!"), "redirect_url": url_for('main.account_page')})
 
@@ -594,12 +599,13 @@ def reactivate_user_route():
         # foi migrado para ele. Gravar no antigo criaria um perfil fantasma.
         media_user_id = restauro.get('media_user_id') or media_user_id
 
-        extensions.data_manager.set_user_profile(media_user_id, {
+        perfil_atual = extensions.data_manager.set_user_profile(media_user_id, {
             'status': 'active',
             'libraries': json.dumps(libraries),
             'pending_invite_link': restauro.get('link_pendente'),
         })
         extensions.data_manager.remove_blocked_user(media_user_id)
+        reimportar_no_seerr(extensions.media_server, perfil_atual)
 
         mensagem = _("Usuário reativado com sucesso.")
 
@@ -607,7 +613,6 @@ def reactivate_user_route():
         # painel a conhece. Sai por notificação e não fica no log nem na
         # resposta desta rota.
         if credenciais := restauro.get('credenciais'):
-            perfil_atual = extensions.data_manager.get_user_profile(media_user_id) or {}
             extensions.media_server.notifier_manager.send_credentials_notification(
                 {'id': media_user_id, 'username': username}, perfil_atual,
                 credenciais, link=restauro.get('link'),
@@ -988,11 +993,9 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
               username = plex_data.get('username')
 
         is_blocked = media_user_id in blocked_users_data
+        if not is_blocked and not plex_data.get('is_disabled'):
+            profile = confirmar_retorno(extensions.media_server, extensions.data_manager, profile)
         final_status = profile.get('status', 'inactive')
-        
-        if final_status == 'inactive' and not is_blocked:
-              final_status = 'active'
-              extensions.data_manager.set_user_profile(media_user_id, {'status': 'active'})
 
         is_on_trial = teste_a_decorrer(profile)
 
