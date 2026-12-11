@@ -1,3 +1,4 @@
+{% from 'settings/campos_autoatendimento.html' import chave %}
 <div id="tab-gamificacao" class="tab-content animate-fade-in-up">
     <div class="bg-white dark:bg-[#1e293b] rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 overflow-hidden">
         
@@ -327,10 +328,7 @@
                     <h3 id="titulo-indicacoes" class="text-xl font-bold">{{ _('Indique e Ganhe') }}</h3>
                     <p class="mt-1 text-sm text-emerald-50">{{ _('Recompense quem trouxer novos assinantes.') }}</p>
                 </div>
-                <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-emerald-900">
-                    <input id="REFERRAL_ENABLED" type="checkbox" class="h-4 w-4 rounded accent-emerald-700">
-                    {{ _('Ativar programa') }}
-                </label>
+                {{ chave('REFERRAL_ENABLED', _('Ativar programa'), '') }}
             </header>
 
             <div class="mt-4 grid gap-4 lg:grid-cols-2">
