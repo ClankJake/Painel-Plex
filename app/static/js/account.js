@@ -1,4 +1,4 @@
-import { fetchAPI, showToast, createModal, copyToClipboard, lerConfiguracaoDoScript, escapeHTML,
+import { fetchAPI, showToast, createModal, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
          soDigitos, separarCodigoDoPais, paisesComOPadrao, juntarTelefone } from './utils.js';
 
 // ==========================================
@@ -99,6 +99,12 @@ const renderStatusBanner = (data, expiration) => {
                 if (dom.accountContent) dom.accountContent.style.display = 'none';
                 break;
         }
+    } else if (data.is_on_trial) {
+        const fim = formatarDataHora(data.trial_end_date);
+        bannerHtml = `<div class="bg-blue-100 dark:bg-blue-900/30 border-l-4 border-blue-500 text-blue-800 dark:text-blue-200 p-4 rounded-lg shadow-md">
+            <h3 class="font-bold">${escapeHTML(i18n.trialActive)}</h3>
+            <p>${escapeHTML(i18n.trialEndsAt.replace('{date}', fim))}</p>
+        </div>`;
     } else if (expiration.status === 'expired') {
         bannerHtml = `<div class="bg-red-100 dark:bg-red-900/30 border-l-4 border-red-500 text-red-700 dark:text-red-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiredSignature}</h3><p>${i18n.expiredSignatureMessage}</p></div>`;
     } else if (expiration.status === 'expiring') {
@@ -108,10 +114,8 @@ const renderStatusBanner = (data, expiration) => {
         bannerHtml = `<div class="bg-yellow-100 dark:bg-yellow-500/20 border-l-4 border-yellow-500 text-yellow-700 dark:text-yellow-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiringAccess}</h3><p>${expiringMessage}</p></div>`;
     }
 
-    if (bannerHtml) {
-        dom.statusBanner.innerHTML = bannerHtml;
-        dom.statusBanner.classList.remove('hidden');
-    }
+    dom.statusBanner.innerHTML = bannerHtml;
+    dom.statusBanner.classList.toggle('hidden', !bannerHtml);
 };
 
 
