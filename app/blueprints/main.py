@@ -130,7 +130,7 @@ def referral_landing(ref_code):
     if invite_code:
         invitation, _motivo = extensions.media_server.invites.get_invitation_by_code(invite_code)
         invite_available = bool(invitation and not any(
-            invitation.get(canal) for canal in ('telegram_id', 'discord_id', 'whatsapp_numero')
+            invitation.get(campo) for campo in ('telegram_id', 'discord_id', 'whatsapp_numero', 'origem_autoatendimento')
         ))
         if not invite_available:
             logger.warning(

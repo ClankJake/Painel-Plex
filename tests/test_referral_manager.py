@@ -613,10 +613,10 @@ def test_link_publico_preserva_convites_pessoais(client, data_manager, config_fi
     pagina = client.get('/r/ana10')
     assert pagina.status_code == 200
     assert 'CONVITE123' in pagina.get_data(as_text=True)
-    for contato in ('telegram_id', 'discord_id', 'whatsapp_numero'):
-        convite[contato] = '123'
+    for campo in ('telegram_id', 'discord_id', 'whatsapp_numero', 'origem_autoatendimento'):
+        convite[campo] = '123'
         assert 'CONVITE123' not in client.get('/r/ana10').get_data(as_text=True)
-        del convite[contato]
+        del convite[campo]
 
     assert client.get('/r/desconhecido').status_code == 404
     with client.session_transaction() as sessao:

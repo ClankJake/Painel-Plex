@@ -1054,7 +1054,7 @@ class DataManager:
         return dados
 
     @db_transaction
-        def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None):
+    def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None):
         if whatsapp_do_convite:
             profile_data = self._contato_do_convite_whatsapp(media_user_id, whatsapp_do_convite, profile_data)
         return self._salvar_perfil(media_user_id, profile_data)
