@@ -15,7 +15,7 @@
   "dependencies": {
     "chart.js": "^4.4.3",
     "chartjs-adapter-date-fns": "^3.0.0",
-    "socket.io-client": "^4.7.5"
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "eslint": "^10.15.0",
