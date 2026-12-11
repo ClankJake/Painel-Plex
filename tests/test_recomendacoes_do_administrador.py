@@ -157,3 +157,21 @@ class TestOJavaScript:
         assert "carregarRecomendacoes();" in antes_do_if, (
             "as recomendações voltaram para dentro do ramo do utilizador comum"
         )
+
+
+def test_em_alta_tem_link_e_responde_a_mudanca_de_privacidade(painel, monkeypatch):
+    from time import time
+
+    from app import extensions
+
+    # Três pessoas viram o 1, só duas viram o 3. Ao ocultar o dono,
+    # o ranking de um perfil novo passa de três espectadores para dois.
+    historico = [dict(item, date=int(time())) for item in _historico()]
+    monkeypatch.setattr(FonteFalsa, 'get_history', lambda self, **kwargs: {'data': historico})
+    monkeypatch.setattr(extensions.media_server, 'link_para_item', lambda key: '/play/' + key)
+    url = '/api/statistics/recommendations?user_id=999'
+    item = painel.get(url).get_json()['trending'][0]
+    assert item['item_url'] == '/play/1'
+    assert item['weekly_viewers'] == 3
+    assert painel.post('/api/users/account/privacy', json={'hide': True}).status_code == 200
+    assert painel.get(url).get_json()['trending'][0]['weekly_viewers'] == 2

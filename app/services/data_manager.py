@@ -1040,6 +1040,11 @@ class DataManager:
         affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
         return affected
 
+    def get_private_user_ids(self):
+        """Lê só os IDs privados. Uma falha de consulta não equivale a uma lista vazia."""
+        privados = db.session.query(UserProfile.media_user_id).filter(UserProfile.hide_from_leaderboard.is_(True))
+        return {uid for (uid,) in privados}
+
     def get_user_profiles_by_id(self, media_user_ids):
         if not media_user_ids: return {}
         try:

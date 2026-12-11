@@ -251,8 +251,11 @@ def update_privacy_settings():
         'username': current_user.username,
         'email': current_user.email,
     }
+    mudou = bool(profile.get('hide_from_leaderboard')) != hide_setting
     profile['hide_from_leaderboard'] = hide_setting
     extensions.data_manager.set_user_profile(media_user_id, profile)
+    if mudou:
+        extensions.stats_manager.invalidate_recommendations_cache()
     return jsonify({"success": True, "message": _("Configuração de privacidade atualizada com sucesso.")})
 
 @users_api_bp.route('/account/password', methods=['POST'])

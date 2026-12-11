@@ -233,6 +233,9 @@ class TestMinhaContaDoAdministrador:
         from app.blueprints.api import users as users_module
 
         class Vazio:
+            def invalidate_recommendations_cache(self):
+                pass
+
             def get_user_watch_details(self, **kwargs):
                 return {"success": True, "details": {}}
 

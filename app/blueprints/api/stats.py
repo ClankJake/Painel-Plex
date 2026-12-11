@@ -169,6 +169,9 @@ def get_recommendations_route():
             logger.debug("Servidor indisponível: as recomendações seguem sem links profundos.")
             return None
 
+    for item in result.get("trending", []):
+        item["item_url"] = _link(item.get("rating_key"))
+
     for section in result.get("sections", []):
         section["seed"]["item_url"] = _link(section["seed"].get("rating_key"))
         for item in section.get("items", []):

@@ -636,3 +636,87 @@ class TestCapasPreguicosas:
 
         assert seccao["seed"]["poster_url"] == "/image/?source=antigo-movie:10"
         assert seccao["items"][0]["poster_url"] == "/image/?source=antigo-movie:20"
+
+
+class TestDescoberta:
+    def test_em_alta_conta_pessoas_e_filtra_o_que_ja_foi_visto(self, app_context, configurar):
+        from time import time
+
+        configurar(RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0)
+        agora = int(time())
+        historico = [
+            dict(filme(uid, "10", "Duna"), date=str(agora))
+            for uid in ("ana", "bruno", "carla")
+        ] + [
+            dict(episodio(uid, "77", "Dark"), date=agora - 100)
+            for uid in ("bruno", "bruno", "bruno", "carla")
+        ]
+        api = FakeApiClient(history=historico)
+        handler = RecommendationsHandler(api, FakeDataManager())
+        index = handler.build_index()
+
+        novo = handler.recommend(index, "novo")
+        assert novo["sections"] == []
+        assert [(item["title"], item["weekly_viewers"]) for item in novo["trending"]] == [
+            ("Duna", 3), ("Dark", 2),
+        ]
+        assert [item["title"] for item in handler.recommend(index, "ana")["trending"]] == ["Dark"]
+        assert handler.recommend(index, "bruno")["trending"] == []
+        assert len(api.chamadas_historico) == 1
+
+    def test_em_alta_ignora_datas_invalidas_amostras_e_titulos_sem_publico(self, app_context, configurar):
+        from time import time
+
+        configurar(RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0, RECOMMENDATIONS_MIN_CO_OCCURRENCE=1)
+        agora = int(time())
+        historico = [
+            dict(filme(uid, "10", "Duna", percent=percent), date=data)
+            for uid, data, percent in [
+                (1, agora, 100), (2, agora - 8 * 86400, 100), (3, agora + 86400, 100),
+                (4, "?", 100), (5, agora, 2), (6, None, 100), (7, agora, 100),
+            ]
+        ]
+        dados = FakeDataManager(profiles={7: {"hide_from_leaderboard": True}})
+        handler = RecommendationsHandler(FakeApiClient(historico), dados)
+        assert handler.recommend(handler.build_index(), "novo")["trending"] == []
+
+    def test_em_alta_respeita_minimo_e_limite_de_itens(self, app_context, configurar):
+        from time import time
+
+        configurar(RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0, RECOMMENDATIONS_MIN_CO_OCCURRENCE=3,
+                   RECOMMENDATIONS_ITEMS_PER_SECTION=1)
+        historico = [dict(filme(uid, key, key), date=int(time()))
+                     for key, total in [('A', 4), ('B', 3), ('C', 2)] for uid in range(total)]
+        handler = RecommendationsHandler(FakeApiClient(historico), FakeDataManager())
+        index = handler.build_index()
+        assert [i['title'] for i in handler.recommend(index, 'novo')['trending']] == ['A']
+        assert handler.recommend(index, '2')['trending'] == []
+
+    def test_intercala_maratonas_e_escolhas_recentes_sem_depender_da_ordem(self, app_context, configurar):
+        configurar(RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0, RECOMMENDATIONS_MAX_SECTIONS=2)
+        historico = []
+        for key, plays, data in [('A', 8, 50), ('B', 4, 60), ('C', 1, 100)]:
+            historico += [dict(filme(1, key, key), date=data)] * plays
+            # Públicos diferentes para que cada título gere sugestões próprias.
+            for uid in (key + '-x', key + '-y'):
+                historico += [filme(uid, key, key), filme(uid, key + '2', 'Outro ' + key)]
+        handler = RecommendationsHandler(FakeApiClient(historico), FakeDataManager())
+        index = handler.build_index()
+        assert [s['seed']['title'] for s in handler.recommend(index, '1')['sections']] == ['A', 'C']
+
+        # Caches de versões anteriores ainda podem estar no disco.
+        del index['recent'], index['weekly']
+        assert [s['seed']['title'] for s in handler.recommend(index, '1')['sections']] == ['A', 'B']
+
+    def test_genero_nao_revela_titulo_exclusivo_de_perfil_privado(self, app_context, configurar, data_manager):
+        configurar(RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0)
+        privado = "a" * 32
+        data_manager.set_user_profile(privado, {"username": "ana", "hide_from_leaderboard": True})
+        historico = [
+            dict(filme(1, "10", "Duna"), genres=["Ficção"]),
+            dict(filme(privado, "20", "A Chegada"), genres=["Ficção"]),
+        ]
+        handler = RecommendationsHandler(FakeApiClient(historico), data_manager)
+        index = handler.build_index()
+        assert handler.recommend(index, "1")["sections"] == []
+        assert handler.recommend(index, privado)["sections"][0]["items"][0]["title"] == "Duna"

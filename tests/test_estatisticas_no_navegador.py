@@ -141,9 +141,11 @@ _RECOMENDACOES = {"success": True, "reason": "ok", "sections": [
               "rating_key": "1", "poster_url": "", "plays": 3, "item_url": None},
      "source": "viewers",
      "items": [{"key": f"movie:{i}", "title": f"Sugestão {i}", "year": 2020,
-                "media_type": "movie", "rating_key": str(i), "poster_url": "",
-                "genres": ["Ficção"], "match_type": "viewers", "shared_viewers": 4,
-                "shared_genres": [], "score": 0.5, "item_url": None} for i in range(6)]}]}
+                "media_type": "movie" if i < 4 else "show", "rating_key": str(i), "poster_url": "",
+                "genres": ["Ficção" if i % 2 else "Drama"], "match_type": "viewers", "shared_viewers": 4,
+                "shared_genres": [], "score": 0.5, "item_url": f"/play/{i}"} for i in range(6)]}],
+    "trending": [{"key": "show:90", "title": "Série da semana", "media_type": "show",
+                  "genres": ["Comédia"], "match_type": "trending", "weekly_viewers": 8}]}
 
 
 def _construir_servidor(pagina_html):
@@ -409,3 +411,50 @@ def test_sem_erros_de_javascript(pagina):
                  if not any(p.lower() in e.lower() for p in ruido)]
 
     assert do_painel == []
+
+
+def test_filtros_e_sorteio_respeitam_a_faixa_sem_repetir(pagina):
+    pagina.wait_for_selector("#recommendation-row-0")
+    pagina.set_viewport_size({"width": 390, "height": 844})
+    pagina.select_option("#recommendations-type", "movie")
+    pagina.select_option("#recommendations-genre", "Drama")
+    assert pagina.locator("#recommendation-row-0 > *").count() == 2
+    pagina.click("#recommendations-pick")
+    titulo = pagina.locator("#recommendations-choice")
+    primeiro = titulo.inner_text()
+    assert primeiro in ("Sugestão 0", "Sugestão 2")
+    assert pagina.locator("#recommendations-watch").get_attribute("href") == "/play/" + primeiro[-1]
+    pagina.click("#recommendations-again")
+    assert {primeiro, titulo.inner_text()} == {"Sugestão 0", "Sugestão 2"}
+    pagina.keyboard.press("Escape")
+    assert not pagina.locator("#recommendations-dialog").is_visible()
+
+    pagina.select_option("#recommendations-type", "show")
+    assert pagina.locator("#recommendation-row-0 > *").count() == 1
+    assert pagina.locator("#recommendation-row-0 a").get_attribute("href") == "/play/4"
+    pagina.click('#recommendations-modes [data-mode="trending"]')
+    assert "Série da semana" in pagina.locator("#recommendation-row-0").inner_text()
+    assert pagina.locator("#recommendations-genre").input_value() == ""
+    pagina.click("#recommendations-pick")
+    assert titulo.inner_text() == "Série da semana"
+    assert not pagina.locator("#recommendations-again").is_visible()
+    assert not pagina.locator("#recommendations-watch").is_visible()
+    pagina.keyboard.press("Escape")
+    pagina.click('#recommendations-modes [data-mode="personal"]')
+    assert pagina.locator("#recommendation-row-0 > *").count() == 2
+    pagina.select_option("#recommendations-type", "")
+    assert pagina.locator("#recommendation-row-0 > *").count() == 6
+
+
+def test_em_alta_sem_historico_pessoal(pagina):
+    aba = pagina.context.browser.new_page()
+    try:
+        aba.route("**/api/statistics/recommendations", lambda route: route.fulfill(json={
+            "success": True, "reason": "no_history", "sections": [], "trending": _RECOMENDACOES["trending"],
+        }))
+        aba.goto(pagina.url, wait_until="domcontentloaded")
+        aba.wait_for_selector("#recommendation-row-0", timeout=10000)
+        assert not aba.locator("#recommendations-modes").is_visible()
+        assert "Série da semana" in aba.locator("#recommendations-container").inner_text()
+    finally:
+        aba.close()
