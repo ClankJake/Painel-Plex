@@ -132,7 +132,8 @@ class Gates2bManager:
             )
         return f"{base}/api/payments/webhook/gates2b"
 
-    def create_pix_charge(self, user_info, price, screens, coupon_code=None):
+    def create_pix_charge(self, user_info, price, screens, coupon_code=None, *,
+                          referral_credit_used=0.0, is_proration=False):
         """Cria uma cobrança PIX na Gates2b."""
         if not self.auth_token:
             self.reload_credentials()
@@ -247,7 +248,9 @@ class Gates2bManager:
                     provider='GATES2B',
                     screens=screens,
                     external_reference=external_reference,
-                    coupon_code=coupon_code
+                    coupon_code=coupon_code,
+                    referral_credit_used=referral_credit_used,
+                    is_proration=is_proration,
                 )
 
                 # O 'qrCodeImage' já vem com o prefixo 'data:image/png;base64,'.

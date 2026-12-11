@@ -1184,7 +1184,9 @@ def get_my_referral_info():
     base_url = (config.get("APP_BASE_URL") or request.host_url).rstrip('/')
     stats['link'] = f"{base_url}/r/{code}" if code else None
 
-    return jsonify({"success": True, **stats})
+    response = jsonify({"success": True, **stats})
+    response.cache_control.no_store = True
+    return response
 
 
 @users_api_bp.route('/referral/claim', methods=['POST'])
@@ -1196,8 +1198,8 @@ def claim_referral_code():
     uma vez por utilizador; a recompensa só é paga quando ele efetuar a primeira
     compra (ver ReferralManager.reward_referrer_on_payment).
     """
-    data = request.json or {}
-    code = str(data.get('code', '')).strip()
+    data = request.get_json(silent=True)
+    code = data.get('code') if isinstance(data, dict) else None
 
     try:
         media_user_id = normalize_user_id(current_user.id)

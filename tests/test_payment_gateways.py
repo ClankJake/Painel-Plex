@@ -368,3 +368,75 @@ class TestEfi:
         efi_configurar(EFI_ENABLED=valor, EFI_CLIENT_ID="id", EFI_CLIENT_SECRET="s", EFI_CERTIFICATE="/x.pem")
 
         assert EfiManager(FakeDataManager()).efi is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("provedor", ["MERCADOPAGO", "EFI", "GATES2B"])
+def test_cobranca_pix_reserva_o_credito_antes_de_entregar_o_qr(
+    client, config_file, data_manager, monkeypatch, provedor
+):
+    from unittest.mock import Mock
+    from app import extensions
+
+    config_file(IS_CONFIGURED=True, REFERRAL_ENABLED=True, SCREEN_PRICES={"1": 20},
+                EFI_ENABLED=True, MERCADOPAGO_ENABLED=True, GATES2B_ENABLED=True)
+    perfil = data_manager.set_user_profile("71", {
+        "username": "Ana", "email": "ana@example.test", "screen_limit": 1, "referral_credit": 8,
+    })
+    sdk = Mock()
+    if provedor == "MERCADOPAGO":
+        monkeypatch.setattr(extensions.mercado_pago_manager, "sdk", sdk)
+        sdk.payment.return_value.create.return_value = {"status": 201, "response": {
+            "id": "1234", "point_of_interaction": {"transaction_data": {"qr_code": "pix", "qr_code_base64": "abc"}},
+        }}
+    elif provedor == "EFI":
+        monkeypatch.setattr(extensions.efi_manager, "efi", sdk)
+        sdk.pix_create_immediate_charge.return_value = {"txid": "1234", "loc": {"id": 1}}
+        sdk.pix_generate_qrcode.return_value = {"qrcode": "pix", "imagemQrcode": "abc"}
+    else:
+        monkeypatch.setattr(extensions.gates2b_manager, "auth_token", "teste")
+        monkeypatch.setattr(gates2b_module.requests, "post", lambda *a, **kw: RespostaFalsa(
+            {"chargeId": "1234", "checkoutMeta": {"qr_text": "pix", "qr_image": "abc"}}
+        ))
+
+    # Isola o limite por IP dos outros casos da rota.
+    ip = {"MERCADOPAGO": "192.0.2.71", "EFI": "192.0.2.72", "GATES2B": "192.0.2.73"}[provedor]
+    resposta = client.post('/api/payments/create-charge', json={
+        "provider": provedor, "token": perfil["payment_token"], "screens": "1"
+    }, environ_base={"REMOTE_ADDR": ip})
+    assert resposta.status_code == 200
+    assert resposta.get_json()["success"]
+    pagamento = data_manager.get_pix_payment("1234")
+    assert pagamento["value"] == 12
+    assert pagamento["referral_credit_used"] == 8
+    assert data_manager.get_available_referral_credit("71") == 0
+    assert data_manager.get_user_profile("71")["referral_credit"] == 8
+    data_manager.update_pix_payment_status("1234", "PROCESSANDO")
+    assert data_manager.concluir_pagamento_pix("1234") is True
+    assert data_manager.concluir_pagamento_pix("1234") is False
+    assert data_manager.get_user_profile("71")["referral_credit"] == 0
+
+
+@pytest.mark.integration
+def test_renovacao_com_credito_pela_rota_publica(client, config_file, data_manager, monkeypatch):
+    from unittest.mock import Mock
+    from app import extensions
+    from app.services.media_server.plex.subscription_manager import PlexSubscriptionManager
+
+    config_file(IS_CONFIGURED=True, SCREEN_PRICES={"1": 15}, REFERRAL_ENABLED=True)
+    perfil = data_manager.set_user_profile('114', {
+        'username': 'bia', 'email': 'bia@example.test', 'screen_limit': 1, 'referral_credit': 20,
+    })
+    gestor = PlexSubscriptionManager(data_manager)
+    monkeypatch.setattr(extensions.media_server, 'renew_subscription', gestor.renew_subscription)
+    monkeypatch.setattr(extensions.media_server.notifier_manager, 'send_renewal_notification', Mock())
+    resposta = client.post('/api/payments/create-charge', json={
+        'screens': '1', 'token': perfil['payment_token'],
+    }, environ_base={'REMOTE_ADDR': '192.0.2.74'})
+
+    assert resposta.get_json()['free_renewal'] is True
+    assert data_manager.get_available_referral_credit('114') == 5
+    assert data_manager.get_user_profile('114')['expiration_date']
+    recibo, = data_manager.get_payments_by_user('114')
+    assert recibo['value'] == 0
+    assert recibo['referral_credit_used'] == 15

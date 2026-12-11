@@ -130,46 +130,30 @@ async function loadReferralCard() {
 
         const rewardEl = document.getElementById('referral-reward-text');
         if (data.reward_type === 'credit') {
-            rewardEl.textContent = (state.i18n.referralRewardCredit || 'Ganhe R$ {credit} de crédito por cada amigo que assinar pelo seu link.')
-                .replace('{credit}', Number(data.reward_credit || 0).toFixed(2));
+            rewardEl.textContent = (state.i18n.referralRewardCredit || 'Ganhe R$ {credit} de crédito quando um amigo fizer a primeira assinatura paga pelo seu link.')
+                .replace('{credit}', Number(data.reward_credit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 }));
         } else {
-            rewardEl.textContent = (state.i18n.referralRewardDays || 'Ganhe {days} dia(s) grátis por cada amigo que assinar pelo seu link.')
+            rewardEl.textContent = (state.i18n.referralRewardDays || 'Ganhe {days} dia(s) grátis quando um amigo fizer a primeira assinatura paga pelo seu link.')
                 .replace('{days}', data.reward_days || 0);
-            document.getElementById('referral-pending').textContent = data.pending || 0;
         }
 
-        // O saldo é mostrado sempre que exista, mesmo que a recompensa atual já
-        // seja em dias: quem ganhou crédito continua a poder gastá-lo, e escondê-lo
-        // dava a impressão de que o dinheiro tinha desaparecido.
-        const saldo = Number(data.current_credit || 0);
-        const reservado = Number(data.reserved_credit || 0);
-        if (data.reward_type === 'credit' || saldo > 0) {
-            document.getElementById('referral-credit-box')?.classList.remove('hidden');
-            document.getElementById('referral-credit').textContent = `R$ ${saldo.toFixed(2)}`;
-            // Com 4 caixas a grid de 3 colunas fica desequilibrada: escondemos a de
-            // pendentes, cuja informação já está implícita (indicados - confirmados).
-            document.getElementById('referral-pending-box')?.classList.add('hidden');
-
-            // Parte do saldo pode estar presa numa cobrança ainda por pagar: dizê-lo
-            // evita a surpresa de ver um desconto menor do que o saldo mostrado.
-            const reservadoEl = document.getElementById('referral-credit-reserved');
-            if (reservadoEl) {
-                if (reservado > 0) {
-                    reservadoEl.textContent = (state.i18n.referralCreditReserved || 'R$ {value} reservado em uma cobrança em aberto')
-                        .replace('{value}', reservado.toFixed(2));
-                    reservadoEl.classList.remove('hidden');
-                } else {
-                    reservadoEl.classList.add('hidden');
-                }
+        document.getElementById('referral-pending').textContent = data.pending;
+        const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+        if (data.reward_type === 'credit' || data.current_credit > 0) {
+            document.getElementById('referral-credit-box').classList.remove('hidden');
+            document.getElementById('referral-credit').textContent = moeda.format(data.available_credit);
+            if (data.reserved_credit > 0) {
+                const reservado = document.getElementById('referral-credit-reserved');
+                reservado.textContent = state.i18n.referralCreditReserved.replace('{value}', moeda.format(data.reserved_credit));
+                reservado.classList.remove('hidden');
             }
         }
+        if (data.max_rewards > 0) {
+            const limite = document.getElementById('referral-limit');
+            limite.textContent = state.i18n.referralLimit.replace('{count}', data.total_confirmed).replace('{limit}', data.max_rewards);
+            limite.classList.remove('hidden');
+        }
 
-        // 🎁 **A recompensa espera por quem ainda não pagou, e isso diz-se.**
-        // A indicação conta e fica registada — o que espera é a entrega, até a
-        // própria pessoa virar assinante. Sem este aviso, o cartão mostrava
-        // "Confirmado" ao lado de um saldo que nunca crescia, e não havia onde
-        // perceber porquê. ⚠️ Usa-se o `textContent`: o texto é do painel, mas
-        // o `{count}` vem da resposta e um dia outro campo virá com ele.
         const aviso = document.getElementById('referral-hold-notice');
         const avisoTexto = document.getElementById('referral-hold-text');
         if (aviso && avisoTexto) {
@@ -188,16 +172,29 @@ async function loadReferralCard() {
         document.getElementById('referral-total').textContent = data.total_referred || 0;
         document.getElementById('referral-confirmed').textContent = data.total_confirmed || 0;
 
-        const list = document.getElementById('referral-list');
-        if (list && Array.isArray(data.referred_users) && data.referred_users.length) {
-            list.innerHTML = data.referred_users.map(u => `
-                <div class="flex items-center justify-between text-xs bg-white/50 dark:bg-black/10 rounded-lg px-3 py-2">
-                    <span class="font-medium text-gray-700 dark:text-gray-300">${escapeHTML(u.username || '')}</span>
-                    <span class="${u.confirmed ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-500'} font-semibold">
-                        ${u.confirmed ? '✓ ' + (state.i18n.referralConfirmedLabel || 'Confirmado') : '⏳ ' + (state.i18n.referralPendingLabel || 'Aguarda 1º pagamento')}
-                    </span>
-                </div>
-            `).join('');
+        const lista = document.getElementById('referral-list');
+        const rotulos = {
+            rewarded: state.i18n.referralConfirmedLabel,
+            held: state.i18n.referralHeldLabel,
+            limit_reached: state.i18n.referralLimitLabel,
+            awaiting_payment: state.i18n.referralPendingLabel,
+            awaiting_reward: state.i18n.referralProcessingLabel
+        };
+        for (const pessoa of data.referred_users) {
+            const linha = document.createElement('li');
+            linha.className = 'flex items-center justify-between gap-3 text-xs';
+            const nome = document.createElement('strong');
+            nome.className = 'break-all';
+            nome.textContent = pessoa.username;
+            const status = document.createElement('span');
+            status.className = 'text-right text-gray-600 dark:text-gray-300';
+            status.textContent = rotulos[pessoa.status];
+            linha.append(nome, status);
+            lista.append(linha);
+        }
+        if (lista.childElementCount) {
+            document.getElementById('referral-empty').classList.add('hidden');
+            document.getElementById('referral-history').classList.remove('hidden');
         }
 
         document.getElementById('copy-referral-link')?.addEventListener('click', async () => {

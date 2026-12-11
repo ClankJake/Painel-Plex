@@ -18,7 +18,17 @@ const FALLBACK_LEVEL = { threshold: 0, name: 'Espectador Casual', icon: '🍿' }
 
 let levelRowCounter = 0;
 
+export function atualizarCamposDeRecompensa() {
+    const tipo = document.getElementById('REFERRAL_REWARD_TYPE');
+    if (!tipo) return;
+    for (const grupo of document.querySelectorAll('[data-modalidade-indicacao]')) {
+        grupo.hidden = grupo.dataset.modalidadeIndicacao !== tipo.value;
+        grupo.querySelector('input').disabled = grupo.hidden;
+    }
+}
+
 export function initGamificationSubtabs() {
+    document.getElementById('REFERRAL_REWARD_TYPE')?.addEventListener('change', atualizarCamposDeRecompensa);
     const nav = document.getElementById('gam-subtabs-nav');
     if (!nav) return;
 

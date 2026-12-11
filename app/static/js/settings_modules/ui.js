@@ -9,7 +9,7 @@ import * as api from './api.js';
 import { i18n, fieldMap } from './config.js';
 import { settingsData } from './handlers.js';
 import { showToast, escapeHTML, fetchAPI } from '../utils.js';
-import { renderLevelEditor, renderResetMonthsGrid } from './gamification.js';
+import { renderLevelEditor, renderResetMonthsGrid, atualizarCamposDeRecompensa } from './gamification.js';
 import { loadOnlineMediaSources } from './online_media.js';
 import { carregar as carregarAuditoria } from './audit.js';
 import { carregarSobre } from './about.js';
@@ -90,6 +90,7 @@ export function populateForm(config) {
         segredoWa.type = 'password';
         document.getElementById('copiar-segredo-whatsapp').disabled = true;
     }
+    atualizarCamposDeRecompensa();
     carregarBibliotecasDoTeste();
     toggleHmacSection();
 }

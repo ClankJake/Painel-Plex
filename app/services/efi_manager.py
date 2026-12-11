@@ -134,7 +134,8 @@ class EfiManager:
         except Exception as e:
             logger.error(f"Falha ao tentar registar o Webhook na Efí para a chave {mask_secret(pix_key)}: {e}", exc_info=True)
 
-    def create_pix_charge(self, user_info: Dict[str, Any], price: float, screens: int, coupon_code: Optional[str] = None) -> Dict[str, Any]:
+    def create_pix_charge(self, user_info: Dict[str, Any], price: float, screens: int, coupon_code: Optional[str] = None, *,
+                          referral_credit_used=0.0, is_proration=False) -> Dict[str, Any]:
         """Gera uma cobrança PIX imediata (QR Code e Copia/Cola)."""
         if not self.efi:
             return {"success": False, "message": _("O provedor de pagamentos Efí não está disponível no momento.")}
@@ -190,7 +191,9 @@ class EfiManager:
                 provider='EFI',
                 screens=screens,
                 external_reference=None,
-                coupon_code=coupon_code
+                coupon_code=coupon_code,
+                referral_credit_used=referral_credit_used,
+                is_proration=is_proration,
             )
             
             # 🛡️ PROTEÇÃO: Valida se 'loc.id' existe antes de pedir o QR Code

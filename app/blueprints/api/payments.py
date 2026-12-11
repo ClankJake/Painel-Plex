@@ -1,5 +1,9 @@
 import logging
 import hmac
+import hashlib
+import secrets
+from pathlib import Path
+from filelock import FileLock, Timeout
 import csv
 from io import StringIO
 import threading
@@ -15,6 +19,7 @@ from flask_babel import gettext as _
 from ... import extensions
 from ...config import load_or_create_config
 from ..auth import admin_required
+from ...locks import LOCK_DIR
 from ...models import UserProfile, PixPayment
 from ...extensions import limiter
 from ...services.data_manager import get_app_timezone, normalize_coupon_code
@@ -96,22 +101,13 @@ def _avisar_administrador(titulo, mensagem, link=None):
         logger.warning(f"Não foi possível avisar o administrador por push: {e}")
 
 
-def _libertar_indicacoes_retidas(media_user_id):
-    """Entrega a quem acabou de pagar as recompensas de indicação que ficaram retidas.
-
-    🎁 **O mesmo pagamento tem dois papéis, e este é o segundo.** Logo acima,
-    quem paga é o INDICADO e quem recebe é outra pessoa. Aqui quem paga é o
-    INDICADOR: o que se procura é o que ele já ganhou enquanto ainda não podia
-    receber, porque só entrega a quem já é assinante (ver
-    `reward_referrer_on_payment`).
-
-    ⚠️ **Corre DEPOIS de o pagamento ficar 'CONCLUIDA' e de o commit passar.**
-    A condição de entrega é `user_has_completed_payment`, que lê a tabela: feito
-    antes, este pagamento ainda não estava lá e a recompensa ficava retida
-    exatamente pela razão que ele acabou de resolver — até à renovação seguinte.
-
-    ⚠️ E nunca derruba o pagamento, como tudo o resto neste módulo.
-    """
+def _processar_indicacoes_apos_pagamento(media_user_id, *, premiar_indicador=True):
+    """Executado depois que o pagamento confirmado já aparece no histórico."""
+    if premiar_indicador:
+        try:
+            extensions.referral_manager.reward_referrer_on_payment(media_user_id)
+        except Exception:
+            logger.exception("Falha ao processar a recompensa da indicação.")
     try:
         extensions.referral_manager.liberar_recompensas_retidas(media_user_id)
     except Exception as e:
@@ -231,8 +227,8 @@ def _run_payment_processing_in_thread(app, txid):
                         if extensions.socketio:
                             extensions.socketio.emit('new_notification', namespace='/')
 
-                    extensions.data_manager.update_pix_payment_status(txid, 'CONCLUIDA')
-                    _libertar_indicacoes_retidas(media_user_id)
+                    extensions.data_manager.concluir_pagamento_pix(txid)
+                    _processar_indicacoes_apos_pagamento(media_user_id, premiar_indicador=False)
                     logger.info(f"Processamento do upgrade pro-rata para TXID {mask_token(txid)} concluído.")
                     return
 
@@ -288,27 +284,6 @@ def _run_payment_processing_in_thread(app, txid):
                                 exc_info=True
                             )
 
-                    # 💳 CONSUMO DO CRÉDITO DE INDICAÇÕES: só agora, com o pagamento
-                    # confirmado, o crédito reservado sai do saldo. Fazê-lo antes
-                    # (na criação da cobrança) faria com que um PIX gerado e nunca
-                    # pago consumisse o crédito do utilizador sem contrapartida.
-                    credit_reserved = float(payment.get('referral_credit_used') or 0)
-                    if credit_reserved > 0:
-                        try:
-                            consumed = extensions.referral_manager.consume_credit(media_user_id, credit_reserved)
-                            logger.info(f"Pagamento {mask_token(txid)}: R$ {consumed:.2f} de crédito de indicações consumido por '{profile.get('username')}'.")
-                        except Exception as e:
-                            logger.error(f"Erro ao consumir o crédito de indicações no pagamento {mask_token(txid)}: {e}", exc_info=True)
-
-                    # 🎁 INDIQUE E GANHE: se este utilizador foi indicado por alguém e
-                    # esta é a sua primeira compra, quem o indicou recebe a recompensa.
-                    # Envolvido em try/except por princípio: uma falha no programa de
-                    # indicações nunca pode comprometer a confirmação de um pagamento.
-                    try:
-                        extensions.referral_manager.reward_referrer_on_payment(media_user_id)
-                    except Exception as e:
-                        logger.error(f"Erro ao processar a recompensa de indicação para o utilizador {media_user_id}: {e}", exc_info=True)
-                        
                     if not is_reactivation:
                         aviso_admin = _("Pagamento de %(username)s (%(value)s) confirmado.", username=profile['username'], value=f"R$ {payment['value']:.2f}")
                         extensions.data_manager.create_notification(
@@ -322,7 +297,7 @@ def _run_payment_processing_in_thread(app, txid):
                         if extensions.socketio:
                             extensions.socketio.emit('new_notification', namespace='/')
 
-                extensions.data_manager.update_pix_payment_status(txid, 'CONCLUIDA')
+                extensions.data_manager.concluir_pagamento_pix(txid)
                 extensions.db.session.commit()
 
                 # 🛡️ O link de pagamento já cumpriu o que tinha a fazer: troca-se
@@ -336,11 +311,11 @@ def _run_payment_processing_in_thread(app, txid):
                 # existe. É a mesma razão pela qual a linha do pagamento é
                 # relida acima.
                 pagamento_final = extensions.data_manager.get_pix_payment(txid) or {}
-                extensions.data_manager.rodar_payment_token(
-                    pagamento_final.get('media_user_id') or media_user_id)
-
-                _libertar_indicacoes_retidas(
-                    pagamento_final.get('media_user_id') or media_user_id)
+                usuario_final = pagamento_final.get('media_user_id') or media_user_id
+                _processar_indicacoes_apos_pagamento(
+                    usuario_final, premiar_indicador=bool(user_info_for_renewal)
+                )
+                extensions.data_manager.rodar_payment_token(usuario_final)
 
                 logger.info(f"Processamento do pagamento para TXID {mask_token(txid)} concluído com sucesso.")
 
@@ -361,7 +336,9 @@ def _run_payment_processing_in_thread(app, txid):
         except Exception as e:
             logger.error(f"Erro no processamento do pagamento {mask_token(txid)}: {e}", exc_info=True)
             with app.app_context(): 
-                extensions.data_manager.update_pix_payment_status(txid, 'FALHOU')
+                PixPayment.query.filter_by(txid=txid, status='PROCESSANDO').update(
+                    {PixPayment.status: 'FALHOU'}, synchronize_session=False
+                )
                 extensions.db.session.commit()
             break
         finally:
@@ -502,21 +479,13 @@ def get_upgrade_quote():
 @payments_api_bp.route('/create-charge', methods=['POST'])
 @limiter.limit("3 per minute", override_defaults=False)
 def create_charge_route():
-    data = request.json or {}
-    provider = data.get('provider')
-    screens_str = data.get('screens')
-    # Forma canónica (maiúsculas, sem espaços) para que o código guardado na
-    # cobrança seja o mesmo que a validação e o relatório vêem.
-    coupon_code = normalize_coupon_code(data.get('coupon_code')) or None
-    
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(success=False, message=_("Dados inválidos.")), 400
+
     token = data.get('token') or request.args.get('token')
     if not token and request.referrer and '/pay/' in request.referrer:
         token = request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
-
-    try:
-        screens = int(screens_str) if screens_str is not None else 0
-    except (ValueError, TypeError):
-        return jsonify({"success": False, "message": _("Número de telas inválido.")}), 400
 
     media_user_id, username = None, None
 
@@ -530,6 +499,28 @@ def create_charge_route():
     
     if not media_user_id:
         return jsonify({"success": False, "message": _("Usuário não especificado ou token inválido.")}), 400
+
+    # O saldo cotado fica reservado até a cobrança ser gravada, inclusive quando
+    # o crédito cobre o valor inteiro e a renovação termina neste mesmo pedido.
+    chave = hashlib.sha256(str(media_user_id).encode()).hexdigest()
+    lock = FileLock(Path(LOCK_DIR) / f"cobranca-{chave}.lock", timeout=0)
+    try:
+        with lock:
+            return _criar_cobranca_do_usuario(data, media_user_id, username)
+    except Timeout:
+        return jsonify(success=False, message=_("Você já tem uma cobrança em processamento. Tente novamente em instantes.")), 409
+
+
+def _criar_cobranca_do_usuario(data, media_user_id, username):
+    provider = data.get('provider')
+    screens_str = data.get('screens')
+    # Forma canónica (maiúsculas, sem espaços) para que o código guardado na
+    # cobrança seja o mesmo que a validação e o relatório vêem.
+    coupon_code = normalize_coupon_code(data.get('coupon_code')) or None
+    try:
+        screens = int(screens_str) if screens_str is not None else 0
+    except (ValueError, TypeError):
+        return jsonify({"success": False, "message": _("Número de telas inválido.")}), 400
 
     profile = extensions.data_manager.get_user_profile(media_user_id)
     if not profile:
@@ -602,7 +593,7 @@ def create_charge_route():
             )
 
     price_calculation = extensions.pricing_manager.calculate_price(
-        screens_str, coupon_code, media_user_id, apply_referral_credit=True
+        screens_str, coupon_code, media_user_id, apply_referral_credit=not is_proration_request
     )
     if not price_calculation.get("success"):
         return jsonify(price_calculation), 400
@@ -677,42 +668,31 @@ def create_charge_route():
         try:
             is_reactivation = (profile.get('status') == 'inactive')
 
-            # 1. Criação das notificações para o Sino e Histórico
-            if is_reactivation:
-                # Previne o envio sem e-mail ou identificador no SubscriptionManager
-                if not profile.get('email'):
-                    plex_user = extensions.media_server.get_user_by_id(media_user_id)
-                    profile['email'] = plex_user.get('email') if (plex_user and plex_user.get('email')) else profile.get('username')
-                    extensions.data_manager.set_user_profile(media_user_id, profile)
-                    
-                extensions.data_manager.create_notification(
-                    message=_("O usuário %(username)s reativou a conta com um cupom de 100%%.", username=username),
-                    category='success', link=url_for('main.users_page')
-                )
-                extensions.data_manager.create_notification(
-                    message=_("Sua conta foi reativada gratuitamente com sucesso!"),
-                    category='success', link=url_for('main.account_page'), media_user_id=media_user_id
-                )
-            else:
-                extensions.data_manager.create_notification(
-                    message=_("Renovação de %(username)s (Cupom 100%%) confirmada.", username=username),
-                    category='success', link=url_for('main.users_page')
-                )
-                extensions.data_manager.create_notification(
-                    message=_("A sua renovação com cupom foi confirmada com sucesso."),
-                    category='success', link=url_for('main.account_page'), media_user_id=media_user_id
-                )
+            if is_reactivation and not profile.get('email'):
+                plex_user = extensions.media_server.get_user_by_id(media_user_id) or {}
+                profile['email'] = plex_user.get('email') or profile.get('username')
+                extensions.data_manager.set_user_profile(media_user_id, profile)
 
-            # 2. Renovação exata baseada nas telas escolhidas (Trata também o Convite)
             renewal_base_mode = 'today' if is_reactivation else 'expiry_date'
             config = load_or_create_config()
             expiration_time = config.get("UNIVERSAL_EXPIRATION_TIME", "23:59") if config.get("UNIVERSAL_EXPIRATION_ENABLED") else None
             
+            pagamento_com_credito = None
+            if referral_credit_to_use > 0:
+                pagamento_com_credito = {
+                    'txid': f"manual_{secrets.token_hex(12)}",
+                    'credito': referral_credit_to_use,
+                    'coupon_code': coupon_code,
+                }
             new_expiration_date = extensions.media_server.renew_subscription(
                 media_user_id, 1, screens=screens, base_mode=renewal_base_mode,
-                expiration_time_str=expiration_time, is_reactivation=is_reactivation
+                expiration_time_str=expiration_time, is_reactivation=is_reactivation,
+                pagamento_com_credito=pagamento_com_credito,
             )
-            
+            if pagamento_com_credito:
+                recibo = extensions.data_manager.get_pix_payment(pagamento_com_credito['txid'])
+                media_user_id = recibo['media_user_id']
+
             # 3. Tratamento de Reativação Pendente (Retorna o status a 'inactive' se ainda não aceitou)
             if is_reactivation:
                 user_found_in_plex = extensions.media_server.get_user_by_id(media_user_id) is not None
@@ -730,29 +710,38 @@ def create_charge_route():
                 except Exception as e:
                     logger.error(f"Erro ao registar o uso do cupão '{coupon_code}' na renovação gratuita: {e}", exc_info=True)
 
-            # 💳 Se o crédito de indicações foi (parte do) responsável por zerar o
-            # valor, é AQUI que ele sai do saldo — este fluxo conclui na hora, sem
-            # webhook, por isso o débito tem de acontecer neste ponto.
-            if referral_credit_to_use > 0:
-                consumed = extensions.referral_manager.consume_credit(media_user_id, referral_credit_to_use)
-                logger.info(f"Crédito de indicações de R$ {consumed:.2f} usado por '{username}' numa renovação sem custo.")
+            if not pagamento_com_credito:
+                extensions.data_manager.add_manual_payment(
+                    media_user_id=media_user_id, username=username, value=0.00,
+                    description=f"Renovação Cupom 100% ({coupon_code})",
+                    payment_date_str=datetime.now(timezone.utc).isoformat()
+                )
+                extensions.db.session.commit()
 
-            extensions.data_manager.add_manual_payment(
-                media_user_id=media_user_id, username=username, value=0.00,
-                description=f"Renovação Cupom 100% ({coupon_code})",
-                payment_date_str=datetime.now(timezone.utc).isoformat()
-            )
-            extensions.db.session.commit()
-            
-            # 4. Tocar o Sino em Tempo Real (WebSockets)
-            if extensions.socketio:
-                extensions.socketio.emit('new_notification', namespace='/')
-                extensions.socketio.emit('user_list_updated', {'message': _("Renovação gratuita concluída.")}, namespace='/dashboard')
+            _processar_indicacoes_apos_pagamento(media_user_id, premiar_indicador=False)
 
             refreshed_profile = extensions.data_manager.get_user_profile(media_user_id)
-            extensions.media_server.notifier_manager.send_renewal_notification(user_info, new_expiration_date, refreshed_profile)
-            
-            # 5. Retornar o estado do utilizador para o JS saber se mostra o botão do Plex
+            try:
+                if is_reactivation:
+                    aviso_admin = _("O usuário %(username)s reativou a conta sem custo.", username=username)
+                    aviso_usuario = _("Sua conta foi reativada gratuitamente com sucesso!")
+                else:
+                    aviso_admin = _("Renovação sem custo de %(username)s confirmada.", username=username)
+                    aviso_usuario = _("Sua renovação sem custo foi confirmada.")
+                extensions.data_manager.create_notification(
+                    message=aviso_admin, category='success', link=url_for('main.users_page'))
+                extensions.data_manager.create_notification(
+                    message=aviso_usuario, category='success', link=url_for('main.account_page'),
+                    media_user_id=media_user_id)
+                if extensions.socketio:
+                    extensions.socketio.emit('new_notification', namespace='/')
+                    extensions.socketio.emit('user_list_updated', {'message': aviso_admin}, namespace='/dashboard')
+                user_info['media_user_id'] = media_user_id
+                extensions.media_server.notifier_manager.send_renewal_notification(
+                    user_info, new_expiration_date, refreshed_profile)
+            except Exception:
+                logger.exception("Falha ao notificar a renovação sem custo já concluída.")
+
             return jsonify({
                 "success": True, 
                 "free_renewal": True, 
@@ -777,28 +766,12 @@ def create_charge_route():
     config_key, charge_func = provider_map.get(provider, (None, None))
 
     if charge_func and config.get(config_key):
-        result = charge_func(user_info, final_price, screens, coupon_code)
+        result = charge_func(
+            user_info, final_price, screens, coupon_code,
+            referral_credit_used=referral_credit_to_use, is_proration=is_proration_request,
+        )
     else:
         result = {"success": False, "message": _("O provedor %(provider)s não está habilitado ou é inválido.", provider=provider)}
-
-    # 💳 Regista no pagamento quanto crédito de indicações esta cobrança pretende
-    # consumir. Fica apenas RESERVADO: o débito real acontece no webhook, quando o
-    # pagamento é confirmado. Se o utilizador nunca pagar, o crédito continua
-    # intacto no saldo dele.
-    # Marca a cobrança como pro-rata para que o webhook aplique só a troca de
-    # plano, sem estender o vencimento.
-    if is_proration_request and result.get("success") and result.get("txid"):
-        try:
-            extensions.data_manager.mark_payment_as_proration(result["txid"])
-        except Exception as e:
-            logger.error(f"Falha ao marcar a cobrança {result.get('txid')} como pro-rata: {e}", exc_info=True)
-
-    if referral_credit_to_use > 0 and result.get("success") and result.get("txid"):
-        try:
-            extensions.data_manager.set_payment_referral_credit(result["txid"], referral_credit_to_use)
-            logger.info(f"Cobrança {result['txid']}: R$ {referral_credit_to_use:.2f} de crédito de indicações reservado para '{username}'.")
-        except Exception as e:
-            logger.error(f"Não foi possível registar o crédito de indicações na cobrança {result.get('txid')}: {e}", exc_info=True)
 
     return jsonify(result)
 
@@ -1094,6 +1067,7 @@ def add_manual_payment_route():
 
         payment = extensions.data_manager.add_manual_payment(media_user_id, user['username'], value, desc, payment_datetime_str)
         extensions.db.session.commit()
+        _processar_indicacoes_apos_pagamento(media_user_id)
         logger.info(f"Pagamento manual de R$ {value} adicionado com sucesso para '{user['username']}' pelo Admin.")
         audit.registar('pagamento.adicionar_manual', alvo_tipo='pagamento',
                        alvo_id=payment.get('txid') if isinstance(payment, dict) else None,

@@ -165,6 +165,9 @@ def end_trial_job(media_user_id):
         from . import extensions
         user_info = extensions.media_server.get_user_by_id(media_user_id)
 
+        perfil = extensions.data_manager.get_user_profile(media_user_id)
+        if perfil and perfil.get('expiration_date'):
+            return  # Um pagamento ou bônus já converteu o teste em assinatura.
         if user_info:
             user_identifier = user_info['username']
             logger.info(f"Fim do período de teste para '{user_identifier}'. Acionando o bloqueio.")
@@ -288,9 +291,14 @@ def end_subscription_job(media_user_id):
         
         try:
             profile = extensions.data_manager.get_user_profile(media_user_id)
+            if profile and profile.get('expiration_date'):
+                vencimento = datetime.fromisoformat(profile['expiration_date'])
+                if vencimento.tzinfo is None:
+                    vencimento = vencimento.replace(tzinfo=timezone.utc)
+                if vencimento > datetime.now(timezone.utc):
+                    return  # Uma renovação ou indicação já prorrogou a assinatura.
             if profile and profile.get('expiration_job_id'):
-                profile['expiration_job_id'] = None
-                extensions.data_manager.set_user_profile(media_user_id, profile)
+                extensions.data_manager.set_user_profile(media_user_id, {'expiration_job_id': None})
         except Exception as e:
             logger.error(f"Erro ao limpar o ID da tarefa '{media_user_id}': {e}", exc_info=True)
 

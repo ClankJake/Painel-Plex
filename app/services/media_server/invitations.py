@@ -20,7 +20,7 @@ from typing import NamedTuple
 
 from flask_babel import gettext as _
 
-from ...utils.identity import same_user
+from ..referral_manager import ReferralManager
 from ...utils.log_sanitizer import mask_code
 
 logger = logging.getLogger(__name__)
@@ -250,45 +250,17 @@ class InvitationLifecycle:
         )
         return fim_utc, id_da_tarefa
 
-    def resolver_indicacao_pendente(self, media_user_id, username=''):
-        """Converte o código de indicação guardado na sessão no ID de quem indicou.
+    def registrar_indicacao_pendente(self, media_user_id):
+        """Consome o código no resgate, depois que o perfil já existe."""
+        from flask import has_request_context, session
 
-        Devolve None (sem nunca lançar) em qualquer situação inválida: fora de
-        um contexto HTTP, sistema desativado, código inexistente ou
-        auto-indicação. Um problema no programa de indicações nunca pode
-        impedir alguém de resgatar um convite legítimo.
-        """
-        try:
-            from flask import session, has_request_context
-            from ...config import load_or_create_config
-
-            if not has_request_context():
-                return None
-
+        if has_request_context():
             codigo = session.pop('pending_referral_code', None)
-            if not codigo:
-                return None
-
-            if not load_or_create_config().get("REFERRAL_ENABLED", False):
-                return None
-
-            quem_indicou = self.data_manager.get_user_profile_by_referral_code(codigo)
-            if not quem_indicou:
-                logger.info(f"Código de indicação '{mask_code(codigo)}' não corresponde a nenhum utilizador. Ignorado.")
-                return None
-
-            id_de_quem_indicou = quem_indicou.get('media_user_id')
-            # 🛡️ Bloqueia a auto-indicação (usar o próprio código numa segunda
-            # conta é o abuso mais óbvio deste tipo de sistema).
-            if same_user(id_de_quem_indicou, media_user_id):
-                logger.warning(f"Auto-indicação bloqueada no resgate do convite (ID {media_user_id}).")
-                return None
-
-            logger.info(f"Indicação registada: '{username}' foi indicado por '{quem_indicou.get('username')}'.")
-            return id_de_quem_indicou
-        except Exception as e:
-            logger.error(f"Erro ao resolver a indicação pendente: {e}", exc_info=True)
-            return None
+            if codigo:
+                try:
+                    ReferralManager(self.data_manager).register_referral(media_user_id, codigo)
+                except Exception:
+                    logger.exception("Falha ao registrar indicação no resgate do convite.")
 
     def create_invitation(self, **kwargs):
         if not kwargs.get('library_titles'):
@@ -400,7 +372,7 @@ class InvitationLifecycle:
         ficava SEM o vínculo — a pessoa entrava e nunca mais recebia um aviso de
         vencimento, porque o painel não sabia por onde lhe falar. É a mesma
         família de esquecimentos do `agendar_fim_do_teste` e do
-        `resolver_indicacao_pendente`, e a casa é a mesma: aqui, onde um backend
+        `registrar_indicacao_pendente`, e a casa é a mesma: aqui, onde um backend
         novo herda em vez de reescrever.
 
         🛡️ **Revalida no momento do RESGATE.** Entre a geração do convite e o
