@@ -85,25 +85,59 @@ export function loadPayments({ urls, i18n }) {
     });
 }
 
-function historyItem(item) {
+function historyTable(items, i18n) {
+    // Algumas fontes só informam os aparelhos da conta, sem vinculá-los às reproduções.
+    const showPlayer = items.some(item => item.player);
+    const label = 'py-3 px-2 lg:px-4';
+    return `<table aria-labelledby="account-history-tab" class="block w-full md:table md:table-fixed text-left">
+        <thead class="sr-only md:not-sr-only bg-gray-50 dark:bg-gray-700/50 text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300">
+            <tr>
+                <th scope="col" class="${label} rounded-l-lg">${escapeHTML(i18n.title)}</th>
+                <th scope="col" class="${label} ${showPlayer ? 'w-[18%]' : 'w-[23%]'}">${escapeHTML(i18n.date)}</th>
+                ${showPlayer ? `<th scope="col" class="${label} w-[21%]">${escapeHTML(i18n.player)}</th>` : ''}
+                <th scope="col" class="${label} rounded-r-lg ${showPlayer ? 'w-[23%]' : 'w-[28%]'}">${escapeHTML(i18n.progress)}</th>
+            </tr>
+        </thead>
+        <tbody class="block md:table-row-group divide-y divide-gray-200 dark:divide-gray-700">
+            ${items.map(item => historyItem(item, showPlayer, i18n)).join('')}
+        </tbody>
+    </table>`;
+}
+
+function historyItem(item, showPlayer, i18n) {
     const percent = Math.min(100, Math.max(0, Math.round(Number(item.percent_complete) || 0)));
-    return `<article class="${row}">
-        <div class="relative shrink-0 w-12 h-[72px] grid place-items-center rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700" aria-hidden="true">
-            <svg class="w-6 h-6 text-gray-400" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M6 4v16l13-8Z"/></svg>
-            ${item.poster_url ? `<img src="${escapeHTML(item.poster_url)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">` : ''}
-        </div>
-        <div class="min-w-0 flex-1 space-y-1">
-            <h4 class="${heading}">${escapeHTML(item.title)}</h4>
-            ${item.subtitle ? `<p class="${small}">${escapeHTML(item.subtitle)}</p>` : ''}
-            <p class="${small}">${escapeHTML([item.date, item.player].filter(Boolean).join(' · '))}</p>
-            <div class="flex items-center gap-2 max-w-xs">
-                <div class="h-1.5 flex-1 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
-                    <div class="h-full ${percent === 100 ? 'bg-emerald-500' : 'bg-amber-400'}" style="width:${percent}%"></div>
+    const [date, time] = String(item.date || '').split(/ (?=\d{2}:\d{2}$)/);
+    const cell = 'md:table-cell md:py-3 md:px-2 lg:px-4';
+    const detail = `${cell} ${small} md:text-sm md:text-gray-700 dark:md:text-gray-300`;
+    return `<tr class="relative block min-h-24 py-3 pl-[60px] text-xs md:table-row md:hover:bg-gray-50 dark:md:hover:bg-gray-700/25">
+        <th scope="row" class="${cell} block font-normal mb-1">
+            <div class="md:flex items-center gap-3">
+                <div class="absolute left-0 top-1/2 -translate-y-1/2 md:relative md:top-auto md:translate-y-0 shrink-0 w-12 h-[72px] grid place-items-center rounded-lg overflow-hidden bg-gray-100 dark:bg-gray-700" aria-hidden="true">
+                    <svg class="w-6 h-6 text-gray-400" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><path d="M6 4v16l13-8Z"/></svg>
+                    ${item.poster_url ? `<img src="${escapeHTML(item.poster_url)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">` : ''}
                 </div>
-                <span class="text-xs font-semibold tabular-nums">${percent}%</span>
+                <div class="min-w-0 space-y-1">
+                    <span class="block ${heading}">${escapeHTML(item.title || i18n.unavailable)}</span>
+                    ${item.subtitle ? `<span class="block ${small}">${escapeHTML(item.subtitle)}</span>` : ''}
+                </div>
             </div>
-        </div>
-    </article>`;
+        </th>
+        <td class="${detail} ${date || !item.player ? 'inline' : 'hidden'} tabular-nums">
+            ${escapeHTML(date || i18n.unavailable)}
+            ${time ? `<span class="md:block md:mt-1 ${small}">${escapeHTML(time)}</span>` : ''}
+        </td>
+        ${showPlayer ? `<td class="${detail} ${item.player ? 'inline' : 'hidden'}">
+            ${date ? '<span class="md:hidden" aria-hidden="true">· </span>' : ''}${escapeHTML(item.player || i18n.unavailable)}
+        </td>` : ''}
+        <td class="${cell} block mt-1">
+            <div class="flex items-center gap-2 max-w-xs md:max-w-none">
+                <div class="h-1.5 md:h-2 flex-1 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                    <div class="h-full rounded-full ${percent === 100 ? 'bg-emerald-500' : 'bg-amber-400'}" style="width:${percent}%"></div>
+                </div>
+                <span class="font-semibold tabular-nums md:w-10 text-right md:text-sm ${percent === 100 ? 'md:text-emerald-700 dark:md:text-emerald-400' : ''}">${percent}%</span>
+            </div>
+        </td>
+    </tr>`;
 }
 
 // A lista é carregada na primeira visita. Voltar à aba preserva a consulta e a página.
@@ -130,7 +164,7 @@ export function initWatchHistory({ urls, i18n }) {
             const current = Number(data.pagination?.current_page) || page;
             const total = Math.max(1, Number(data.pagination?.total_pages) || 1);
             if (!data.history.length && current > total) return load(total);
-            container.innerHTML = data.history.map(historyItem).join('') ||
+            container.innerHTML = data.history.length ? historyTable(data.history, i18n) :
                 `<p class="${muted}">${query ? i18n.noMatches : i18n.noHistoryFound}</p>`;
             if (total <= 1) return;
             const button = 'rounded-lg p-2 bg-gray-100 dark:bg-gray-700 text-xs sm:text-sm disabled:opacity-50';

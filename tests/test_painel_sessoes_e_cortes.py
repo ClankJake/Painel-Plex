@@ -144,7 +144,7 @@ def test_sessoes_filtros_troca_de_midia_e_reconexao(painel):
     assert p.is_visible("#streamEmpty")
     p.select_option("#streamFilter", "transcode")
     p.click(".stream-card:visible summary")
-    assert p.is_visible(".stream-card:visible dl")
+    p.wait_for_selector(".stream-card:visible dl")
     sessoes[0].update(playback_key="novo", view_offset=0, player="Sala <b>2</b>")
     p.evaluate("sessions => events.active_streams_update({sessions})", sessoes)
     assert p.inner_text("#percent-1") == "0%"
@@ -225,3 +225,24 @@ def test_atualizacao_anterior_nao_substitui_o_evento_mais_recente(painel):
     assert p.inner_text("#streamCount") == "0"
     assert p.inner_text("#active-streams-card [data-card-value]") == "0"
     assert p.locator(".stream-card").count() == 0
+
+
+def test_detalhes_tecnicos_teclado_e_movimento_reduzido(painel):
+    p, _, _ = painel
+    card = p.locator('.stream-card').first
+    resumo = card.locator('summary')
+    detalhes = card.locator('details')
+    dados = card.locator('dl')
+    resumo.press('Enter')
+    dados.wait_for(state='visible')
+    resumo.press('Space')
+    dados.wait_for(state='hidden')
+    assert not detalhes.evaluate('el => el.open')
+    assert resumo.evaluate('el => el === document.activeElement')
+
+    p.emulate_media(reduced_motion='reduce')
+    resumo.press('Enter')
+    assert dados.is_visible()
+    assert detalhes.evaluate('el => el.getAnimations({subtree: true}).length === 0')
+    resumo.press('Space')
+    assert not dados.is_visible()

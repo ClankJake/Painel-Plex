@@ -8,9 +8,13 @@
     </div>
     {{ chave('AUTO_BOT_TRIAL', _('Aceitar solicitações de teste'), _('Permite emitir convites com as condições definidas abaixo.')) }}
     {{ oferta('AUTO_BOT', 'bibliotecas-do-teste') }}
-    <details class="space-y-3">
+    <details class="disclosure">
         <summary class="cursor-pointer font-semibold">{{ _('Mensagens do bot') }}</summary>
-        {{ editor(mensagens_bot, variaveis_bot, 'auto-msg', 'mensagem-bot') }}
+        <div class="disclosure-body">
+            <div class="pt-3 space-y-3">
+                {{ editor(mensagens_bot, variaveis_bot, 'auto-msg', 'mensagem-bot') }}
+            </div>
+        </div>
     </details>
     <button class="btn bg-blue-600 hover:bg-blue-500 text-white rounded-xl px-4 py-2.5 font-semibold disabled:opacity-50" id="conectar-auto-bot" type="button" disabled data-url="{{ url_for('telegram.conectar') }}">{{ _('Salvar alterações e conectar bot') }}</button>
 </section>

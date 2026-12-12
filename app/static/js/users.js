@@ -101,12 +101,13 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         function toggleInvites(open) {
-            dom.invitePanel.hidden = !open;
+            dom.invitePanel.inert = !open;
             dom.toggleInvites.setAttribute('aria-expanded', String(open));
             dom.toggleInvites.lastElementChild.classList.toggle('rotate-180', open);
         }
         toggleInvites(!window.matchMedia('(max-width: 639px)').matches);
-        dom.toggleInvites.addEventListener('click', () => toggleInvites(dom.invitePanel.hidden));
+        dom.invitePanel.classList.remove('hidden');
+        dom.toggleInvites.addEventListener('click', () => toggleInvites(dom.invitePanel.inert));
 
         if (dom.inviteTabActive) {
             dom.inviteTabActive.addEventListener('click', () => ui.handleInviteTabChange('active'));

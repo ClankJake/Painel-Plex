@@ -92,8 +92,10 @@ function initMessageSubtabs() {
         if (!grupo || !alvo) return;
 
         // Só mexe nos botões e painéis DESTE canal — cada canal tem o seu par.
-        nav.querySelectorAll('.msg-subtab-button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
+        nav.querySelectorAll('.msg-subtab-button').forEach(button => {
+            button.classList.toggle('active', button === btn);
+            button.setAttribute('aria-pressed', String(button === btn));
+        });
 
         document.querySelectorAll(`.msg-subtab-panel[data-msg-group="${grupo}"]`).forEach(panel => {
             panel.classList.toggle('hidden', panel.dataset.msgPanel !== alvo);

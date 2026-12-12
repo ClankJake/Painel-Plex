@@ -23,8 +23,13 @@ export function reveal(el) {
     for (const button of path(el)) {
         if (!button.classList.contains('active')) button.click();
     }
+    // A busca precisa da altura final do painel para posicionar o campo.
+    const panels = [];
     for (let node = el; node; node = node.parentElement) {
-        if (node.tagName === 'DETAILS') node.open = true;
+        if (node.tagName !== 'DETAILS') continue;
+        panels.push(node);
+        node.dataset.instant = '';
+        node.open = true;
     }
     // Um controle condicional pode estar oculto até a opção correspondente ser ligada.
     if (!el.getClientRects().length) {
@@ -35,6 +40,7 @@ export function reveal(el) {
     const target = el.type === 'hidden' ? el.parentElement : el;
     target.scrollIntoView({ block: 'center', behavior: 'instant' });
     target.focus({ preventScroll: true });
+    for (const panel of panels) delete panel.dataset.instant;
     const mark = target.closest('label') || target;
     mark.classList.add('settings-match');
     setTimeout(() => mark.classList.remove('settings-match'), 1800);

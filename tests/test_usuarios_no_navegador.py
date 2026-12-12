@@ -172,3 +172,26 @@ def test_abas_compactas_preservam_nome_acessivel(pagina):
     assert pagina.locator("#userGrid article").get_attribute("aria-label") == "Pessoa 5"
     pagina.set_viewport_size({"width": 1100, "height": 800})
     assert abas.locator(".tab-text").evaluate_all("labels => labels.every(label => label.offsetWidth > 1)")
+
+
+def test_expansores_de_convites_e_acoes_rapidas(pagina):
+    p = pagina
+    botao = p.locator('#toggleInvites')
+    painel = p.locator('#invitePanel')
+    assert painel.evaluate('el => el.inert')
+    botao.press('Enter')
+    painel.wait_for(state='visible')
+    assert botao.get_attribute('aria-expanded') == 'true'
+    assert not painel.evaluate('el => el.inert')
+    botao.press('Enter')
+    painel.wait_for(state='hidden')
+    assert botao.get_attribute('aria-expanded') == 'false'
+
+    card = p.locator('#userGrid article').first
+    acoes = card.locator('button[aria-expanded]')
+    acoes.evaluate('button => { button.click(); button.click(); button.click(); }')
+    assert acoes.get_attribute('aria-expanded') == 'true'
+    card.locator('[data-action="manage-libraries"]').wait_for(state='visible')
+    acoes.press('Space')
+    assert card.locator('div.disclosure-panel').evaluate('el => el.inert')
+    assert acoes.get_attribute('aria-expanded') == 'false'

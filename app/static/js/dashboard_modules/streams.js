@@ -56,7 +56,7 @@ function createCard(session) {
             <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1">
                     <span data-state></span>
-                    <span class="platform-icon platform-${icon} shrink-0 !w-7 !h-7 !rounded-lg" title="${escapeHtml(session.platform)}"></span>
+                    <span class="platform-icon platform-${icon} shrink-0 !w-8 !h-8 !rounded-lg" title="${escapeHtml(session.platform)}"></span>
                 </div>
                 <h4 class="mt-1 font-bold leading-snug break-words">${escapeHtml(session.title || state.i18n.notInformed)}</h4>
                 <p class="text-xs text-gray-500 dark:text-gray-400 break-words">${escapeHtml(session.subtitle)}</p>
@@ -74,11 +74,13 @@ function createCard(session) {
         <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 overflow-hidden">
             <div id="progress-${key}" class="bg-amber-400 h-full rounded-full transition-[width] duration-200 ease-linear"></div>
         </div>
-        <details class="mt-3 text-xs">
+        <details class="disclosure mt-3 text-xs">
             <summary class="cursor-pointer text-gray-600 dark:text-gray-300 font-semibold">
                 ${state.i18n.streamDetails}<span class="block mt-1 font-normal truncate" data-device></span>
             </summary>
-            <dl class="space-y-1 mt-2 border-t border-gray-200 dark:border-gray-700 pt-2"></dl>
+            <div class="disclosure-body">
+                <dl class="space-y-1 mt-2 border-t border-gray-200 dark:border-gray-700 pt-2"></dl>
+            </div>
         </details>`;
     card.querySelectorAll('img').forEach(img => img.addEventListener('error', () => img.remove(), { once: true }));
     return card;

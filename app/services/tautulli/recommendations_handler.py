@@ -101,7 +101,8 @@ def build_poster_url(api: Any, thumb: Optional[str], width: int = 300, height: i
     if not thumb or api is None:
         return None
 
-    return proxied_image_url(api.image_payload(thumb, width, height))
+    url = proxied_image_url(api.image_payload(thumb, width, height))
+    return f"{url}&fallback=local" if url else None
 
 
 def _item_identity(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -416,6 +417,61 @@ class RecommendationsHandler:
         uma mensagem útil em vez de um espaço em branco.
         """
         config = load_or_create_config()
+        lookup = getattr(self.api, "get_recommendation_items", None)
+        result = self._select(index, media_user_id, config, set())
+        if not callable(lookup):
+            return result
+
+        # Consultar apenas os títulos que vão para a tela. Se algum saiu,
+        # tentar preencher as vagas uma vez, sem varrer a biblioteca inteira.
+        checked = {}
+        removed = self._check_library(result, checked)
+        if not removed:
+            return result
+        result = self._select(index, media_user_id, config, removed)
+        removed = self._check_library(result, checked)
+        if not removed:
+            return result
+
+        # A própria reposição também pode ter sido removida.
+        result["trending"] = [i for i in result["trending"] if i["key"] not in removed]
+        for section in result["sections"]:
+            section["items"] = [i for i in section["items"] if i["key"] not in removed]
+            sources = {i["match_type"] for i in section["items"]}
+            section["source"] = sources.pop() if len(sources) == 1 else "mixed"
+        result["sections"] = [s for s in result["sections"] if s["items"]]
+        if not result["sections"] and result["reason"] == "ok":
+            result["reason"] = "not_enough_data"
+        return result
+
+    def _check_library(self, result: Dict[str, Any], checked: dict) -> Set[str]:
+        """Atualiza as capas da resposta e devolve sugestões removidas, sem alterar o índice."""
+        items = list(result["trending"])
+        for section in result["sections"]:
+            items.extend(section["items"])
+        seeds = [section["seed"] for section in result["sections"]]
+        candidates = items + seeds
+        pending = list(dict.fromkeys(item["rating_key"] for item in candidates
+                                     if item["rating_key"] and item["rating_key"] not in checked))
+        if pending:
+            checked.update(self.api.get_recommendation_items(pending))
+
+        removed = set()
+        for item in candidates:
+            key = item["rating_key"]
+            if key not in checked:
+                continue
+            current = checked[key]
+            if current is None or current.get("media_type") not in (None, item["media_type"]):
+                # A obra vista ainda explica o gosto, mas perdeu o link.
+                removed.add(item["key"])
+                item["rating_key"] = item["poster_url"] = None
+            elif current.get("thumb"):
+                item["poster_url"] = build_poster_url(self.api, current["thumb"])
+        return removed.intersection(item["key"] for item in items)
+
+    def _select(self, index: Dict[str, Any], media_user_id: str, config: Dict[str, Any],
+                removed: Set[str]) -> Dict[str, Any]:
         max_sections = _config_int(config, "RECOMMENDATIONS_MAX_SECTIONS", minimum=1)
         per_section = _config_int(config, "RECOMMENDATIONS_ITEMS_PER_SECTION", minimum=1)
         min_co = _config_int(config, "RECOMMENDATIONS_MIN_CO_OCCURRENCE", minimum=1)
@@ -423,7 +479,7 @@ class RecommendationsHandler:
         catalog = index.get("catalog") or {}
         user_items = (index.get("user_items") or {}).get(str(media_user_id)) or {}
 
-        watched = set(user_items)
+        watched = set(user_items) | removed
         # O ranking já vem ordenado do índice compartilhado. Só o recorte de
         # títulos ainda não vistos e as capas dependem de quem está na página.
         trending = []

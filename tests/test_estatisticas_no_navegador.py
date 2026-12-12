@@ -446,6 +446,28 @@ def test_filtros_e_sorteio_respeitam_a_faixa_sem_repetir(pagina):
     assert pagina.locator("#recommendation-row-0 > *").count() == 6
 
 
+def test_erro_da_imagem_mantem_a_ilustracao_no_cartao_e_no_sorteio(pagina):
+    aba = pagina.context.browser.new_page()
+    try:
+        sugestao = dict(_RECOMENDACOES["trending"][0], poster_url="/image/?source=teste&fallback=local")
+        aba.route("**/api/statistics/recommendations", lambda route: route.fulfill(json={
+            "success": True, "reason": "no_history", "sections": [], "trending": [sugestao],
+        }))
+        aba.route("**/image/?*", lambda route: route.fulfill(status=502))
+        aba.goto(pagina.url, wait_until="domcontentloaded")
+        cartao = aba.locator("#recommendation-row-0")
+        cartao.scroll_into_view_if_needed()
+        cartao.locator("img[data-rec-poster]").wait_for(state="detached")
+        assert cartao.locator("svg").is_visible()
+        aba.click("#recommendations-pick")
+        sorteio = aba.locator("#recommendations-result")
+        sorteio.locator("img[data-rec-poster]").wait_for(state="detached")
+        assert sorteio.locator("svg").is_visible()
+        assert aba.locator("#recommendations-choice").inner_text() == sugestao["title"]
+    finally:
+        aba.close()
+
+
 def test_em_alta_sem_historico_pessoal(pagina):
     aba = pagina.context.browser.new_page()
     try:

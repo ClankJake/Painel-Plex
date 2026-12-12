@@ -70,31 +70,33 @@
             <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg>
             {{ _('Convites') }}
             <span id="inviteCount" class="text-xs font-semibold rounded-full py-1 px-2 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"></span>
-            <svg class="ml-auto w-5 h-5 rotate-180 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            <svg class="ml-auto w-5 h-5 rotate-180 disclosure-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
     </h3>
-    <div id="invitePanel" class="mt-4">
-        <div class="flex w-fit mb-3 space-x-1 bg-gray-100 dark:bg-gray-700/50 rounded-lg p-1" role="tablist" aria-label="{{ _('Gestão de Convites') }}">
-            <!-- As classes iniciais têm de ser exatamente as que `toggleTabStyles` (ui.js)
-                 aplica e remove. Antes o estado ativo usava `shadow-sm`, que o JS nunca
-                 retirava: ao mudar para o Histórico, a aba "Ativos" ficava com sombra. -->
-            <button id="tab-invites-active" role="tab" aria-selected="true" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 bg-white dark:bg-gray-600 shadow text-gray-900 dark:text-white">{{ _('Ativos') }}</button>
-            <button id="tab-invites-history" role="tab" aria-selected="false" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">{{ _('Histórico') }}</button>
-        </div>
-        <div id="inviteList" class="space-y-3 custom-scrollbar max-h-[300px] overflow-y-auto pr-2">
-            <div class="flex items-center justify-center p-8">
-                <svg class="animate-spin h-6 w-6 text-blue-500 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                <span class="text-gray-500 dark:text-gray-400 font-medium">{{ _('Carregando convites...') }}</span>
+    <div id="invitePanel" class="disclosure-panel hidden">
+        <div class="disclosure-body">
+            <div class="flex w-fit mt-4 mb-3 space-x-1 bg-gray-100 dark:bg-gray-700/50 rounded-lg p-1" role="tablist" aria-label="{{ _('Gestão de Convites') }}">
+                <!-- As classes iniciais têm de ser exatamente as que `toggleTabStyles` (ui.js)
+                     aplica e remove. Antes o estado ativo usava `shadow-sm`, que o JS nunca
+                     retirava: ao mudar para o Histórico, a aba "Ativos" ficava com sombra. -->
+                <button id="tab-invites-active" role="tab" aria-selected="true" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 bg-white dark:bg-gray-600 shadow text-gray-900 dark:text-white">{{ _('Ativos') }}</button>
+                <button id="tab-invites-history" role="tab" aria-selected="false" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">{{ _('Histórico') }}</button>
             </div>
-        </div>
+            <div id="inviteList" class="space-y-3 custom-scrollbar max-h-[300px] overflow-y-auto pr-2">
+                <div class="flex items-center justify-center p-8">
+                    <svg class="animate-spin h-6 w-6 text-blue-500 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                    <span class="text-gray-500 dark:text-gray-400 font-medium">{{ _('Carregando convites...') }}</span>
+                </div>
+            </div>
 
-        <!-- Paginação. Fica escondida quando há uma página só, que é o caso da
-             esmagadora maioria dos painéis — dois botões desligados não ajudam
-             ninguém e só ocupam a linha. -->
-        <div id="invitePagination" class="hidden items-center justify-between pt-3 mt-3 border-t border-gray-200 dark:border-gray-700/60">
-            <button id="invitePrev" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Anterior') }}</button>
-            <span id="invitePageLabel" class="text-xs text-gray-500 dark:text-gray-400"></span>
-            <button id="inviteNext" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Próxima') }}</button>
+            <!-- Paginação. Fica escondida quando há uma página só, que é o caso da
+                 esmagadora maioria dos painéis — dois botões desligados não ajudam
+                 ninguém e só ocupam a linha. -->
+            <div id="invitePagination" class="hidden items-center justify-between pt-3 mt-3 border-t border-gray-200 dark:border-gray-700/60">
+                <button id="invitePrev" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Anterior') }}</button>
+                <span id="invitePageLabel" class="text-xs text-gray-500 dark:text-gray-400"></span>
+                <button id="inviteNext" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Próxima') }}</button>
+            </div>
         </div>
     </div>
 </div>

@@ -504,6 +504,10 @@ def proxy_image():
         return redirect("https://placehold.co/150x225/1F2937/E5E7EB?text=Bloqueado")
     except requests.exceptions.RequestException as e:
         logger.debug(f"Erro ao descarregar a imagem proxy '{final_url}': {e}")
+        if request.args.get('fallback') == 'local':
+            # O cartão já tem ilustração própria. Um redirecionamento para uma
+            # imagem de erro seria interpretado pelo navegador como uma capa válida.
+            return '', 502
         return redirect("https://placehold.co/150x225/1F2937/E5E7EB?text=Erro+Capa")
     finally:
         # Previne File Leaks apagando o temporário caso o download falhe a meio

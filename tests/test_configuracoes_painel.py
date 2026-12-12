@@ -146,6 +146,14 @@ def test_abas_no_celular_e_no_computador(tela):
             assert p.locator('#main-tab-content .tab-content:visible').count() == 1
             assert p.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert p.input_value('#main-tabs-select') == tab
+            for nav in p.locator('#main-tab-content nav:visible').all():
+                # Uma barra pode rolar, mas o texto não pode sair do próprio botão.
+                assert nav.evaluate("""nav => {
+                    const botoes = [...nav.querySelectorAll('button')];
+                    return (nav.scrollWidth <= nav.clientWidth || getComputedStyle(nav).overflowX === 'auto') &&
+                        botoes.every((b, i) => b.scrollWidth <= b.clientWidth && b.offsetHeight >= 44 &&
+                            (!i || botoes[i - 1].getBoundingClientRect().right <= b.getBoundingClientRect().left));
+                }"""), (tab, width)
 
 
 def test_mensagens_salvas_separadamente_e_revisao(tela):
@@ -260,3 +268,54 @@ def test_cabecalho_responsivo_e_busca_em_portugues(tela):
     p.fill('#settings-search', 'ativar seerr')
     p.press('#settings-search', 'Enter')
     assert p.evaluate('document.activeElement.id') == 'OVERSEERR_ENABLED'
+
+
+def test_subabas_de_notificacoes_sem_sobreposicao(tela):
+    p, abrir, _ = tela
+    abrir()
+    p.select_option('#main-tabs-select', 'notificacoes')
+    canais = p.locator('#notification-tabs')
+    mensagens = p.locator('#notification-tab-content nav:visible')
+    cabe_na_linha = """nav => nav.scrollWidth <= nav.clientWidth &&
+        [...nav.children].every(b => b.scrollWidth <= b.clientWidth &&
+            b.offsetTop === nav.firstElementChild.offsetTop && b.offsetHeight >= 44)"""
+    for largura in (320, 375, 390, 640, 768, 1280):
+        p.set_viewport_size(dict(width=largura, height=820))
+        assert mensagens.evaluate(cabe_na_linha)
+        assert canais.locator('button').count() == 5
+        assert canais.locator('button').evaluate_all("""botoes => botoes.every(b =>
+            b.querySelector('svg').getBoundingClientRect().width >= 16 &&
+            b.querySelector('span').offsetWidth > 1 && b.scrollWidth <= b.clientWidth)""")
+
+    p.set_viewport_size(dict(width=320, height=820))
+    for canal in ('telegram', 'discord', 'webhook', 'whatsapp', 'push'):
+        botao = canais.locator(f'[data-subtab="{canal}"]')
+        assert botao.get_attribute('title') == botao.inner_text().strip()
+        botao.click()
+        assert botao.get_attribute('aria-pressed') == 'true'
+        assert botao.evaluate("""b => {
+            const barra = b.parentElement.getBoundingClientRect();
+            const area = b.getBoundingClientRect();
+            return area.left >= barra.left - 1 && area.right <= barra.right + 1;
+        }""")
+        assert p.is_visible(f'#subtab-{canal}')
+        if canal != 'webhook':
+            assert mensagens.evaluate(cabe_na_linha)
+            for opcao in mensagens.locator('button').all():
+                opcao.click()
+                assert opcao.get_attribute('aria-pressed') == 'true'
+                painel = opcao.get_attribute('data-msg-tab')
+                assert p.is_visible(f'#subtab-{canal} [data-msg-panel="{painel}"]')
+
+
+def test_busca_abre_mensagem_no_fim_do_autoatendimento(tela):
+    p, abrir, _ = tela
+    abrir()
+    p.select_option('#main-tabs-select', 'notificacoes')
+    p.click('[data-subtab="whatsapp"]')
+    p.click('nav[data-msg-group="whatsapp"] [data-msg-tab="auto"]')
+    p.fill('#settings-search', 'Falha na consulta de pedidos WhatsApp')
+    p.press('#settings-search', 'Enter')
+    campo = p.locator('#whatsapp-msg-falha')
+    assert campo.evaluate('el => el === document.activeElement && el.closest("details").open')
+    assert campo.evaluate('el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight')

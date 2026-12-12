@@ -13,7 +13,10 @@
         border-radius: 100%; background: #d97706; margin-inline-start: .4rem;
     }
     #main-tabs > button { font-size: .875rem; padding-inline: .75rem; }
+    /* A barra pode rolar, mas cada subaba precisa acomodar o nome e o ícone. */
+    #main-tab-content .tab-button[data-subtab] { flex-shrink: 0; min-height: 2.75rem; }
     @media (max-width: 639px) {
+        #main-tab-content .tab-button[data-subtab] { padding-inline: .625rem; font-size: .875rem; }
         #main-tab-content .p-6 > div:has(> svg) { flex-shrink: 0; }
         #save-bar { font-size: .875rem; }
         #save-bar > div { display: flex; width: 100%; justify-content: space-between; flex-wrap: wrap; gap: .25rem; }

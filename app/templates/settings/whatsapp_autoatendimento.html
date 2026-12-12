@@ -30,9 +30,13 @@
         </div>
         {{ chave('WHATSAPP_AUTO_TRIAL', _('Aceitar solicitações de teste'), _('Adiciona a opção 4 ao menu. O usuário confere as condições e confirma para receber um convite de uso único.')) }}
         {{ oferta('WHATSAPP_AUTO', 'whatsapp-bibliotecas-do-teste') }}
-        <details class="space-y-3">
+        <details class="disclosure">
             <summary class="cursor-pointer font-semibold">{{ _('Mensagens do autoatendimento') }}</summary>
-            {{ editor(mensagens_whatsapp, variaveis_bot, 'whatsapp-msg', 'mensagem-whatsapp') }}
+            <div class="disclosure-body">
+                <div class="pt-3 space-y-3">
+                    {{ editor(mensagens_whatsapp, variaveis_bot, 'whatsapp-msg', 'mensagem-whatsapp') }}
+                </div>
+            </div>
         </details>
     </div>
 </section>

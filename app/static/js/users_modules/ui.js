@@ -464,16 +464,18 @@ function renderUserCard(entry) {
             ${action('copy-payment-link', i18n.paymentLink)}
             <button type="button" aria-expanded="false" class="flex items-center justify-center gap-1 text-xs font-semibold text-gray-700 dark:text-gray-200 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 sm:ml-auto">
                 ${i18n.moreActions}
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                <svg class="disclosure-arrow w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
         </div>
-        <div class="hidden flex flex-wrap gap-2 pt-3">${extra.join('')}</div>`;
+        <div class="disclosure-panel" inert>
+            <div class="disclosure-body"><div class="flex flex-wrap gap-2 pt-3">${extra.join('')}</div></div>
+        </div>`;
 
     card.querySelector('[data-action="copy-payment-link"]').title = i18n.copyPaymentLink;
     card.querySelector('img')?.addEventListener('error', event => event.target.remove(), { once: true });
     const toggle = card.querySelector('[aria-expanded]');
     toggle.addEventListener('click', () => {
-        const hidden = card.lastElementChild.classList.toggle('hidden');
+        const hidden = card.lastElementChild.toggleAttribute('inert');
         toggle.setAttribute('aria-expanded', String(!hidden));
         toggle.querySelector('svg').classList.toggle('rotate-180', !hidden);
     });

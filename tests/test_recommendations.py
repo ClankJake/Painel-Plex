@@ -121,6 +121,22 @@ class TestPercentComplete:
 
 
 class TestBuildPosterUrl:
+    def test_falha_da_capa_ativa_ilustracao_local(self, app_context, client, tmp_path, monkeypatch, config_file):
+        import requests
+        from app.blueprints import image
+
+        def indisponivel(*args):
+            raise requests.Timeout()
+
+        config_file(IS_CONFIGURED=True)
+        monkeypatch.setattr(image, "IMAGE_CACHE_DIR", tmp_path)
+        monkeypatch.setattr(image, "build_final_url", lambda *_: ("http://plex.test/thumb", {}))
+        monkeypatch.setattr(image, "_fetch_url_safely", indisponivel)
+        url = build_poster_url(FakeApiClient(), "/library/metadata/1/thumb")
+        resposta = client.get(url)
+        assert resposta.status_code == 502
+        assert "Location" not in resposta.headers
+
     def test_sem_thumb_nao_ha_poster(self):
         assert build_poster_url(FakeApiClient(), None) is None
 
@@ -412,6 +428,22 @@ class TestRecomendacoesPorGenero:
         assert [item["title"] for item in seccao["items"]] == ["Arrival"]
         assert seccao["items"][0]["match_type"] == "genre"
         assert seccao["items"][0]["shared_genres"] == ["Aventura", "Ficção Científica"]
+
+    def test_genero_preserva_o_historico_e_ignora_id_reutilizado(self, app_context, configurar):
+        configurar()
+        handler = self._handler(
+            [filme(1, "10", "Visto"), filme(2, "20", "Removido"), filme(2, "30", "Disponível")],
+            metadata={key: {"genres": ["Drama"]} for key in ("10", "20", "30")},
+        )
+        index = handler.build_index()
+        # A consulta de 30 ficou sem resposta, por isso a sugestão continua válida.
+        handler.api.get_recommendation_items = lambda keys: {"10": None, "20": {"media_type": "show"}}
+        section = handler.recommend(index, "1")["sections"][0]
+        assert section["seed"]["title"] == "Visto"
+        assert section["seed"]["rating_key"] is None and section["seed"]["poster_url"] is None
+        assert section["source"] == "genre"
+        assert [item["title"] for item in section["items"]] == ["Disponível"]
+        assert index["catalog"]["movie:10"]["rating_key"] == "10"
 
     def test_um_unico_genero_partilhado_nao_chega(self, app_context, configurar):
         # 'Drama' sozinho descreve metade do catálogo: não é semelhança.

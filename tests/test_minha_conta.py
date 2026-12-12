@@ -177,6 +177,35 @@ def test_historico_preserva_pagina_e_busca(conta):
     assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+@pytest.mark.parametrize("com_dispositivo", [True, False])
+def test_historico_distribui_colunas_no_desktop_e_empilha_no_celular(conta, com_dispositivo):
+    abrir, p, _ = conta
+    itens = [
+        dict(title="Horizonte", subtitle="S01 · E02 - A chegada", date="12/12/2026 22:36",
+             player="TV da sala" if com_dispositivo else "", percent_complete=75),
+        dict(title="A" * 80, date="11/12/2026", player="", percent_complete=100),
+    ]
+    p.route("**/user/history?*", lambda r: r.fulfill(json=dict(success=True, history=itens)))
+    p.set_viewport_size({"width": 1440, "height": 900})
+    abrir(aba="#history")
+    tabela = p.locator("#history-container table")
+    tabela.wait_for()
+    assert tabela.locator('th[scope="col"]').count() == (4 if com_dispositivo else 3)
+    linha = tabela.locator("tbody tr").first
+    assert "22:36" in linha.inner_text()
+    assert ("Não informado" in tabela.inner_text()) == com_dispositivo
+    for largura in (1440, 768):
+        p.set_viewport_size({"width": largura, "height": 900})
+        caixa = tabela.bounding_box()
+        percentual = linha.get_by_text("75%").bounding_box()
+        assert percentual["x"] > caixa["x"] + caixa["width"] * .85
+        assert linha.evaluate("tr => [...tr.cells].every((c, i) => c.offsetLeft === tr.closest('table').rows[0].cells[i].offsetLeft)")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    p.set_viewport_size({"width": 320, "height": 820})
+    assert linha.get_by_text("75%").bounding_box()["y"] > linha.get_by_text("22:36").bounding_box()["y"]
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 def test_opcoes_indisponiveis_e_troca_de_plano(conta):
     abrir, p, chamadas = conta
     abrir()

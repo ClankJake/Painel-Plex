@@ -231,9 +231,11 @@
                             </div>
                             <p id="referral-credit-reserved" class="hidden text-xs mt-1"></p>
                         </div>
-                        <details id="referral-history" class="hidden mt-4 border-t border-gray-200 dark:border-gray-700 pt-3">
+                        <details id="referral-history" class="disclosure hidden mt-4 border-t border-gray-200 dark:border-gray-700 pt-3">
                             <summary class="cursor-pointer text-sm font-semibold">{{ _('Acompanhar indicações') }}</summary>
-                            <ul id="referral-list" class="mt-3 space-y-2 max-h-64 overflow-y-auto"></ul>
+                            <div class="disclosure-body">
+                                <ul id="referral-list" class="mt-3 space-y-2 max-h-64 overflow-y-auto"></ul>
+                            </div>
                         </details>
                         <p id="referral-empty" class="mt-4 text-xs text-gray-600 dark:text-gray-300">{{ _('Quando alguém se cadastrar pelo seu link, a indicação aparecerá aqui.') }}</p>
                     </div>

@@ -235,11 +235,11 @@ function cartaoDeRegistro(registo) {
         : '';
 
     const detalhes = linhas.length
-        ? `<details class="mt-2 group">
+        ? `<details class="disclosure mt-2 group">
                <summary class="cursor-pointer text-xs font-semibold text-yellow-700 dark:text-yellow-500 hover:underline select-none">
                    ${escapeHTML(i18n.auditVerDetalhes || 'Ver detalhes')} (${linhas.length})
                </summary>
-               ${tabelaDeDetalhes(linhas)}
+               <div class="disclosure-body">${tabelaDeDetalhes(linhas)}</div>
            </details>`
         : '';
 

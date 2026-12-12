@@ -237,6 +237,64 @@
         overflow: hidden;
     }
 
+    /* Uma única linha de grade acompanha a altura real do conteúdo, mesmo
+       quando uma sessão muda ou uma lista recebe mais itens. */
+    .disclosure-body {
+        display: flow-root;
+        min-height: 0;
+        min-width: 0;
+        overflow: clip;
+    }
+    .disclosure-panel {
+        display: grid;
+        grid-template-rows: 1fr;
+    }
+    .disclosure-panel[inert] {
+        grid-template-rows: 0fr;
+        visibility: hidden;
+        opacity: 0;
+    }
+    .disclosure > summary {
+        list-style: none;
+    }
+    .disclosure > summary::-webkit-details-marker { display: none; }
+    .disclosure > summary::before {
+        content: "";
+        display: inline-block;
+        width: .55em;
+        height: .55em;
+        margin: 0 .65em .15em .15em;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+        transform: rotate(-45deg);
+    }
+    .disclosure[open] > summary::before { transform: rotate(45deg); }
+
+    @media (prefers-reduced-motion: no-preference) {
+        .disclosure > summary::before, .disclosure-arrow {
+            transition: transform 220ms ease;
+        }
+        .disclosure-panel {
+            transition: grid-template-rows 260ms cubic-bezier(.33,0,.25,1),
+                        opacity 200ms ease, visibility 260ms;
+        }
+        /* O navegador mantém o conteúdo nativo visível até o fim do fechamento. */
+        @supports (transition-behavior: allow-discrete) {
+            .disclosure::details-content {
+                display: grid;
+                grid-template-rows: 0fr;
+                opacity: 0;
+                transition: grid-template-rows 260ms cubic-bezier(.33,0,.25,1),
+                            opacity 200ms ease, content-visibility 260ms allow-discrete;
+            }
+            .disclosure[data-instant]::details-content { transition: none; }
+            .disclosure[open]::details-content {
+                grid-template-rows: 1fr;
+                opacity: 1;
+            }
+        }
+    }
+
     /* Respeita quem prefere menos movimento (acessibilidade / enjoo de movimento). */
     @media (prefers-reduced-motion: reduce) {
         .animate-fade-in { animation: none; }
