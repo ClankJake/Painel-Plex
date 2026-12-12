@@ -146,24 +146,33 @@ def get_system_health():
     # ⚠️ A chave chamava-se 'plex' e o painel mostrava "Servidor Plex" por cima do
     # estado de um Jellyfin. O rótulo vem agora do próprio servidor
     # (`media_server.short_name`, no template) e a chave deixou de o presumir.
-    health_status = {"media_server": media_server.check_status()}
+    services = {"media_server": media_server}
 
     # O Tautulli só fala com o Plex: num painel cujas estatísticas saem do
     # próprio servidor de média não é um serviço "desativado", é um serviço que
     # não existe — e um cartão apagado no estado do sistema é uma pergunta que o
     # administrador não tem como fechar.
     if getattr(getattr(media_server, 'capabilities', None), 'estatisticas_externas', False):
-        health_status["tautulli"] = stats_manager.check_status()
+        services["tautulli"] = stats_manager
 
-    health_status.update({
-        "efi": efi_manager.check_status(),
-        "mercado_pago": mercado_pago_manager.check_status(),
-        "gates2b": gates2b_manager.check_status(),
-        "scheduler": {
-            "status": "RUNNING" if scheduler.running else "STOPPED",
-            "message": _("Agendador em execução.") if scheduler.running else _("Agendador parado.")
-        }
-    })
+    services.update(efi=efi_manager, mercado_pago=mercado_pago_manager, gates2b=gates2b_manager)
+    health_status = {}
+    for name, service in services.items():
+        try:
+            health_status[name] = service.check_status()
+        except Exception:
+            # Uma falha no diagnóstico não confirma que o serviço está fora do ar.
+            logger.exception("Falha ao verificar a integração %s", name)
+            health_status[name] = {
+                "status": "UNKNOWN",
+                "message": _("A verificação falhou. Tente atualizar novamente.")
+            }
+
+    running = scheduler.running
+    health_status["scheduler"] = {
+        "status": "RUNNING" if running else "STOPPED",
+        "message": _("Agendador em execução.") if running else _("Agendador parado.")
+    }
     return jsonify({"success": True, "health": health_status})
 
 @system_api_bp.route('/audit-logs')

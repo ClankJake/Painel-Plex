@@ -23,14 +23,6 @@ const ICONS = {
     delete: '<svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>'
 };
 
-const SYSTEM_STATUS_MAP = {
-    ONLINE: { text: 'Online', color: 'bg-green-500', icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>' },
-    RUNNING: { text: 'A correr', color: 'bg-green-500', icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>' },
-    OFFLINE: { text: 'Offline', color: 'bg-red-500', icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>' },
-    STOPPED: { text: 'Parado', color: 'bg-red-500', icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>' },
-    DISABLED: { text: 'Desativado', color: 'bg-gray-500', icon: '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"></path></svg>' }
-};
-
 // ==========================================
 // CARDS DE RESUMO (DASHBOARD)
 // ==========================================
@@ -166,54 +158,6 @@ export function renderCharts(summary) {
             });
         }
     }
-}
-
-// ==========================================
-// SAÚDE DO SISTEMA
-// ==========================================
-
-/**
- * Esqueleto da grelha de saúde. Cada verificação é uma chamada de rede a um
- * serviço externo, por isso esta secção costuma ser das últimas a responder.
- */
-export function renderSystemHealthSkeleton() {
-    if (!dom.systemHealthContainer || dom.systemHealthContainer.children.length) return;
-
-    dom.systemHealthContainer.innerHTML = Array.from({ length: 6 }, () => `
-        <div class="flex items-center p-3 bg-gray-100 dark:bg-gray-900/50 rounded-lg animate-pulse">
-            <div class="flex-shrink-0 w-8 h-8 rounded-full bg-gray-300 dark:bg-gray-700"></div>
-            <div class="ml-3 space-y-2 flex-1">
-                <div class="h-3 w-20 rounded bg-gray-300 dark:bg-gray-700"></div>
-                <div class="h-2 w-12 rounded bg-gray-300 dark:bg-gray-700"></div>
-            </div>
-        </div>
-    `).join('');
-}
-
-export function renderSystemHealth(health) {
-    if (!dom.systemHealthContainer) return;
-    const { i18n } = state;
-    const serviceMap = {
-        media_server: i18n.mediaServer, tautulli: i18n.tautulli, efi: i18n.paymentEfi,
-        mercado_pago: i18n.paymentMp, gates2b: i18n.paymentGates2b, scheduler: i18n.scheduler
-    };
-
-    dom.systemHealthContainer.innerHTML = Object.entries(health).map(([key, value]) => {
-        const label = serviceMap[key] || key;
-        const status = SYSTEM_STATUS_MAP[value.status] || SYSTEM_STATUS_MAP['OFFLINE'];
-        
-        return `
-            <div class="flex items-center p-3 bg-gray-100 dark:bg-gray-900/50 rounded-lg" title="${escapeHtml(value.message)}">
-                <div class="flex-shrink-0 w-8 h-8 rounded-full ${status.color} flex items-center justify-center text-white">
-                    ${status.icon}
-                </div>
-                <div class="ml-3">
-                    <p class="text-sm font-semibold text-gray-800 dark:text-gray-200">${label}</p>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">${status.text}</p>
-                </div>
-            </div>
-        `;
-    }).join('');
 }
 
 // ==========================================

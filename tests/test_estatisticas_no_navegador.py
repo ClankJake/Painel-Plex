@@ -458,3 +458,132 @@ def test_em_alta_sem_historico_pessoal(pagina):
         assert "Série da semana" in aba.locator("#recommendations-container").inner_text()
     finally:
         aba.close()
+
+
+@pytest.fixture
+def aba_admin(app, pagina):
+    """Usa os arquivos estáticos do mesmo servidor e os templates do administrador."""
+    from flask import render_template
+    from app.models import User
+
+    aba = pagina.context.browser.new_page(viewport={"width": 360, "height": 800})
+    aba.set_default_timeout(10000)
+    admin = User(id="7", username="ana", role="admin")
+
+    def servir(html):
+        return lambda route: route.fulfill(body=html, content_type="text/html")
+
+    for caminho, template in [("/statistics", "statistics.html"), ("/", "index.html")]:
+        with app.test_request_context(caminho), patch("flask_login.utils._get_user", lambda: admin):
+            html = render_template(template)
+        aba.route("**" + caminho, servir(html))
+    try:
+        yield aba
+    finally:
+        aba.close()
+
+
+def test_ranking_busca_paginacao_e_podio(pagina, aba_admin):
+    aba = aba_admin
+    participantes = [
+        {"username": nome, "original_username": nome, "user_id": str(i),
+         "total_duration": (12 - i) * 60, "plays": i + 1, "is_admin": i == 1}
+        for i, nome in enumerate([f"Conta {i}" for i in range(10)] + ["Júlia <b>Teste</b>"])
+    ]
+    aba.route("**/api/statistics/?*", lambda route: route.fulfill(json={"success": True, "stats": participantes}))
+    aba.goto(pagina.url, wait_until="domcontentloaded")
+    primeiro = aba.locator("#podiumContainer button").first
+    assert "Conta 0" in primeiro.inner_text()
+    assert "Administrador" in aba.locator("#podiumContainer").text_content()
+    assert aba.locator("#userList tr").count() == 10
+    aba.click("#nextPage")
+    assert "11º" in aba.locator("#userList").inner_text()
+    aba.fill("#rankingSearch", "juLIA")
+    assert "11º" in aba.locator("#userList").inner_text()
+    assert not aba.locator("#paginationControls").is_visible()
+    assert "Conta 0" in primeiro.inner_text()
+    aba.click('#rankingMetric [data-metric="plays"]')
+    assert "1º" in aba.locator("#userList").inner_text()
+    assert "Júlia <b>Teste</b>" in primeiro.inner_text()
+    assert "16,7%" in aba.locator("#userList").inner_text()
+    assert not aba.locator("#podiumContainer b, #userList b").count()
+    aba.locator("#userList button").press("Enter")
+    aba.wait_for_selector("#modalCloseBtn")
+    aba.click("#modalCloseBtn")
+    aba.fill("#rankingSearch", "inexistente")
+    assert "Nenhum usuário" in aba.locator("#userList").inner_text()
+    aba.fill("#rankingSearch", "")
+    assert "1º" in aba.locator("#userList").inner_text()
+    aba.select_option("#itemsPerPage", "20")
+    assert aba.locator("#userList tr").count() == 11
+    for seletor in ["#otherUsersSection", "#podiumContainer"]:
+        assert aba.locator(seletor).evaluate("el => el.scrollWidth <= el.clientWidth")
+    participantes.clear()
+    aba.select_option("#daysFilter", "30")
+    aba.wait_for_selector("#podiumContainer p")
+    assert not aba.locator("#otherUsersSection").is_visible()
+
+
+def test_saude_filtros_e_recuperacao_de_falhas(pagina, aba_admin):
+    aba = aba_admin
+    saude = {
+        "media_server": {"status": "ONLINE", "message": "Conectado"},
+        "efi": {"status": "DISABLED", "message": "Desativado"},
+        "scheduler": {"status": "STOPPED", "message": "<b>Agendador parado</b>"},
+        "mercado_pago": {"status": "ONLINE", "message": "Credenciais presentes"},
+    }
+    respostas = iter([False, True, False, True])
+
+    def verificar(route):
+        route.fulfill(json={"success": True, "health": saude} if next(respostas) else {"success": False})
+
+    aba.route("**/api/system/system-health", verificar)
+    aba.route("**/api/system/termination-logs", lambda route: route.fulfill(json={"success": True, "logs": []}))
+    aba.goto(pagina.url.removesuffix("statistics"), wait_until="domcontentloaded")
+    aba.wait_for_selector("#healthError")
+    assert not aba.locator("#systemHealthContainer .animate-pulse").count()
+    aba.click("#healthRefresh")
+    aba.wait_for_selector("#healthFilters")
+    assert aba.locator('[data-filter="ok"] strong').inner_text() == "2"
+    assert aba.locator('[data-filter="disabled"] strong').inner_text() == "1"
+    assert "Configurado" in aba.locator("#systemHealthContainer").inner_text()
+    assert aba.locator("#healthSection").evaluate("el => el.scrollWidth <= el.clientWidth")
+    aba.click('[data-filter="issue"]')
+    cartoes = aba.locator("#systemHealthContainer article:visible")
+    assert cartoes.count() == 1
+    assert "<b>Agendador parado</b>" in cartoes.inner_text()
+    aba.click("#healthRefresh")
+    aba.wait_for_selector("#healthError")
+    assert "última consulta" in aba.locator("#healthError").inner_text()
+    assert cartoes.count() == 1
+    saude['scheduler'] = {"status": "RUNNING", "message": "Agendador em execução"}
+    aba.click("#healthRefresh")
+    aba.wait_for_selector('[data-filter="all"][aria-pressed="true"]')
+    assert cartoes.count() == 4
+    assert not aba.locator("#healthError").is_visible()
+
+
+def test_podio_pequeno_ignora_resposta_do_periodo_anterior(pagina, aba_admin):
+    aba = aba_admin
+    pendentes = []
+
+    def responder(route):
+        if "days=15" in route.request.url:
+            pendentes.append(route)
+            return
+        quantidade = 1 if "days=30" in route.request.url else 2
+        route.fulfill(json={"success": True, "stats": _ESTATISTICAS["stats"][:quantidade]})
+
+    aba.route("**/api/statistics/?*", responder)
+    aba.goto(pagina.url, wait_until="domcontentloaded")
+    aba.wait_for_selector("#podiumContainer button")
+    assert aba.locator("#podiumContainer button").count() == 2
+    with aba.expect_request("**/api/statistics/?days=15"):
+        aba.select_option("#daysFilter", "15")
+    aba.select_option("#daysFilter", "30")
+    aba.wait_for_selector("#podiumContainer button")
+    with aba.expect_response("**/api/statistics/?days=15"):
+        pendentes.pop().fulfill(json=_ESTATISTICAS)
+    aba.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    assert aba.locator("#podiumContainer button").count() == 1
+    assert aba.locator("#userList tr").count() == 1

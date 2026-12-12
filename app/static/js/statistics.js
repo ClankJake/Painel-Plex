@@ -29,6 +29,15 @@ document.addEventListener('DOMContentLoaded', () => {
         scrollLeftBtn: document.getElementById('scroll-left-btn'),
         scrollRightBtn: document.getElementById('scroll-right-btn'),
         adminSummaryCards: document.getElementById('admin-summary-cards'),
+        rankingMetric: document.getElementById('rankingMetric'),
+        rankingCriteria: document.getElementById('rankingCriteria'),
+        rankTime: document.getElementById('rankTime'),
+        rankPlays: document.getElementById('rankPlays'),
+        rankingSearch: document.getElementById('rankingSearch'),
+        rankingCount: document.getElementById('rankingCount'),
+        rankingPage: document.getElementById('rankingPage'),
+        prevPage: document.getElementById('prevPage'),
+        nextPage: document.getElementById('nextPage'),
         podiumContainer: document.getElementById('podiumContainer'),
         userListBody: document.getElementById('userList'),
         paginationControls: document.getElementById('paginationControls'),
@@ -77,6 +86,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = {
         allUsersData: [],
         currentPage: 1,
+        metric: 'total_duration',
+        ranking: [],
+        statsRequest: 0,
         contextos: {
             pagina: novoContexto(),        // o gráfico de barras do administrador
             novidades: novoContexto(),
@@ -324,7 +336,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!dom.adminSummaryCards) return;
         const totalDuration = stats.reduce((sum, user) => sum + user.total_duration, 0);
         const totalPlays = stats.reduce((sum, user) => sum + user.plays, 0);
-        const activeUsers = new Set(stats.map(user => user.username)).size;
+        const activeUsers = new Set(stats.map(user => user.user_id)).size;
 
         dom.adminSummaryCards.innerHTML = `
             ${createStatCard('<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>', i18n.totalTimeWatched, formatDuration(totalDuration), 'bg-blue-500 text-white')}
@@ -345,74 +357,123 @@ document.addEventListener('DOMContentLoaded', () => {
            </span>`
         : '';
 
-    const renderPodium = (stats) => {
+    const medals = [
+        { badge: 'bg-amber-300 text-amber-950', card: 'sm:order-2 sm:pt-10 from-amber-100/90 border-amber-300 dark:from-amber-500/20 dark:border-amber-400/50', ring: 'ring-amber-400' },
+        { badge: 'bg-slate-200 text-slate-800', card: 'sm:order-1 sm:mt-4 sm:pt-6 from-slate-100 border-slate-300 dark:from-slate-500/25 dark:border-slate-500/60', ring: 'ring-slate-400' },
+        { badge: 'bg-orange-200 text-orange-950', card: 'sm:order-3 sm:mt-6 sm:pt-4 from-orange-100/80 border-orange-200 dark:from-orange-500/15 dark:border-orange-500/40', ring: 'ring-orange-400' }
+    ];
+
+    const avatar = (user, classes) => `
+        <span aria-hidden="true" class="relative shrink-0 place-items-center rounded-full overflow-hidden bg-gray-200 dark:bg-gray-700 font-bold ${classes}">
+            ${escapeHTML(Array.from(user.username || '?')[0].toUpperCase())}
+            ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" class="absolute inset-0 w-full h-full object-cover" alt="" onerror="this.remove()">` : ''}
+        </span>`;
+
+    const playsLabel = count => count === 1 ? i18n.onePlay : i18n.playCount.replace('{count}', count.toLocaleString());
+    const normalizeName = name => (name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const percent = new Intl.NumberFormat(document.documentElement.lang || 'pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+
+    const renderPodium = (ranking) => {
         if (!dom.podiumContainer) return;
-        if (stats.length === 0) {
-            dom.podiumContainer.innerHTML = `<p class="text-center text-gray-500 dark:text-gray-400">${i18n.noData}</p>`;
+        if (!ranking.length) {
+            dom.podiumContainer.innerHTML = `<p class="py-8 text-center text-gray-500 dark:text-gray-400">${i18n.noOneWatched}</p>`;
             return;
         }
-    
-        const [first, second, third] = stats;
-        const podiumData = [
-            { user: second, rank: 2, order: 'order-1', height: '120px', gradient: 'linear-gradient(to top, #C0C0C0, #A9A9A9)', medal: '🥈' },
-            { user: first,  rank: 1, order: 'order-2', height: '150px', gradient: 'linear-gradient(to top, #FFD700, #FFA500)', medal: '🥇' },
-            { user: third,  rank: 3, order: 'order-3', height: '90px',  gradient: 'linear-gradient(to top, #CD7F32, #A0522D)', medal: '🥉' },
-        ].filter(item => item.user && item.user.username);
-    
-        dom.podiumContainer.innerHTML = podiumData.map(item => `
-            <div class="flex flex-col items-center transition-transform duration-300 ease-in-out hover:scale-105 w-1/3 max-w-[220px] cursor-pointer ${item.order}" data-username="${escapeHTML(item.user.original_username)}" data-plex-user-id="${escapeHTML(item.user.user_id)}">
-                <img src="${escapeHTML(item.user.thumb || 'https://placehold.co/80x80/1F2937/E5E7EB?text=?')}" onerror="this.onerror=null;this.src='https://placehold.co/80x80/1F2937/E5E7EB?text=U'" class="w-20 h-20 object-cover rounded-full border-4 border-white dark:border-gray-800 -mb-10 z-10" alt="Avatar">
-                <div class="w-full rounded-t-lg flex flex-col justify-end items-center p-2 pb-4 text-white shadow-lg" style="height: ${item.height}; background: ${item.gradient};">
-                    <div class="pt-10 text-center">
-                        <p class="font-bold text-lg truncate">${item.medal} ${escapeHTML(item.user.username)}</p>
-                        ${adminBadge(item.user, 'mt-1')}
-                        <p class="text-sm font-semibold">${formatDuration(item.user.total_duration)}</p>
-                    </div>
-                </div>
-            </div>
-        `).join('');
+
+        const byTime = state.metric === 'total_duration';
+        const winners = ranking.slice(0, 3);
+        const hasAdmin = winners.some(({ user }) => user.is_admin);
+        dom.podiumContainer.innerHTML = winners.map(({ user, rank, share }, index) => {
+            const medal = medals[index];
+            const duration = formatDuration(user.total_duration);
+            const plays = playsLabel(user.plays);
+            const fraction = (byTime ? i18n.shareTime : i18n.sharePlays).replace('{share}', percent.format(share));
+            return `
+                <button type="button" aria-haspopup="dialog" data-username="${escapeHTML(user.original_username)}" data-plex-user-id="${escapeHTML(user.user_id)}"
+                    class="flex sm:flex-col items-center gap-3 p-3 sm:pb-5 sm:justify-end sm:w-1/3 sm:max-w-xs min-w-0 border rounded-2xl bg-gradient-to-b to-transparent text-gray-900 dark:text-white transition-shadow hover:shadow-md focus-visible:ring-2 focus-visible:ring-amber-500 ${medal.card}">
+                    <span class="relative shrink-0 sm:mb-1">
+                        ${avatar(user, `grid w-12 h-12 sm:w-16 sm:h-16 ring-2 ring-offset-2 dark:ring-offset-gray-800 ${medal.ring}`)}
+                        <span class="absolute -bottom-2 left-1/2 -translate-x-1/2 text-xs px-2.5 py-0.5 rounded-full font-extrabold shadow-sm ${medal.badge}">${rank}º</span>
+                    </span>
+                    <span class="min-w-0 w-full text-left sm:text-center">
+                        <span class="block font-bold truncate sm:text-lg" title="${escapeHTML(user.username)}">${escapeHTML(user.username)}</span>
+                        ${hasAdmin ? `<span class="sm:flex sm:justify-center sm:h-6">${adminBadge(user, 'mt-1')}</span>` : ''}
+                        <span class="block text-sm sm:text-lg font-bold tabular-nums mt-1">${byTime ? duration : plays}</span>
+                        <span class="block text-xs lg:text-sm text-gray-600 dark:text-gray-300">${byTime ? plays : duration}<span class="hidden lg:inline"> · </span><span class="block lg:inline">${fraction}</span></span>
+                    </span>
+                </button>`;
+        }).join('');
+    };
+
+    // As posições e a participação são do período inteiro, mesmo durante a busca.
+    const renderRanking = () => {
+        const metric = state.metric;
+        const byTime = metric === 'total_duration';
+        const total = state.allUsersData.reduce((sum, user) => sum + user[metric], 0);
+        const secondary = byTime ? 'plays' : 'total_duration';
+        const sorted = [...state.allUsersData].sort((a, b) => b[metric] - a[metric] ||
+            b[secondary] - a[secondary] || (a.username || '').localeCompare(b.username || ''));
+        state.ranking = sorted.map((user, index) => ({
+            user, rank: index + 1, share: total ? user[metric] / total : 0, name: normalizeName(user.username)
+        }));
+        state.currentPage = 1;
+        dom.rankingMetric.querySelectorAll('button').forEach(button => {
+            button.setAttribute('aria-pressed', String(button.dataset.metric === metric));
+        });
+        dom.rankingCriteria.textContent = byTime ? i18n.byTime : i18n.byPlays;
+        dom.rankTime.setAttribute('aria-sort', byTime ? 'descending' : 'none');
+        dom.rankPlays.setAttribute('aria-sort', byTime ? 'none' : 'descending');
+        renderAdminSummary(sorted);
+        renderPodium(state.ranking);
+        dom.otherUsersSection.classList.toggle('hidden', !sorted.length);
+        renderUsersTable();
     };
 
     const renderUsersTable = () => {
-        if (!dom.userListBody || !dom.paginationControls || !dom.itemsPerPageSelect) return;
-
-        const itemsPerPage = parseInt(dom.itemsPerPageSelect.value);
-        const totalPages = Math.ceil(state.allUsersData.length / itemsPerPage) || 1;
+        const query = normalizeName(dom.rankingSearch.value.trim());
+        const matches = query ? state.ranking.filter(entry => entry.name.includes(query)) : state.ranking;
+        const perPage = Number(dom.itemsPerPageSelect.value);
+        const totalPages = Math.ceil(matches.length / perPage) || 1;
         state.currentPage = Math.max(1, Math.min(state.currentPage, totalPages));
-        
-        const startIndex = (state.currentPage - 1) * itemsPerPage;
-        const paginatedItems = state.allUsersData.slice(startIndex, startIndex + itemsPerPage);
-        
-        dom.userListBody.innerHTML = '';
-        paginatedItems.forEach((user, index) => {
-            const rank = startIndex + index + 1;
-            const row = document.createElement('tr');
-            row.className = 'hover:bg-gray-100 dark:hover:bg-gray-700/50 cursor-pointer';
-            row.dataset.username = user.original_username;
-            row.dataset.plexUserId = user.user_id;
-            row.innerHTML = `
-                <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-500 dark:text-gray-400">${rank}</td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-white">
-                    <div class="flex items-center">
-                        <img src="${escapeHTML(user.thumb || 'https://placehold.co/40x40/1F2937/E5E7EB?text=?')}" onerror="this.onerror=null;this.src='https://placehold.co/40x40/1F2937/E5E7EB?text=U'" class="w-10 h-10 object-cover rounded-full mr-4" alt="Avatar">
-                        <span class="font-semibold">${escapeHTML(user.username)}</span>
-                        ${adminBadge(user, 'ml-2')}
-                    </div>
-                </td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300 font-mono">${formatDuration(user.total_duration)}</td>
-                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300 font-mono">${user.plays.toLocaleString()}</td>
-            `;
-            dom.userListBody.appendChild(row);
-        });
-        
-        const pageOfText = i18n.pageOf.replace('{currentPage}', state.currentPage).replace('{totalPages}', totalPages);
-        dom.paginationControls.innerHTML = `
-            <button id="prevPage" class="px-3 py-1 bg-gray-200 dark:bg-gray-600 rounded-md disabled:opacity-50" ${state.currentPage === 1 ? 'disabled' : ''}>${i18n.previous}</button>
-            <span>${pageOfText}</span>
-            <button id="nextPage" class="px-3 py-1 bg-gray-200 dark:bg-gray-600 rounded-md disabled:opacity-50" ${state.currentPage === totalPages ? 'disabled' : ''}>${i18n.next}</button>
-        `;
-        dom.paginationControls.querySelector('#prevPage').onclick = () => { if (state.currentPage > 1) { state.currentPage--; renderUsersTable(); }};
-        dom.paginationControls.querySelector('#nextPage').onclick = () => { if (state.currentPage < totalPages) { state.currentPage++; renderUsersTable(); }};
+        const start = (state.currentPage - 1) * perPage;
+        const page = matches.slice(start, start + perPage);
+        const byTime = state.metric === 'total_duration';
+
+        dom.userListBody.innerHTML = page.map(({ user, rank, share }) => {
+            const duration = formatDuration(user.total_duration);
+            const plays = playsLabel(user.plays);
+            return `
+                <tr class="hover:bg-amber-50/60 dark:hover:bg-gray-700/50 cursor-pointer" data-username="${escapeHTML(user.original_username)}" data-plex-user-id="${escapeHTML(user.user_id)}">
+                    <td class="text-center"><span class="inline-block min-w-7 rounded-lg py-1 text-xs font-bold ${medals[rank - 1]?.badge || ''}">${rank}º</span></td>
+                    <td class="py-3">
+                        <button type="button" aria-haspopup="dialog" class="flex items-center w-full gap-2 sm:gap-3 rounded-lg text-left focus-visible:ring-2 focus-visible:ring-amber-500">
+                            ${avatar(user, 'hidden sm:grid w-10 h-10')}
+                            <span class="min-w-0">
+                                <span class="block font-semibold truncate text-gray-900 dark:text-white" title="${escapeHTML(user.username)}">${escapeHTML(user.username)}</span>
+                                ${adminBadge(user)}
+                                <span class="block md:hidden text-xs mt-1">${byTime ? duration : plays} · ${byTime ? plays : duration}</span>
+                            </span>
+                        </button>
+                    </td>
+                    <td class="hidden md:table-cell text-right tabular-nums ${byTime ? 'font-bold' : ''}">${duration}</td>
+                    <td class="hidden md:table-cell text-right tabular-nums ${byTime ? '' : 'font-bold'}">${user.plays.toLocaleString()}</td>
+                    <td class="pr-3 sm:pr-5">
+                        <div class="flex flex-col-reverse md:flex-row items-end md:items-center md:pl-6 gap-1 md:gap-3">
+                            <div class="w-full h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden" aria-hidden="true">
+                                <div class="h-full rounded-full bg-amber-400" style="width: ${share * 100}%"></div>
+                            </div>
+                            <span class="text-right text-xs font-semibold tabular-nums min-w-12">${percent.format(share)}</span>
+                        </div>
+                    </td>
+                </tr>`;
+        }).join('') || `<tr><td colspan="5" class="text-center py-8 px-4">${i18n.noMatch}</td></tr>`;
+
+        dom.rankingCount.textContent = i18n.rankingCount.replace('{start}', page.length ? start + 1 : 0)
+            .replace('{end}', start + page.length).replace('{total}', matches.length);
+        dom.paginationControls.classList.toggle('hidden', totalPages <= 1);
+        dom.rankingPage.textContent = i18n.pageOf.replace('{currentPage}', state.currentPage).replace('{totalPages}', totalPages);
+        dom.prevPage.disabled = state.currentPage === 1;
+        dom.nextPage.disabled = state.currentPage === totalPages;
     };
 
     // ==========================================
@@ -796,6 +857,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const mainFetch = async (days) => {
+        const request = ++state.statsRequest;
         // 🛡️ CORREÇÃO DE LAYOUT: Forçar display Flex e classes de centralização Tailwind para o spinner
         dom.loadingIndicator.style.display = 'flex';
         dom.loadingIndicator.classList.add('justify-center', 'items-center', 'flex-col', 'w-full', 'py-12');
@@ -805,18 +867,12 @@ document.addEventListener('DOMContentLoaded', () => {
         
         try {
             const data = await fetchAPI(`${urls.statsUrl}?days=${days}`);
+            if (request !== state.statsRequest) return;
+            if (!Array.isArray(data?.stats)) throw new Error(data?.message || i18n.noData);
             state.allUsersData = data.stats;
 
             if (currentUser.role === 'admin') {
-                renderAdminSummary(state.allUsersData);
-                renderPodium(state.allUsersData);
-                
-                if (state.allUsersData.length > 0) {
-                    dom.otherUsersSection.classList.remove('hidden');
-                    renderUsersTable();
-                } else {
-                    dom.otherUsersSection.classList.add('hidden');
-                }
+                renderRanking();
                 renderMainChart(state.allUsersData);
             } else {
                 if (dom.leaderboardList) {
@@ -849,12 +905,13 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             dom.statsContainer.classList.remove('hidden');
         } catch (error) {
+            if (request !== state.statsRequest) return;
             dom.errorMessage.textContent = error.message;
             dom.errorContainer.classList.remove('hidden');
             dom.statsContainer.classList.add('hidden');
         } finally {
             // Volta a esconder garantindo que não estraga outros layouts
-            dom.loadingIndicator.style.display = 'none';
+            if (request === state.statsRequest) dom.loadingIndicator.style.display = 'none';
         }
     };
 
@@ -885,11 +942,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target.id === 'userDetailsModal') closeModal(); 
     });
 
-    dom.itemsPerPageSelect?.addEventListener('change', () => { 
-        state.currentPage = 1; 
-        renderUsersTable(); 
+    dom.rankingMetric?.addEventListener('click', event => {
+        const button = event.target.closest('button[data-metric]');
+        if (!button || button.dataset.metric === state.metric) return;
+        state.metric = button.dataset.metric;
+        renderRanking();
     });
-    
+
+    const resetPage = () => {
+        state.currentPage = 1;
+        renderUsersTable();
+    };
+    dom.rankingSearch?.addEventListener('input', resetPage);
+    dom.itemsPerPageSelect?.addEventListener('change', resetPage);
+    dom.prevPage?.addEventListener('click', () => { state.currentPage--; renderUsersTable(); });
+    dom.nextPage?.addEventListener('click', () => { state.currentPage++; renderUsersTable(); });
+
     window.addEventListener('themeChanged', () => {
        if(dom.statsContainer.classList.contains('hidden')) return;
        

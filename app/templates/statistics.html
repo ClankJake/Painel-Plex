@@ -285,52 +285,64 @@
         <!-- Cartões de Destaque -->
         <div id="admin-summary-cards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6"></div>
 
-        <!-- Pódio de Campeões -->
-        <section class="bg-white dark:bg-gray-800/60 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50" aria-labelledby="podium-heading">
-            <div class="flex items-center justify-center gap-3 mb-8">
-                <span class="text-2xl" aria-hidden="true">🏆</span>
-                <h2 id="podium-heading" class="text-2xl font-bold text-gray-900 dark:text-white">{{ _('Pódio dos Campeões') }}</h2>
-                <span class="text-2xl" aria-hidden="true">🏆</span>
+        <section class="bg-white dark:bg-gray-800/60 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50" aria-labelledby="podium-heading">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+                <h2 id="podium-heading" class="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-white">
+                    <svg class="w-6 h-6 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7M18 5h4q0 7-5 7M12 15v4m-5 2h10l-2-2H9z"/></svg>
+                    {{ _('Pódio dos Campeões') }}
+                </h2>
+                <div id="rankingMetric" role="group" aria-label="{{ _('Critério do pódio e do ranking') }}" class="flex p-1 rounded-xl bg-gray-100 dark:bg-gray-900/70 text-sm font-semibold text-gray-600 dark:text-gray-300">
+                    {% for key, label in [('total_duration', _('Tempo assistido')), ('plays', _('Reproduções'))] %}
+                    <button type="button" data-metric="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}"
+                            class="rounded-lg py-2 px-2 sm:px-3 aria-pressed:bg-white dark:aria-pressed:bg-gray-700 aria-pressed:text-amber-800 dark:aria-pressed:text-amber-300 aria-pressed:shadow-sm focus-visible:ring-2 focus-visible:ring-amber-500">{{ label }}</button>
+                    {% endfor %}
+                </div>
             </div>
-            <div id="podiumContainer" class="flex justify-center items-end gap-2 sm:gap-6 min-h-[220px]"></div>
+            <div id="podiumContainer" class="flex flex-col sm:flex-row sm:justify-center sm:items-stretch gap-3 sm:gap-5" aria-live="polite"></div>
         </section>
 
-        <!-- Tabela de Classificação Global -->
-        <section id="otherUsersSection" class="bg-white dark:bg-gray-800/60 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50 hidden" aria-labelledby="ranking-heading">
-            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
-                <h3 id="ranking-heading" class="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                    <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>
-                    {{ _('Ranking Completo') }}
-                </h3>
-                <div class="flex items-center gap-3 bg-gray-50 dark:bg-gray-900/50 p-1.5 rounded-lg border border-gray-200 dark:border-gray-700">
-                    <label for="itemsPerPage" class="text-sm font-medium text-gray-600 dark:text-gray-400 pl-2">{{ _('Mostrar:') }}</label>
-                    <select id="itemsPerPage" class="bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-600 text-gray-900 dark:text-white rounded-md text-sm py-1 pl-2 pr-6 focus:ring-yellow-500 focus:border-yellow-500">
+        <section id="otherUsersSection" class="bg-white dark:bg-gray-800/60 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50 hidden" aria-labelledby="ranking-heading">
+            <div class="flex flex-wrap items-center justify-between mb-4 gap-3">
+                <div>
+                    <h3 id="ranking-heading" class="text-xl font-bold text-gray-900 dark:text-white">{{ _('Ranking Completo') }}</h3>
+                    <p id="rankingCriteria" class="mt-1 text-sm text-gray-500 dark:text-gray-400"></p>
+                </div>
+                <label class="relative w-full sm:w-64">
+                    <span class="sr-only">{{ _('Buscar usuário') }}</span>
+                    <svg class="absolute w-5 h-5 left-3 top-2.5 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+                    <input id="rankingSearch" type="search" autocomplete="off" placeholder="{{ _('Buscar usuário') }}" class="h-10 w-full pl-10 pr-3 border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 rounded-xl text-sm text-gray-900 dark:text-white focus:ring-amber-500 focus:border-amber-500">
+                </label>
+            </div>
+            <div class="rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+                <table class="w-full table-fixed text-sm text-gray-700 dark:text-gray-200">
+                    <caption class="sr-only">{{ _('Ranking Completo') }}</caption>
+                    <thead class="bg-gray-50 dark:bg-gray-900/50 text-xs font-semibold text-gray-600 dark:text-gray-300">
+                        <tr>
+                            <th scope="col" class="w-11 sm:w-16 py-3" aria-label="{{ _('Posição') }}">#</th>
+                            <th scope="col" class="text-left">{{ _('Usuário') }}</th>
+                            <th id="rankTime" scope="col" class="hidden md:table-cell text-right w-[18%]">{{ _('Tempo assistido') }}</th>
+                            <th id="rankPlays" scope="col" class="hidden md:table-cell text-right w-[16%]">{{ _('Reproduções') }}</th>
+                            <th scope="col" class="text-right w-20 md:w-[24%] pr-3 sm:pr-5">{{ _('Do total') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody id="userList" class="divide-y divide-gray-100 dark:divide-gray-700"></tbody>
+                </table>
+            </div>
+            <div class="flex flex-wrap items-center justify-between mt-4 text-sm text-gray-600 dark:text-gray-300 gap-3">
+                <span id="rankingCount" role="status"></span>
+                <label class="flex items-center gap-2">{{ _('Por página') }}
+                    <select id="itemsPerPage" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 text-gray-900 dark:text-white rounded-lg text-sm py-1.5 px-2 focus:ring-yellow-500">
                         <option value="10">10</option>
                         <option value="20">20</option>
                         <option value="50">50</option>
                     </select>
-                </div>
+                </label>
+                <nav id="paginationControls" class="flex flex-wrap justify-center items-center gap-3 w-full sm:w-auto" aria-label="{{ _('Paginação') }}">
+                    <button id="prevPage" type="button" aria-label="{{ _('Anterior') }}" class="rounded-lg bg-gray-100 dark:bg-gray-700 w-9 h-9 text-xl disabled:opacity-40">‹</button>
+                    <span id="rankingPage"></span>
+                    <button id="nextPage" type="button" aria-label="{{ _('Próximo') }}" class="rounded-lg bg-gray-100 dark:bg-gray-700 w-9 h-9 text-xl disabled:opacity-40">›</button>
+                </nav>
             </div>
-
-            <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                    <caption class="sr-only">{{ _('Ranking Completo') }}</caption>
-                    <!-- CORREÇÃO DA TABELA: Fundo sólido reconhecido pelo Tailwind -->
-                    <thead class="bg-gray-100 dark:bg-gray-800">
-                        <tr>
-                            <th scope="col" class="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider w-16">#</th>
-                            <th scope="col" class="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{{ _('Usuário') }}</th>
-                            <th scope="col" class="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{{ _('Tempo Assistido') }}</th>
-                            <th scope="col" class="px-6 py-4 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">{{ _('Reproduções') }}</th>
-                        </tr>
-                    </thead>
-                    <!-- Tbody transparente para herdar o dark mode sem bloquear com bg-white -->
-                    <tbody id="userList" class="divide-y divide-gray-200 dark:divide-gray-700">
-                        <!-- Linhas geradas por JS -->
-                    </tbody>
-                </table>
-            </div>
-            <nav id="paginationControls" class="flex justify-center items-center mt-6 text-sm font-medium text-gray-600 dark:text-gray-400 gap-4" aria-label="{{ _('Paginação') }}"></nav>
         </section>
 
         <!-- Gráfico Principal Bar Chart -->
@@ -453,6 +465,14 @@
         data-i18n-analyzing-history="{{ _('Analisando milhões de bits de dados espaciais...') }}"
         data-i18n-previous="{{ _('Anterior') }}"
         data-i18n-next="{{ _('Próximo') }}"
+        data-i18n-by-time="{{ _('Por tempo assistido') }}"
+        data-i18n-by-plays="{{ _('Por reproduções') }}"
+        data-i18n-play-count="{{ _('{count} reproduções') }}"
+        data-i18n-one-play="{{ _('1 reprodução') }}"
+        data-i18n-share-time="{{ _('{share} do tempo total') }}"
+        data-i18n-share-plays="{{ _('{share} das reproduções') }}"
+        data-i18n-ranking-count="{{ _('{start}–{end} de {total}') }}"
+        data-i18n-no-match="{{ _('Nenhum usuário encontrado. Tente outro nome.') }}"
         data-i18n-page-of="{{ _('Página {currentPage} de {totalPages}') }}"
         data-i18n-no-one-watched="{{ _('Ainda ninguém assistiu nada neste período.') }}"
         data-i18n-you="{{ _('Você') }}"

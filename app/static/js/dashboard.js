@@ -1,11 +1,10 @@
+import { setupSystemHealth } from './dashboard_modules/health.js';
 import { initConfig, dom } from './dashboard_modules/config.js';
 import { startDashboardRequests } from './dashboard_modules/api.js';
 import {
     renderSummaryCards,
     renderSummaryCardsSkeleton,
     renderCharts,
-    renderSystemHealth,
-    renderSystemHealthSkeleton,
     renderActiveStreamsDashboard,
     renderActiveStreamsLoading,
     renderActiveStreamsUnavailable,
@@ -33,7 +32,6 @@ const initDashboard = () => {
     dom.dashboardContainer.classList.remove('hidden');
 
     renderSummaryCardsSkeleton();
-    renderSystemHealthSkeleton();
     renderActiveStreamsLoading();
 
     // 3. Dispara os pedidos em paralelo (sem esperar por nenhum)
@@ -54,16 +52,7 @@ const initDashboard = () => {
             return false;
         });
 
-    const healthTask = requests.health
-        .then(data => {
-            if (!data?.success) throw new Error('Resposta inválida da saúde do sistema.');
-            renderSystemHealth(data.health);
-            return true;
-        })
-        .catch(error => {
-            console.warn("⚠️ [Dashboard] Falha parcial: saúde do sistema indisponível.", error);
-            return false;
-        });
+    const healthTask = setupSystemHealth(requests.health);
 
     const auditTask = requests.audit
         .then(data => {

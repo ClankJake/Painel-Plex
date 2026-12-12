@@ -102,3 +102,19 @@ class TestORotuloNaPagina:
         pagina = client.get('/').get_data(as_text=True)
 
         assert 'data-i18n-media-server="Servidor Plex"' in pagina
+
+
+def test_falha_em_uma_verificacao_preserva_as_demais(client, configurada, db_session, servidor, monkeypatch):
+    backend = servidor()
+    _autenticar(client)
+
+    def falha():
+        raise RuntimeError("erro interno de conexão")
+
+    monkeypatch.setattr(backend, "check_status", falha)
+    resposta = client.get('/api/system/system-health').get_json()
+    assert resposta['success']
+    assert resposta['health']['media_server']['status'] == 'UNKNOWN'
+    assert 'erro interno' not in resposta['health']['media_server']['message']
+    assert resposta['health']['scheduler']['status'] in {'RUNNING', 'STOPPED'}
+    assert resposta['health']['efi']['status'] == 'DISABLED'
