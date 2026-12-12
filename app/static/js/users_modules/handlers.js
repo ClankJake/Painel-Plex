@@ -130,27 +130,24 @@ export function handleUserAction(action, user) {
         'renew-month':       () => handleQuickRenewal(user),
         'extend-trial':      () => modals.showExtendTrialModal(user),
         'copy-payment-link': async () => {
-            if (!user.payment_token) {
-                showToast(i18n.noPaymentToken || 'Este usuário ainda não tem um link de pagamento gerado.', 'error');
-                return;
+            try {
+                // Um pagamento confirmado pode ter trocado o token desde que a lista abriu.
+                const result = await api.paymentLink(user.id);
+                if (!result?.token) throw new Error(i18n.noPaymentToken);
+                const url = `${getBaseUrl()}/pay/${encodeURIComponent(result.token)}`;
+                if (await copyToClipboard(url).catch(() => false)) {
+                    showToast(i18n.paymentLinkCopied, 'success');
+                } else {
+                    modals.showInviteLinkModal(url, i18n.copyPaymentLink, i18n.copyFailed);
+                }
+            } catch (error) {
+                showToast(error.message, 'error');
             }
-            // Corrigido para respeitar o domínio público configurado
-            const paymentUrl = `${getBaseUrl()}/pay/${encodeURIComponent(user.payment_token)}`;
-            // 🐛 CORREÇÃO: `copyToClipboard` DEVOLVE false quando falha (não lança),
-            // por isso o `catch` nunca corria e a página anunciava "copiado!" mesmo
-            // quando nada tinha ido para a área de transferência.
-            const copied = await copyToClipboard(paymentUrl).catch(() => false);
-            showToast(
-                copied ? (i18n.paymentLinkCopied || 'Link de pagamento copiado!')
-                       : (i18n.copyFailed || 'Falha ao copiar o link.'),
-                copied ? 'success' : 'error'
-            );
         }
     };
 
     if (modalActions[action]) {
-        modalActions[action]();
-        return;
+        return modalActions[action]();
     }
 
     // Ações destrutivas ou de estado que exigem confirmação de segurança (Modais de Confirmação)

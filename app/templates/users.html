@@ -37,9 +37,9 @@
 
 {% block content %}
 <!-- Cabeçalho da página -->
-<header class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-8 gap-6 animate-fade-in-up">
+<header class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-8 gap-4 animate-fade-in-up">
     <div>
-        <h2 class="text-3xl font-black text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
+        <h2 class="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
             <svg class="w-9 h-9 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
             {{ _('Gerenciar Usuários') }}
         </h2>
@@ -47,85 +47,86 @@
     </div>
     
     <!-- Botões de Ação Principais -->
-    <div class="flex-shrink-0 flex flex-wrap gap-3 w-full lg:w-auto">
-        <button id="createInviteButton" class="btn bg-green-600 hover:bg-green-500 text-white shadow-lg shadow-green-500/25 py-2.5 px-5 rounded-xl font-bold transition-all transform hover:-translate-y-0.5 flex-1 lg:flex-none flex items-center justify-center gap-2">
+    <div class="shrink-0 grid grid-cols-3 sm:flex gap-2 sm:gap-3 w-full lg:w-auto">
+        <button id="createInviteButton" aria-label="{{ _('Criar Convite') }}" class="btn bg-green-600 hover:bg-green-500 text-white shadow-lg shadow-green-500/25 py-2.5 px-1 sm:px-4 rounded-xl font-bold flex-col sm:flex-row transition-all transform hover:-translate-y-0.5 flex-1 lg:flex-none flex items-center justify-center gap-2">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5"><path d="M11 5.5a1 1 0 011-1h1a1 1 0 110 2h-1a1 1 0 01-1-1zM11 9.5a1 1 0 011-1h4a1 1 0 110 2h-4a1 1 0 01-1-1zM5 7a1 1 0 000 2h2a1 1 0 100-2H5zM5 11a1 1 0 000 2h2a1 1 0 100-2H5zM3 3a1 1 0 00-1 1v12a1 1 0 001 1h14a1 1 0 001-1V4a1 1 0 00-1-1H3zm13 14H4V5h12v12z" /></svg>
-             <span class="hidden sm:inline">{{ _('Criar Convite') }}</span>
+             <span class="text-xs sm:text-sm">{{ _('Criar Convite') }}</span>
         </button>
-        <button id="bulkActionsButton" class="btn bg-purple-600 hover:bg-purple-500 text-white shadow-lg shadow-purple-500/25 py-2.5 px-5 rounded-xl font-bold transition-all transform hover:-translate-y-0.5 flex-1 lg:flex-none flex items-center justify-center gap-2">
+        <button id="bulkActionsButton" aria-label="{{ _('Ações em Massa') }}" class="btn bg-purple-600 hover:bg-purple-500 text-white shadow-lg shadow-purple-500/25 py-2.5 px-1 sm:px-4 rounded-xl font-bold flex-col sm:flex-row transition-all transform hover:-translate-y-0.5 flex-1 lg:flex-none flex items-center justify-center gap-2">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M7 3a1 1 0 000 2h6a1 1 0 100-2H7zM4 7a1 1 0 011-1h10a1 1 0 110 2H5a1 1 0 01-1-1zM2 11a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2-2H4a2 2 0 01-2-2v-4z" /></svg>
-            <span class="hidden sm:inline">{{ _('Ações em Massa') }}</span>
+            <span class="text-xs sm:text-sm">{{ _('Ações em Massa') }}</span>
         </button>
-        <button id="refreshButton" class="btn bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/25 py-2.5 px-5 rounded-xl font-bold transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
+        <button id="refreshButton" aria-label="{{ _('Atualizar') }}" class="btn bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/25 py-2.5 px-1 sm:px-4 rounded-xl font-bold flex-col sm:flex-row transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
             <svg id="refreshIcon" class="h-5 w-5" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/></svg>
-            <span class="hidden sm:inline">{{ _('Atualizar') }}</span>
+            <span class="text-xs sm:text-sm">{{ _('Atualizar') }}</span>
         </button>
     </div>
 </header>
 
 <!-- Seção da Lista de Convites -->
-<div class="bg-white dark:bg-[#1e293b] p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 mb-8 animate-fade-in-up" style="animation-delay: 0.1s;">
-    <!-- Cabeçalho com Título e Abas -->
-    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
-        <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-            <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-            {{ _('Gestão de Convites') }}
-        </h3>
-
-        <div class="flex space-x-1 bg-gray-100 dark:bg-gray-700/50 rounded-lg p-1" role="tablist" aria-label="{{ _('Gestão de Convites') }}">
+<div class="bg-white dark:bg-[#1e293b] p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 mb-4 sm:mb-6 animate-fade-in-up" style="animation-delay: 0.1s;">
+    <h3>
+        <button type="button" id="toggleInvites" aria-expanded="true" aria-controls="invitePanel" class="w-full flex items-center gap-2 text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
+            <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg>
+            {{ _('Convites') }}
+            <span id="inviteCount" class="text-xs font-semibold rounded-full py-1 px-2 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"></span>
+            <svg class="ml-auto w-5 h-5 rotate-180 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+    </h3>
+    <div id="invitePanel" class="mt-4">
+        <div class="flex w-fit mb-3 space-x-1 bg-gray-100 dark:bg-gray-700/50 rounded-lg p-1" role="tablist" aria-label="{{ _('Gestão de Convites') }}">
             <!-- As classes iniciais têm de ser exatamente as que `toggleTabStyles` (ui.js)
                  aplica e remove. Antes o estado ativo usava `shadow-sm`, que o JS nunca
                  retirava: ao mudar para o Histórico, a aba "Ativos" ficava com sombra. -->
             <button id="tab-invites-active" role="tab" aria-selected="true" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 bg-white dark:bg-gray-600 shadow text-gray-900 dark:text-white">{{ _('Ativos') }}</button>
             <button id="tab-invites-history" role="tab" aria-selected="false" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">{{ _('Histórico') }}</button>
         </div>
-    </div>
-
-    <!-- Lista de Convites -->
-    <div id="inviteList" class="space-y-3 custom-scrollbar max-h-[300px] overflow-y-auto pr-2">
-        <div class="flex items-center justify-center p-8">
-            <svg class="animate-spin h-6 w-6 text-blue-500 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-            <span class="text-gray-500 dark:text-gray-400 font-medium">{{ _('Carregando convites...') }}</span>
+        <div id="inviteList" class="space-y-3 custom-scrollbar max-h-[300px] overflow-y-auto pr-2">
+            <div class="flex items-center justify-center p-8">
+                <svg class="animate-spin h-6 w-6 text-blue-500 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                <span class="text-gray-500 dark:text-gray-400 font-medium">{{ _('Carregando convites...') }}</span>
+            </div>
         </div>
-    </div>
 
-    <!-- Paginação. Fica escondida quando há uma página só, que é o caso da
-         esmagadora maioria dos painéis — dois botões desligados não ajudam
-         ninguém e só ocupam a linha. -->
-    <div id="invitePagination" class="hidden items-center justify-between pt-3 mt-3 border-t border-gray-200 dark:border-gray-700/60">
-        <button id="invitePrev" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Anterior') }}</button>
-        <span id="invitePageLabel" class="text-xs text-gray-500 dark:text-gray-400"></span>
-        <button id="inviteNext" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Próxima') }}</button>
+        <!-- Paginação. Fica escondida quando há uma página só, que é o caso da
+             esmagadora maioria dos painéis — dois botões desligados não ajudam
+             ninguém e só ocupam a linha. -->
+        <div id="invitePagination" class="hidden items-center justify-between pt-3 mt-3 border-t border-gray-200 dark:border-gray-700/60">
+            <button id="invitePrev" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Anterior') }}</button>
+            <span id="invitePageLabel" class="text-xs text-gray-500 dark:text-gray-400"></span>
+            <button id="inviteNext" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Próxima') }}</button>
+        </div>
     </div>
 </div>
 
-<!-- Seção da Grelha de Utilizadores -->
-<div class="bg-white dark:bg-[#1e293b] p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 animate-fade-in-up" style="animation-delay: 0.2s;">
+<!-- Lista de usuários -->
+<section id="usersSection" aria-label="{{ _('Usuários') }}" class="scroll-mt-24 bg-white dark:bg-[#1e293b] p-3 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 animate-fade-in-up" style="animation-delay: 0.2s;">
     
-    <!-- Barra de Ferramentas: Pesquisa e Ordenação -->
-    <div class="flex flex-col sm:flex-row gap-4 justify-between mb-6">
-        <div class="relative flex-grow">
-            <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                <svg class="h-5 w-5 text-gray-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" /></svg>
-            </div>
-            <input type="search" id="searchInput" aria-label="{{ _('Pesquisar por nome ou email...') }}" placeholder="{{ _('Pesquisar por nome ou email...') }}" class="w-full py-2.5 pl-11 pr-4 text-sm rounded-xl border border-gray-300 bg-gray-50 text-gray-900 focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white transition-all shadow-sm">
-        </div>
-        <div class="relative flex-shrink-0">
-            <select id="sortSelect" aria-label="{{ _('Ordenar por') }}" class="w-full sm:w-48 py-2.5 pl-3 pr-10 text-sm rounded-xl border border-gray-300 bg-gray-50 text-gray-900 focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white transition-all shadow-sm appearance-none cursor-pointer">
-                <option value="name_asc">{{ _('Nome (A-Z)') }}</option>
-                <option value="name_desc">{{ _('Nome (Z-A)') }}</option>
-                <option value="exp_asc">{{ _('Vencimento (Mais Próximo)') }}</option>
-                <option value="exp_desc">{{ _('Vencimento (Mais Distante)') }}</option>
-            </select>
-            <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
-                <svg class="w-4 h-4 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
-            </div>
-        </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto] gap-3 mb-4">
+        {% set control = "w-full min-w-0 rounded-xl border border-gray-300 bg-gray-50 dark:border-gray-600 dark:bg-gray-900 dark:text-white text-gray-900 py-2.5 px-3 text-sm focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500" %}
+        <label class="relative sm:col-span-2 lg:col-span-1">
+            <span class="sr-only">{{ _('Buscar usuário') }}</span>
+            <svg class="absolute w-5 h-5 left-3 top-2.5 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input type="search" id="searchInput" autocomplete="off" placeholder="{{ _('Buscar por nome, e-mail ou ID') }}" class="{{ control }} pl-10">
+        </label>
+        <select id="expiryFilter" aria-label="{{ _('Filtrar por vencimento') }}" class="{{ control }}">
+            <option value="all">{{ _('Todos os vencimentos') }}</option>
+            <option value="today">{{ _('Vencem hoje') }}</option>
+            <option value="week">{{ _('Vencem em até 7 dias') }}</option>
+            <option value="expired">{{ _('Já venceram') }}</option>
+            <option value="none">{{ _('Sem vencimento') }}</option>
+        </select>
+        <select id="sortSelect" aria-label="{{ _('Ordenar por') }}" class="{{ control }}">
+            <option value="name_asc">{{ _('Nome (A–Z)') }}</option>
+            <option value="name_desc">{{ _('Nome (Z–A)') }}</option>
+            <option value="exp_asc">{{ _('Vencimento mais próximo') }}</option>
+            <option value="exp_desc">{{ _('Vencimento mais distante') }}</option>
+        </select>
     </div>
 
     <!-- Abas de Filtro de Utilizadores -->
     <div class="border-b border-gray-200 dark:border-gray-700 overflow-hidden">
-        <nav id="userTabs" role="tablist" class="-mb-px flex space-x-1 sm:space-x-2 overflow-x-auto no-scrollbar" aria-label="{{ _('Filtrar usuários') }}">
+        <nav id="userTabs" role="tablist" class="flex overflow-x-auto no-scrollbar sm:flex-wrap sm:gap-1 lg:gap-2" aria-label="{{ _('Filtrar usuários') }}">
             <!-- Aba Todos -->
             <button data-filter="all" role="tab" aria-selected="true" class="user-tab active">
                 <svg xmlns="http://www.w3.org/2000/svg" class="tab-icon text-blue-500" viewBox="0 0 20 20" fill="currentColor"><path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z" /></svg>
@@ -159,8 +160,20 @@
         </nav>
     </div>
     
-    <!-- Grelha onde os cartões de utilizador serão inseridos -->
-     <div id="userGrid" role="tabpanel" aria-live="polite" aria-busy="true" class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5 min-h-[250px]">
+    <div id="userLoadError" role="alert" class="hidden mt-4 p-3 rounded-lg text-sm text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/50">
+        <span></span>
+        <button id="retryUsers" type="button" class="font-semibold underline">{{ _('Tentar novamente') }}</button>
+    </div>
+    <div id="userResults" class="hidden flex flex-wrap gap-3 items-center justify-between my-4 text-sm text-gray-600 dark:text-gray-300">
+        <span id="resultCount" role="status"></span>
+        <button id="resetUsers" type="button" class="text-blue-700 dark:text-blue-300 font-semibold hover:underline">{{ _('Limpar filtros') }}</button>
+        <label class="flex items-center gap-2 sm:ml-auto">{{ _('Por página') }}
+            <select id="usersPerPage" class="rounded-lg p-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-600">
+                {% for size in [12, 24, 48] %}<option value="{{ size }}">{{ size }}</option>{% endfor %}
+            </select>
+        </label>
+    </div>
+     <div id="userGrid" role="tabpanel" tabindex="-1" aria-busy="true" class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
         <!-- Indicador de carregamento inicial -->
         <div class="col-span-full flex flex-col items-center justify-center py-16">
             <div class="relative w-12 h-12 mb-4">
@@ -170,7 +183,12 @@
             <p class="mt-2 font-medium text-gray-500 dark:text-gray-400">{{ _('Carregando o banco de dados de usuários...') }}</p>
         </div>
      </div>
-</div>
+    <nav id="userPagination" aria-label="{{ _('Páginas de usuários') }}" class="hidden flex items-center flex-wrap justify-center gap-3 mt-5 text-sm text-gray-700 dark:text-gray-200">
+        <button id="userPrev" class="rounded-lg bg-gray-100 dark:bg-gray-700 p-2 disabled:opacity-40">{{ _('Anterior') }}</button>
+        <span id="userPageLabel"></span>
+        <button id="userNext" class="rounded-lg bg-gray-100 dark:bg-gray-700 p-2 disabled:opacity-40">{{ _('Próxima') }}</button>
+    </nav>
+</section>
 
 <!-- Modals (placeholders) -->
 <div id="confirmationModal" class="modal-backdrop hidden"></div>
@@ -193,6 +211,7 @@
         type="module"
         src="{{ url_for('static', filename='js/users.js') }}"
         data-url-login="{{ url_for('auth.login') }}"
+        data-url-api-payment-link="{{ url_for('users_api.payment_link', media_user_id='__USER_ID__') }}"
         data-url-api-status="{{ url_for('users_api.get_status') }}"
         data-url-api-invites-create="{{ url_for('invites_api.create_invite_route') }}"
         data-url-api-invites-list="{{ url_for('invites_api.list_invites_route') }}"
@@ -218,6 +237,23 @@
         data-url-api-users-payments-base="{{ url_for('users_api.get_user_payments_history', media_user_id=0) }}"
         data-url-base-invite-page="/invite/"
         data-app-base-url="{{ app_base_url }}"
+        data-i18n-active-invites="{{ _('{count} ativos') }}"
+        data-i18n-one-invite="{{ _('1 ativo') }}"
+        data-i18n-result-count="{{ _('{start}–{end} de {total} usuários') }}"
+        data-i18n-one-result="{{ _('1 usuário') }}"
+        data-i18n-zero-results="{{ _('Nenhum resultado') }}"
+        data-i18n-user-page="{{ _('Página {page} de {pages}') }}"
+        data-i18n-stale-users="{{ _('Não foi possível atualizar. Os dados exibidos são da última consulta.') }}"
+        data-i18n-no-expiration="{{ _('Sem vencimento') }}"
+        data-i18n-due-today="{{ _('Vence hoje') }}"
+        data-i18n-due-tomorrow="{{ _('Vence amanhã') }}"
+        data-i18n-due-soon="{{ _('Vence em {days} dias') }}"
+        data-i18n-expires="{{ _('Vencimento') }}"
+        data-i18n-expired-label="{{ _('Vencido') }}"
+        data-i18n-profile="{{ _('Perfil') }}"
+        data-i18n-payment-link="{{ _('Link de pagamento') }}"
+        data-i18n-more-actions="{{ _('Mais ações') }}"
+        data-i18n-unlimited="{{ _('Telas ilimitadas') }}"
         data-i18n-error="{{ _('Erro') }}"
         data-i18n-loading-invites="{{ _('Carregando convites...') }}"
         data-i18n-no-pending-invites='{{ _('Nenhum convite encontrado nesta aba.') }}'
@@ -232,7 +268,7 @@
         data-i18n-action-cannot-be-undone="{{ _('Esta ação não pode ser desfeita.') }}"
         data-i18n-confirm-delete-button="{{ _('Sim, Excluir') }}"
         data-i18n-cancel="{{ _('Cancelar') }}"
-        data-i18n-link-copied="{{ _('Link copiado para a área de clipboard!') }}"
+        data-i18n-link-copied="{{ _('Link copiado para a área de transferência!') }}"
         data-i18n-copy-failed="{{ _('Falha ao copiar. Por favor, copie manualmente.') }}"
         data-i18n-loading-users-failed="{{ _('Falha ao carregar dados.') }}"
         data-i18n-users-active="{{ _('Ativos') }}"
@@ -335,7 +371,7 @@
         data-i18n-copy-payment-link="{{ _('Copiar Link de Pagamento') }}"
         data-i18n-payment-link-copied="{{ _('Link de pagamento copiado!') }}"
         data-i18n-reactivate="{{ _('Reativar') }}"
-        data-i18n-delete-permanently="{{ _('Excluir Permanente') }}"
+        data-i18n-delete-permanently="{{ _('Excluir permanentemente') }}"
         data-i18n-reactivate-user-title="{{ _('Reativar e Convidar Usuário') }}"
         data-i18n-confirm-reactivate-user="{{ _('Tem certeza que deseja reativar {username}? Um novo convite do Plex será enviado automaticamente.') }}"
         data-i18n-confirm-reactivate-button="{{ _('Sim, Reativar e Convidar') }}"

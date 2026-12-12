@@ -22,9 +22,16 @@ const SEARCH_DEBOUNCE_MS = 200;
 
 document.addEventListener('DOMContentLoaded', () => {
 
-    // MELHORIA: Limpa o termo de pesquisa guardado sempre que a página é carregada
-    // para evitar que um filtro antigo seja aplicado ao voltar para a página.
-    state.setViewState({ searchTerm: '' });
+    let searchDebounceId;
+    function applyFilters() {
+        clearTimeout(searchDebounceId);
+        state.setViewState({
+            searchTerm: dom.searchInput.value,
+            expiry: dom.expiryFilter.value,
+            sortBy: dom.sortSelect.value
+        });
+        ui.renderUserGrid();
+    }
 
     /**
      * Mantém os atributos ARIA das abas em sincronia com o estado visual, para
@@ -36,6 +43,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const isActive = tab === activeButton;
             tab.classList.toggle('active', isActive);
             tab.setAttribute('aria-selected', String(isActive));
+            tab.tabIndex = isActive ? 0 : -1;
+            tab.id = `users-tab-${tab.dataset.filter}`;
+            tab.setAttribute('aria-controls', 'userGrid');
+            if (isActive) dom.userGrid.setAttribute('aria-labelledby', tab.id);
         });
     }
 
@@ -52,39 +63,51 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dom.bulkActionsButton) {
             dom.bulkActionsButton.addEventListener('click', ui.showBulkActionsModal);
         }
-        if (dom.searchInput) {
-            let searchDebounceId = null;
-            dom.searchInput.addEventListener('input', (e) => {
-                // 🐛 CORREÇÃO: o termo era passado por uma função de escape de HTML
-                // antes de ser guardado. Como só é usado em `String.includes` (nunca
-                // injetado no DOM), o escape apenas corrompia a pesquisa: procurar
-                // por "R&B" tornava-se "R&amp;B" e nunca encontrava nada.
-                const searchTerm = e.target.value;
-                clearTimeout(searchDebounceId);
-                searchDebounceId = setTimeout(() => {
-                    state.setViewState({ searchTerm });
-                    ui.renderUserGrid();
-                }, SEARCH_DEBOUNCE_MS);
-            });
-        }
-        if (dom.sortSelect) {
-            dom.sortSelect.addEventListener('change', (e) => {
-                state.setViewState({ sortBy: e.target.value });
-                ui.renderUserGrid();
-            });
-        }
-        if (dom.userTabs) {
-            dom.userTabs.addEventListener('click', (e) => {
-                const button = e.target.closest('button');
-                if (button && button.dataset.filter) {
-                    markActiveTab(button);
-                    state.setViewState({ filter: button.dataset.filter });
-                    ui.renderUserGrid();
-                }
-            });
-        }
+        dom.retryUsers.addEventListener('click', () => ui.loadStatus(true));
+        dom.searchInput.addEventListener('input', () => {
+            clearTimeout(searchDebounceId);
+            searchDebounceId = setTimeout(applyFilters, SEARCH_DEBOUNCE_MS);
+        });
+        dom.sortSelect.addEventListener('change', applyFilters);
+        dom.expiryFilter.addEventListener('change', applyFilters);
+        dom.usersPerPage.addEventListener('change', applyFilters);
+        dom.userPrev.addEventListener('click', () => ui.changeUserPage(-1));
+        dom.userNext.addEventListener('click', () => ui.changeUserPage(1));
+        dom.resetUsers.addEventListener('click', () => {
+            dom.searchInput.value = '';
+            dom.expiryFilter.value = 'all';
+            dom.userTabs.querySelector('[data-filter="all"]').click();
+            dom.searchInput.focus();
+        });
+        dom.userTabs.addEventListener('click', event => {
+            const button = event.target.closest('button[data-filter]');
+            if (!button) return;
+            markActiveTab(button);
+            state.setViewState({ filter: button.dataset.filter });
+            applyFilters();
+        });
+        dom.userTabs.addEventListener('keydown', event => {
+            const tabs = [...dom.userTabs.querySelectorAll('.user-tab')];
+            const current = tabs.indexOf(event.target);
+            const target = {
+                ArrowLeft: (current + tabs.length - 1) % tabs.length,
+                ArrowRight: (current + 1) % tabs.length,
+                Home: 0, End: tabs.length - 1
+            }[event.key];
+            if (target === undefined) return;
+            event.preventDefault();
+            tabs[target].focus();
+            tabs[target].click();
+        });
 
-        // **NOVO**: Listeners para as abas de convites
+        function toggleInvites(open) {
+            dom.invitePanel.hidden = !open;
+            dom.toggleInvites.setAttribute('aria-expanded', String(open));
+            dom.toggleInvites.lastElementChild.classList.toggle('rotate-180', open);
+        }
+        toggleInvites(!window.matchMedia('(max-width: 639px)').matches);
+        dom.toggleInvites.addEventListener('click', () => toggleInvites(dom.invitePanel.hidden));
+
         if (dom.inviteTabActive) {
             dom.inviteTabActive.addEventListener('click', () => ui.handleInviteTabChange('active'));
         }
@@ -108,6 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
      * Configura a visualização inicial com base no estado guardado.
      */
     function initializeView() {
+        dom.expiryFilter.value = state.viewState.expiry;
         if (dom.sortSelect) {
             dom.sortSelect.value = state.viewState.sortBy;
         }

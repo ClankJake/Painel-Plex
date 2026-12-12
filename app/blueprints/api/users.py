@@ -383,6 +383,20 @@ def get_status():
         'discord_enabled': config.get("DISCORD_ENABLED", False),
     })
 
+
+@users_api_bp.route('/payment-link/<media_user_id>', methods=['POST'])
+@login_required
+@admin_required
+def payment_link(media_user_id):
+    """Confere a validade ao copiar, inclusive para perfis inativos."""
+    token = extensions.data_manager.garantir_payment_token(media_user_id)
+    if not token:
+        return jsonify(success=False, message=_("Usuário não encontrado.")), 404
+    response = jsonify(success=True, token=token)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @users_api_bp.route('/list')
 @login_required
 @admin_required
@@ -952,41 +966,34 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
     local_profile_ids = {normalize_user_id(p.get('media_user_id')) for p in all_profiles_from_db}
 
     all_users_to_return = []
-    profiles_to_create = []
 
+    # O cartão novo usa o mesmo perfil que acabamos de salvar, inclusive o link
+    # de pagamento e as permissões. Não é preciso recarregar a página.
     for plex_id, plex_data in plex_user_details.items():
         if plex_id not in local_profile_ids and plex_data['username'] != admin_username:
-            new_profile_data = {
-                'media_user_id': plex_id, 'username': plex_data['username'], 'email': plex_data.get('email'),
+            profile = extensions.data_manager.set_user_profile(plex_id, {
+                'username': plex_data['username'], 'email': plex_data.get('email'),
                 'screen_limit': 0, 'status': 'active', 'hide_from_leaderboard': False, 'overseerr_access': False
-            }
-            profiles_to_create.append(new_profile_data)
-            all_users_to_return.append({
-                'id': plex_id, 'username': plex_data['username'], 'name': None, 'email': plex_data.get('email'),
-                'thumb': plex_data.get('thumb'), 'is_blocked': False, 'status': 'active', 'screen_limit': 0,
-                'expiration_date': None, 'trial_end_date': None, 'is_on_trial': False, 'payment_token': None
             })
-
-    if profiles_to_create:
-        for new_profile in profiles_to_create:
-            extensions.data_manager.set_user_profile(new_profile['media_user_id'], new_profile)
+            all_profiles_from_db.append(profile)
 
     for profile in all_profiles_from_db:
         media_user_id = normalize_user_id(profile.get('media_user_id'))
         username = profile.get('username')
 
-        if not media_user_id or username == admin_username or media_user_id not in media_user_ids:
+        # O administrador pode ter perfil local sem fazer parte da lista de amigos.
+        if not media_user_id or username == admin_username:
+            continue
+        if media_user_id not in media_user_ids:
             if profile.get('status') == 'active':
-                 profile['status'] = 'inactive'
-                 extensions.data_manager.set_user_profile(media_user_id, {'status': 'inactive'})
-            if username != admin_username:
-                 all_users_to_return.append({
-                     'id': media_user_id, 'username': username, 'name': profile.get('name'), 
-                     'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
-                     'status': 'inactive', 'screen_limit': profile.get('screen_limit', 0),
-                     'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
-                     'is_on_trial': False, 'payment_token': profile.get('payment_token')
-                 })
+                profile = extensions.data_manager.set_user_profile(media_user_id, {'status': 'inactive'})
+            all_users_to_return.append({
+                'id': media_user_id, 'username': username, 'name': profile.get('name'),
+                'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
+                'status': 'inactive', 'screen_limit': profile.get('screen_limit', 0),
+                'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
+                'is_on_trial': False, 'payment_token': profile.get('payment_token')
+            })
             continue
 
         plex_data = plex_user_details.get(media_user_id, {})
@@ -1020,11 +1027,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
             'is_on_trial': is_on_trial, 'payment_token': payment_token
         }
         
-        existing_index = next((i for i, u in enumerate(all_users_to_return) if same_user(u['id'], media_user_id)), -1)
-        if existing_index != -1:
-            all_users_to_return[existing_index] = user_data
-        else:
-            all_users_to_return.append(user_data)
+        all_users_to_return.append(user_data)
 
     return all_users_to_return
 

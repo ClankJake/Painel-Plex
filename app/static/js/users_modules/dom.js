@@ -21,12 +21,29 @@ export const userTabs = document.getElementById('userTabs');
 export const bulkActionsButton = document.getElementById('bulkActionsButton');
 
 // Contadores nas abas
-export const countAll = document.getElementById('count-all');
-export const countActive = document.getElementById('count-active');
-export const countTrial = document.getElementById('count-trial');
-export const countBlocked = document.getElementById('count-blocked');
-export const countInactive = document.getElementById('count-inactive');
+export const tabCounts = {
+    all: document.getElementById('count-all'),
+    active: document.getElementById('count-active'),
+    trial: document.getElementById('count-trial'),
+    blocked: document.getElementById('count-blocked'),
+    inactive: document.getElementById('count-inactive')
+};
 
 // Abas de convites
 export const inviteTabActive = document.getElementById('tab-invites-active');
 export const inviteTabHistory = document.getElementById('tab-invites-history');
+export const expiryFilter = document.getElementById('expiryFilter');
+export const userResults = document.getElementById('userResults');
+export const resultCount = document.getElementById('resultCount');
+export const resetUsers = document.getElementById('resetUsers');
+export const userPagination = document.getElementById('userPagination');
+export const userPrev = document.getElementById('userPrev');
+export const userNext = document.getElementById('userNext');
+export const userPageLabel = document.getElementById('userPageLabel');
+export const usersPerPage = document.getElementById('usersPerPage');
+export const usersSection = document.getElementById('usersSection');
+export const userLoadError = document.getElementById('userLoadError');
+export const retryUsers = document.getElementById('retryUsers');
+export const invitePanel = document.getElementById('invitePanel');
+export const toggleInvites = document.getElementById('toggleInvites');
+export const inviteCount = document.getElementById('inviteCount');
