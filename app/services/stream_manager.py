@@ -14,6 +14,7 @@ from flask import current_app
 from flask_babel import gettext as _
 
 from ..config import load_or_create_config
+from ..sockets import anunciar_corte
 from ..utils.image_proxy import proxied_image_url
 from ..utils.log_formatting import NETWORK_ERRORS, ThrottledReporter, describe
 
@@ -366,6 +367,7 @@ class StreamManager:
 
                 now_playing_sessions.append({
                     "session_key": session.session_key,
+                    "playback_key": session.playback_key,
                     "user": username,
                     "user_thumb": user_thumb,
                     "title": session.title,
@@ -463,12 +465,13 @@ class StreamManager:
 
             db_log_key = f"db_log_block_{user_id}_{session.media_title}"
             if not cache.get(db_log_key):
-                self.data_manager.log_stream_termination(
+                registro = self.data_manager.log_stream_termination(
                     media_user_id=user_id, username=username,
                     media_title=session.media_title,
                     platform=session.platform,
                     reason=f'blocked_{block_reason}'
                 )
+                anunciar_corte(registro)
                 cache.set(db_log_key, True, timeout=120)
 
             self._terminate_session(session, reason_text)
@@ -508,12 +511,13 @@ class StreamManager:
 
                 db_log_key = f"db_log_limit_{user_id}_{session_to_terminate.media_title}"
                 if not cache.get(db_log_key):
-                    self.data_manager.log_stream_termination(
+                    registro = self.data_manager.log_stream_termination(
                         media_user_id=user_id, username=username,
                         media_title=session_to_terminate.media_title,
                         platform=session_to_terminate.platform,
                         reason='limit_exceeded'
                     )
+                    anunciar_corte(registro)
                     cache.set(db_log_key, True, timeout=120)
 
                 self._terminate_session(session_to_terminate, reason_text)

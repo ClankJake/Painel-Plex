@@ -62,14 +62,13 @@ const isPlaying = (streamState) => streamState === 'playing';
 /**
  * Assinatura do conteúdo em reprodução. Serve para detetar que a mesma sessão
  * passou a reproduzir outra coisa (o episódio seguinte, por exemplo), caso em
- * que o cartão e o relógio têm de recomeçar do zero. Usa apenas o que está
- * escrito no cartão — a duração fica de fora de propósito, para que uma leitura
+ * que o cartão e o relógio têm de recomeçar do zero. A duração fica de fora de propósito, para que uma leitura
  * momentaneamente a zero não obrigue a reconstruir tudo.
  * @param {object} session - A sessão vinda da API.
  * @returns {string} - Identificador estável do conteúdo.
  */
 export function streamMediaSignature(session) {
-    return `${session.title}|${session.subtitle}`;
+    return JSON.stringify([session.playback_key, session.user, session.title, session.subtitle]);
 }
 
 function _createTimer(session, now) {
@@ -89,9 +88,7 @@ function _createTimer(session, now) {
         lastSampleClock: now,
         // Posição efetivamente mostrada, que persegue a leitura do servidor.
         displayOffset: offset,
-        displayClock: now,
-        renderedText: null,
-        renderedWidth: null
+        displayClock: now
     };
 }
 
@@ -202,20 +199,17 @@ function _renderTimer(sessionKey, timer) {
     const timeEl = document.getElementById(`time-${sessionKey}`);
     const progressEl = document.getElementById(`progress-${sessionKey}`);
 
-    if (timeEl) {
-        const text = `${formatTime(timer.displayOffset)}/${formatTime(timer.duration)}`;
-        if (text !== timer.renderedText) {
-            timeEl.textContent = text;
-            timer.renderedText = text;
-        }
-    }
-
+    const percentEl = document.getElementById(`percent-${sessionKey}`);
+    const elapsed = formatTime(timer.displayOffset);
+    const text = timer.duration ? `${elapsed} / ${formatTime(timer.duration)}` : elapsed;
+    if (timeEl && timeEl.textContent !== text) timeEl.textContent = text;
+    if (progressEl?.parentElement) progressEl.parentElement.hidden = !timer.duration;
     if (progressEl && timer.duration > 0) {
-        const width = clamp((timer.displayOffset / timer.duration) * 100, 0, 100).toFixed(2);
-        if (width !== timer.renderedWidth) {
-            progressEl.style.width = `${width}%`;
-            timer.renderedWidth = width;
-        }
+        const width = clamp((timer.displayOffset / timer.duration) * 100, 0, 100);
+        const percentage = `${Math.floor(width)}%`;
+        if (percentEl && percentEl.textContent !== percentage) percentEl.textContent = percentage;
+        const rounded = Number(width.toFixed(2));
+        if (parseFloat(progressEl.style.width) !== rounded) progressEl.style.width = `${rounded}%`;
     }
 }
 

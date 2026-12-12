@@ -340,13 +340,16 @@ def admin_required(f):
 @limiter.limit("10 per minute")
 def login():
     safe_log_request_info(force=True)
+    # Só o caminho local da conta pode substituir a página inicial após o login.
+    account_url = url_for('main.account_page')
+    account_return = account_url if request.args.get('next') == account_url else None
     if current_user.is_authenticated:
-        return redirect(url_for('main.index' if current_user.is_admin() else endpoint_inicial_do_utilizador()))
+        return redirect(account_return or url_for('main.index' if current_user.is_admin() else endpoint_inicial_do_utilizador()))
 
     # 🎁 Mantém o contexto da indicação visível para quem veio de um link de amigo
     # e escolheu "Já tenho acesso" na landing.
     from .main import get_pending_referrer_name
-    return render_template('login.html', referrer_name=get_pending_referrer_name())
+    return render_template('login.html', referrer_name=get_pending_referrer_name(), account_return=account_return)
 
 @auth_bp.route('/logout')
 @login_required
@@ -729,7 +732,8 @@ def redirect_to_auth():
     """
     Renderiza uma página intermediária que irá gerar o PIN e redirecionar para a autenticação do Plex.
     """
-    context_url = url_for('auth.get_plex_auth_context')
+    from_settings = request.args.get('from_settings') == 'true' and current_user.is_authenticated and current_user.is_admin()
+    context_url = url_for('auth.get_plex_auth_context', from_settings='true' if from_settings else None)
     return render_template('plex_redirect.html', get_plex_auth_context_url=context_url)
 
 

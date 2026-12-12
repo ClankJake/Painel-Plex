@@ -509,6 +509,7 @@ class DataManager:
             timestamp=timestamp or datetime.now(timezone.utc)
         )
         db.session.add(log_entry)
+        db.session.flush()  # O evento em tempo real precisa do ID gerado pelo banco.
         return self._row_to_dict(log_entry)
 
     def get_last_termination_timestamp(self, reason):
@@ -527,12 +528,28 @@ class DataManager:
                   .first())
         return ultimo.timestamp if ultimo else None
 
-    def get_stream_termination_logs(self, limit=20):
-        logs = (StreamTerminationLog.query
+    def _visible_terminations(self):
+        return (StreamTerminationLog.query
                 .filter(StreamTerminationLog.deleted_at.is_(None))
-                .order_by(StreamTerminationLog.timestamp.desc())
-                .limit(limit).all())
-        return [self._row_to_dict(log) for log in logs]
+                .order_by(StreamTerminationLog.timestamp.desc(), StreamTerminationLog.id.desc()))
+
+    def get_stream_termination_logs(self, limit=20):
+        return [self._row_to_dict(log) for log in self._visible_terminations().limit(limit)]
+
+    def termination_page(self, page, size, search='', reason=''):
+        query = self._visible_terminations()
+        if reason:
+            query = query.filter(StreamTerminationLog.reason == reason)
+        if search:
+            fields = (StreamTerminationLog.username, StreamTerminationLog.media_title,
+                      StreamTerminationLog.platform)
+            query = query.filter(or_(*(field.icontains(search, autoescape=True) for field in fields)))
+        total = query.order_by(None).count()
+        pages = max(1, (total + size - 1) // size)
+        page = min(page, pages)
+        rows = query.offset((page - 1) * size).limit(size)
+        return {'logs': [self._row_to_dict(row) for row in rows], 'total': total,
+                'pagina': page, 'paginas': pages, 'por_pagina': size}
 
     @db_transaction
     def delete_stream_termination_log(self, log_id):

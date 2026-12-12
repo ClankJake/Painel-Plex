@@ -1,14 +1,12 @@
+import { setupStreams } from './dashboard_modules/streams.js';
+import { setupAudit } from './dashboard_modules/terminations.js';
 import { setupSystemHealth } from './dashboard_modules/health.js';
 import { initConfig, dom } from './dashboard_modules/config.js';
 import { startDashboardRequests } from './dashboard_modules/api.js';
 import {
     renderSummaryCards,
     renderSummaryCardsSkeleton,
-    renderCharts,
-    renderActiveStreamsDashboard,
-    renderActiveStreamsLoading,
-    renderActiveStreamsUnavailable,
-    renderTerminationLogs
+    renderCharts
 } from './dashboard_modules/ui.js';
 import { setupWebSocket } from './dashboard_modules/websocket.js';
 import { attachEventListeners } from './dashboard_modules/listeners.js';
@@ -32,7 +30,6 @@ const initDashboard = () => {
     dom.dashboardContainer.classList.remove('hidden');
 
     renderSummaryCardsSkeleton();
-    renderActiveStreamsLoading();
 
     // 3. Dispara os pedidos em paralelo (sem esperar por nenhum)
     console.log("📦 [Dashboard] A transferir dados do servidor...");
@@ -54,30 +51,8 @@ const initDashboard = () => {
 
     const healthTask = setupSystemHealth(requests.health);
 
-    const auditTask = requests.audit
-        .then(data => {
-            if (!data?.success) throw new Error('Resposta inválida dos logs de auditoria.');
-            renderTerminationLogs(data.logs);
-            return true;
-        })
-        .catch(error => {
-            console.warn("⚠️ [Dashboard] Falha parcial: logs de auditoria indisponíveis.", error);
-            return false;
-        });
-
-    // As sessões ativas entram quando entrarem: são o bloco mais lento e nada
-    // no resto da página espera por elas.
-    const streamsTask = requests.streams
-        .then(data => {
-            if (!data?.success) throw new Error(data?.message || 'Resposta inválida das sessões ativas.');
-            renderActiveStreamsDashboard(data.sessions);
-            return true;
-        })
-        .catch(error => {
-            console.warn("⚠️ [Dashboard] Falha parcial: sessões ativas indisponíveis.", error);
-            renderActiveStreamsUnavailable();
-            return false;
-        });
+    const auditTask = setupAudit(requests.audit);
+    const streamsTask = setupStreams(requests.streams);
 
     // 5. O ecrã de erro só aparece se TUDO falhou (API em baixo, sessão expirada,
     //    rede cortada). Com qualquer bloco de pé, o painel é útil.

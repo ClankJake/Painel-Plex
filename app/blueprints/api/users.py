@@ -58,26 +58,29 @@ def get_public_user_profile_by_token(token):
     username = profile.username
 
     if profile.status == 'active':
-        user = extensions.media_server.get_user_by_id(profile.media_user_id)
-        if not user:
-            logger.warning(f"Utilizador ativo '{username}' (ID: {profile.media_user_id}) não encontrado no Plex. A tratar como inativo para a página pública.")
-        else:
-            user_thumb = user.get('thumb')
+        try:
+            user = extensions.media_server.get_user_by_id(profile.media_user_id)
+            user_thumb = (user or {}).get('thumb')
+        except Exception as error:
+            logger.warning("Avatar indisponível no pagamento público: %s", error)
 
     expiration_date_formatted = None
+    expiration_date_iso = None
     if profile.expiration_date:
         try:
-            local_tz = get_localzone()
-            exp_date = datetime.fromisoformat(profile.expiration_date).astimezone(local_tz)
-            expiration_date_formatted = exp_date.strftime('%d/%m/%Y')
-        except (ValueError, TypeError): 
-            pass
+            exp_date = datetime.fromisoformat(profile.expiration_date)
+            if exp_date.tzinfo is None:
+                exp_date = exp_date.replace(tzinfo=timezone.utc)
+            expiration_date_iso = exp_date.isoformat()
+            expiration_date_formatted = exp_date.astimezone(get_localzone()).strftime('%d/%m/%Y')
+        except (ValueError, TypeError):
+            logger.warning("Vencimento inválido no perfil de pagamento.")
 
     public_data = {
         "username": username,
         "thumb": user_thumb,
         "expiration_date_formatted": expiration_date_formatted,
-        "expiration_date_iso": profile.expiration_date
+        "expiration_date_iso": expiration_date_iso
     }
     return jsonify({"success": True, "profile": public_data})
 
@@ -172,8 +175,17 @@ def get_account_details():
         except (ValueError, TypeError): 
             pass
 
-    libraries_data = extensions.media_server.get_user_libraries(media_user_id)
-    watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id)
+    # Falhas nos serviços opcionais não devem impedir o acesso ao perfil e à renovação.
+    try:
+        libraries_data = extensions.media_server.get_user_libraries(media_user_id) or {}
+    except Exception as erro:
+        logger.warning("Bibliotecas indisponíveis na página da conta: %s", erro)
+        libraries_data = {}
+    try:
+        watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
+    except Exception as erro:
+        logger.warning("Estatísticas indisponíveis na página da conta: %s", erro)
+        watch_data = {}
 
     # 🐛 O avatar da sessão é uma FOTOGRAFIA do momento do login: quem colocasse
     # uma imagem de perfil no servidor depois de entrar continuava a ver o "?"
@@ -189,6 +201,7 @@ def get_account_details():
     # vazios ou um "Não disponível", a interface identifica-o e esconde o que
     # não se lhe aplica.
     e_administrador = current_user.is_admin()
+    screens = profile.get('screen_limit') or 0
 
     return jsonify({
         "success": True, 
@@ -197,8 +210,11 @@ def get_account_details():
         "thumb": thumb,
         "is_admin": e_administrador,
         "join_date": join_date, 
-        "screen_limit": _("%(num)d Tela(s)", num=profile.get('screen_limit', 0)) if profile.get('screen_limit', 0) > 0 else _("Ilimitado"),
-        "libraries": libraries_data.get('libraries', []), 
+        "screen_limit": _("%(num)d Tela(s)", num=screens) if screens > 0 else _("Ilimitado"),
+        "screens": screens,
+        "inactive": profile.get('status') == 'inactive',
+        "libraries_available": libraries_data.get('success', 'libraries' in libraries_data),
+        "libraries": libraries_data.get('libraries', []),
         "watch_stats": watch_data.get('details', {}),
         "expiration_info": expiration_info, 
         "is_blocked": is_blocked_info is not None, 
@@ -240,20 +256,19 @@ def update_account_profile(validated_data):
 @users_api_bp.route('/account/privacy', methods=['POST'])
 @login_required
 def update_privacy_settings():
-    hide_setting = request.json.get('hide')
-    if not isinstance(hide_setting, bool): 
+    body = request.get_json(silent=True)
+    hide_setting = body.get('hide') if isinstance(body, dict) else None
+    if not isinstance(hide_setting, bool):
         return jsonify({"success": False, "message": _("Valor inválido.")}), 400
-    
+
     media_user_id = normalize_user_id(current_user.id)
-    # Como em `/account/profile`: o administrador não tem perfil local.
-    profile = extensions.data_manager.get_user_profile(media_user_id) or {
-        'media_user_id': media_user_id,
-        'username': current_user.username,
-        'email': current_user.email,
-    }
-    mudou = bool(profile.get('hide_from_leaderboard')) != hide_setting
-    profile['hide_from_leaderboard'] = hide_setting
-    extensions.data_manager.set_user_profile(media_user_id, profile)
+    profile = extensions.data_manager.get_user_profile(media_user_id)
+    mudou = bool((profile or {}).get('hide_from_leaderboard')) != hide_setting
+    # Não regravar uma cópia antiga do perfil se os contatos mudaram em outra aba.
+    changes = {'hide_from_leaderboard': hide_setting}
+    if not profile:
+        changes.update(username=current_user.username, email=current_user.email)
+    extensions.data_manager.set_user_profile(media_user_id, changes)
     if mudou:
         extensions.stats_manager.invalidate_recommendations_cache()
     return jsonify({"success": True, "message": _("Configuração de privacidade atualizada com sucesso.")})

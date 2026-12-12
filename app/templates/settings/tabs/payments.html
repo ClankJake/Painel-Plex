@@ -36,7 +36,7 @@
                     {{ _('Upgrade Proporcional (Pro-rata)') }}
                 </h3>
                 <label class="relative inline-flex items-center cursor-pointer flex-shrink-0 mt-1">
-                    <input id="PRORATION_ENABLED" type="checkbox" class="sr-only peer">
+                    <input id="PRORATION_ENABLED" aria-label="{{ _('Cobrar valor proporcional na mudança de plano') }}" type="checkbox" class="sr-only peer">
                     <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
                 </label>
             </div>
@@ -72,13 +72,13 @@
                 <svg class="w-5 h-5 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
                 {{ _('Tabela de Preços') }}
             </h3>
-            <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">{{_('Defina os valores de renovação. O sistema aplicará automaticamente conforme o limite de telas do usuário.')}}</p>
+            <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">{{_('Use vírgula ou ponto para os centavos. Deixe o preço em branco para retirar uma opção da tabela.')}}</p>
             
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 <!-- Preço Padrão (Destaque) -->
                 <div class="p-4 bg-white dark:bg-gray-800 rounded-xl border border-yellow-200 dark:border-yellow-700/50 shadow-sm relative overflow-hidden">
                     <div class="absolute top-0 right-0 bg-yellow-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-bl-lg uppercase tracking-wide">Padrão</div>
-                    <label for="RENEWAL_PRICE" class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">{{ _('Valor Fixo (Fallback)') }}</label>
+                    <label for="RENEWAL_PRICE" class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-1">{{ _('Valor padrão') }}</label>
                     <div class="relative mt-2">
                         <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-500 font-bold">R$</div>
                         <input type="text" id="RENEWAL_PRICE" class="block w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-gray-300 bg-gray-50 text-gray-900 focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white" placeholder="10.00">
@@ -166,7 +166,7 @@
                             <p class="text-xs text-gray-500 dark:text-gray-400">PIX Automático Oficial</p>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="EFI_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="EFI_ENABLED" aria-label="{{ _('Ativar Efí') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-green-500"></div>
                         </label>
                     </div>
@@ -210,7 +210,7 @@
                             <div id="efi-hmac-section" class="hidden p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg border border-yellow-200 dark:border-yellow-800/50">
                                 <label for="EFI_WEBHOOK_HMAC_SECRET" class="block text-sm font-bold text-yellow-800 dark:text-yellow-400 mb-1">HMAC Secret (Webhook sem mTLS)</label>
                                 <div class="flex items-center gap-2 mt-2">
-                                    <input type="text" id="EFI_WEBHOOK_HMAC_SECRET" readonly class="block w-full px-3 py-2 text-sm rounded-lg border border-yellow-300 bg-yellow-100/50 text-gray-900 dark:bg-yellow-900/40 dark:border-yellow-700 dark:text-white font-mono">
+                                    <input type="password" autocomplete="new-password" id="EFI_WEBHOOK_HMAC_SECRET" readonly class="block w-full px-3 py-2 text-sm rounded-lg border border-yellow-300 bg-yellow-100/50 text-gray-900 dark:bg-yellow-900/40 dark:border-yellow-700 dark:text-white font-mono">
                                     <button type="button" id="generateHmacSecret" class="btn bg-yellow-600 hover:bg-yellow-500 text-white text-xs px-3 py-2 whitespace-nowrap">{{ _('Gerar') }}</button>
                                 </div>
                             </div>
@@ -226,7 +226,7 @@
                             <p class="text-xs text-gray-500 dark:text-gray-400">Gateway de Pagamentos</p>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="MERCADOPAGO_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="MERCADOPAGO_ENABLED" aria-label="{{ _('Ativar Mercado Pago') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-500"></div>
                         </label>
                     </div>
@@ -256,7 +256,7 @@
                             <p class="text-xs text-gray-500 dark:text-gray-400">Gateway Alternativo</p>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="GATES2B_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="GATES2B_ENABLED" aria-label="{{ _('Ativar Gates2b') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-purple-500"></div>
                         </label>
                     </div>

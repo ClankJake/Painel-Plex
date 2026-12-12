@@ -1,0 +1,35 @@
+{# Páginas públicas usam a mesma preferência do painel. #}
+<script>
+    (() => {
+        const system = window.matchMedia('(prefers-color-scheme: dark)');
+        const root = document.documentElement;
+        let theme;
+        try { theme = localStorage.getItem('theme'); } catch { /* Navegação privada */ }
+        function apply() {
+            const dark = theme ? theme === 'dark' : system.matches;
+            root.classList.toggle('dark', dark);
+            root.style.colorScheme = dark ? 'dark' : 'light';
+            document.getElementById('public-theme')?.setAttribute('aria-pressed', String(dark));
+        }
+        apply();
+        system.addEventListener?.('change', apply);
+        document.addEventListener('DOMContentLoaded', () => {
+            apply();
+            document.getElementById('public-theme')?.addEventListener('click', () => {
+                theme = root.classList.contains('dark') ? 'light' : 'dark';
+                apply();
+                try { localStorage.setItem('theme', theme); } catch { /* Somente nesta página */ }
+            });
+        });
+    })();
+</script>
+<style>
+    body { background: radial-gradient(ellipse at top, #fff6d9, transparent 30rem), #f3f4f6; }
+    .dark body { background: radial-gradient(ellipse at top, #243249, transparent 32rem), #0b1120; }
+    main { min-height: 100vh; min-height: 100dvh; overflow-wrap: anywhere; }
+    button:disabled { cursor: not-allowed; opacity: .65; }
+    :focus-visible { outline: 3px solid #3b82f6; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+</style>

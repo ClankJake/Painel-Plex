@@ -113,20 +113,38 @@
         <!-- O JS constrói estes cartões usando as funções no frontend -->
     </div>
 
-    <!-- Secção "Reproduzindo Agora" -->
-    <div id="active-streams-section" class="hidden">
-        <div class="bg-gray-50/50 dark:bg-gray-800/30 p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50">
-            <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 mb-5 flex items-center gap-2">
-                <svg class="w-6 h-6 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+    {% macro refresh_button(id, label) -%}
+    <button type="button" id="{{ id }}" aria-label="{{ label }}" title="{{ label }}" class="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-200 hover:text-blue-600 disabled:opacity-60">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 7M3 5v7h7"/></svg>
+    </button>
+    {%- endmacro %}
+    {% set filter_class = 'min-w-0 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-800 dark:text-gray-100 h-10 px-3 focus:ring-blue-500 focus:border-blue-500' %}
+    <section id="active-streams-section" aria-labelledby="streams-title" class="min-w-0 bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50">
+        <div class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_auto] items-center gap-x-2 gap-y-1">
+            <h3 id="streams-title" class="text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                <svg class="w-6 h-6 text-emerald-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z" fill="currentColor" stroke="none"/></svg>
                 {{ _('Sessões Ativas') }}
+                <span id="streamCount" class="text-xs font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300 rounded-full py-1 px-2"></span>
             </h3>
-            <div id="activeStreamsContainer" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-                <!-- O conteúdo dos streams será injetado pelo JS -->
-            </div>
+            <span id="streamUpdated" class="row-start-2 sm:row-start-auto text-xs text-gray-600 dark:text-gray-300"></span>
+            {{ refresh_button('streamRefresh', _('Atualizar sessões')) }}
         </div>
-    </div>
+        <div id="streamFilters" class="hidden flex flex-col sm:flex-row gap-2 mt-4">
+            <input type="search" id="streamSearch" class="{{ filter_class }} flex-auto" aria-label="{{ _('Buscar sessões') }}" placeholder="{{ _('Usuário, título ou dispositivo') }}">
+            <select id="streamFilter" class="{{ filter_class }}" aria-label="{{ _('Filtrar sessões') }}">
+                <option value="all">{{ _('Todas as sessões') }}</option>
+                <option value="playing">{{ _('Reproduzindo') }}</option>
+                <option value="paused">{{ _('Em pausa') }}</option>
+                <option value="buffering">{{ _('Carregando') }}</option>
+                <option value="stopped">{{ _('Paradas') }}</option>
+                <option value="transcode">{{ _('Transcodificando') }}</option>
+            </select>
+        </div>
+        <p id="streamError" role="alert" class="hidden mt-3 text-sm text-rose-700 dark:text-rose-300"></p>
+        <div id="activeStreamsContainer" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-start gap-4 mt-4" aria-busy="true"></div>
+        <p id="streamEmpty" hidden class="text-center text-sm text-gray-600 dark:text-gray-300 py-4" role="status"></p>
+    </section>
 
-    <!-- Secção Dupla: Avisos em Massa e Logs de Auditoria -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
         
         <!-- Card de Avisos em Massa -->
@@ -195,24 +213,40 @@
             </div>
         </div>
 
-        <!-- Card de Log de Sessões Terminadas -->
-        <div class="bg-gray-50/50 dark:bg-gray-800/30 p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50 flex flex-col">
-            <div class="flex justify-between items-center mb-5 pb-4 border-b border-gray-200 dark:border-gray-700/50">
-                <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                    <svg class="w-6 h-6 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+        <section id="terminationSection" aria-labelledby="termination-title" class="min-w-0 bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50 flex flex-col">
+            <div class="flex items-center gap-2 mb-4">
+                <h3 id="termination-title" class="flex-1 text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                    <svg class="w-6 h-6 text-rose-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 5H5v16h14V5h-4"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 11 6 6m0-6-6 6"/></svg>
                     {{ _('Auditoria de Cortes') }}
                 </h3>
-                <button id="clear-all-logs-btn" class="text-xs font-bold text-red-500 hover:text-red-700 dark:hover:text-red-400 bg-red-50 dark:bg-red-900/20 px-3 py-1.5 rounded-lg transition-colors border border-red-200 dark:border-red-800/50 disabled:opacity-50" disabled>{{ _('Limpar Histórico') }}</button>
+                {{ refresh_button('auditRefresh', _('Atualizar auditoria')) }}
             </div>
-            
-            <!-- Custom Scrollbar aplicada aqui -->
-            <div id="auditLogContainer" class="space-y-3 h-[400px] overflow-y-auto pr-2 custom-scrollbar flex-grow content-start">
-                <div class="flex items-center justify-center h-full text-gray-500 dark:text-gray-400">
-                    <svg class="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                    A verificar base de dados...
-                </div>
+            <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+                <input id="auditSearch" type="search" maxlength="150" class="{{ filter_class }}" aria-label="{{ _('Buscar cortes') }}" placeholder="{{ _('Usuário, título ou plataforma') }}">
+                <select id="auditReason" class="{{ filter_class }}" aria-label="{{ _('Motivo do corte') }}">
+                    <option value="">{{ _('Todos os motivos') }}</option>
+                    <option value="limit_exceeded">{{ _('Limite de telas') }}</option>
+                    <option value="plugin_limit_blocked">{{ _('Limite no servidor') }}</option>
+                    <option value="blocked_manual">{{ _('Bloqueio manual') }}</option>
+                    <option value="blocked_expired">{{ _('Assinatura vencida') }}</option>
+                    <option value="blocked_trial_expired">{{ _('Teste encerrado') }}</option>
+                </select>
             </div>
-        </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-3 text-sm text-gray-600 dark:text-gray-300">
+                <span id="auditResults" role="status"></span>
+                <button type="button" id="clear-all-logs-btn" class="text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:text-rose-300 bg-rose-50 dark:bg-rose-900/20 px-3 h-9 rounded-lg border border-rose-200 dark:border-rose-800/50 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{{ _('Limpar histórico') }}</button>
+                <button id="auditReset" type="button" class="hidden font-medium text-blue-700 dark:text-blue-300 hover:underline">{{ _('Limpar filtros') }}</button>
+            </div>
+            <p id="auditError" role="alert" class="hidden mt-3 text-sm text-rose-700 dark:text-rose-300"></p>
+            <div id="auditLogContainer" class="space-y-2 h-80 overflow-y-auto pr-1 mt-3 custom-scrollbar flex-grow" aria-busy="true">
+                <p class="py-6 text-center text-sm text-gray-500 dark:text-gray-400">{{ _('Carregando histórico…') }}</p>
+            </div>
+            <nav id="auditPagination" class="hidden flex items-center justify-center flex-wrap gap-3 mt-3 text-sm text-gray-700 dark:text-gray-200" aria-label="{{ _('Páginas de cortes') }}">
+                <button type="button" id="auditPrev" class="p-2 rounded-lg bg-gray-100 dark:bg-gray-700 disabled:opacity-40">{{ _('Anterior') }}</button>
+                <span id="auditPage"></span>
+                <button type="button" id="auditNext" class="p-2 rounded-lg bg-gray-100 dark:bg-gray-700 disabled:opacity-40">{{ _('Próxima') }}</button>
+            </nav>
+        </section>
     </div>
 
     <section id="healthSection" aria-labelledby="healthHeading" class="bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50">
@@ -349,22 +383,42 @@
         data-i18n-bulk-send-progress="{{ _('Enviando {current} de {total}...') }}"
         data-i18n-bulk-send-error="{{ _('Ocorreu um erro no envio em massa') }}"
         data-i18n-now-playing="{{ _('Sessões Ativas') }}"
+        data-i18n-playing="{{ _('Reproduzindo') }}"
+        data-i18n-paused="{{ _('Em pausa') }}"
+        data-i18n-stopped="{{ _('Parada') }}"
+        data-i18n-buffering="{{ _('Carregando') }}"
+        data-i18n-transcoding="{{ _('Transcodificação') }}"
+        data-i18n-direct-play="{{ _('Reprodução direta') }}"
+        data-i18n-device="{{ _('Dispositivo') }}"
+        data-i18n-video="{{ _('Vídeo') }}"
+        data-i18n-audio="{{ _('Áudio') }}"
+        data-i18n-stream-details="{{ _('Detalhes técnicos') }}"
+        data-i18n-streams-stale="{{ _('Sessões desatualizadas. O progresso foi pausado até a próxima leitura.') }}"
+        data-i18n-no-stream-match="{{ _('Nenhuma sessão corresponde aos filtros.') }}"
+        data-i18n-audit-error="{{ _('Não foi possível carregar o histórico. Tente atualizar a auditoria.') }}"
+        data-i18n-audit-stale="{{ _('Falha ao atualizar. Os registros exibidos são da consulta anterior.') }}"
+        data-i18n-audit-count="{{ _('{start}–{end} de {total} cortes') }}"
+        data-i18n-audit-single="{{ _('1 corte') }}"
+        data-i18n-audit-page="{{ _('Página {page} de {pages}') }}"
+        data-i18n-no-audit-match="{{ _('Nenhum corte corresponde aos filtros.') }}"
+        data-i18n-hide-log="{{ _('Ocultar registro') }}"
+        data-i18n-not-informed="{{ _('Não informado') }}"
         data-i18n-no-active-streams="{{ _('Nenhuma reprodução ativa no momento.') }}"
-        data-i18n-streams-unavailable="{{ _('Não foi possível obter as sessões ativas. Verifique a conexão com o Plex.') }}"
+        data-i18n-streams-unavailable="{{ _('Não foi possível consultar as sessões. Verifique a conexão com o servidor.') }}"
         data-i18n-close="{{ _('Fechar') }}"
-        data-i18n-no-terminated-sessions="{{ _('Nenhuma sessão terminada recentemente.') }}"
+        data-i18n-no-terminated-sessions="{{ _('Nenhum corte registrado.') }}"
         data-i18n-reason-blocked="{{ _('Bloqueado') }}"
         data-i18n-reason-limit-exceeded="{{ _('Limite de telas') }}"
         data-i18n-reason-plugin-limit-blocked="{{ _('Limite de telas (bloqueado pelo servidor)') }}"
-        data-i18n-reason-blocked-manual="{{ _('Bloqueado (Administrador)') }}"
-        data-i18n-reason-blocked-expired="{{ _('Bloqueado (Vencimento)') }}"
-        data-i18n-reason-blocked-trial-expired="{{ _('Bloqueado (Teste Expirado)') }}"
-        data-i18n-confirm-clear-logs-title="{{ _('Confirmar Limpeza de Logs') }}"
-        data-i18n-confirm-clear-logs-message="{{ _('Tem certeza de que deseja excluir TODOS os logs de término? Esta ação não pode ser desfeita.') }}"
-        data-i18n-confirm-clear-logs-button="{{ _('Sim, Limpar Tudo') }}"
-        data-i18n-confirm-delete-log-title="{{ _('Confirmar Exclusão') }}"
-        data-i18n-confirm-delete-log-message="{{ _('Tem certeza de que deseja excluir este log?') }}"
-        data-i18n-confirm-delete-log-button="{{ _('Sim, Excluir') }}"
+        data-i18n-reason-blocked-manual="{{ _('Bloqueio manual') }}"
+        data-i18n-reason-blocked-expired="{{ _('Assinatura vencida') }}"
+        data-i18n-reason-blocked-trial-expired="{{ _('Teste encerrado') }}"
+        data-i18n-confirm-clear-logs-title="{{ _('Limpar histórico de cortes') }}"
+        data-i18n-confirm-clear-logs-message="{{ _('Ocultar todos os registros da auditoria, inclusive os que estão fora da página atual? Os dados serão mantidos no banco.') }}"
+        data-i18n-confirm-clear-logs-button="{{ _('Limpar histórico') }}"
+        data-i18n-confirm-delete-log-title="{{ _('Ocultar registro') }}"
+        data-i18n-confirm-delete-log-message="{{ _('Ocultar este registro na auditoria? Os dados serão mantidos no banco.') }}"
+        data-i18n-confirm-delete-log-button="{{ _('Ocultar registro') }}"
         data-i18n-select-all="{{ _('Selecionar Todos') }}"
         data-i18n-deselect-all="{{ _('Desmarcar Todos') }}"
         data-i18n-selected="{{ _('selecionados') }}"

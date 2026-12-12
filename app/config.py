@@ -158,6 +158,7 @@ def load_or_create_config():
             "GATES2B_AUTH_TOKEN": "",
             "GATES2B_MIN_AMOUNT": 3.0,
             "RENEWAL_PRICE": "10.00",
+            "SCREEN_PRICES_MIGRATED": True,
             "SCREEN_PRICES": {
                 "1": "10.00",
                 "2": "18.00",
@@ -486,18 +487,14 @@ def load_or_create_config():
             _set_default("BACKUP_TIME", "05:00")
             _set_default("BACKUP_MAX_COUNT", 7)
 
-            # Adicionando as opções 5 e 6 no fallback default também
-            default_screen_prices = {"1": "10.00", "2": "18.00", "3": "25.00", "4": "30.00", "5": "35.00", "6": "40.00"}
-            if "SCREEN_PRICES" not in config:
-                config["SCREEN_PRICES"] = default_screen_prices
+            # A migração das instalações antigas só deve rodar uma vez.
+            # Depois disso, a ausência de um preço é uma escolha do administrador.
+            _set_default("SCREEN_PRICES", {"1": "10.00", "2": "18.00", "3": "25.00", "4": "30.00", "5": "35.00", "6": "40.00"})
+            if not config.get("SCREEN_PRICES_MIGRATED"):
+                config["SCREEN_PRICES"].setdefault("5", "35.00")
+                config["SCREEN_PRICES"].setdefault("6", "40.00")
+                config["SCREEN_PRICES_MIGRATED"] = True
                 config_was_modified = True
-            else:
-                if "5" not in config["SCREEN_PRICES"]:
-                    config["SCREEN_PRICES"]["5"] = "35.00"
-                    config_was_modified = True
-                if "6" not in config["SCREEN_PRICES"]:
-                    config["SCREEN_PRICES"]["6"] = "40.00"
-                    config_was_modified = True
 
             # 🔧 AUTO-CURA DOS TEMPLATES DE MENSAGEM: setdefault() só age em chaves AUSENTES.
             # Se uma atualização anterior deixou um template gravado como string vazia (""),

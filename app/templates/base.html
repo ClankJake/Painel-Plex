@@ -91,9 +91,9 @@
             overflow: hidden;
             min-height: 0;
         }
-        /* A partir do breakpoint `md` o menu nunca existe: como o seletor de ID
-           acima ganha ao utilitário `md:hidden` do Tailwind, escondemo-lo aqui. */
-        @media (min-width: 768px) {
+        /* A partir do breakpoint `lg` o menu nunca existe: como o seletor de ID
+           acima ganha ao utilitário `lg:hidden` do Tailwind, escondemo-lo aqui. */
+        @media (min-width: 1024px) {
             #mobile-menu { display: none; }
         }
 
@@ -154,22 +154,22 @@
     {% block header %}
     <!-- Cabeçalho Principal (Glassmorphism) -->
     <header class="bg-white/70 dark:bg-[#0f172a]/80 backdrop-blur-xl sticky top-0 z-40 border-b border-gray-200/80 dark:border-gray-800/80 shadow-sm transition-all">
-        <div class="container mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex items-center justify-between h-16 sm:h-20">
+        <div class="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between gap-3 h-16 sm:h-20">
                 
                 <!-- Logo e Título -->
-                <div class="flex items-center">
-                    <a href="{{ url_for('main.index') if current_user.is_authenticated and current_user.is_admin() else url_for(endpoint_inicial_do_utilizador()) }}" class="flex-shrink-0 flex items-center gap-2.5 group transition-transform hover:scale-105">
-                         {{ logo.simbolo('w-8 h-8 text-yellow-500 drop-shadow-sm transition-transform group-hover:rotate-12') }}
-                        <span class="hidden sm:inline text-xl font-extrabold text-gray-900 dark:text-white tracking-tight">{{ app_title }}</span>
+                <div class="flex min-w-0 items-center">
+                    <a href="{{ url_for('main.index') if current_user.is_authenticated and current_user.is_admin() else url_for(endpoint_inicial_do_utilizador()) }}" class="min-w-0 flex items-center gap-2.5 group">
+                         {{ logo.simbolo('w-8 h-8 shrink-0 text-yellow-500 drop-shadow-sm transition-transform group-hover:rotate-12') }}
+                        <span title="{{ app_title }}" class="hidden sm:inline truncate text-xl font-extrabold text-gray-900 dark:text-white tracking-tight">{{ app_title }}</span>
                     </a>
                 </div>
 
                 <!-- Menu de Navegação e Controles -->
-                <div class="flex items-center gap-2 md:gap-5">
+                <div class="shrink-0 flex items-center gap-2 xl:gap-5">
                     
                     <!-- Navegação Desktop Premium -->
-                    <nav class="hidden md:flex items-center gap-1">
+                    <nav class="hidden lg:flex items-center whitespace-nowrap gap-1 max-xl:[&>a]:px-2">
                         {% if current_user.is_authenticated and current_user.is_admin() %}
                             <a href="{{ url_for('main.index') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.index' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">{{ _('Início') }}</a>
                             <a href="{{ url_for('main.users_page') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.users_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">{{ _('Usuários') }}</a>
@@ -181,19 +181,23 @@
                         {% endif %}
                         <a href="{{ url_for('main.account_page') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.account_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">{{ _('Minha Conta') }}</a>
                         {% if current_user.is_authenticated and current_user.is_admin() %}
-                            <a href="{{ url_for('main.settings_page') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.settings_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">
+                            <a href="{{ url_for('main.settings_page') }}" aria-label="{{ _('Configurações') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.settings_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">
                                 <svg class="w-5 h-5 inline-block -mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
                             </a>
                         {% endif %}
                     </nav>
 
                     <!-- Zona de Ferramentas -->
-                    <div class="border-l border-gray-200 dark:border-gray-700 pl-2 md:pl-5 flex items-center gap-1.5">
+                    <div class="border-l border-gray-200 dark:border-gray-700 pl-2 xl:pl-5 flex items-center gap-1.5">
                         
                         <!-- Avatar Otimizado -->
                         <div class="hidden lg:flex items-center gap-2 mr-2">
-                             <img src="{{ current_user.thumb or 'https://placehold.co/40x40/1F2937/E5E7EB?text=?' }}" alt="Avatar" class="w-8 h-8 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover">
-                             <span class="text-sm font-medium text-gray-700 dark:text-gray-200">{{ current_user.username }}</span>
+                             {% if current_user.thumb %}
+                                 <img src="{{ current_user.thumb }}" alt="" class="w-8 h-8 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover">
+                             {% else %}
+                                 <span aria-hidden="true" class="grid place-items-center rounded-full bg-gray-200 dark:bg-gray-700 text-sm font-semibold w-8 h-8">{{ current_user.username|first|upper }}</span>
+                             {% endif %}
+                             <span title="{{ current_user.username }}" class="max-[1099px]:sr-only truncate max-w-24 xl:max-w-36 text-sm font-medium text-gray-700 dark:text-gray-200">{{ current_user.username }}</span>
                          </div>
 
                         <!-- Sino de Notificações -->
@@ -241,7 +245,7 @@
                          </a>
 
                         <!-- Botão Menu Mobile (Hamburguer) -->
-                        <div class="md:hidden ml-1">
+                        <div class="lg:hidden ml-1">
                             <button id="mobile-menu-button" type="button"
                                     aria-label="{{ _('Abrir menu') }}"
                                     aria-controls="mobile-menu" aria-expanded="false"
@@ -257,7 +261,7 @@
             <!-- Menu Mobile Dropdown.
                  A animação (altura + opacidade + cascata dos itens) vive no CSS
                  do <head>; aqui só alternamos a classe `.is-open` via JS. -->
-            <div id="mobile-menu" class="md:hidden w-full" aria-hidden="true">
+            <div id="mobile-menu" class="lg:hidden w-full" aria-hidden="true">
                 <div class="mobile-menu-inner">
                     <nav aria-label="{{ _('Menu principal') }}" class="flex flex-col space-y-1 border-t border-gray-100 dark:border-gray-700/50 mt-2 pt-3 pb-4">
 
@@ -265,7 +269,11 @@
                              topo está oculto (`hidden lg:flex`), pelo que não
                              havia forma de saber com que conta se está ligado. -->
                         <div class="mobile-nav-item flex items-center gap-3 px-4 pb-3 mb-1 border-b border-gray-100 dark:border-gray-700/50">
-                            <img src="{{ current_user.thumb or 'https://placehold.co/40x40/1F2937/E5E7EB?text=?' }}" alt="" class="w-9 h-9 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover flex-shrink-0">
+                            {% if current_user.thumb %}
+                                <img src="{{ current_user.thumb }}" alt="" class="w-9 h-9 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover flex-shrink-0">
+                            {% else %}
+                                <span aria-hidden="true" class="grid place-items-center rounded-full bg-gray-200 dark:bg-gray-700 text-sm font-semibold w-9 h-9">{{ current_user.username|first|upper }}</span>
+                            {% endif %}
                             <span class="text-sm font-semibold text-gray-900 dark:text-white truncate">{{ current_user.username }}</span>
                         </div>
 
@@ -413,7 +421,7 @@
 
             // Ao passar para desktop o menu deixa de existir: garante que não
             // reaparece aberto se o ecrã voltar a encolher.
-            const desktopQuery = window.matchMedia('(min-width: 768px)');
+            const desktopQuery = window.matchMedia('(min-width: 1024px)');
             const handleBreakpoint = (e) => { if (e.matches) setMenu(false); };
             if (desktopQuery.addEventListener) {
                 desktopQuery.addEventListener('change', handleBreakpoint);

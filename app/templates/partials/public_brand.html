@@ -1,0 +1,13 @@
+{% import 'partials/logo.html' as logo %}
+<header class="flex items-center gap-3 mb-5">
+    <span aria-hidden="true" class="shrink-0 rounded-2xl p-2.5 bg-gray-900 dark:bg-gray-800">{{ logo.simbolo('w-7 h-7 text-yellow-400') }}</span>
+    <div class="min-w-0 flex-1">
+        <h1 class="text-xl font-extrabold tracking-tight leading-tight text-gray-900 dark:text-white">{{ app_title }}</h1>
+        <p class="text-sm text-gray-600 dark:text-gray-400">{{ public_section }}</p>
+    </div>
+    <button id="public-theme" type="button" aria-label="{{ _('Tema escuro') }}" title="{{ _('Alternar tema') }}"
+            class="grid place-items-center shrink-0 h-11 w-11 rounded-full text-gray-600 hover:bg-white/70 dark:text-gray-300 dark:hover:bg-gray-800">
+        <svg class="h-5 w-5 dark:hidden" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/></svg>
+        <svg class="hidden h-5 w-5 dark:block" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></svg>
+    </button>
+</header>

@@ -1,3 +1,4 @@
+import { initWatchHistory, loadDevices, loadPayments, loadSection, offerRetry } from './account_lists.js';
 import { fetchAPI, showToast, createModal, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
          soDigitos, separarCodigoDoPais, paisesComOPadrao, juntarTelefone } from './utils.js';
 
@@ -20,16 +21,13 @@ const state = {
     i18n: {},
     config: {},
     pollingIntervalId: null,
-    validatedCouponCode: null,
-    historySearchTimeout: null,
+    requestVersion: 0,
     currentRequestFilter: 'all',
-    currentPage: 1,
+
     // Plano atual do utilizador e cotação de upgrade pro-rata em curso.
     currentScreens: 0,
-    prorationQuote: null,
     requiresProrationForUpgrade: false,
-    requestsSkip: 0,
-    requestsLoaded: false
+    requestsSkip: 0
 };
 
 const dom = {};
@@ -46,8 +44,7 @@ const initializeConfigAndDOM = () => {
         pixDisplay: document.getElementById('pix-display'),
         privacyToggle: document.getElementById('hide-leaderboard-toggle'),
         accountContent: document.getElementById('main-account-content'),
-        tabContainer: document.getElementById('account-tabs'),
-        contentContainer: document.getElementById('account-tab-content')
+        tabContainer: document.getElementById('account-tabs')
     });
 
     // Extração de URLs e Traduções injetados pelo backend no script tag
@@ -55,26 +52,6 @@ const initializeConfigAndDOM = () => {
     Object.assign(state.i18n, configuracao.i18n);
     Object.assign(state.urls, configuracao.urls);
     Object.assign(state.config, configuracao.config);
-};
-
-// ==========================================
-// FORMATAÇÃO E HELPERS DE UI
-// ==========================================
-
-const formatTimeAgo = (date) => {
-    const seconds = Math.floor((new Date() - date) / 1000);
-    const intervals = [
-        { label: state.i18n.yearsAgo, s: 31536000 },
-        { label: state.i18n.monthsAgo, s: 2592000 },
-        { label: state.i18n.daysAgo, s: 86400 },
-        { label: state.i18n.hoursAgo, s: 3600 },
-        { label: state.i18n.minutesAgo, s: 60 }
-    ];
-    for (const int of intervals) {
-        const count = seconds / int.s;
-        if (count >= 1) return int.label.replace('{count}', Math.floor(count));
-    }
-    return state.i18n.justNow || 'agora mesmo';
 };
 
 // ==========================================
@@ -100,7 +77,7 @@ const renderStatusBanner = (data, expiration) => {
                 break;
         }
     } else if (data.is_on_trial) {
-        const fim = formatarDataHora(data.trial_end_date);
+        const fim = formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable });
         bannerHtml = `<div class="bg-blue-100 dark:bg-blue-900/30 border-l-4 border-blue-500 text-blue-800 dark:text-blue-200 p-4 rounded-lg shadow-md">
             <h3 class="font-bold">${escapeHTML(i18n.trialActive)}</h3>
             <p>${escapeHTML(i18n.trialEndsAt.replace('{date}', fim))}</p>
@@ -109,8 +86,9 @@ const renderStatusBanner = (data, expiration) => {
         bannerHtml = `<div class="bg-red-100 dark:bg-red-900/30 border-l-4 border-red-500 text-red-700 dark:text-red-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiredSignature}</h3><p>${i18n.expiredSignatureMessage}</p></div>`;
     } else if (expiration.status === 'expiring') {
         const expiringMessage = expiration.days_left === 0 
-            ? i18n.expiresTodayMessage.replace('{date}', `<strong>${expiration.date}</strong>`)
-            : i18n.expiringAccessMessage.replace('{days}', `<strong>${expiration.days_left}</strong>`).replace('{date}', `<strong>${expiration.date}</strong>`);
+            ? i18n.expiresTodayMessage.replace('{date}', `<strong>${escapeHTML(expiration.date)}</strong>`)
+            : expiration.days_left === 1 ? i18n.expiresTomorrow
+            : i18n.expiringAccessMessage.replace('{days}', `<strong>${escapeHTML(expiration.days_left)}</strong>`).replace('{date}', `<strong>${escapeHTML(expiration.date)}</strong>`);
         bannerHtml = `<div class="bg-yellow-100 dark:bg-yellow-500/20 border-l-4 border-yellow-500 text-yellow-700 dark:text-yellow-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiringAccess}</h3><p>${expiringMessage}</p></div>`;
     }
 
@@ -205,45 +183,45 @@ async function loadReferralCard() {
 }
 
 const renderProfileBaseInfo = (data, expiration) => {
-    document.getElementById('user-thumb').src = data.thumb || 'https://placehold.co/96x96/1F2937/E5E7EB?text=?';
+    const { i18n } = state;
+    const avatar = document.getElementById('user-thumb');
+    document.getElementById('avatar-initial').textContent = Array.from(data.username || '?')[0].toUpperCase();
+    if (data.thumb) {
+        avatar.onerror = () => { avatar.hidden = true; };
+        avatar.src = data.thumb;
+        avatar.hidden = false;
+    }
     document.getElementById('user-username').textContent = data.username;
-    document.getElementById('user-email').textContent = data.email;
-    document.getElementById('user-join-date').textContent = data.join_date;
-    document.getElementById('user-screen-limit').textContent = data.screen_limit;
-
-    // O administrador é o DONO do servidor: não tem data de entrada (nunca foi
-    // convidado), não tem plano e não é limitado pelo painel. Mostrar "Membro
-    // desde: Não disponível" e "Limite de Telas: Ilimitado" só levantava a
-    // pergunta de porquê — em vez disso, diz-se quem ele é.
-    const adminBadge = document.getElementById('user-admin-badge');
-    const adminNote = document.getElementById('user-admin-note');
-    const joinDateRow = document.getElementById('user-join-date-container');
-    const screenLimitRow = document.getElementById('user-screen-limit-container');
-
+    document.getElementById('user-email').textContent = data.email || '';
+    dom.privacyToggle.checked = Boolean(data.hide_from_leaderboard);
     if (data.is_admin) {
-        adminBadge?.classList.remove('hidden');
-        adminBadge?.classList.add('inline-flex');
-        adminNote?.classList.remove('hidden');
-        joinDateRow?.classList.add('hidden');
-        screenLimitRow?.classList.add('hidden');
+        const badge = document.getElementById('user-admin-badge');
+        badge.classList.remove('hidden');
+        badge.classList.add('inline-flex');
+        document.getElementById('user-admin-note').classList.remove('hidden');
+        return;
     }
-    // Guardado para detetar upgrades a meio do ciclo (pro-rata).
-    state.currentScreens = parseInt(data.screen_limit, 10) || 0;
-    
-    if (dom.privacyToggle) dom.privacyToggle.checked = data.hide_from_leaderboard;
-    
-    const expContainer = document.getElementById('user-expiration-container');
-    if (expiration.date && expContainer) {
-        expContainer.innerHTML = `${state.i18n.expiresOn} <span class="font-semibold">${expiration.date}</span>`;
-        expContainer.classList.remove('hidden');
-    }
+
+    state.currentScreens = data.screens ?? (parseInt(data.screen_limit, 10) || 0);
+    document.getElementById('user-join-date').textContent = data.join_date || i18n.unavailable;
+    document.getElementById('user-screen-limit').textContent = state.currentScreens || data.screen_limit;
+    const trial = data.is_on_trial || data.block_reason === 'trial_expired';
+    const expired = data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
+    const expiring = expiration.status === 'expiring';
+    const status = document.getElementById('account-status');
+    status.textContent = expired ? i18n.inactive : trial ? i18n.trial : expiring ? i18n.expiresSoon : i18n.active;
+    status.className += expired ? ' bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+        : trial || expiring ? ' bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+            : ' bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300';
+    if (trial) document.querySelector('#user-expiration-container dt').textContent = i18n.trialUntil;
+    document.getElementById('user-expiration').textContent = trial
+        ? formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
+        : expiration.date || (expired ? i18n.unavailable : i18n.noExpiration);
 
     const libraryList = document.getElementById('library-list');
-    if (libraryList) {
-        libraryList.innerHTML = (data.libraries && data.libraries.length > 0)
-            ? data.libraries.map(lib => `<span class="bg-blue-100 text-blue-800 text-xs font-medium px-2.5 py-0.5 rounded dark:bg-blue-900/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800">${lib}</span>`).join(' ')
-            : `<p class="text-gray-500 dark:text-gray-400 text-sm">${state.i18n.noSharedLibrary}</p>`;
-    }
+    libraryList.innerHTML = (data.libraries || []).map(lib =>
+        `<span class="break-all bg-blue-100 text-blue-800 text-xs font-medium px-2.5 py-1 rounded-lg dark:bg-blue-900/40 dark:text-blue-300">${escapeHTML(lib)}</span>`
+    ).join('') || `<p class="text-gray-500 dark:text-gray-400 text-sm">${data.libraries_available === false ? i18n.noLibrariesData : i18n.noSharedLibrary}</p>`;
 
     // 🎮 Sistema de XP/Nível: reaproveita 'level_info' já calculado pelo backend
     // dentro de watch_stats (o mesmo objeto usado na página de Estatísticas).
@@ -261,96 +239,14 @@ const renderProfileBaseInfo = (data, expiration) => {
             document.getElementById('user-level-icon').textContent = levelInfo.level_icon;
             document.getElementById('user-level-number-label').textContent = `${state.i18n.level || 'Nível'} ${levelInfo.level_number}`;
             document.getElementById('user-level-name').textContent = levelInfo.level_name;
-            document.getElementById('user-xp-total').textContent = levelInfo.xp.toLocaleString();
-            document.getElementById('user-xp-progress-bar').style.width = `${levelInfo.progress_percent}%`;
+            document.getElementById('user-xp-total').textContent = Number(levelInfo.xp || 0).toLocaleString();
+            document.getElementById('user-xp-progress-bar').style.width = `${Math.max(0, Math.min(100, Number(levelInfo.progress_percent) || 0))}%`;
             document.getElementById('user-xp-next-level').textContent = levelInfo.is_max_level
                 ? (state.i18n.maxLevelReached || 'Nível máximo atingido! 🎉')
-                : (state.i18n.xpToNextLevel || '{xp} XP para o próximo nível').replace('{xp}', levelInfo.xp_for_next_level.toLocaleString());
+                : (state.i18n.xpToNextLevel || '{xp} XP para o próximo nível').replace('{xp}', Number(levelInfo.xp_for_next_level || 0).toLocaleString());
             levelCard.classList.remove('hidden');
         }
     }
-};
-
-const renderDeviceList = (devices) => {
-    const container = document.getElementById('device-list-container');
-    if (!container) return;
-
-    if (!devices || devices.length === 0) {
-        container.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center py-4">${state.i18n.noDevicesFound}</p>`;
-        return;
-    }
-
-    const platformMap = ['alexa', 'android', 'atv', 'chrome', 'chromecast', 'dlna', 'firefox', 'gtv', 'ie', 'ios', 'jellyfin', 'kodi', 'lg', 'linux', 'macos', 'msedge', 'opera', 'playstation', 'plex', 'plexamp', 'roku', 'safari', 'samsung', 'tivo', 'windows', 'xbox'];
-
-    container.innerHTML = devices.map(device => {
-        const lastSeen = new Date(device.last_seen * 1000);
-        // O servidor diz qual é o ícone quando sabe classificá-lo. Adivinhar
-        // pela primeira palavra do nome da aplicação só funciona por acaso:
-        // com o Jellyfin dava sempre 'jellyfin' ('Jellyfin Web', 'Jellyfin
-        // Android'...), que nem existia no catálogo.
-        const platform = (device.platform_key || device.platform || '').toLowerCase().split(' ')[0];
-        const platformClass = platformMap.includes(platform) ? `platform-${platform}` : 'platform-default';
-
-        return `
-            <div class="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg border border-gray-100 dark:border-gray-600/50">
-                <div class="flex items-center gap-4">
-                    <div class="platform-icon ${platformClass} flex-shrink-0"></div>
-                    <div>
-                        <p class="font-semibold text-gray-800 dark:text-gray-200 text-sm">${device.player}</p>
-                        <p class="text-xs text-gray-500 dark:text-gray-400">${device.platform}</p>
-                    </div>
-                </div>
-                <div class="text-right flex-shrink-0">
-                    <p class="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400">${state.i18n.lastSeen}</p>
-                    <p class="text-sm font-semibold text-gray-800 dark:text-gray-200">${formatTimeAgo(lastSeen)}</p>
-                </div>
-            </div>
-        `;
-    }).join('');
-};
-
-const renderPaymentHistory = (payments) => {
-    const container = document.getElementById('payment-history-container');
-    if (!container) return;
-
-    if (!payments || payments.length === 0) {
-        container.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center py-4">${state.i18n.noPaymentsFound}</p>`;
-        return;
-    }
-
-    container.innerHTML = `
-        <div class="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700">
-            <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                <thead class="bg-gray-50 dark:bg-gray-800/80">
-                    <tr>
-                        <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">${state.i18n.date}</th>
-                        <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">${state.i18n.description}</th>
-                        <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">${state.i18n.value}</th>
-                        <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">${state.i18n.status}</th>
-                    </tr>
-                </thead>
-                <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                    ${payments.map(p => {
-                        const isOk = p.status === 'CONCLUIDA';
-                        const badgeClass = isOk ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300' : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300';
-                        const couponHtml = p.coupon_code ? `<span class="ml-2 px-2 py-0.5 text-[10px] uppercase font-bold rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800" title="Cupom: ${p.coupon_code}">🏷️ ${p.coupon_code}</span>` : '';
-                        
-                        return `
-                            <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors">
-                                <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${new Date(p.created_at).toLocaleString('pt-BR')}</td>
-                                <td class="px-4 py-3 text-sm text-gray-800 dark:text-gray-200">
-                                    <span class="font-medium">${p.description || `${p.provider} - ${p.screens > 0 ? `${p.screens} Telas` : 'Padrão'}`}</span>
-                                    ${couponHtml}
-                                </td>
-                                <td class="px-4 py-3 text-sm font-mono font-bold text-gray-900 dark:text-white">${p.value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-                                <td class="px-4 py-3 text-sm"><span class="px-2.5 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${badgeClass}">${p.status}</span></td>
-                            </tr>
-                        `;
-                    }).join('')}
-                </tbody>
-            </table>
-        </div>
-    `;
 };
 
 // ==========================================
@@ -414,41 +310,7 @@ function renderProrationBox(quote) {
     }
 
     plansContainer.insertAdjacentElement('afterend', box);
-
-    // Alternar entre pagar só a diferença ou um ciclo completo.
-    document.getElementById('proration-toggle')?.addEventListener('change', (e) => {
-        const pixBtn = document.getElementById('initiatePixButton');
-        const applyCouponBtn = document.getElementById('applyCouponBtn');
-        if (e.target.checked) {
-            updatePixButtonForProration(quote, pixBtn, applyCouponBtn);
-        } else {
-            const radio = document.querySelector('input[name="payment-plan"]:checked');
-            const price = parseFloat(radio.dataset.price).toFixed(2).replace('.', ',');
-            pixBtn.textContent = state.i18n.generatePixForPrice.replace('{price}', price);
-            if (applyCouponBtn) applyCouponBtn.disabled = false;
-        }
-    });
 }
-
-/**
- * Ajusta o botão de pagamento para refletir o valor proporcional e desativa o
- * cupão — descontos não acumulam com o pro-rata (o valor já é reduzido).
- */
-function updatePixButtonForProration(quote, pixBtn, applyCouponBtn) {
-    if (!pixBtn) return;
-    if (quote.is_free) {
-        pixBtn.textContent = state.i18n.upgradeFreeButton || 'Ativar Upgrade Gratuito';
-    } else {
-        const valor = Number(quote.amount).toFixed(2).replace('.', ',');
-        pixBtn.textContent = (state.i18n.upgradeButton || 'Pagar diferença de R$ {price}').replace('{price}', valor);
-    }
-    pixBtn.disabled = false;
-    // O cupão CONTINUA disponível: aplica-se sobre o valor proporcional, não sobre
-    // o preço cheio. Desativá-lo confundia quem tentava usar um cupão de 100% para
-    // fazer upgrade — o pedido acabava a seguir o caminho da renovação normal.
-    if (applyCouponBtn) applyCouponBtn.disabled = false;
-}
-
 
 // --- MEUS PEDIDOS (OVERSEERR) ---
 
@@ -524,7 +386,7 @@ function buildRequestCard(req) {
                     <p class="font-semibold text-gray-900 dark:text-white leading-snug line-clamp-2" title="${escapeHTML(req.title)}">
                         ${escapeHTML(req.title)}
                     </p>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 flex items-center gap-1.5">
+                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 flex flex-wrap items-center gap-1.5">
                         <span>${isSerie ? '📺' : '🎬'}</span>
                         <span>${escapeHTML(req.year || '----')}</span>
                         ${dataPedido ? `<span class="text-gray-300 dark:text-gray-600">•</span><span>${escapeHTML(state.i18n.requestedOn || 'Pedido a')} ${escapeHTML(dataPedido)}</span>` : ''}
@@ -545,7 +407,9 @@ async function fetchRequests(append = false) {
     const container = document.getElementById('requests-container');
     if (!container || !state.urls.getAccountRequestsUrl) return;
 
+    const version = ++state.requestVersion;
     if (!append) {
+        document.getElementById('requests-count').classList.add('hidden');
         state.requestsSkip = 0;
         renderRequestsSkeleton();
     }
@@ -554,13 +418,13 @@ async function fetchRequests(append = false) {
         const url = `${state.urls.getAccountRequestsUrl}?filter=${encodeURIComponent(state.currentRequestFilter)}&skip=${state.requestsSkip}&limit=20`;
         const data = await fetchAPI(url);
 
+        if (version !== state.requestVersion) return;
         if (data.overseerr_disabled) {
             renderEmptyRequests(state.i18n.overseerrDisabled || 'Módulo de pedidos desativado no servidor.', '🔌');
             return;
         }
         if (!data.success) {
-            renderEmptyRequests(data.message || (state.i18n.errorGeneric || 'Erro'), '⚠️');
-            return;
+            throw new Error(data.message || state.i18n.loadError);
         }
 
         const pedidos = data.requests || [];
@@ -607,7 +471,9 @@ async function fetchRequests(append = false) {
             });
         }
     } catch (error) {
-        renderEmptyRequests(`${state.i18n.errorGeneric || 'Erro'}: ${error.message}`, '⚠️');
+        if (version !== state.requestVersion) return;
+        const target = append ? document.getElementById('requests-load-more-wrapper') : container;
+        offerRetry(target, state.i18n, () => fetchRequests(append), error.message);
     }
 }
 
@@ -626,17 +492,12 @@ function initRequestsTab() {
     });
 }
 
-const setupPaymentSection = (prices, providers, canDowngrade) => {
+const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     const paymentCard = document.getElementById('payment-card');
     if (!dom.paymentSection || !paymentCard) return;
 
     const anyProviderEnabled = providers && Object.values(providers).some(enabled => enabled);
-    if (!anyProviderEnabled) {
-        paymentCard.style.display = 'none';
-        return;
-    }
-
-    if (!prices || Object.keys(prices).length === 0) {
+    if (!anyProviderEnabled || !prices || Object.keys(prices).length === 0) {
         dom.paymentSection.innerHTML = `<p class="text-gray-500 dark:text-gray-400">${state.i18n.noProvider}</p>`;
         return;
     }
@@ -648,10 +509,12 @@ const setupPaymentSection = (prices, providers, canDowngrade) => {
         const planText = screens === "0" ? "Plano Padrão" : `${screens} ${parseInt(screens) > 1 ? state.i18n.screenPlural : state.i18n.screenSingular}`;
 
         optionsHtml += `
-            <label class="flex items-center justify-between p-4 rounded-xl border-2 border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30 has-[:checked]:border-yellow-500 has-[:checked]:bg-yellow-50/30 dark:has-[:checked]:bg-yellow-900/10 has-[:checked]:ring-1 has-[:checked]:ring-yellow-500 cursor-pointer transition-all hover:border-yellow-400">
+            <label class="flex items-center flex-wrap gap-2 justify-between p-3 sm:p-4 rounded-xl border-2 border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30 has-[:checked]:border-yellow-500 has-[:checked]:bg-yellow-50/30 dark:has-[:checked]:bg-yellow-900/10 has-[:checked]:ring-1 has-[:checked]:ring-yellow-500 cursor-pointer transition-all hover:border-yellow-400">
                 <div class="flex items-center">
-                    <input type="radio" name="payment-plan" value="${screens}" data-price="${prices[screens]}" class="h-5 w-5 text-yellow-500 focus:ring-yellow-500 border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700">
-                    <span class="ml-3 font-bold text-gray-800 dark:text-gray-200">${planText}</span>
+                    <input type="radio" name="payment-plan" value="${escapeHTML(screens)}" data-price="${Number(prices[screens])}" class="h-5 w-5 text-yellow-500 focus:ring-yellow-500 border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700">
+                    <span class="ml-3 font-bold text-gray-800 dark:text-gray-200">${escapeHTML(planText)}
+                        ${Number(screens) === state.currentScreens ? `<small class="block text-xs text-blue-600 dark:text-blue-300">${state.i18n.currentPlan}</small>` : ''}
+                    </span>
                 </div>
                 <span class="font-black text-lg text-gray-900 dark:text-white">${priceStr}</span>
             </label>
@@ -669,121 +532,134 @@ const setupPaymentSection = (prices, providers, canDowngrade) => {
         <div class="mt-6 pt-6 border-t border-gray-100 dark:border-gray-700">
             <label for="couponCodeInput" class="text-sm font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Código de Desconto</label>
             <div class="flex gap-2 mt-2">
-                <input type="text" id="couponCodeInput" class="w-full p-3 text-sm font-mono uppercase tracking-wider rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="INSERIR CUPOM">
+                <input type="text" id="couponCodeInput" class="min-w-0 w-full p-3 text-sm font-mono uppercase tracking-wider rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="INSERIR CUPOM">
                 <button id="applyCouponBtn" class="btn bg-gray-800 hover:bg-gray-700 dark:bg-gray-600 dark:hover:bg-gray-500 text-white px-6 font-semibold" disabled>Aplicar</button>
             </div>
-            <div id="coupon-status" class="text-xs font-medium mt-2 min-h-[20px]"></div>
+            <div id="coupon-status" role="status" class="text-xs font-medium mt-2 min-h-[20px]"></div>
         </div>
+        <p id="price-credit" hidden class="text-sm text-emerald-700 dark:text-emerald-300"></p>
         <button id="initiatePixButton" class="w-full mt-6 btn bg-green-600 hover:bg-green-500 text-white text-lg py-3 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:shadow-none transition-all" disabled>${state.i18n.generatePix}</button>
     `;
 
-    bindPaymentEvents(providers);
+    bindPaymentEvents(providers, credit);
 };
 
-const bindPaymentEvents = (providers) => {
-    const pixBtn = document.getElementById('initiatePixButton');
-    const applyCouponBtn = document.getElementById('applyCouponBtn');
-    const couponInput = document.getElementById('couponCodeInput');
-    const statusDiv = document.getElementById('coupon-status');
+const bindPaymentEvents = (providers, credit = 0) => {
+    const { i18n, urls } = state;
+    const pix = document.getElementById('initiatePixButton');
+    const apply = document.getElementById('applyCouponBtn');
+    const input = document.getElementById('couponCodeInput');
+    const status = document.getElementById('coupon-status');
+    const label = apply.textContent;
+    let plan;
+    let quote;
+    let coupon;
+    let version = 0;
+    let waiting = false;
+    const prorata = () => Boolean(quote && document.getElementById('proration-toggle')?.checked !== false);
+    const total = () => coupon?.price ?? (prorata()
+        ? (quote.is_free ? 0 : Number(quote.amount))
+        : Math.max(0, Number(plan.dataset.price) - credit));
 
-    // Mudança de plano selecionado
-    document.querySelectorAll('input[name="payment-plan"]').forEach(radio => {
-        radio.addEventListener('change', async () => {
-            const price = parseFloat(radio.dataset.price).toFixed(2).replace('.', ',');
-            pixBtn.textContent = state.i18n.generatePixForPrice.replace('{price}', price);
-            pixBtn.disabled = false;
-            applyCouponBtn.disabled = false;
+    // O botão e o pedido usam a mesma escolha, inclusive após editar o cupom.
+    function renderPrice() {
+        const amount = total();
+        const applied = coupon?.credit ?? (prorata() ? 0 : Math.min(credit, Number(plan.dataset.price)));
+        const creditInfo = document.getElementById('price-credit');
+        creditInfo.hidden = !applied;
+        creditInfo.textContent = i18n.creditUsed.replace('{amount}', applied.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+        const free = amount === 0;
+        const text = prorata() ? i18n.upgradeButton : i18n.generatePixForPrice;
+        pix.textContent = free ? (prorata() ? i18n.upgradeFreeButton : i18n.activateFreeSubscription)
+            : text.replace('{price}', amount.toFixed(2).replace('.', ','));
+        pix.disabled = !Number.isFinite(amount);
+        apply.disabled = !input.value.trim() || Boolean(prorata() && quote.is_free);
+        apply.textContent = label;
+    }
 
-            // Reset Cupão
-            statusDiv.innerHTML = '';
-            couponInput.value = '';
-            state.validatedCouponCode = null;
-            state.prorationQuote = null;
-            renderProrationBox(null);
-
-            // 🔼 UPGRADE PRO-RATA: se o utilizador escolheu MAIS telas do que tem
-            // hoje e a subscrição ainda está a meio do ciclo, oferecemos pagar só a
-            // diferença proporcional em vez de um ciclo completo.
-            const selected = parseInt(radio.value, 10);
-            if (!state.urls.upgradeQuoteUrl || !selected || selected <= state.currentScreens) return;
-
-            try {
-                const quote = await fetchAPI(state.urls.upgradeQuoteUrl, 'POST', { screens: selected });
-                if (quote && quote.eligible) {
-                    state.prorationQuote = quote;
-                    renderProrationBox(quote);
-                    updatePixButtonForProration(quote, pixBtn, applyCouponBtn);
-                }
-            } catch (error) {
-                // O upgrade proporcional é um extra: se a consulta falhar, o
-                // utilizador continua a poder renovar normalmente pelo preço cheio.
-                console.warn('Não foi possível obter a cotação de upgrade:', error);
-            }
-        });
+    function invalidateCoupon() {
+        version++;
+        coupon = null;
+        status.textContent = '';
+        if (plan && !waiting) renderPrice();
+    }
+    input.addEventListener('input', invalidateCoupon);
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') apply.click();
     });
 
-    // Validar Cupão
-    applyCouponBtn?.addEventListener('click', async () => {
-        // ⚠️ Sem `sanitizeHTML`: o código vai para uma comparação
-        // (`func.upper(Coupon.code) == ...`), não para HTML. Um cupão
-        // "PROMO&VERAO" — que a criação aceita — era enviado como
-        // "PROMO&AMP;VERAO" e devolvia "cupom inválido" a quem o escreveu certo.
-        const code = couponInput.value.trim().toUpperCase();
-        const selectedPlan = document.querySelector('input[name="payment-plan"]:checked');
-        if (!code || !selectedPlan || !state.currentUser) return;
-
+    async function choose(radio) {
+        plan = radio;
+        const request = ++version;
+        coupon = quote = null;
+        status.textContent = input.value = '';
+        document.getElementById('price-credit').hidden = true;
+        renderProrationBox(null);
+        waiting = false;
+        input.disabled = false;
+        apply.textContent = label;
+        const screens = Number(radio.value);
+        if (!urls.upgradeQuoteUrl || screens <= state.currentScreens) return renderPrice();
+        waiting = input.disabled = pix.disabled = apply.disabled = true;
+        pix.textContent = i18n.checkingPrice;
         try {
-            applyCouponBtn.disabled = true;
-            applyCouponBtn.textContent = '...';
-            const result = await fetchAPI(state.urls.validateCouponUrl, 'POST', { code, screens: selectedPlan.value, username: state.currentUser.username });
-            
-            if (result.success) {
-                statusDiv.innerHTML = `<span class="text-green-600 dark:text-green-400 flex items-center gap-1"><svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path></svg> ${escapeHTML(result.message)}</span>`;
-                state.validatedCouponCode = code;
-                
-                if (result.discounted_price <= 0) {
-                    pixBtn.textContent = state.i18n.activateFreeSubscription;
-                    pixBtn.classList.replace('bg-green-600', 'bg-yellow-500');
-                    pixBtn.classList.replace('hover:bg-green-500', 'hover:bg-yellow-400');
-                    pixBtn.classList.replace('shadow-green-500/30', 'shadow-yellow-500/30');
-                } else {
-                    pixBtn.textContent = state.i18n.generatePixForPrice.replace('{price}', result.discounted_price.toFixed(2).replace('.', ','));
-                }
-            } else {
-                throw new Error(result.message);
+            const result = await fetchAPI(urls.upgradeQuoteUrl, 'POST', { screens });
+            if (request !== version) return;
+            if (!result?.success) throw new Error(result?.message || i18n.loadError);
+            if (result.eligible) {
+                quote = result;
+                renderProrationBox(quote);
+                document.getElementById('proration-toggle')?.addEventListener('change', invalidateCoupon);
             }
         } catch (error) {
-            statusDiv.innerHTML = `<span class="text-red-500 flex items-center gap-1">❌ ${escapeHTML(error.message)}</span>`;
-            state.validatedCouponCode = null;
-            pixBtn.textContent = state.i18n.generatePixForPrice.replace('{price}', parseFloat(selectedPlan.dataset.price).toFixed(2).replace('.', ','));
+            if (request !== version) return;
+            if (state.requiresProrationForUpgrade) {
+                pix.textContent = i18n.generatePix;
+                offerRetry(status, i18n, () => choose(radio), error.message);
+                return;
+            }
+            status.textContent = i18n.fullPlanOnly;
+        }
+        waiting = input.disabled = false;
+        renderPrice();
+    }
+
+    dom.paymentSection.querySelectorAll('input[name="payment-plan"]').forEach(radio => {
+        radio.addEventListener('change', () => choose(radio));
+    });
+
+    apply.addEventListener('click', async () => {
+        const code = input.value.trim().toUpperCase();
+        if (!code || !plan || waiting) return;
+        const request = ++version;
+        apply.disabled = pix.disabled = true;
+        apply.textContent = '…';
+        coupon = null;
+        try {
+            const result = await fetchAPI(urls.validateCouponUrl, 'POST', {
+                code, screens: plan.value, proration: prorata(), include_credit: true
+            });
+            if (request !== version) return;
+            if (!result?.success) throw new Error(result?.message || i18n.error);
+            coupon = { code, price: Number(result.discounted_price), credit: Number(result.referral_credit_applied || 0) };
+            status.innerHTML = `<span class="text-green-700 dark:text-green-400">${escapeHTML(result.message)}</span>`;
+        } catch (error) {
+            if (request === version) status.innerHTML = `<span class="text-red-600 dark:text-red-400">${escapeHTML(error.message)}</span>`;
         } finally {
-            applyCouponBtn.disabled = false;
-            applyCouponBtn.textContent = 'Aplicar';
+            if (request === version) renderPrice();
         }
     });
 
-    // Iniciar Pagamento
-    pixBtn?.addEventListener('click', () => {
-        const plan = document.querySelector('input[name="payment-plan"]:checked');
-        if (!plan) return;
-
-        // Só envia 'proration' se houver cotação válida E o utilizador não tiver
-        // desmarcado a opção de pagar apenas a diferença.
-        const usarProrata = !!state.prorationQuote &&
-            (document.getElementById('proration-toggle')?.checked !== false);
-
+    pix.addEventListener('click', () => {
+        if (!plan || waiting || pix.disabled) return;
         handlePixGenerationRequest({
-            screens: plan.value,
-            coupon_code: state.validatedCouponCode,
-            proration: usarProrata
-        }, providers);
+            screens: plan.value, coupon_code: coupon?.code || null, proration: prorata()
+        }, providers, total() === 0);
     });
 };
 
-const handlePixGenerationRequest = async (payload, providers) => {
+const handlePixGenerationRequest = async (payload, providers, isFree) => {
     const activeProviders = Object.keys(providers).filter(p => providers[p]).map(p => p.toUpperCase());
-    const isFree = document.getElementById('initiatePixButton').textContent === state.i18n.activateFreeSubscription;
-
     if (isFree) {
         await executePixGeneration(payload); // Ignora provedores se for gratuito
         return;
@@ -820,8 +696,10 @@ const handlePixGenerationRequest = async (payload, providers) => {
 
 const executePixGeneration = async (payload) => {
     const btn = document.getElementById('initiatePixButton');
+    if (btn.disabled) return;
     const originalText = btn.textContent;
-    btn.disabled = true;
+    const controls = [...dom.paymentSection.querySelectorAll('input:enabled,button:enabled')];
+    controls.forEach(control => { control.disabled = true; });
     btn.innerHTML = `<svg class="animate-spin h-5 w-5 mr-2 inline-block" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> A processar...`;
 
     try {
@@ -844,7 +722,7 @@ const executePixGeneration = async (payload) => {
         }
     } catch (error) {
         showToast(error.message, 'error');
-        btn.disabled = false;
+        controls.forEach(control => { control.disabled = false; });
         btn.textContent = originalText;
     }
 };
@@ -852,14 +730,19 @@ const executePixGeneration = async (payload) => {
 const startPaymentPolling = (txid) => {
     if (state.pollingIntervalId) clearInterval(state.pollingIntervalId);
     const pollingStatus = document.getElementById('polling-status');
+    const waiting = pollingStatus.innerHTML;
+    let checking = false;
 
     state.pollingIntervalId = setInterval(async () => {
+        if (checking || document.hidden) return;
+        checking = true;
         try {
             const statusUrl = state.urls.paymentStatusUrl
                 ? state.urls.paymentStatusUrl.replace('__TXID__', txid)
                 : `/api/payments/status/${txid}`; // fallback de segurança, caso a URL não tenha sido injetada
             const result = await fetchAPI(statusUrl);
-            if (result.success && result.status === 'CONCLUIDA') {
+            if (!result?.success) throw new Error(state.i18n.pollingError);
+            if (result.status === 'CONCLUIDA') {
                 clearInterval(state.pollingIntervalId);
                 showToast(state.i18n.paymentConfirmed, "success");
                 
@@ -871,9 +754,13 @@ const startPaymentPolling = (txid) => {
                         </div>`;
                 }
                 setTimeout(() => window.location.reload(), 3000);
+            } else if (pollingStatus.textContent === state.i18n.pollingError) {
+                pollingStatus.innerHTML = waiting;
             }
-        } catch (error) {
-            console.warn(`Polling silencioso falhou:`, error.message);
+        } catch {
+            pollingStatus.textContent = state.i18n.pollingError;
+        } finally {
+            checking = false;
         }
     }, 4000); // 4 segundos é ideal para APIs de pagamento
 };
@@ -915,47 +802,52 @@ const initContactForm = (details) => {
         phoneInput.value = separado.numero;
     }
 
-    document.getElementById('saveContactDetails').addEventListener('click', async (e) => {
-        const btn = e.target;
+    const form = document.getElementById('contact-details-form');
+    const btn = document.getElementById('saveContactDetails');
+    const resultText = document.getElementById('contact-result');
+    const fields = [...form.querySelectorAll('input:not([type=hidden]), select')].filter(
+        field => !field.readOnly && !field.closest('#contact-details-form .hidden')
+    );
+    const original = new Map(fields.map(field => [field, field.value]));
+    const dirty = field => original.get(field) !== field.value;
+    const sync = () => {
+        btn.disabled = !fields.some(dirty);
+        resultText.textContent = btn.disabled ? '' : state.i18n.unsaved;
+    };
+    form.addEventListener('input', sync);
+    form.addEventListener('change', sync);
+    form.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing) btn.click();
+    });
+    btn.addEventListener('click', async () => {
+        const payload = {};
+        const names = { profileName: 'name', profileTelegram: 'telegram_user', profileDiscord: 'discord_user_id' };
+        for (const field of fields.filter(dirty)) {
+            if (names[field.id]) payload[names[field.id]] = field.value.trim();
+        }
+        const phoneChanged = fields.includes(phoneInput) && (dirty(select) || dirty(phoneInput));
+        const { nacional, completo } = juntarTelefone(select.value, phoneInput.value, ddiPadrao);
+        if (phoneChanged) payload.phone_number = completo;
         const origText = btn.textContent;
         btn.disabled = true;
+        fields.forEach(field => { field.disabled = true; });
         btn.textContent = state.i18n.saving;
-
         try {
-            const { nacional, completo } = juntarTelefone(
-                select.value, phoneInput.value, ddiPadrao);
-
-            // 🐛 Estes três campos iam para o servidor escapados em HTML
-            // (`sanitizeHTML`), e escapar À ENTRADA grava a entidade: quem se
-            // chama "Ana & Bia" ficava com `Ana &amp; Bia` na base de dados, e
-            // com mais um `amp;` a cada gravação. Esse `name` é o `{name}` dos
-            // modelos de notificação, por isso o que chegava ao WhatsApp de
-            // quem paga era literalmente "Ana &amp; Bia".
-            //
-            // ⚠️ Não se perde defesa nenhuma: o painel escapa quando ESCREVE
-            // HTML (`escapeHTML`, que o `test_escape_de_nomes_no_javascript.py`
-            // obriga) e o Jinja escapa sozinho. Nenhum destes três campos chega
-            // a `innerHTML` em lado nenhum — só a `.value` de um `<input>`. A
-            // prova de que o escape era acidental é a página de utilizadores,
-            // que sempre gravou os MESMOS campos em cru.
-            const payload = {
-                name: document.getElementById('profileName').value.trim(),
-                ...(document.getElementById('profileTelegram').readOnly ? {} : {
-                    telegram_user: document.getElementById('profileTelegram').value.trim(),
-                }),
-                discord_user_id: document.getElementById('profileDiscord').value.trim(),
-                phone_number: completo,
-            };
             const result = await fetchAPI(state.urls.updateAccountProfileUrl, 'POST', payload);
-            showToast(result.message, result.success ? 'success' : 'error');
-            // O campo passa a mostrar o que ficou GRAVADO: se o DDI a dobrar foi
-            // desfeito acima, a caixa tem de o refletir, ou a gravação seguinte
-            // parte outra vez do texto antigo.
-            phoneInput.value = nacional;
+            if (!result.success) throw new Error(result.message || state.i18n.error);
+            if (phoneChanged) phoneInput.value = nacional;
+            fields.forEach(field => {
+                if (names[field.id] in payload) field.value = payload[names[field.id]];
+                original.set(field, field.value);
+            });
+            resultText.textContent = result.message || state.i18n.saved;
+            showToast(resultText.textContent, 'success');
         } catch (error) {
+            resultText.textContent = error.message;
             showToast(error.message, 'error');
         } finally {
-            btn.disabled = false;
+            fields.forEach(field => { field.disabled = false; });
+            btn.disabled = !fields.some(dirty);
             btn.textContent = origText;
         }
     });
@@ -966,113 +858,54 @@ const initContactForm = (details) => {
 // ==========================================
 
 const initTabs = () => {
-    if (!dom.tabContainer || !dom.contentContainer) return;
-
-    const activateTab = (tabName) => {
-        const btn = dom.tabContainer.querySelector(`[data-tab="${tabName}"]`);
-        if (!btn) return;
-        dom.tabContainer.querySelectorAll('.tab-button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        dom.contentContainer.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-        document.getElementById(`tab-${tabName}`)?.classList.add('active');
-        if (tabName === 'history') fetchWatchHistory();
-        // Carrega os pedidos só ao abrir a aba: são chamadas a uma API externa,
-        // não faz sentido pagá-las se o utilizador nunca lá for.
-        if (tabName === 'requests' && !state.requestsLoaded) {
-            state.requestsLoaded = true;
-            fetchRequests(false);
-        }
-    };
-
-    // 🐛 CORREÇÃO: o listener de clique precisa de estar registado ANTES de
-    // qualquer troca de aba automática ser disparada (ver mais abaixo), senão
-    // a troca de aba para admins nunca tem efeito nenhum (o clique acontecia
-    // antes do listener existir).
-    dom.tabContainer.addEventListener('click', (e) => {
-        const btn = e.target.closest('.tab-button');
-        if (!btn || !btn.dataset.tab) return;
-        activateTab(btn.dataset.tab);
-    });
-
-    // Mostrar aba Requests apenas se permitido e não for admin
-    if (state.currentUser && !state.currentUser.is_admin && state.currentUser.profile_details?.overseerr_access) {
+    if (!state.currentUser.is_admin && state.currentUser.profile_details?.overseerr_access) {
         dom.tabContainer.querySelector('[data-tab="requests"]')?.classList.remove('hidden');
     }
-
-    // Admins não veem Overview e Pagamento na sua própria conta
-    if (!state.currentUser || state.currentUser.is_admin) {
-        ['overview', 'payment'].forEach(t => {
-            const el = dom.tabContainer.querySelector(`[data-tab="${t}"]`);
-            if(el) el.style.display = 'none';
-        });
-        // Se a aba default (Overview) ficou oculta, muda para Histórico
-        activateTab('history');
-    }
-};
-
-const fetchWatchHistory = async (page = 1, search = '') => {
-    const hc = document.getElementById('history-container');
-    const pc = document.getElementById('history-pagination');
-    if (!hc) return;
-
-    hc.innerHTML = `<div class="flex justify-center p-8"><div class="animate-spin rounded-full h-8 w-8 border-b-2 border-yellow-500"></div></div>`;
-    
-    try {
-        const data = await fetchAPI(`${state.urls.getWatchHistoryUrl}?page=${page}&search=${encodeURIComponent(search)}`);
-        if (!data.success) throw new Error(data.message);
-
-        if (data.history.length === 0) {
-            hc.innerHTML = `<p class="text-center text-gray-500 dark:text-gray-400 py-8">${state.i18n.noHistoryFound}</p>`;
-            pc.innerHTML = '';
-            return;
+    const tabs = [...dom.tabContainer.querySelectorAll('.tab-button:not(.hidden)')];
+    const loaded = new Set();
+    const activate = (tab, updateUrl = true) => {
+        const key = tab.dataset.tab;
+        for (const button of tabs) {
+            const selected = button === tab;
+            button.classList.toggle('active', selected);
+            button.setAttribute('aria-selected', String(selected));
+            button.tabIndex = selected ? 0 : -1;
+            document.getElementById(button.getAttribute('aria-controls')).classList.toggle('active', selected);
         }
-
-        hc.innerHTML = `
-            <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
-                    <thead class="bg-gray-50 dark:bg-gray-800/80">
-                        <tr>
-                            <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">${state.i18n.title}</th>
-                            <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">${state.i18n.date}</th>
-                            <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">${state.i18n.player}</th>
-                            <th class="px-4 py-3 text-left text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">${state.i18n.progress}</th>
-                        </tr>
-                    </thead>
-                    <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                        ${data.history.map(item => `
-                            <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/30">
-                                <td class="px-4 py-3 whitespace-nowrap">
-                                    <div class="flex items-center">
-                                        <img src="${item.poster_url}" class="w-10 h-14 object-cover rounded shadow-sm mr-4" alt="Poster" onerror="this.src='https://placehold.co/80x120/1F2937/E5E7EB?text=NO+ART'">
-                                        <div>
-                                            <div class="text-sm font-bold text-gray-900 dark:text-white">${escapeHTML(item.title)}</div>
-                                            <div class="text-xs text-gray-500 dark:text-gray-400">${escapeHTML(item.subtitle)}</div>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${item.date}</td>
-                                <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${escapeHTML(item.player)}</td>
-                                <td class="px-4 py-3 whitespace-nowrap text-sm font-mono font-medium ${item.percent_complete === 100 ? 'text-green-500' : 'text-yellow-600'}">${item.percent_complete}%</td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        `;
-
-        pc.innerHTML = `
-            <button id="hist-prev" class="btn bg-gray-200 dark:bg-gray-700 text-xs px-3 py-1 disabled:opacity-50" ${data.pagination.current_page === 1 ? 'disabled' : ''}>${state.i18n.previous || 'Anterior'}</button>
-            <span class="text-sm text-gray-600 dark:text-gray-400">${(state.i18n.pageOf || 'Página {currentPage} / {totalPages}').replace('{currentPage}', data.pagination.current_page).replace('{totalPages}', data.pagination.total_pages)}</span>
-            <button id="hist-next" class="btn bg-gray-200 dark:bg-gray-700 text-xs px-3 py-1 disabled:opacity-50" ${data.pagination.current_page === data.pagination.total_pages ? 'disabled' : ''}>${state.i18n.next || 'Próxima'}</button>
-        `;
-
-        const searchInput = document.getElementById('historySearchInput');
-        document.getElementById('hist-prev').onclick = () => fetchWatchHistory(data.pagination.current_page - 1, searchInput.value);
-        document.getElementById('hist-next').onclick = () => fetchWatchHistory(data.pagination.current_page + 1, searchInput.value);
-
-    } catch (error) {
-        hc.innerHTML = `<p class="text-center text-red-500 py-8">❌ ${escapeHTML(error.message)}</p>`;
-    }
+        if (updateUrl) history.replaceState(history.state, '', '#' + key);
+        if (loaded.has(key)) return;
+        loaded.add(key);
+        if (key === 'security') loadDevices(state);
+        if (key === 'history') initWatchHistory(state);
+        if (key === 'requests') fetchRequests();
+        if (key === 'payment') {
+            loadPayments(state);
+            loadSection(dom.paymentSection, state.urls.getPaymentOptionsUrl, state.i18n, options => {
+                state.requiresProrationForUpgrade = !!options.requires_proration_for_upgrade;
+                setupPaymentSection(options.prices, options.providers, options.can_downgrade, options.available_credit);
+            });
+        }
+    };
+    const fromUrl = () => activate(tabs.find(t => t.dataset.tab === location.hash.slice(1)) || tabs[0], false);
+    window.addEventListener('hashchange', fromUrl);
+    tabs.forEach((tab, index) => {
+        tab.onclick = () => activate(tab);
+        tab.onkeydown = event => {
+            const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
+            if (!Number.isInteger(target)) return;
+            event.preventDefault();
+            const next = tabs[(target + tabs.length) % tabs.length];
+            next.focus();
+            activate(next);
+        };
+    });
+    document.getElementById('account-renew')?.addEventListener('click', () => {
+        const tab = tabs.find(t => t.dataset.tab === 'payment');
+        activate(tab);
+        tab.focus({ preventScroll: true });
+        dom.tabContainer.scrollIntoView({ block: 'start' });
+    });
+    fromUrl();
 };
 
 /**
@@ -1166,20 +999,6 @@ const initPasswordChange = () => {
 };
 
 const initGlobalEventListeners = () => {
-    // Busca do histórico (Debounce)
-    const searchInput = document.getElementById('historySearchInput');
-    if (searchInput) {
-        searchInput.addEventListener('input', (e) => {
-            clearTimeout(state.historySearchTimeout);
-            state.historySearchTimeout = setTimeout(() => {
-                // ⚠️ O termo vai num `encodeURIComponent` da query string.
-                // Escapá-lo aqui fazia uma busca por "Tom & Jerry" pedir
-                // "Tom &amp; Jerry" ao servidor, que não devolvia nada.
-                fetchWatchHistory(1, e.target.value);
-            }, 500);
-        });
-    }
-
     // Cópia de chave PIX
     document.getElementById('copy-pix-code')?.addEventListener('click', async () => {
         const input = document.getElementById('pix-copy-paste');
@@ -1194,12 +1013,16 @@ const initGlobalEventListeners = () => {
     // Toggle de Privacidade (Leaderboard)
     dom.privacyToggle?.addEventListener('change', async (e) => {
         const isHidden = e.target.checked;
+        dom.privacyToggle.disabled = true;
         try {
-            await fetchAPI(state.urls.updatePrivacyUrl, 'POST', { hide: isHidden });
-            showToast('Privacidade atualizada com sucesso!', 'success');
+            const result = await fetchAPI(state.urls.updatePrivacyUrl, 'POST', { hide: isHidden });
+            if (!result.success) throw new Error(result.message || state.i18n.error);
+            showToast(result.message || state.i18n.saved, 'success');
         } catch (error) {
             showToast(error.message, 'error');
             e.target.checked = !isHidden; // Reverte visualmente
+        } finally {
+            dom.privacyToggle.disabled = false;
         }
     });
 };
@@ -1212,53 +1035,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     initializeConfigAndDOM();
 
     try {
-        // Obtenção Paralela dos Dados Fundamentais
-        //
-        // Os planos de renovação NÃO são fundamentais: quem não tem nenhum
-        // (o administrador, ou um painel sem preços configurados) via a página
-        // inteira falhar por causa deles, porque o `fetchAPI` levanta em
-        // qualquer resposta que não seja 2xx e o `Promise.all` rejeita com a
-        // primeira. O `if (paymentOptions.success)` mais abaixo já sabia lidar
-        // com a ausência — só nunca lá chegava.
-        const [accountData, paymentOptions] = await Promise.all([
-            fetchAPI(state.urls.getAccountDetailsUrl),
-            fetchAPI(state.urls.getPaymentOptionsUrl).catch(() => ({ success: false }))
-        ]);
-
-        state.currentUser = { 
-            username: accountData.username, 
-            is_admin: accountData.role === 'admin',
-            profile_details: accountData.profile_details
-        };
-
-        // Renderizações Sequenciais
-        renderStatusBanner(accountData, accountData.expiration_info);
-        renderProfileBaseInfo(accountData, accountData.expiration_info);
-        loadReferralCard();
-        
-        if(paymentOptions.success) {
-            state.requiresProrationForUpgrade = !!paymentOptions.requires_proration_for_upgrade;
-            setupPaymentSection(paymentOptions.prices, paymentOptions.providers, paymentOptions.can_downgrade);
+        const data = await fetchAPI(state.urls.getAccountDetailsUrl);
+        if (!data?.success) throw new Error(data?.message || state.i18n.loadError);
+        state.currentUser = data;
+        const expiration = data.expiration_info || {};
+        if (!data.is_admin) renderStatusBanner(data, expiration);
+        if (dom.accountContent.style.display !== 'none') {
+            renderProfileBaseInfo(data, expiration);
+            if (!data.is_admin) {
+                loadReferralCard();
+                initContactForm(data.profile_details);
+                initRequestsTab();
+            }
+            initTabs();
+            initGlobalEventListeners();
+            initPasswordChange();
         }
-
-        initContactForm(accountData.profile_details);
-
-        // Fetch secundários e pesados não bloqueiam a UI primária.
-        // O `.catch()` é preciso: sem ele, uma falha destes deixava uma
-        // rejeição por tratar na consola — a página ficava bem, mas o erro
-        // aparecia ao lado do que interessava e confundia quem o lia.
-        fetchAPI(state.urls.getPaymentHistoryUrl).then(res => {
-            if (res.success) renderPaymentHistory(res.payments);
-        }).catch(() => {});
-
-        fetchAPI(state.urls.getAccountDevicesUrl).then(res => {
-            if (res.success) renderDeviceList(res.devices);
-        }).catch(() => {});
-
-        initTabs();
-        initRequestsTab();
-        initGlobalEventListeners();
-        initPasswordChange();
 
         // Reveal Interface
         if (dom.loadingIndicator) dom.loadingIndicator.style.display = 'none';

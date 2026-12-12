@@ -10,6 +10,7 @@ from flask_babel import gettext as _
 
 from ....extensions import cache
 from ....extensions import scheduler as global_scheduler
+from ....sockets import anunciar_corte
 from ....utils.identity import normalize_user_id
 from ....utils.log_formatting import describe
 from ..base import MediaServerCapabilities
@@ -628,7 +629,7 @@ class JellyfinManager:
                 timestamp=bloqueio.quando,
             )
             importados += 1
-            self._anunciar_corte(registo)
+            anunciar_corte(registo)
 
         if importados:
             logger.info(f"Auditoria: {importados} corte(s) do plugin StreamLimiter importado(s) do log do Jellyfin.")
@@ -642,30 +643,6 @@ class JellyfinManager:
             logger.debug(f"Não foi possível obter os nomes dos utilizadores: {describe(e)}")
             return {}
         return {chave_de(u.get('id')): u.get('username') for u in utilizadores if u.get('id')}
-
-    @staticmethod
-    def _anunciar_corte(registo):
-        """Põe o corte na Dashboard sem esperar pelo próximo carregamento.
-
-        A interface já sabia ouvir isto (`new_termination_log`); não havia era
-        ninguém a dizê-lo.
-
-        ⚠️ A hora vai no MESMO formato que a rota da auditoria usa: a interface
-        faz `new Date(timestamp + 'Z')`, e um `datetime` serializado à maneira
-        do Flask dava "Invalid Date" — sem erro nenhum, só a data em branco.
-        """
-        if not registo:
-            return
-
-        try:
-            from ....extensions import socketio
-
-            payload = dict(registo)
-            if isinstance(payload.get('timestamp'), datetime):
-                payload['timestamp'] = payload['timestamp'].strftime('%Y-%m-%dT%H:%M:%S')
-            socketio.emit('new_termination_log', payload, namespace='/dashboard')
-        except Exception as e:
-            logger.debug(f"Não foi possível anunciar o corte na Dashboard: {describe(e)}")
 
     def link_para_item(self, item_id):
         """A página do item na interface web do próprio servidor."""

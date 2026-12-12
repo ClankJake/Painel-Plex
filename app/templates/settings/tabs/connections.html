@@ -51,8 +51,10 @@
                 
                 <button type="button" id="reauth-plex-button" class="btn w-full sm:w-auto bg-yellow-500 hover:bg-yellow-600 text-gray-900 font-bold py-2.5 px-4 rounded-xl shadow-sm transition-transform hover:-translate-y-0.5 flex items-center justify-center">
                     <svg class="w-5 h-5 mr-2" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M11.64,12.02C11.64,12.02,11.64,12.02,11.64,12.02L9.36,7.66L9.35,7.63C9.35,7.63,9.35,7.63,9.35,7.63L11.64,12L9.35,16.38C9.35,16.38,9.35,16.38,9.35,16.38L9.36,16.35L11.64,12.02M12,2C6.48,2,2,6.48,2,12C2,17.52,6.48,22,12,22C17.52,22,22,17.52,22,12C22,6.48,17.52,2,12,2M14.65,16.37H12.44L12.44,12.03L14.65,7.64H17L13.8,12.01L17,16.37H14.65Z" /></svg>
-                    {{ _('Autenticar e Buscar Servidores') }}
+                    <span>{{ _('Autenticar e Buscar Servidores') }}</span>
                 </button>
+                <button type="button" id="cancel-plex" hidden class="py-2 px-3 font-semibold">{{ _('Cancelar') }}</button>
+                <p id="plex-error" role="alert" class="empty:hidden text-red-700 dark:text-red-300 text-sm"></p>
                 <div id="server-selection-container" class="hidden space-y-2 mt-4 animate-fade-in-up"></div>
             </div>
 
@@ -81,7 +83,7 @@
                             {{ _('Desmarque-as e escolha as equivalentes na lista abaixo.') }}
                         </span>
                     </div>
-                    <div id="online-media-sources-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div id="online-media-sources-list" aria-label="{{ _('Fontes de mídia online') }}" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <p class="text-xs text-gray-500 dark:text-gray-400 col-span-full">{{ _('Carregando fontes...') }}</p>
                     </div>
                     <p id="online-media-unverified-note" class="hidden text-xs text-gray-500 dark:text-gray-400">
@@ -219,7 +221,7 @@
                 </div>
                 <!-- Toggle Moderno -->
                 <label class="relative inline-flex items-center cursor-pointer">
-                    <input id="OVERSEERR_ENABLED" type="checkbox" class="sr-only peer">
+                    <input id="OVERSEERR_ENABLED" aria-label="{{ _('Ativar Seerr') }}" type="checkbox" class="sr-only peer">
                     <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-purple-500"></div>
                 </label>
             </div>

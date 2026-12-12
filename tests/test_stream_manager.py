@@ -246,9 +246,19 @@ class TestEnforceScreenLimits:
 
         assert manager.sessions.terminadas["1"] == "ana, excedeu o limite de 1 tela(s)."
 
-    def test_o_corte_fica_registado_na_auditoria(self, manager, cache_limpa):
+    def test_o_corte_fica_registado_na_auditoria(self, manager, cache_limpa, monkeypatch):
+        from app import extensions
+
         registos = []
-        manager.data_manager.log_stream_termination = lambda **kwargs: registos.append(kwargs)
+        avisos = []
+
+        def registar(**kwargs):
+            registos.append(kwargs)
+            return dict(kwargs, id=123)
+
+        manager.data_manager.log_stream_termination = registar
+        monkeypatch.setattr(extensions.socketio, "emit", lambda evento, dados, namespace: avisos.append(
+            (evento, dados["id"], namespace)))
         sessoes = [
             sessao(session_key="1", titulo="Duna", view_offset=100),
             sessao(session_key="2", titulo="Matrix", view_offset=10),
@@ -259,6 +269,7 @@ class TestEnforceScreenLimits:
         assert len(registos) == 1
         assert registos[0]["reason"] == "limit_exceeded"
         assert registos[0]["media_title"] == "Duna"
+        assert avisos == [("new_termination_log", 123, "/dashboard")]
 
     def test_sessoes_ja_cortadas_nao_contam_de_novo(self, manager, cache_limpa):
         # Sem o anti-spam, a mesma sessão seria cortada em cada verificação.

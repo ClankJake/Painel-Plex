@@ -1,7 +1,6 @@
 # app/blueprints/api/stats.py
 
 import logging
-import bleach
 from flask import Blueprint, jsonify, request
 from flask_login import login_required, current_user
 from flask_babel import gettext as _
@@ -112,11 +111,10 @@ def get_user_statistics(media_user_id):
 def get_user_watch_history_route():
     """Endpoint para obter o histórico de visualização paginado do utilizador logado."""
     try:
-        page = request.args.get('page', 1, type=int)
-        length = request.args.get('length', 15, type=int)
-        
-        raw_search = request.args.get('search', '', type=str)
-        search = bleach.clean(raw_search, strip=True)
+        page = max(1, request.args.get('page', 1, type=int))
+        length = min(100, max(1, request.args.get('length', 15, type=int)))
+        # Pesquisa em texto simples. Escapar HTML aqui trocava "&" por "&amp;".
+        search = request.args.get('search', '', type=str).strip()
 
         # Pela fachada: o Plex vai ao Tautulli, o Jellyfin ao próprio servidor.
         history_data = media_server.get_watch_history(

@@ -62,9 +62,9 @@ function createLevelRow(level, index, isOnly) {
 
     row.innerHTML = `
         <span class="text-xs font-mono text-gray-400 w-6 text-center flex-shrink-0" data-role="level-number">${index + 1}</span>
-        <input type="text" data-role="icon" maxlength="4" value="${level.icon || '🎬'}"
+        <input type="text" data-role="icon" maxlength="4"
             class="w-14 text-center p-2 text-lg rounded-lg border border-gray-300 bg-white dark:bg-gray-900/50 dark:border-gray-600 flex-shrink-0">
-        <input type="text" data-role="name" value="${(level.name || '').replace(/"/g, '&quot;')}" placeholder="${i18n.levelName || 'Nome do nível'}"
+        <input type="text" data-role="name" placeholder="${i18n.levelName || 'Nome do nível'}"
             class="flex-1 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white">
         <div class="flex items-center gap-1 flex-shrink-0">
             <input type="number" data-role="threshold" value="${level.threshold || 0}" min="0" ${isFirst ? 'disabled' : ''}
@@ -78,11 +78,14 @@ function createLevelRow(level, index, isOnly) {
         </button>
     `;
 
+    row.querySelector('[data-role="icon"]').value = level.icon || '🎬';
+    row.querySelector('[data-role="name"]').value = level.name || '';
     row.querySelector('[data-role="delete"]')?.addEventListener('click', () => {
         const container = document.getElementById('xp-level-editor-rows');
         if (container && container.children.length > 1) {
             row.remove();
             renumberLevelRows();
+            container.dispatchEvent(new Event('change', { bubbles: true }));
         }
     });
 
@@ -137,6 +140,7 @@ export function addLevelRow() {
         false
     ));
     renumberLevelRows();
+    container.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 export function collectLevelsFromEditor() {
@@ -200,6 +204,7 @@ export function renderResetMonthsGrid(selectedMonths) {
             e.preventDefault();
             const checkbox = wrapper.querySelector('input');
             checkbox.checked = !checkbox.checked;
+            checkbox.dispatchEvent(new Event('change', { bubbles: true }));
             wrapper.classList.toggle('bg-red-500', checkbox.checked);
             wrapper.classList.toggle('border-red-500', checkbox.checked);
             wrapper.classList.toggle('text-white', checkbox.checked);
