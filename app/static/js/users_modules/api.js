@@ -10,7 +10,22 @@ import { urls } from './config.js';
  * e fácil de entender onde e como a comunicação com o servidor acontece.
  */
 
-export const fetchStatus = (force = false) => fetchAPI(`${urls.apiStatus}?force=${force}`);
+// Os registros antigos sem fuso são UTC. A lista, o perfil e a renovação
+// rápida precisam interpretar o mesmo instante no navegador do administrador.
+function normalizeDates(user) {
+    for (const key of ['expiration_date', 'trial_end_date']) {
+        if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(user[key])) {
+            user[key] = user[key].replace(' ', 'T') + 'Z';
+        }
+    }
+}
+
+export async function fetchStatus(force = false) {
+    const data = await fetchAPI(`${urls.apiStatus}?force=${force}`);
+    data?.users?.forEach(normalizeDates);
+    return data;
+}
+
 export const listInvites = (estado, pagina, porPagina = 20) =>
     fetchAPI(`${urls.apiInvitesList}?estado=${encodeURIComponent(estado)}`
              + `&pagina=${pagina}&por_pagina=${porPagina}`);
@@ -23,7 +38,11 @@ export const reactivateInvite = (code) => fetchAPI(urls.apiInvitesReactivate, 'P
 export const createInvite = (payload) => fetchAPI(urls.apiInvitesCreate, 'POST', payload);
 export const updateUserLimit = (plexUserId, screens) => fetchAPI(urls.apiUsersUpdateLimit, 'POST', { media_user_id: plexUserId, screens });
 export const renewSubscription = (plexUserId, payload) => fetchAPI(urls.apiUsersRenewBase.replace('0', plexUserId), 'POST', payload);
-export const fetchUserProfile = (plexUserId) => fetchAPI(urls.apiUsersProfileBase.replace('0', plexUserId));
+export async function fetchUserProfile(plexUserId) {
+    const data = await fetchAPI(urls.apiUsersProfileBase.replace('0', plexUserId));
+    if (data?.profile) normalizeDates(data.profile);
+    return data;
+}
 export const updateUserProfile = (plexUserId, payload) => fetchAPI(urls.apiUsersProfileSetBase.replace('0', plexUserId), 'POST', payload);
 export const extendTrial = (plexUserId, payload) => fetchAPI(urls.apiUsersExtendTrialBase.replace('0', plexUserId), 'POST', payload);
 export const notifyUser = (plexUserId) => fetchAPI(urls.apiUsersNotifyBase.replace('0', plexUserId), 'POST');
@@ -43,3 +62,6 @@ export const toggleOverseerr = (plexUserId, access) => fetchAPI(urls.apiUsersTog
 export const updateAllLimits = (screens) => fetchAPI(urls.apiUsersUpdateAllLimits, 'POST', { screens });
 export const fetchPaymentHistory = (plexUserId) => fetchAPI(urls.apiUsersPaymentsBase.replace('0', plexUserId));
 export const updateAllLibraries = (libraries) => fetchAPI(urls.apiUsersUpdateAllLibraries, 'POST', { libraries });
+export const paymentLink = id => fetchAPI(
+    urls.apiPaymentLink.replace('__USER_ID__', encodeURIComponent(id)), 'POST'
+);

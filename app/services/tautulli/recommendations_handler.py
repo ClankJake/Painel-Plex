@@ -38,13 +38,13 @@ Notas de desenho:
 import logging
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from itertools import islice, zip_longest
 from math import sqrt
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from gevent.pool import Pool
 
 from app.config import load_or_create_config
-from ...utils.identity import normalize_user_ids
 from ...utils.image_proxy import proxied_image_url
 
 logger = logging.getLogger(__name__)
@@ -187,6 +187,8 @@ class RecommendationsHandler:
         ``user_items``  {user_id: {chave: nº de reproduções}} — TODOS os utilizadores
         ``item_users``  {chave: {user_id, ...}} — apenas os que podem servir de vizinhos
         ``genre_index`` {género: [chave, ...]} — o índice invertido do plano B
+        ``recent``      {user_id: [chave, ...]} — do mais recente ao mais antigo
+        ``weekly``      [(chave, espectadores únicos nos últimos 7 dias), ...]
 
         ⚠️ O catálogo guarda o ``thumb`` CRU, não o URL do proxy: construí-lo
         para as milhares de obras do servidor, a fim de mostrar umas dezenas,
@@ -202,13 +204,17 @@ class RecommendationsHandler:
         days = days if days is not None else _config_int(config, "RECOMMENDATIONS_HISTORY_DAYS", minimum=1)
         min_percent = _config_int(config, "RECOMMENDATIONS_MIN_PERCENT_WATCHED")
 
-        after_date = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+        now = datetime.now(timezone.utc)
+        after_date = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+        week_start = (now - timedelta(days=7)).timestamp()
+        now_ts = now.timestamp()
         response = self.api.get_history(after=after_date)
         history = response.get("data", []) if isinstance(response, dict) else []
 
         catalog: Dict[str, Dict[str, Any]] = {}
         user_items: Dict[str, Counter] = defaultdict(Counter)
         genres_seen: Dict[str, List[str]] = {}
+        last_played: Dict[str, Dict[str, int]] = defaultdict(dict)
 
         for entry in history:
             user_id = entry.get("user_id")
@@ -245,16 +251,30 @@ class RecommendationsHandler:
                 if isinstance(entry_genres, list) and entry_genres:
                     genres_seen[key] = [str(g) for g in entry_genres if g]
 
-            user_items[str(user_id)][key] += 1
+            user_id = str(user_id)
+            user_items[user_id][key] += 1
 
-        private_users = self._get_private_users(config, user_items.keys())
+            # Uma maratona conta uma vez na semana, mesmo com vários episódios.
+            try:
+                played_at = int(entry.get("date") or 0)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if 0 < played_at <= now_ts:
+                last_played[user_id][key] = max(played_at, last_played[user_id].get(key, 0))
+
+        private_users = set()
+        if user_items and self.data_manager and _config_bool(config, "RECOMMENDATIONS_RESPECT_PRIVACY"):
+            private_users = self.data_manager.get_private_user_ids()
 
         item_users: Dict[str, Set[str]] = defaultdict(set)
+        weekly_viewers: Counter = Counter()
         for user_id, items in user_items.items():
             if user_id in private_users:
                 continue
             for key in items:
                 item_users[key].add(user_id)
+                if last_played[user_id].get(key, 0) >= week_start:
+                    weekly_viewers[key] += 1
 
         for key, genres in genres_seen.items():
             if key in catalog:
@@ -267,6 +287,11 @@ class RecommendationsHandler:
             "user_items": {user_id: dict(items) for user_id, items in user_items.items()},
             "item_users": {key: set(users) for key, users in item_users.items()},
             "genre_index": self._indice_de_generos(catalog),
+            "recent": {
+                uid: sorted(plays, key=lambda key: (-plays[key], key))
+                for uid, plays in last_played.items() if plays
+            },
+            "weekly": sorted(weekly_viewers.items(), key=lambda pair: (-pair[1], pair[0])),
             "days": days,
         }
 
@@ -287,32 +312,6 @@ class RecommendationsHandler:
             for genero in item.get("genres") or []:
                 indice[genero].append(key)
         return dict(indice)
-
-    def _get_private_users(self, config: Dict[str, Any], user_ids) -> Set[str]:
-        """IDs (como texto) de quem pediu para ficar fora das estatísticas dos outros."""
-        if not self.data_manager or not _config_bool(config, "RECOMMENDATIONS_RESPECT_PRIVACY"):
-            return set()
-
-        # 🐛 Isto convertia cada ID para inteiro e descartava o que não coubesse.
-        # Com identidades em texto (um GUID do Jellyfin, por exemplo) descartava
-        # TODA a gente — e a privacidade deixava silenciosamente de ser
-        # respeitada, que é a pior forma de falhar numa funcionalidade destas.
-        ids_normalizados = normalize_user_ids(user_ids)
-
-        if not ids_normalizados:
-            return set()
-
-        try:
-            profiles = self.data_manager.get_user_profiles_by_id(ids_normalizados) or {}
-        except Exception as e:  # pragma: no cover - defensivo
-            logger.debug(f"Não foi possível ler os perfis para as recomendações: {e}")
-            return set()
-
-        return {
-            str(user_id)
-            for user_id, profile in profiles.items()
-            if (profile or {}).get("hide_from_leaderboard")
-        }
 
     def _enrich_with_genres(self, config: Dict[str, Any], catalog: Dict[str, Dict[str, Any]],
                             item_users: Dict[str, Set[str]]) -> None:
@@ -424,20 +423,34 @@ class RecommendationsHandler:
         catalog = index.get("catalog") or {}
         user_items = (index.get("user_items") or {}).get(str(media_user_id)) or {}
 
-        if not user_items:
-            return {"success": True, "sections": [], "reason": "no_history"}
-
         watched = set(user_items)
+        # O ranking já vem ordenado do índice compartilhado. Só o recorte de
+        # títulos ainda não vistos e as capas dependem de quem está na página.
+        trending = []
+        for key, viewers in index.get("weekly", ()):
+            if viewers < max(2, min_co) or len(trending) >= per_section:
+                break
+            if key in watched or key not in catalog:
+                continue
+            trending.append({
+                **self._media_details(catalog[key]), "match_type": "trending", "weekly_viewers": viewers,
+            })
+
+        if not user_items:
+            return {"success": True, "sections": [], "reason": "no_history", "trending": trending}
+
         already_suggested: Set[str] = set()
         sections: List[Dict[str, Any]] = []
 
-        # As sementes são o que o utilizador mais viu: começamos pelo sinal mais
-        # forte. Pedimos mais candidatas do que secções porque algumas não vão
-        # produzir nada (obras que mais ninguém viu).
-        seeds = sorted(user_items.items(), key=lambda pair: (-pair[1], pair[0]))
-        seed_budget = max_sections * 4
+        # Alternar um favorito e uma novidade dá espaço ao gosto recente
+        # sem perder o sinal de quem voltou várias vezes à mesma obra.
+        recent = (index.get("recent") or {}).get(str(media_user_id), ())
+        position = {key: i for i, key in enumerate(recent)}
+        frequent = sorted(user_items, key=lambda key: (-user_items[key], position.get(key, len(recent)), key))
+        seeds = dict.fromkeys(key for pair in zip_longest(frequent, recent) for key in pair if key)
 
-        for seed_key, seed_plays in seeds[:seed_budget]:
+        for seed_key in islice(seeds, max_sections * 4):
+            seed_plays = user_items[seed_key]
             if len(sections) >= max_sections:
                 break
             if seed_key not in catalog:
@@ -476,6 +489,7 @@ class RecommendationsHandler:
         return {
             "success": True,
             "sections": sections,
+            "trending": trending,
             "reason": "ok" if sections else "not_enough_data",
             "days": index.get("days"),
         }
@@ -546,7 +560,9 @@ class RecommendationsHandler:
 
         scored = []
         for key in self._candidatos_por_genero(index, seed_genres, min_shared):
-            if key == seed_key or key in excluded:
+            # Uma obra vista apenas por perfis privados também deve ficar
+            # fora do plano B por gênero.
+            if key == seed_key or key in excluded or not item_users.get(key):
                 continue
             item = catalog[key]
             genres = {g for g in (item.get("genres") or []) if g}
@@ -598,9 +614,7 @@ class RecommendationsHandler:
         """
         return build_poster_url(self.api, item.get("thumb")) or item.get("poster_url")
 
-    def _format_item(self, item: Dict[str, Any], match_type: str, score: float,
-                     shared_viewers: int = 0, shared_genres: Optional[List[str]] = None) -> Dict[str, Any]:
-        """Formata uma recomendação para a API (sem revelar QUEM viu o quê)."""
+    def _media_details(self, item: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "key": item["key"],
             "title": item["title"],
@@ -609,6 +623,13 @@ class RecommendationsHandler:
             "rating_key": item["rating_key"],
             "poster_url": self._poster(item),
             "genres": list(item.get("genres") or [])[:3],
+        }
+
+    def _format_item(self, item: Dict[str, Any], match_type: str, score: float,
+                     shared_viewers: int = 0, shared_genres: Optional[List[str]] = None) -> Dict[str, Any]:
+        """Formata uma recomendação para a API (sem revelar QUEM viu o quê)."""
+        return {
+            **self._media_details(item),
             "match_type": match_type,
             "shared_viewers": shared_viewers,
             "shared_genres": shared_genres or [],

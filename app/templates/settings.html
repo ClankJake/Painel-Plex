@@ -5,26 +5,26 @@
 {% block extra_head %}
 <script type="importmap">{{ {'imports': importacoes}|tojson }}</script>
 <style>
-    /* ⚠️ NÃO REDEFINIR AQUI AS CLASSES DAS ABAS.
-
-       O Tailwind deste projeto compila APENAS o app/static/css/input.css (ver
-       "npm run build:css"); os templates são lidos só para descobrir NOMES de
-       classes, nunca processados como CSS. Um @apply escrito num <style> daqui
-       chega ao browser como CSS inválido e é descartado em silêncio.
-
-       Existiam aqui redefinições com @apply de:
-           .tab-button, .tab-button.active
-       que, por isso, nunca chegaram a ter efeito — quem manda no aspeto destas
-       abas é, e sempre foi, o input.css. Foram removidas para não continuarem a
-       enganar quem as lê. Para mudar o aspeto, edita o input.css. */
-    
-    /* Animação suave para o botão Sticky */
-    .sticky-btn-wrapper {
-        animation: slideUp 0.5s ease-out forwards;
+    #save-bar:not([data-pending]) { display: none; }
+    #settingsForm .settings-match { outline: 3px solid #eab308; outline-offset: 3px; }
+    #settingsForm :is(input, textarea, select) { scroll-margin-block: 9rem; }
+    #settingsForm .tab-button[data-pending]::after {
+        content: ""; display: inline-block; width: .45rem; height: .45rem;
+        border-radius: 100%; background: #d97706; margin-inline-start: .4rem;
     }
-    @keyframes slideUp {
-        from { opacity: 0; transform: translateY(20px); }
-        to { opacity: 1; transform: translateY(0); }
+    #main-tabs > button { font-size: .875rem; padding-inline: .75rem; }
+    @media (max-width: 639px) {
+        #main-tab-content .p-6 > div:has(> svg) { flex-shrink: 0; }
+        #save-bar { font-size: .875rem; }
+        #save-bar > div { display: flex; width: 100%; justify-content: space-between; flex-wrap: wrap; gap: .25rem; }
+        #save-bar button { font-size: .875rem; }
+        #main-tab-content { overflow-wrap: anywhere; }
+        #main-tab-content .p-6 { padding: 1rem; }
+        #main-tab-content :is(.grid, .flex) > :not(.shrink-0, .flex-shrink-0) { min-width: 0; }
+        #main-tab-content .xp-level-row { display: grid; grid-template-columns: auto auto 1fr auto; }
+        #main-tab-content .xp-level-row > div { grid-area: 2 / 2 / 3 / 5; }
+        #main-tab-content .xp-level-row input[data-role="threshold"] { width: 100%; }
+        #main-tab-content :is(input, select, textarea) { max-width: 100%; }
     }
 </style>
 {% endblock %}
@@ -32,23 +32,35 @@
 {% block content %}
 
 <!-- Cabeçalho Principal -->
-<header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+<header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-5 gap-4 max-w-6xl mx-auto">
     <div>
-        <h2 class="text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
+        <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
             <svg class="w-8 h-8 text-gray-500 dark:text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
             {{ _('Configurações do Sistema') }}
         </h2>
-        <p class="text-gray-500 dark:text-gray-400 mt-2 text-sm md:text-base">{{ _('Faça a gestão global da aplicação, automações, integrações e métodos de pagamento.') }}</p>
+        <p class="text-gray-500 dark:text-gray-400 mt-2 text-sm md:text-base">{{ _('Gerencie o painel, as integrações e os pagamentos.') }}</p>
     </div>
 </header>
 
-<form id="settingsForm" class="max-w-6xl mx-auto space-y-8 relative pb-20">
-
+<div id="settings-load" class="max-w-6xl mx-auto p-5 rounded-xl bg-white dark:bg-gray-800" role="status">
+    <span id="load-message">{{ _('Carregando configurações…') }}</span>
+    <button type="button" id="retry-settings" hidden class="p-2 font-semibold text-blue-700 dark:text-blue-300">{{ _('Tentar novamente') }}</button>
+</div>
+<form id="settingsForm" novalidate hidden class="max-w-6xl mx-auto relative pb-8">
+    <div class="relative mb-4" id="settings-finder">
+        <label for="settings-search" class="sr-only">{{ _('Buscar configuração') }}</label>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="absolute left-4 top-3.5 w-5 h-5 text-gray-500">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+        </svg>
+        <input type="search" id="settings-search" autocomplete="off" aria-controls="settings-results" placeholder="{{ _('Buscar configuração') }}"
+            class="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white pl-11 pr-4 py-3 focus:ring-2 focus:ring-yellow-500">
+        <div id="settings-results" hidden class="absolute z-50 top-full mt-1 max-h-72 w-full overflow-auto bg-white dark:bg-gray-800 shadow-xl border border-gray-200 dark:border-gray-700 rounded-xl p-1"></div>
+    </div>
     <!-- Cartão Principal que Engloba Tudo -->
     <div class="bg-white dark:bg-gray-800/60 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50 overflow-hidden">
         
         <!-- Zona Superior: Navegação das Abas -->
-        <div class="px-6 pt-6 border-b border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/30">
+        <div class="px-3 pt-3 sm:px-6 sm:pt-6 border-b border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/30">
             <!-- Dropdown para dispositivos móveis -->
             <div class="md:hidden mb-4 relative">
                  <label for="main-tabs-select" class="sr-only">{{ _('Selecionar Seção') }}</label>
@@ -64,7 +76,7 @@
             </div>
 
             <!-- Navegação para Desktop (CORRIGIDO: flex-wrap e gap-y-2 para quebrar linha se necessário) -->
-            <nav id="main-tabs" class="hidden md:flex flex-wrap gap-y-2 gap-x-2 pb-4" aria-label="Tabs">
+            <nav id="main-tabs" class="hidden md:flex flex-wrap gap-y-2 gap-x-2 pb-4" aria-label="{{ _('Seções de configurações') }}">
                 <button type="button" data-tab="geral" class="tab-button active">{{ _('Geral') }}</button>
                 <button type="button" data-tab="tarefas" class="tab-button">{{ _('Tarefas Agendadas') }}</button>
                 <button type="button" data-tab="pagamentos" class="tab-button">{{ _('Pagamentos') }}</button>
@@ -79,7 +91,7 @@
         </div>
 
         <!-- Zona Inferior: Conteúdo das Abas -->
-        <div id="main-tab-content" class="p-6 sm:p-8 min-h-[500px]">
+        <div id="main-tab-content" class="p-2 sm:p-6 min-h-[500px]">
             {% include "settings/tabs/general.html" %}
             {% include "settings/tabs/tasks.html" %}
             {% include "settings/tabs/payments.html" %}
@@ -94,12 +106,12 @@
         
     </div>
 
-    <!-- Botão de Guardar Flutuante (Sticky Footer) -->
-    <!-- O id serve para o esconder nas abas que se declaram `data-somente-leitura`:
-         um botão de salvar por cima de uma lista que não se edita só levanta a
-         pergunta do que é que ele faria. -->
-    <div id="save-bar" class="sticky bottom-6 z-40 mt-6 flex justify-end sticky-btn-wrapper px-2">
-        <button type="submit" id="saveButton" class="btn bg-green-600 hover:bg-green-500 text-white shadow-xl shadow-green-500/30 px-8 py-3.5 text-lg font-bold w-full sm:w-auto rounded-xl transition-all transform hover:-translate-y-1 border border-green-400 dark:border-green-700 flex items-center justify-center gap-2 group">
+    <div id="save-bar" class="sticky bottom-3 z-40 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gray-200 bg-white dark:bg-gray-800 dark:border-gray-700 shadow-lg p-3 sm:px-5">
+        <div class="text-sm">
+            <p id="save-status" role="status" class="font-medium text-gray-600 dark:text-gray-200"></p>
+            <button type="button" id="review-changes" hidden class="text-blue-700 dark:text-blue-300 font-semibold hover:underline">{{ _('Revisar alterações') }}</button>
+        </div>
+        <button type="submit" id="saveButton" disabled class="btn gap-2 bg-emerald-700 hover:bg-emerald-800 text-white px-6 py-3 font-bold w-full sm:w-auto rounded-xl disabled:opacity-60 disabled:cursor-not-allowed">
             <svg class="w-6 h-6 transition-transform group-hover:scale-110" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"></path></svg>
             <span>{{ _('Salvar Alterações') }}</span>
         </button>
@@ -214,7 +226,12 @@
 <script id="settings-script"
     type="module"
     src="{{ url_for('static', filename='js/settings.js') }}"
-    data-urls-get-plex-auth-context="{{ url_for('auth.get_plex_auth_context') }}"
+    data-urls-redirect-to-auth="{{ url_for('auth.redirect_to_auth', from_settings='true') }}"
+    {% include 'partials/plex_messages.html' %}
+    data-i18n-waiting-auth="{{ _('Aguardando autenticação…') }}"
+    data-i18n-activating="{{ _('Buscando servidores…') }}"
+    data-i18n-auth-check-error="{{ _('Não foi possível confirmar o acesso ao Plex. Tente novamente.') }}"
+    data-i18n-auth-denied="{{ _('O Plex não autorizou o acesso.') }}"
     data-urls-check-plex-pin="{{ url_for('auth.check_plex_pin', client_id='__CLIENT_ID__', pin_id=999999) }}"
     data-urls-get-plex-servers="{{ url_for('system_api.get_plex_servers') }}"
     data-urls-online-media-sources="{{ url_for('system_api.get_online_media_sources') }}"

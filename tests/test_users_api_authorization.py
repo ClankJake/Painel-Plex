@@ -233,6 +233,9 @@ class TestMinhaContaDoAdministrador:
         from app.blueprints.api import users as users_module
 
         class Vazio:
+            def invalidate_recommendations_cache(self):
+                pass
+
             def get_user_watch_details(self, **kwargs):
                 return {"success": True, "details": {}}
 
@@ -446,3 +449,32 @@ class TestAvatarDaSessao:
         self._autenticar_com_thumb(client, None)
 
         assert client.get("/api/users/account/details").get_json()["thumb"] is None
+
+
+class TestCopiarLinkDePagamento:
+    def test_renova_expirado_e_reutiliza_valido(self, client, configurada, db_session):
+        from datetime import datetime
+        from app.extensions import db, data_manager
+
+        perfil = _criar_perfil(222)
+        perfil.status = "inactive"
+        perfil.payment_token = "antigo"
+        perfil.payment_token_expires_at = datetime(2000, 1, 1)
+        db.session.commit()
+        _autenticar(client, media_user_id=1, role="admin")
+        resposta = client.post("/api/users/payment-link/222")
+        assert resposta.status_code == 200
+        assert resposta.headers["Cache-Control"] == "no-store"
+        token = resposta.get_json()["token"]
+        assert token and token != "antigo"
+        assert data_manager.perfil_por_payment_token(token).username == "utilizador-222"
+        assert client.post("/api/users/payment-link/222").get_json()["token"] == token
+        assert client.post("/api/users/payment-link/999").status_code == 404
+
+    def test_somente_administrador_pode_emitir_link(self, client, configurada, db_session):
+        _criar_perfil(111)
+        _criar_perfil(222)
+        _autenticar(client, media_user_id=111, role="user")
+        resposta = client.post("/api/users/payment-link/222")
+        assert resposta.status_code == 403
+        assert "token" not in resposta.get_json()

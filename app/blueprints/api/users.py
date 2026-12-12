@@ -22,6 +22,7 @@ from ...models import UserProfile
 from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit
+from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
 from ...utils.periodo_de_teste import estado_do_teste, fim_do_teste, teste_a_decorrer
@@ -57,26 +58,29 @@ def get_public_user_profile_by_token(token):
     username = profile.username
 
     if profile.status == 'active':
-        user = extensions.media_server.get_user_by_id(profile.media_user_id)
-        if not user:
-            logger.warning(f"Utilizador ativo '{username}' (ID: {profile.media_user_id}) não encontrado no Plex. A tratar como inativo para a página pública.")
-        else:
-            user_thumb = user.get('thumb')
+        try:
+            user = extensions.media_server.get_user_by_id(profile.media_user_id)
+            user_thumb = (user or {}).get('thumb')
+        except Exception as error:
+            logger.warning("Avatar indisponível no pagamento público: %s", error)
 
     expiration_date_formatted = None
+    expiration_date_iso = None
     if profile.expiration_date:
         try:
-            local_tz = get_localzone()
-            exp_date = datetime.fromisoformat(profile.expiration_date).astimezone(local_tz)
-            expiration_date_formatted = exp_date.strftime('%d/%m/%Y')
-        except (ValueError, TypeError): 
-            pass
+            exp_date = datetime.fromisoformat(profile.expiration_date)
+            if exp_date.tzinfo is None:
+                exp_date = exp_date.replace(tzinfo=timezone.utc)
+            expiration_date_iso = exp_date.isoformat()
+            expiration_date_formatted = exp_date.astimezone(get_localzone()).strftime('%d/%m/%Y')
+        except (ValueError, TypeError):
+            logger.warning("Vencimento inválido no perfil de pagamento.")
 
     public_data = {
         "username": username,
         "thumb": user_thumb,
         "expiration_date_formatted": expiration_date_formatted,
-        "expiration_date_iso": profile.expiration_date
+        "expiration_date_iso": expiration_date_iso
     }
     return jsonify({"success": True, "profile": public_data})
 
@@ -121,11 +125,15 @@ def finalize_reactivation_route():
             profile.username = plex_user_obj.username
             profile.email = plex_user_obj.email
 
+        reativando = profile.status == 'inactive' or bool(profile.pending_invite_link)
         profile.status = 'active'
         profile.pending_invite_link = None
         extensions.db.session.commit()
         extensions.media_server.invalidate_user_cache()
-        
+        if reativando:
+            perfil_atual = extensions.data_manager.get_user_profile(profile.media_user_id)
+            reimportar_no_seerr(extensions.media_server, perfil_atual)
+
         logger.info(f"Reativação finalizada com sucesso para o utilizador público: {profile.username}")
         return jsonify({"success": True, "message": _("Conta reativada com sucesso!"), "redirect_url": url_for('main.account_page')})
 
@@ -167,8 +175,17 @@ def get_account_details():
         except (ValueError, TypeError): 
             pass
 
-    libraries_data = extensions.media_server.get_user_libraries(media_user_id)
-    watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id)
+    # Falhas nos serviços opcionais não devem impedir o acesso ao perfil e à renovação.
+    try:
+        libraries_data = extensions.media_server.get_user_libraries(media_user_id) or {}
+    except Exception as erro:
+        logger.warning("Bibliotecas indisponíveis na página da conta: %s", erro)
+        libraries_data = {}
+    try:
+        watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
+    except Exception as erro:
+        logger.warning("Estatísticas indisponíveis na página da conta: %s", erro)
+        watch_data = {}
 
     # 🐛 O avatar da sessão é uma FOTOGRAFIA do momento do login: quem colocasse
     # uma imagem de perfil no servidor depois de entrar continuava a ver o "?"
@@ -184,6 +201,7 @@ def get_account_details():
     # vazios ou um "Não disponível", a interface identifica-o e esconde o que
     # não se lhe aplica.
     e_administrador = current_user.is_admin()
+    screens = profile.get('screen_limit') or 0
 
     return jsonify({
         "success": True, 
@@ -192,8 +210,11 @@ def get_account_details():
         "thumb": thumb,
         "is_admin": e_administrador,
         "join_date": join_date, 
-        "screen_limit": _("%(num)d Tela(s)", num=profile.get('screen_limit', 0)) if profile.get('screen_limit', 0) > 0 else _("Ilimitado"),
-        "libraries": libraries_data.get('libraries', []), 
+        "screen_limit": _("%(num)d Tela(s)", num=screens) if screens > 0 else _("Ilimitado"),
+        "screens": screens,
+        "inactive": profile.get('status') == 'inactive',
+        "libraries_available": libraries_data.get('success', 'libraries' in libraries_data),
+        "libraries": libraries_data.get('libraries', []),
         "watch_stats": watch_data.get('details', {}),
         "expiration_info": expiration_info, 
         "is_blocked": is_blocked_info is not None, 
@@ -235,19 +256,21 @@ def update_account_profile(validated_data):
 @users_api_bp.route('/account/privacy', methods=['POST'])
 @login_required
 def update_privacy_settings():
-    hide_setting = request.json.get('hide')
-    if not isinstance(hide_setting, bool): 
+    body = request.get_json(silent=True)
+    hide_setting = body.get('hide') if isinstance(body, dict) else None
+    if not isinstance(hide_setting, bool):
         return jsonify({"success": False, "message": _("Valor inválido.")}), 400
-    
+
     media_user_id = normalize_user_id(current_user.id)
-    # Como em `/account/profile`: o administrador não tem perfil local.
-    profile = extensions.data_manager.get_user_profile(media_user_id) or {
-        'media_user_id': media_user_id,
-        'username': current_user.username,
-        'email': current_user.email,
-    }
-    profile['hide_from_leaderboard'] = hide_setting
-    extensions.data_manager.set_user_profile(media_user_id, profile)
+    profile = extensions.data_manager.get_user_profile(media_user_id)
+    mudou = bool((profile or {}).get('hide_from_leaderboard')) != hide_setting
+    # Não regravar uma cópia antiga do perfil se os contatos mudaram em outra aba.
+    changes = {'hide_from_leaderboard': hide_setting}
+    if not profile:
+        changes.update(username=current_user.username, email=current_user.email)
+    extensions.data_manager.set_user_profile(media_user_id, changes)
+    if mudou:
+        extensions.stats_manager.invalidate_recommendations_cache()
     return jsonify({"success": True, "message": _("Configuração de privacidade atualizada com sucesso.")})
 
 @users_api_bp.route('/account/password', methods=['POST'])
@@ -374,6 +397,20 @@ def get_status():
         'telegram_enabled': config.get("TELEGRAM_ENABLED", False),
         'discord_enabled': config.get("DISCORD_ENABLED", False),
     })
+
+
+@users_api_bp.route('/payment-link/<media_user_id>', methods=['POST'])
+@login_required
+@admin_required
+def payment_link(media_user_id):
+    """Confere a validade ao copiar, inclusive para perfis inativos."""
+    token = extensions.data_manager.garantir_payment_token(media_user_id)
+    if not token:
+        return jsonify(success=False, message=_("Usuário não encontrado.")), 404
+    response = jsonify(success=True, token=token)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
 
 @users_api_bp.route('/list')
 @login_required
@@ -594,12 +631,13 @@ def reactivate_user_route():
         # foi migrado para ele. Gravar no antigo criaria um perfil fantasma.
         media_user_id = restauro.get('media_user_id') or media_user_id
 
-        extensions.data_manager.set_user_profile(media_user_id, {
+        perfil_atual = extensions.data_manager.set_user_profile(media_user_id, {
             'status': 'active',
             'libraries': json.dumps(libraries),
             'pending_invite_link': restauro.get('link_pendente'),
         })
         extensions.data_manager.remove_blocked_user(media_user_id)
+        reimportar_no_seerr(extensions.media_server, perfil_atual)
 
         mensagem = _("Usuário reativado com sucesso.")
 
@@ -607,7 +645,6 @@ def reactivate_user_route():
         # painel a conhece. Sai por notificação e não fica no log nem na
         # resposta desta rota.
         if credenciais := restauro.get('credenciais'):
-            perfil_atual = extensions.data_manager.get_user_profile(media_user_id) or {}
             extensions.media_server.notifier_manager.send_credentials_notification(
                 {'id': media_user_id, 'username': username}, perfil_atual,
                 credenciais, link=restauro.get('link'),
@@ -944,41 +981,34 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
     local_profile_ids = {normalize_user_id(p.get('media_user_id')) for p in all_profiles_from_db}
 
     all_users_to_return = []
-    profiles_to_create = []
 
+    # O cartão novo usa o mesmo perfil que acabamos de salvar, inclusive o link
+    # de pagamento e as permissões. Não é preciso recarregar a página.
     for plex_id, plex_data in plex_user_details.items():
         if plex_id not in local_profile_ids and plex_data['username'] != admin_username:
-            new_profile_data = {
-                'media_user_id': plex_id, 'username': plex_data['username'], 'email': plex_data.get('email'),
+            profile = extensions.data_manager.set_user_profile(plex_id, {
+                'username': plex_data['username'], 'email': plex_data.get('email'),
                 'screen_limit': 0, 'status': 'active', 'hide_from_leaderboard': False, 'overseerr_access': False
-            }
-            profiles_to_create.append(new_profile_data)
-            all_users_to_return.append({
-                'id': plex_id, 'username': plex_data['username'], 'name': None, 'email': plex_data.get('email'),
-                'thumb': plex_data.get('thumb'), 'is_blocked': False, 'status': 'active', 'screen_limit': 0,
-                'expiration_date': None, 'trial_end_date': None, 'is_on_trial': False, 'payment_token': None
             })
-
-    if profiles_to_create:
-        for new_profile in profiles_to_create:
-            extensions.data_manager.set_user_profile(new_profile['media_user_id'], new_profile)
+            all_profiles_from_db.append(profile)
 
     for profile in all_profiles_from_db:
         media_user_id = normalize_user_id(profile.get('media_user_id'))
         username = profile.get('username')
 
-        if not media_user_id or username == admin_username or media_user_id not in media_user_ids:
+        # O administrador pode ter perfil local sem fazer parte da lista de amigos.
+        if not media_user_id or username == admin_username:
+            continue
+        if media_user_id not in media_user_ids:
             if profile.get('status') == 'active':
-                 profile['status'] = 'inactive'
-                 extensions.data_manager.set_user_profile(media_user_id, {'status': 'inactive'})
-            if username != admin_username:
-                 all_users_to_return.append({
-                     'id': media_user_id, 'username': username, 'name': profile.get('name'), 
-                     'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
-                     'status': 'inactive', 'screen_limit': profile.get('screen_limit', 0),
-                     'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
-                     'is_on_trial': False, 'payment_token': profile.get('payment_token')
-                 })
+                profile = extensions.data_manager.set_user_profile(media_user_id, {'status': 'inactive'})
+            all_users_to_return.append({
+                'id': media_user_id, 'username': username, 'name': profile.get('name'),
+                'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
+                'status': 'inactive', 'screen_limit': profile.get('screen_limit', 0),
+                'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
+                'is_on_trial': False, 'payment_token': profile.get('payment_token')
+            })
             continue
 
         plex_data = plex_user_details.get(media_user_id, {})
@@ -988,11 +1018,9 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
               username = plex_data.get('username')
 
         is_blocked = media_user_id in blocked_users_data
+        if not is_blocked and not plex_data.get('is_disabled'):
+            profile = confirmar_retorno(extensions.media_server, extensions.data_manager, profile)
         final_status = profile.get('status', 'inactive')
-        
-        if final_status == 'inactive' and not is_blocked:
-              final_status = 'active'
-              extensions.data_manager.set_user_profile(media_user_id, {'status': 'active'})
 
         is_on_trial = teste_a_decorrer(profile)
 
@@ -1014,11 +1042,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
             'is_on_trial': is_on_trial, 'payment_token': payment_token
         }
         
-        existing_index = next((i for i, u in enumerate(all_users_to_return) if same_user(u['id'], media_user_id)), -1)
-        if existing_index != -1:
-            all_users_to_return[existing_index] = user_data
-        else:
-            all_users_to_return.append(user_data)
+        all_users_to_return.append(user_data)
 
     return all_users_to_return
 

@@ -277,3 +277,15 @@ class TestOPodio:
         linhas = handler.get_watch_stats(days=7)['stats']
 
         assert linhas[0]['level_info'] is not None
+
+
+def test_primeiro_carregamento_ja_traz_link_de_pagamento(listagem, data_manager):
+    cartao, = listagem([{'id': RITA, 'username': 'rita'}])
+    assert cartao['payment_token']
+    assert cartao['payment_token'] == data_manager.get_user_profile(RITA)['payment_token']
+
+
+def test_administrador_fora_da_lista_de_amigos_nao_e_desativado(listagem, data_manager):
+    data_manager.set_user_profile("1", {"username": "dono", "status": "active"})
+    assert listagem([]) == []
+    assert data_manager.get_user_profile("1")["status"] == "active"

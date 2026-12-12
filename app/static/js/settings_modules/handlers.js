@@ -6,24 +6,16 @@
 import * as dom from './dom.js';
 import * as api from './api.js';
 import * as ui from './ui.js';
-import { i18n, fieldMap, urls } from './config.js';
-import { initGamificationSubtabs, addLevelRow, collectLevelsFromEditor, collectResetMonths, loadSeasonStatus, handleManualSeasonReset } from './gamification.js';
-import { collectOnlineMediaSources } from './online_media.js';
+import { i18n, urls } from './config.js';
+import { initGamificationSubtabs, addLevelRow, loadSeasonStatus, handleManualSeasonReset } from './gamification.js';
+import { prepare, watchChanges, channelChanged } from './changes.js';
 import { initAuditListeners } from './audit.js';
 import { ligarOuvintesDoSobre } from './about.js';
 import { initApiKeys } from './api_keys.js';
 import { showToast, fetchAPI, setButtonLoading, restoreButton as restoreButtonState, escapeHTML, copyToClipboard } from '../utils.js';
 import { aguardarReinicio } from '../reinicio.js';
 
-let pinCheckInterval = null;
-let authWindow = null;
-export let settingsData = { plex_url: null, plex_token: null };
-
-// --- HELPERS (Auxiliares Visuais) ---
-const getSpinner = (classes = "w-4 h-4 mr-2") => `<svg class="animate-spin inline ${classes}" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>`;
-
-
-
+import { bindPlexPopup } from '../plex_popup.js';
 
 async function handleTestGates2b() {
     const btn = document.getElementById('testGates2b');
@@ -126,17 +118,13 @@ function syncWhatsappProviderFields() {
 }
 
 async function handleTestWhatsapp() {
+    if (channelChanged('WHATSAPP_')) return showToast('Salve as configurações do WhatsApp antes de testar.', 'info');
     const btn = document.getElementById('testWhatsapp');
     const phone = document.getElementById('whatsapp-test-phone')?.value.trim();
 
     setButtonLoading(btn, i18n.testing || 'Testando...');
     try {
-        // Envia os valores ATUAIS do formulário, para o administrador poder testar
-        // antes de gravar — evita o ciclo "gravar, testar, corrigir, gravar".
-        const result = await api.testWhatsapp({
-            phone: phone || null,
-            provider: document.getElementById('WHATSAPP_PROVIDER')?.value,
-        });
+        const result = await api.testWhatsapp({ phone: phone || null });
         showToast(result.message, result.success ? 'success' : 'error');
     } catch (error) {
         showToast(error.message || i18n.unknownError, 'error');
@@ -145,14 +133,9 @@ async function handleTestWhatsapp() {
     }
 }
 
-/**
- * Manda uma notificação push de teste para os aparelhos deste administrador.
- *
- * ⚠️ Não envia os valores do formulário, ao contrário do teste de WhatsApp: as
- * notificações push só saem com as chaves já gravadas no config, e testá-las
- * antes de salvar diria que não há aparelho nenhum mesmo quando há.
- */
+// Estes testes usam as credenciais já gravadas no servidor.
 async function handleTestPush() {
+    if (channelChanged('PUSH_')) return showToast('Salve as configurações de push antes de testar.', 'info');
     const btn = document.getElementById('testPush');
     setButtonLoading(btn, i18n.testing || 'Testando...');
     try {
@@ -299,143 +282,44 @@ async function handleBackupRestore(file) {
     }
 }
 
-async function handleSaveSettings(e, conectar = null) {
-    e.preventDefault();
-    if (!dom.saveButton) return;
-
-    if (dom.saveButton.disabled) return;
-    if (conectar) {
-        conectar.setAttribute('aria-busy', 'true');
-        conectar.disabled = true;
-    }
-    const originalText = dom.saveButton.textContent;
-    dom.saveButton.disabled = true;
-    dom.saveButton.innerHTML = `${getSpinner()} ${i18n.saving || 'Salvando...'}`;
-
-    const newConfig = {};
-    const screenPrices = {};
-
-    for (const [id, field] of Object.entries(fieldMap)) {
-        if (conectar && !id.startsWith('AUTO_BOT_') && !['APP_BASE_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_ENABLED', 'TELEGRAM_CHAT_ID'].includes(id)) continue;
-        const el = document.getElementById(id);
-        if (el?.disabled && (['AUTO_BOT_LIBRARIES', 'WHATSAPP_AUTO_LIBRARIES'].includes(id) || el.closest('[data-modalidade-indicacao]'))) continue;
-        if (el) {
-            if (field.type === 'price') {
-                const priceValue = parseFloat(el.value.replace(',', '.'));
-                if (!isNaN(priceValue) && priceValue > 0) {
-                    screenPrices[field.key] = priceValue.toFixed(2);
-                }
-            } else if (!field.readonly) {
-                const key = field.key || id;
-                if (key.includes('_BULK_MESSAGE_TEMPLATE')) continue;
-
-                if (field.type === 'checkbox') {
-                    newConfig[key] = el.checked;
-                } else if (['AUTO_BOT_SCREENS', 'AUTO_BOT_VALIDITY', 'WHATSAPP_AUTO_SCREENS', 'WHATSAPP_AUTO_VALIDITY'].includes(key)) {
-                    newConfig[key] = el.value === '' ? field.default : Number(el.value);
-                } else if (field.type === 'number') {
-                    newConfig[key] = parseInt(el.value, 10) || 0;
-                } else if (field.type === 'decimal') {
-                    // 🐛 CORREÇÃO: campos decimais (ex: XP por minuto = 0.1) não podem
-                    // passar por parseInt, que trunca qualquer casa decimal para 0.
-                    newConfig[key] = parseFloat(el.value) || 0;
-                } else if (field.type === 'password') {
-                    const originalLength = parseInt(el.dataset.originalLength || '0', 10);
-                    // O backend envia '*' correspondente ao tamanho da senha. 
-                    // Se o usuário não alterou, não enviamos de volta para evitar sobrescrever a verdadeira senha.
-                    const isPlaceholder = el.value === '*'.repeat(originalLength);
-                    if (!isPlaceholder) {
-                        newConfig[key] = el.value;
-                    }
-                } else {
-                    newConfig[key] = el.value;
-                }
-            }
-        }
-    }
-    const mensagens = document.querySelectorAll('[data-mensagem-bot]:enabled');
-    if (mensagens.length) {
-        newConfig.AUTO_BOT_MESSAGES = Object.fromEntries(Array.from(mensagens)
-            .filter(campo => campo.value.trim())
-            .map(campo => [campo.dataset.mensagemBot, campo.value.trim()]));
-    }
-    if (!conectar) {
-        const textos = document.querySelectorAll('[data-mensagem-whatsapp]:enabled');
-        if (textos.length) {
-            newConfig.WHATSAPP_AUTO_MESSAGES = Object.fromEntries(Array.from(textos)
-                .filter(el => el.value.trim())
-                .map(el => [el.dataset.mensagemWhatsapp, el.value.trim()]));
-        }
-        newConfig.SCREEN_PRICES = screenPrices;
-        newConfig.XP_LEVEL_TABLE = collectLevelsFromEditor();
-        newConfig.XP_RESET_MONTHS = collectResetMonths();
-        // `null` = o cartão das fontes de mídia online não chegou a carregar (Plex
-        // offline, por exemplo). Nesse caso não enviamos o campo, para não apagar
-        // a seleção guardada só porque a lista não apareceu no ecrã.
-        const onlineMediaSources = collectOnlineMediaSources();
-        if (onlineMediaSources !== null) newConfig.ONLINE_MEDIA_SOURCES_TO_DISABLE = onlineMediaSources;
-
-        if (settingsData.plex_url && settingsData.plex_token) {
-            newConfig.plex_url = settingsData.plex_url;
-            newConfig.plex_token = settingsData.plex_token;
-        }
-    }
-
+async function handleSaveSettings(event, scope = 'all') {
+    event.preventDefault();
+    const button = scope === 'bulk' ? dom.saveBulkTemplatesButton : dom.saveButton;
+    let request;
     try {
-        const result = await api.saveSettings(newConfig);
-        if (result.success) {
-            if (conectar) {
-                const token = document.getElementById('TELEGRAM_BOT_TOKEN');
-                if ('TELEGRAM_BOT_TOKEN' in newConfig) {
-                    const length = newConfig.TELEGRAM_BOT_TOKEN.trim().length;
-                    token.dataset.originalLength = String(length);
-                    token.value = '*'.repeat(length);
-                }
-                const bot = await fetchAPI(conectar.dataset.url, 'POST', {});
-                showToast(bot.message, 'success');
-                return;
-            }
-            await ui.loadSettings();
-        }
-        showToast(result.message, result.success ? 'success' : 'error');
-        return result.success;
+        request = prepare(scope);
+        if (!request) return false;
+        if (!Object.keys(request.body).length) return scope === 'telegram' || scope === 'whatsapp';
+        setButtonLoading(button, i18n.saving || 'Salvando...');
+        const result = await api.saveSettings(request.body);
+        if (!result?.success) throw new Error(result?.message || i18n.unknownError);
+        request.confirm();
+        showToast(result.message, result.warning ? 'warning' : 'success');
+        return true;
     } catch (error) {
-        showToast(error.message || i18n.unknownError || 'Erro desconhecido.', 'error');
+        showToast(error.message || i18n.unknownError, 'error');
+        return false;
     } finally {
-        if (conectar) {
-            conectar.removeAttribute('aria-busy');
-            ui.sincronizarAutoatendimento();
+        if (request) {
+            restoreButtonState(button);
+            request.finish();
         }
-        dom.saveButton.disabled = false;
-        dom.saveButton.textContent = originalText;
     }
 }
 
-async function handleSaveBulkTemplates() {
-    if (!dom.saveBulkTemplatesButton) return;
-    
-    const originalText = dom.saveBulkTemplatesButton.textContent;
-    dom.saveBulkTemplatesButton.disabled = true;
-    dom.saveBulkTemplatesButton.innerHTML = `${getSpinner()} ${i18n.savingTemplates || 'Salvando...'}`;
-
-    const templateData = {
-        'TELEGRAM_BULK_MESSAGE_TEMPLATE': document.getElementById('TELEGRAM_BULK_MESSAGE_TEMPLATE')?.value || '',
-        'DISCORD_BULK_MESSAGE_TEMPLATE': document.getElementById('DISCORD_BULK_MESSAGE_TEMPLATE')?.value || '',
-        'WEBHOOK_BULK_MESSAGE_TEMPLATE': document.getElementById('WEBHOOK_BULK_MESSAGE_TEMPLATE')?.value || '',
-        // 🐛 O template de WhatsApp estava EM FALTA aqui. Como a gravação geral
-        // também salta tudo o que contém '_BULK_MESSAGE_TEMPLATE', o campo era
-        // apresentado, aceitava edição... e nunca era gravado por caminho nenhum.
-        'WHATSAPP_BULK_MESSAGE_TEMPLATE': document.getElementById('WHATSAPP_BULK_MESSAGE_TEMPLATE')?.value || '',
-    };
-
+async function connectChannel(event, button, scope) {
+    button.setAttribute('aria-busy', 'true');
+    button.disabled = true;
     try {
-        const result = await api.saveSettings(templateData);
-        showToast(result.message, result.success ? 'success' : 'error');
+        if (await handleSaveSettings(event, scope)) {
+            const result = await fetchAPI(button.dataset.url, 'POST', {});
+            showToast(result.message, result.success === false ? 'error' : 'success');
+        }
     } catch (error) {
-        showToast(error.message || i18n.unknownError, 'error');
+        showToast(error.message, 'error');
     } finally {
-        dom.saveBulkTemplatesButton.disabled = false;
-        dom.saveBulkTemplatesButton.textContent = originalText;
+        button.removeAttribute('aria-busy');
+        ui.sincronizarAutoatendimento();
     }
 }
 
@@ -458,91 +342,13 @@ async function handleTestConnection(button, endpoint, payloadBuilder) {
     }
 }
 
-async function handlePlexAuth() {
-    const restoreButton = () => restoreButtonState(dom.reauthPlexButton);
-
-    setButtonLoading(dom.reauthPlexButton, i18n.verifying || 'Aguardando a autenticação...');
-
-    if (pinCheckInterval) clearInterval(pinCheckInterval);
-
-    try {
-        const contextData = await api.getPlexAuthContext();
-        const { product_name, client_id } = contextData;
-        const plexHeaders = { 'X-Plex-Product': product_name, 'X-Plex-Client-Identifier': client_id, 'Accept': 'application/json' };
-        
-        const plexResponse = await fetch("https://plex.tv/api/v2/pins?strong=true", { method: 'POST', headers: plexHeaders });
-        if (!plexResponse.ok) throw new Error('Falha ao criar PIN de autenticação com a Plex.tv.');
-        
-        const pinData = await plexResponse.json();
-        const { id: pin_id, code: pin_code } = pinData;
-
-        const authUrlParams = new URLSearchParams({ 
-            'clientID': client_id, 
-            'code': pin_code, 
-            'context[device][product]': product_name, 
-            'context[device][deviceName]': product_name, 
-            'context[device][platform]': 'Web' 
-        });
-        const auth_url = `https://app.plex.tv/auth#?${authUrlParams.toString()}`;
-        
-        // Abre o popup centralizado
-        const width = 800;
-        const height = 700;
-        const left = (window.innerWidth / 2) - (width / 2);
-        const top = (window.innerHeight / 2) - (height / 2);
-        authWindow = window.open(auth_url, 'plexAuth', `width=${width},height=${height},top=${top},left=${left}`);
-
-        // Segurança: Limite de tempo de 5 minutos (100 verificações a cada 3s)
-        let attempts = 0;
-        const maxAttempts = 100;
-
-        pinCheckInterval = setInterval(async () => {
-            attempts++;
-            
-            // Cancela se o utilizador fechar a janela manualmente ou se o tempo expirar
-            if (!authWindow || authWindow.closed || attempts > maxAttempts) {
-                clearInterval(pinCheckInterval);
-                if (attempts > maxAttempts) {
-                    showToast('Tempo limite para autenticação excedido.', 'warning');
-                    if (authWindow && !authWindow.closed) authWindow.close();
-                }
-                restoreButton();
-                return;
-            }
-            
-            try {
-                const checkData = await api.checkPlexPin(client_id, pin_id);
-                if (checkData.success) {
-                    clearInterval(pinCheckInterval);
-                    if (authWindow && !authWindow.closed) authWindow.close();
-                    
-                    showToast(i18n.authenticated || 'Autenticado com sucesso!', 'success');
-                    await ui.fetchAndDisplayPlexServers();
-                } else if (checkData.message === 'auth_denied') {
-                    clearInterval(pinCheckInterval);
-                    if (authWindow && !authWindow.closed) authWindow.close();
-                    
-                    showToast(checkData.error || 'Autenticação negada pelo utilizador.', 'error');
-                    restoreButton();
-                }
-            } catch (e) {
-                // Em caso de falha de rede temporária não matamos o interval, apenas logamos
-                console.warn(`Verificação do Plex Pin falhou na tentativa ${attempts}: ${e.message}`);
-            }
-        }, 3000);
-        
-    } catch (error) {
-        showToast(error.message, 'error');
-        restoreButton();
-    }
-}
-
 // --- INICIALIZAÇÃO DE LISTENERS ---
 
 export function initializeEventListeners() {
+    watchChanges();
     const conectarBot = document.getElementById('conectar-auto-bot');
     conectarBot?.addEventListener('click', (event) => {
-        handleSaveSettings(event, conectarBot);
+        connectChannel(event, conectarBot, 'telegram');
     });
     for (const atendimento of document.querySelectorAll('[data-agente]')) {
         const agente = document.getElementById(atendimento.dataset.agente);
@@ -552,7 +358,7 @@ export function initializeEventListeners() {
     if (dom.form) dom.form.addEventListener('submit', handleSaveSettings);
     
     if (dom.saveBulkTemplatesButton) {
-        dom.saveBulkTemplatesButton.addEventListener('click', handleSaveBulkTemplates);
+        dom.saveBulkTemplatesButton.addEventListener('click', e => handleSaveSettings(e, 'bulk'));
     }
     
 
@@ -577,7 +383,13 @@ export function initializeEventListeners() {
         })));
     }
     
-    if (dom.reauthPlexButton) dom.reauthPlexButton.onclick = handlePlexAuth;
+    bindPlexPopup({
+        button: dom.reauthPlexButton, urls, i18n,
+        onSuccess: ui.fetchAndDisplayPlexServers,
+        onError(message) {
+            document.getElementById('plex-error').textContent = message;
+        }
+    });
     if (dom.languageSelector) {
         dom.languageSelector.addEventListener('change', () => {
             switch (dom.languageSelector.value) {
@@ -596,21 +408,7 @@ export function initializeEventListeners() {
     if (dom.efiUseMtlsCheckbox) dom.efiUseMtlsCheckbox.addEventListener('change', ui.toggleHmacSection);
     
     const aplicarGowa = document.getElementById('aplicar-webhook-gowa');
-    aplicarGowa?.addEventListener('click', async (event) => {
-        aplicarGowa.setAttribute('aria-busy', 'true');
-        aplicarGowa.disabled = true;
-        try {
-            if (await handleSaveSettings(event)) {
-                const resultado = await fetchAPI(aplicarGowa.dataset.url, 'POST', {});
-                showToast(resultado.message, 'success');
-            }
-        } catch (erro) {
-            showToast(erro.message, 'error');
-        } finally {
-            aplicarGowa.removeAttribute('aria-busy');
-            ui.sincronizarAutoatendimento();
-        }
-    });
+    aplicarGowa?.addEventListener('click', event => connectChannel(event, aplicarGowa, 'whatsapp'));
     const segredoWa = document.getElementById('WHATSAPP_WEBHOOK_SECRET');
     const copiarWa = document.getElementById('copiar-segredo-whatsapp');
     segredoWa?.addEventListener('input', () => {
@@ -619,7 +417,7 @@ export function initializeEventListeners() {
     document.getElementById('gerar-segredo-whatsapp')?.addEventListener('click', () => {
         segredoWa.value = segredoHex(32);
         segredoWa.type = 'text';
-        segredoWa.dispatchEvent(new Event('input'));
+        segredoWa.dispatchEvent(new Event('input', { bubbles: true }));
     });
     copiarWa?.addEventListener('click', async () => {
         const copiado = await copyToClipboard(segredoWa.value);
@@ -636,7 +434,9 @@ export function initializeEventListeners() {
             // Gera um HASH hexadecimal seguro aleatório
             const randomString = segredoHex(20);
             if(dom.hmacInput) {
+                dom.hmacInput.type = 'text';
                 dom.hmacInput.value = randomString;
+                dom.hmacInput.dispatchEvent(new Event('input', { bubbles: true }));
                 // Animação de feedback para mostrar que gerou
                 dom.hmacInput.classList.add('ring-2', 'ring-green-500', 'bg-green-50', 'dark:bg-green-900/30');
                 setTimeout(() => dom.hmacInput.classList.remove('ring-2', 'ring-green-500', 'bg-green-50', 'dark:bg-green-900/30'), 500);

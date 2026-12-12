@@ -22,8 +22,9 @@ from flask_limiter.util import get_remote_address
 from ..services.password_reset import (
     aplicar_reposicao, pedir_reposicao, servidor_repoe_palavras_passe,
 )
+from ..services.media_server.reativacao import confirmar_retorno
 from ..utils import tentativas_de_login
-from ..utils.identity import normalize_user_id
+from ..utils.identity import normalize_user_id, same_user
 from ..utils.navigation import endpoint_inicial_do_utilizador
 
 # --- Configurações e Constantes ---
@@ -339,13 +340,16 @@ def admin_required(f):
 @limiter.limit("10 per minute")
 def login():
     safe_log_request_info(force=True)
+    # Só o caminho local da conta pode substituir a página inicial após o login.
+    account_url = url_for('main.account_page')
+    account_return = account_url if request.args.get('next') == account_url else None
     if current_user.is_authenticated:
-        return redirect(url_for('main.index' if current_user.is_admin() else endpoint_inicial_do_utilizador()))
+        return redirect(account_return or url_for('main.index' if current_user.is_admin() else endpoint_inicial_do_utilizador()))
 
     # 🎁 Mantém o contexto da indicação visível para quem veio de um link de amigo
     # e escolheu "Já tenho acesso" na landing.
     from .main import get_pending_referrer_name
-    return render_template('login.html', referrer_name=get_pending_referrer_name())
+    return render_template('login.html', referrer_name=get_pending_referrer_name(), account_return=account_return)
 
 @auth_bp.route('/logout')
 @login_required
@@ -613,10 +617,8 @@ def _autorizar_e_iniciar_sessao(account, config, plex_token=None):
             data_manager.set_user_profile(normalize_user_id(account.id), new_profile)
             user_profile = new_profile
 
-        if user_profile and user_profile.get('status') == 'inactive':
-            logger.info(f"Utilizador '{account.username}' está ativo no Plex mas inativo localmente. A atualizar para 'ativo'.")
-            user_profile['status'] = 'active'
-            data_manager.set_user_profile(user_profile['media_user_id'], user_profile)
+        if same_user(user_profile.get('media_user_id'), account.id):
+            confirmar_retorno(media_server, data_manager, user_profile)
 
         return _login_user_session(account, 'user', endpoint_inicial_do_utilizador())
     else:
@@ -730,7 +732,8 @@ def redirect_to_auth():
     """
     Renderiza uma página intermediária que irá gerar o PIN e redirecionar para a autenticação do Plex.
     """
-    context_url = url_for('auth.get_plex_auth_context')
+    from_settings = request.args.get('from_settings') == 'true' and current_user.is_authenticated and current_user.is_admin()
+    context_url = url_for('auth.get_plex_auth_context', from_settings='true' if from_settings else None)
     return render_template('plex_redirect.html', get_plex_auth_context_url=context_url)
 
 

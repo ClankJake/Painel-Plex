@@ -28,7 +28,7 @@ from ...config import desativar_autoatendimento_sem_agente, load_or_create_confi
 from ...logging_config import LOG_LEVELS, apply_log_level
 from ...models import User
 from ..auth import admin_required, login_required
-from ...services import audit
+from ...services import audit, settings_validation
 from .decorators import chave_de_api_necessaria
 
 logger = logging.getLogger(__name__)
@@ -146,24 +146,33 @@ def get_system_health():
     # ⚠️ A chave chamava-se 'plex' e o painel mostrava "Servidor Plex" por cima do
     # estado de um Jellyfin. O rótulo vem agora do próprio servidor
     # (`media_server.short_name`, no template) e a chave deixou de o presumir.
-    health_status = {"media_server": media_server.check_status()}
+    services = {"media_server": media_server}
 
     # O Tautulli só fala com o Plex: num painel cujas estatísticas saem do
     # próprio servidor de média não é um serviço "desativado", é um serviço que
     # não existe — e um cartão apagado no estado do sistema é uma pergunta que o
     # administrador não tem como fechar.
     if getattr(getattr(media_server, 'capabilities', None), 'estatisticas_externas', False):
-        health_status["tautulli"] = stats_manager.check_status()
+        services["tautulli"] = stats_manager
 
-    health_status.update({
-        "efi": efi_manager.check_status(),
-        "mercado_pago": mercado_pago_manager.check_status(),
-        "gates2b": gates2b_manager.check_status(),
-        "scheduler": {
-            "status": "RUNNING" if scheduler.running else "STOPPED",
-            "message": _("Agendador em execução.") if scheduler.running else _("Agendador parado.")
-        }
-    })
+    services.update(efi=efi_manager, mercado_pago=mercado_pago_manager, gates2b=gates2b_manager)
+    health_status = {}
+    for name, service in services.items():
+        try:
+            health_status[name] = service.check_status()
+        except Exception:
+            # Uma falha no diagnóstico não confirma que o serviço está fora do ar.
+            logger.exception("Falha ao verificar a integração %s", name)
+            health_status[name] = {
+                "status": "UNKNOWN",
+                "message": _("A verificação falhou. Tente atualizar novamente.")
+            }
+
+    running = scheduler.running
+    health_status["scheduler"] = {
+        "status": "RUNNING" if running else "STOPPED",
+        "message": _("Agendador em execução.") if running else _("Agendador parado.")
+    }
     return jsonify({"success": True, "health": health_status})
 
 @system_api_bp.route('/audit-logs')
@@ -207,11 +216,17 @@ def get_audit_logs():
 def get_termination_logs():
     """Endpoint para obter os logs de términos de sessões."""
     try:
-        logs = data_manager.get_stream_termination_logs(limit=20)
-        for log in logs:
+        page, size = data_manager.normalizar_paginacao(request.args.get('pagina'), request.args.get('por_pagina'))
+    except ValueError:
+        return jsonify(success=False, message=_("Paginação inválida.")), 400
+    try:
+        result = data_manager.termination_page(
+            page, size, request.args.get('q', '').strip(), request.args.get('motivo', '').strip()
+        )
+        for log in result['logs']:
             if isinstance(log.get('timestamp'), datetime):
                 log['timestamp'] = log['timestamp'].strftime('%Y-%m-%dT%H:%M:%S')
-        return jsonify({"success": True, "logs": logs})
+        return jsonify(success=True, **result)
     except Exception as e:
         logger.error(f"Erro ao obter logs de término: {e}", exc_info=True)
         return jsonify({"success": False, "message": "Falha ao obter logs."}), 500
@@ -238,7 +253,7 @@ def clear_all_termination_logs():
     """Endpoint para limpar todos os logs de término."""
     try:
         deleted_count = data_manager.clear_all_stream_termination_logs()
-        return jsonify({"success": True, "message": _("%(count)d logs foram apagados com sucesso.", count=deleted_count)})
+        return jsonify({"success": True, "message": _("Registros removidos da visualização: %(count)d.", count=deleted_count)})
     except Exception as e:
         logger.error(f"Erro ao limpar todos os logs de término: {e}", exc_info=True)
         return jsonify({"success": False, "message": "Falha ao limpar os logs."}), 500
@@ -263,7 +278,12 @@ def _handle_settings():
     if request.method == 'POST':
         old_config = load_or_create_config()
         config_to_update = old_config.copy()
-        new_data = request.json
+        new_data = request.get_json(silent=True)
+        if not isinstance(new_data, dict):
+            return jsonify(success=False, message=_("Dados de configuração inválidos.")), 400
+        error = settings_validation.validate_schedule_and_prices(new_data)
+        if error:
+            return jsonify(success=False, message=error), 400
         if 'LOG_LEVEL' in new_data and new_data['LOG_LEVEL'] not in tuple(LOG_LEVELS):
             return jsonify(success=False, message=_("Nível de log inválido.")), 400
         
@@ -373,7 +393,7 @@ def _handle_settings():
             'AUTO_BOT_DURATION', 'AUTO_BOT_VALIDITY', 'AUTO_BOT_SCREENS',
             'WHATSAPP_AUTO_DURATION', 'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'DAYS_TO_REMOVE_BLOCKED_USER', 'DAYS_TO_NOTIFY_EXPIRATION',
-            'CLEANUP_PENDING_PAYMENTS_DAYS', 'IMAGE_CACHE_MAX_AGE_DAYS',
+            'CLEANUP_PENDING_PAYMENTS_DAYS', 'IMAGE_CACHE_MAX_AGE_DAYS', 'SHORT_LINK_MAX_AGE_DAYS',
             'PAYMENT_LINK_GRACE_PERIOD_DAYS', 'PAYMENT_TOKEN_VALIDITY_DAYS',
             'ACHIEVEMENT_MOVIE_MARATHON_BRONZE', 'ACHIEVEMENT_MOVIE_MARATHON_SILVER', 'ACHIEVEMENT_MOVIE_MARATHON_GOLD',
             'ACHIEVEMENT_SERIES_BINGER_BRONZE', 'ACHIEVEMENT_SERIES_BINGER_SILVER', 'ACHIEVEMENT_SERIES_BINGER_GOLD',
@@ -417,17 +437,11 @@ def _handle_settings():
                     return jsonify(success=False, message=_('Informe a validade do convite em minutos inteiros, ou 0 para não expirar.')), 400
                 if field in ('AUTO_BOT_SCREENS', 'WHATSAPP_AUTO_SCREENS') and str(value).strip() not in ('0', '1', '2', '3', '4', '5', '6'):
                     return jsonify(success=False, message=_('Informe um número inteiro de 0 a 6 para as telas simultâneas.')), 400
-                if field in numeric_fields: 
-                    # 🚀 OTIMIZAÇÃO: Conversão segura (Evita ValueError e corrupção da DB)
-                    try: 
-                        config_to_update[field] = int(value) if value else 0
-                    except (ValueError, TypeError): 
-                        config_to_update[field] = old_config.get(field, 0)
-                elif field in float_fields:
+                if field in numeric_fields or field in float_fields:
                     try:
-                        config_to_update[field] = float(value) if value not in (None, '') else 0.0
-                    except (ValueError, TypeError):
-                        config_to_update[field] = old_config.get(field, 0.0)
+                        config_to_update[field] = settings_validation.number(field, value, integer=field in numeric_fields)
+                    except ValueError:
+                        return jsonify(success=False, message=_("Confira o valor de %(field)s.", field=field)), 400
                 elif field == 'XP_LEVEL_TABLE':
                     # Tabela de níveis personalizada: sanitiza no servidor (ordena por XP,
                     # remove entradas inválidas/duplicadas, garante que começa em 0 XP)
@@ -489,7 +503,8 @@ def _handle_settings():
             'APP_BASE_URL'
         )
         tautulli_changed = _changed('TAUTULLI_URL', 'TAUTULLI_API_KEY')
-        mp_changed = _changed('MERCADOPAGO_ACCESS_TOKEN', 'MERCADOPAGO_ENABLED', 'MERCADOPAGO_WEBHOOK_SECRET')
+        mp_changed = _changed('MERCADOPAGO_ACCESS_TOKEN', 'MERCADOPAGO_ENABLED', 'MERCADOPAGO_WEBHOOK_SECRET',
+                              'MERCADOPAGO_MIN_AMOUNT', 'APP_BASE_URL')
         overseerr_changed = _changed('OVERSEERR_URL', 'OVERSEERR_API_KEY', 'OVERSEERR_ENABLED')
         # 🐛 A Gates2b tinha sido esquecida na recarga seletiva: as credenciais
         # em memória nunca eram atualizadas ao gravar as configurações.
@@ -540,7 +555,7 @@ def _handle_settings():
         if efi_changed and config_to_update.get("EFI_ENABLED"):
             efi_manager.configure_webhook()
 
-        # Re-agendamento de Tarefas Inteligente
+        failed_jobs = []
         def reschedule_job(job_id, config_key, old_config, new_config, trigger_type='cron'):
             new_value = new_config.get(config_key)
             if new_value and new_value != old_config.get(config_key):
@@ -556,38 +571,36 @@ def _handle_settings():
                         scheduler.reschedule_job(job_id, trigger='interval', seconds=seconds)
                         logger.info(f"Tarefa '{job_id}' reagendada para um intervalo de {seconds} segundos.")
                 except Exception as e:
+                    failed_jobs.append(job_id)
                     logger.error(f"Falha ao reagendar a tarefa '{job_id}': {e}", exc_info=True)
 
         reschedule_job('expiration_notification_job', 'EXPIRATION_NOTIFICATION_TIME', old_config, config_to_update)
         reschedule_job('removal_job', 'BLOCK_REMOVAL_TIME', old_config, config_to_update)
         reschedule_job('cleanup_job', 'CLEANUP_TIME', old_config, config_to_update)
-        reschedule_job('cleanup_image_cache_job', 'IMAGE_CACHE_CLEANUP_TIME', old_config, config_to_update)
         reschedule_job('stream_check_job', 'STREAM_CHECK_INTERVAL_SECONDS', old_config, config_to_update, trigger_type='interval')
 
-        # Backup automático: além de reagendar quando o horário muda, também trata
-        # a ativação/desativação em tempo real (adiciona ou remove o job na hora,
-        # sem precisar reiniciar o serviço).
-        if _changed('BACKUP_ENABLED', 'BACKUP_TIME') and config_to_update.get('BACKUP_ENABLED'):
-            backup_time = config_to_update.get('BACKUP_TIME', '05:00')
+        # Se uma tarefa opcional estava desligada na inicialização, ainda não
+        # existe um job para reagendar. Aplicar também as mudanças do interruptor.
+        from ...scheduler import backup_job, cleanup_image_cache_job
+        for job_id, func, prefix in (
+            ('backup_job', backup_job, 'BACKUP'),
+            ('cleanup_image_cache_job', cleanup_image_cache_job, 'IMAGE_CACHE_CLEANUP'),
+        ):
+            enabled, clock = prefix + '_ENABLED', prefix + '_TIME'
+            if not _changed(enabled, clock):
+                continue
             try:
-                hour, minute = map(int, backup_time.split(':')[:2])
-                tz_str = _get_safe_timezone()
-                from apscheduler.triggers.cron import CronTrigger as _CronTrigger
-                from ...scheduler import backup_job as _backup_job_func
-                scheduler.add_job(
-                    id='backup_job', func=_backup_job_func,
-                    trigger=_CronTrigger(hour=hour, minute=minute, timezone=tz_str),
-                    replace_existing=True, misfire_grace_time=3600
-                )
-                logger.info(f"Tarefa 'backup_job' agendada/atualizada para as {hour:02d}:{minute:02d} ({tz_str}).")
-            except Exception as e:
-                logger.error(f"Falha ao agendar a tarefa 'backup_job': {e}", exc_info=True)
-        elif _changed('BACKUP_ENABLED') and old_config.get('BACKUP_ENABLED'):
-            try:
-                scheduler.remove_job('backup_job')
-                logger.info("Tarefa 'backup_job' removida (backup automático desativado).")
+                if config_to_update.get(enabled):
+                    hour, minute = map(int, config_to_update[clock].split(':')[:2])
+                    scheduler.add_job(
+                        id=job_id, func=func, replace_existing=True, misfire_grace_time=3600,
+                        trigger=CronTrigger(hour=hour, minute=minute, timezone=_get_safe_timezone())
+                    )
+                elif old_config.get(enabled) and scheduler.get_job(job_id):
+                    scheduler.remove_job(job_id)
             except Exception:
-                pass
+                failed_jobs.append(job_id)
+                logger.exception("Falha ao atualizar a tarefa %s.", job_id)
 
         # 🛡️ A gravação das Configurações reescreve preços, URLs e credenciais
         # dos gateways, e até aqui não deixava rasto nenhum: nem no log, nem em
@@ -612,13 +625,17 @@ def _handle_settings():
         else:
             success, message = True, _("Configurações salvas com sucesso.")
 
+        if failed_jobs and success:
+            return jsonify(success=True, warning=True, message=_(
+                "Configurações salvas. Algumas tarefas não foram atualizadas. Confira os logs do sistema."))
         return jsonify({"success": success, "message": message})
 
     # --- GET SETTINGS (Com Ocultação de Chaves Sensíveis) ---
     config_to_send = load_or_create_config()
 
     sensitive_keys = [
-        'SECRET_KEY', 'PLEX_TOKEN',
+        'SECRET_KEY', 'PLEX_TOKEN', 'WEBHOOK_AUTHORIZATION_HEADER', 'DISCORD_WEBHOOK_URL',
+        'WEBHOOK_URL', 'EFI_WEBHOOK_HMAC_SECRET',
         'TELEGRAM_BOT_TOKEN', 'TAUTULLI_API_KEY', 'EFI_CLIENT_SECRET',
         # 🛡️ A chave da API do Jellyfin é uma credencial de administrador do
         # servidor de média — dá acesso a tudo lá dentro. Era a única que

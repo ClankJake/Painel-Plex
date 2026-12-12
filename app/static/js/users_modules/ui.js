@@ -3,7 +3,7 @@
 import * as dom from './dom.js';
 import * as state from './state.js';
 import * as api from './api.js';
-import { i18n, urls } from './config.js';
+import { i18n } from './config.js';
 import { showToast, escapeHTML, formatarData, formatarDataHora } from '../utils.js';
 import { handleInviteAction, handleUserAction } from './handlers.js';
 import * as modals from './modals.js';
@@ -88,6 +88,8 @@ const toggleTabStyles = (element, isActive) => {
 // RENDERIZAÇÃO DE CONVITES
 // ==========================================
 
+let inviteRequest = 0;
+
 /**
  * Carrega a página de convites da aba aberta.
  *
@@ -97,14 +99,19 @@ const toggleTabStyles = (element, isActive) => {
  * ser `verificarConvites()`, que pergunta dois números.
  */
 export async function loadInvites() {
+    const request = ++inviteRequest;
     try {
         const estado = state.activeInviteTab === 'active' ? 'ativos' : 'historico';
         const resposta = await api.listInvites(estado, state.invitePage);
 
-        state.setAllInvitesCache(resposta.invites || []);
+        if (request !== inviteRequest) return;
+        if (!Array.isArray(resposta?.invites)) throw new Error(i18n.syncError);
+        state.setAllInvitesCache(resposta.invites);
         state.setInvitePageCount(resposta.paginas || 1);
         state.setInviteTotal(resposta.total || 0);
         state.setActiveInviteCount(resposta.ativos || 0);
+        dom.inviteCount.textContent = state.activeInviteCount === 1 ? i18n.oneInvite :
+            i18n.activeInvites.replace('{count}', state.activeInviteCount);
 
         // Apagar o último convite de uma página deixava-a vazia com o botão
         // "anterior" ativo e nada para ver.
@@ -115,6 +122,9 @@ export async function loadInvites() {
 
         renderInvites();
     } catch (e) {
+        if (request !== inviteRequest) return;
+        dom.inviteCount.textContent = i18n.error;
+        dom.invitePagination.classList.add('hidden');
         if (dom.inviteListDiv) dom.inviteListDiv.innerHTML = `<p class="text-red-500">${i18n.error}: ${escapeHTML(e.message)}</p>`;
     }
 }
@@ -132,7 +142,7 @@ export async function verificarConvites() {
 
         if (state.activeInviteCount > 0 && ativos < state.activeInviteCount) {
             showToast(i18n.inviteUsedUpdating || 'Um convite foi utilizado! Atualizando...', 'info');
-            await loadStatus(true);
+            return loadStatus(true);
         }
 
         if (ativos !== state.activeInviteCount) {
@@ -270,9 +280,9 @@ function renderInviteCard(details) {
         : '';
 
     return `
-    <div class="flex items-center justify-between p-2 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700/50 border border-gray-100 dark:border-gray-700/30">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700/50 border border-gray-100 dark:border-gray-700/30">
         <div class="flex items-center gap-3 flex-wrap">
-            <span class="font-mono font-bold text-sm text-gray-900 dark:text-white">${safeCode}</span>
+            <span class="font-mono font-bold text-sm break-all text-gray-900 dark:text-white">${safeCode}</span>
             ${noteHtml}
             ${statusHtml} ${trialHtml} ${usageHtml} ${expirationHtml}
         </div>
@@ -294,236 +304,223 @@ function renderInviteCard(details) {
 // RENDERIZAÇÃO DE UTILIZADORES
 // ==========================================
 
-/**
- * Desenha a grelha de utilizadores combinando filtros de Aba, Busca e Ordenação.
- */
-export function renderUserGrid() {
-    let usersToRender = [...state.allUsersCache];
+let currentPage = 1;
+let usersLoaded = false;
+let statusRequest = 0;
 
-    // 1. Filtragem por Aba
-    if (state.viewState.filter === 'active') {
-        usersToRender = usersToRender.filter(u => !u.is_blocked && u.status === 'active');
-    } else if (state.viewState.filter === 'blocked') {
-        usersToRender = usersToRender.filter(u => u.is_blocked);
-    } else if (state.viewState.filter === 'trial') {
-        usersToRender = usersToRender.filter(u => u.is_on_trial && u.trial_end_date && new Date(u.trial_end_date) > new Date());
-    } else if (state.viewState.filter === 'inactive') {
-        usersToRender = usersToRender.filter(u => u.status === 'inactive');
-    }
+const compareNames = new Intl.Collator(pageLocale, { sensitivity: 'base', numeric: true });
+const tabs = {
+    all: () => true,
+    active: ({ user }) => user.status === 'active' && !user.is_blocked,
+    trial: entry => tabs.active(entry) && entry.user.is_on_trial && entry.trial && entry.date && !entry.expired,
+    blocked: ({ user }) => user.is_blocked,
+    inactive: ({ user }) => user.status === 'inactive'
+};
 
-    // 2. Pesquisa de Texto (insensível a maiúsculas E a acentos)
-    const rawTerm = (state.viewState.searchTerm || '').trim();
-    if (rawTerm) {
-        const term = normalizeForSearch(rawTerm);
-        usersToRender = usersToRender.filter(u =>
-            normalizeForSearch(u.username).includes(term) ||
-            normalizeForSearch(u.email).includes(term) ||
-            normalizeForSearch(u.name).includes(term)
-        );
-    }
+// A validade considera a hora exata. "Hoje" e "amanhã" seguem o calendário
+// local, inclusive em dias com mudança de horário de verão.
+const day = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
 
-    // 3. Ordenação Otimizada
-    usersToRender.sort((a, b) => {
-        const order = state.viewState.sortBy;
-        if (order === 'name_asc') return (a.username || '').localeCompare(b.username || '', pageLocale, { sensitivity: 'base' });
-        if (order === 'name_desc') return (b.username || '').localeCompare(a.username || '', pageLocale, { sensitivity: 'base' });
-        
-        if (order.startsWith('exp_')) {
-            const timeA = a.expiration_date ? new Date(a.expiration_date).getTime() : 0;
-            const timeB = b.expiration_date ? new Date(b.expiration_date).getTime() : 0;
-            
-            // Lida com datas inexistentes enviando-as para o fim/início
-            if (!timeA && !timeB) return 0;
-            if (!timeA) return order === 'exp_asc' ? 1 : -1;
-            if (!timeB) return order === 'exp_asc' ? -1 : 1;
-            
-            return order === 'exp_asc' ? (timeA - timeB) : (timeB - timeA);
-        }
-        return 0;
-    });
-
-    // 4. Construção do DOM
-    if (!dom.userGrid) return;
-    dom.userGrid.innerHTML = '';
-    
-    if (usersToRender.length > 0) {
-        const fragment = document.createDocumentFragment();
-        usersToRender.forEach(user => fragment.appendChild(renderUserCard(user)));
-        dom.userGrid.appendChild(fragment);
-    } else {
-        dom.userGrid.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center col-span-full py-10">${i18n.noUsersFound}</p>`;
-    }
+function userEntry(user, now) {
+    const trial = !user.expiration_date && Boolean(user.trial_end_date);
+    const time = Date.parse(user.expiration_date || user.trial_end_date);
+    const date = Number.isFinite(time) ? new Date(time) : null;
+    const days = date ? (day(date) - day(now)) / 86400000 : null;
+    return { user, trial, date, days, expired: date && date <= now };
 }
 
-/**
- * Cria o Node HTML para um único cartão de utilizador.
- */
-function renderUserCard(user) {
-    const card = document.createElement('div');
-    card.className = 'flex flex-col bg-white dark:bg-gray-800 p-4 rounded-lg hover:shadow-xl transition-shadow duration-300 border border-gray-200 dark:border-gray-700';
+function matchesExpiry(entry, expiry) {
+    if (expiry === 'none') return !entry.date;
+    if (expiry === 'expired') return entry.expired;
+    if (expiry === 'today') return !entry.expired && entry.days === 0;
+    if (expiry === 'week') return entry.date && !entry.expired && entry.days <= 7;
+    return true;
+}
 
-    const isInactive = user.status === 'inactive';
-    const sUsername = sanitizeHTML(user.username);
-    const sName = sanitizeHTML(user.name);
-    const sEmail = sanitizeHTML(user.email);
-    
-    // Gerar Avatar Seguro.
-    // A inicial é retirada do nome ORIGINAL: `sUsername` já está escapado, e um
-    // nome começado por "&" daria "&" (o primeiro caráter de "&amp;").
-    const initial = encodeURIComponent((user.username || 'U').trim().charAt(0).toUpperCase() || 'U');
-    const fallbackAvatar = `https://placehold.co/80x80/1F2937/E5E7EB?text=${initial}`;
-    const safeAvatar = sanitizeHTML(user.thumb || fallbackAvatar);
+function sortEntries(a, b) {
+    const { sortBy } = state.viewState;
+    if (sortBy.startsWith('exp_')) {
+        // Sem data sempre no fim, independentemente da direção.
+        if (Boolean(a.date) !== Boolean(b.date)) return a.date ? -1 : 1;
+        if (a.date && a.date.getTime() !== b.date.getTime()) return sortBy === 'exp_asc' ? a.date - b.date : b.date - a.date;
+    }
+    return compareNames.compare(a.user.username, b.user.username) * (sortBy === 'name_desc' ? -1 : 1);
+}
 
-    // Avaliação de Status (Expiração vs Teste)
-    let statusHtml = ''; 
-    if (user.expiration_date) {
-        try {
-            const expDate = new Date(user.expiration_date);
-            const now = new Date();
-            
-            // 🛡️ CORREÇÃO TIMEZONE FRONTEND: Remove as horas de ambas as datas para avaliar puramente os dias
-            const expDateOnly = new Date(expDate.getFullYear(), expDate.getMonth(), expDate.getDate());
-            const todayOnly = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            
-            const daysLeft = Math.round((expDateOnly - todayOnly) / (1000 * 3600 * 24));
-            const isExpired = expDate < now; // Usa a hora exata real para definir se já expirou completamente
-            
-            // Cores: Vermelho se expirado (isExpired = true ou daysLeft < 0), Amarelo se faltarem <= 7 dias.
-            const dateColor = isExpired ? 'text-red-600 dark:text-red-500 font-bold' : (daysLeft <= 7 ? 'text-yellow-600 dark:text-yellow-500 font-bold' : 'text-gray-500 dark:text-gray-400');
-            const labelText = isExpired ? (i18n.expiredOn || 'Vencido em:') : i18n.expiresOn;
+export function renderUserGrid(page = 1) {
+    if (!usersLoaded) return;
+    const { searchTerm, filter, expiry } = state.viewState;
+    const term = normalizeForSearch(searchTerm.trim());
+    const now = new Date();
+    const matches = state.allUsersCache
+        .filter(user => !term || [user.username, user.name, user.email, user.id]
+            .some(value => normalizeForSearch(value).includes(term)))
+        .map(user => userEntry(user, now))
+        .filter(entry => matchesExpiry(entry, expiry));
 
-            statusHtml = `<div class="mt-1 text-xs flex items-center ${dateColor}"><span>${sanitizeHTML(labelText)} ${formatDate(expDate)}</span></div>`;
-        } catch(e) { }
-    } else if (user.trial_end_date) {
-        try {
-            const diffMs = new Date(user.trial_end_date) - new Date();
-            if (diffMs > 0) {
-                const diffHours = Math.floor(diffMs / 3600000);
-                const diffMinutes = Math.round((diffMs % 3600000) / 60000);
-                const remainingTime = diffHours > 0 ? `${diffHours}h ${diffMinutes}m` : `${diffMinutes}m`;
-                statusHtml = `<div class="mt-2 text-xs font-bold bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-300 px-2 py-1 rounded-full inline-flex items-center gap-1"><span>${i18n.inTestWithTime.replace('{remainingTime}', remainingTime)}</span></div>`;
-            } else {
-                 statusHtml = `<div class="mt-2 text-xs font-bold bg-gray-200 text-gray-800 dark:bg-gray-600 dark:text-gray-200 px-2 py-1 rounded-full inline-flex items-center gap-1"><span>${i18n.testFinished}</span></div>`;
-            }
-        } catch(e) { }
+    for (const [key, match] of Object.entries(tabs)) {
+        dom.tabCounts[key].textContent = matches.filter(match).length;
     }
 
-    const extendTrialButton = (user.trial_end_date && !user.expiration_date) ? `
-        <button data-action="extend-trial" title="${i18n.extendTrial}" class="btn text-xs bg-orange-600 hover:bg-orange-700 text-white px-2 py-1">${i18n.extendTrial}</button>
-    ` : '';
+    const entries = matches.filter(tabs[filter]).sort(sortEntries);
+    const size = Number(dom.usersPerPage.value);
+    const total = entries.length;
+    const pages = Math.ceil(total / size);
+    currentPage = Math.max(1, Math.min(page, pages));
+    const start = (currentPage - 1) * size;
+    const visible = entries.slice(start, start + size);
+    dom.userResults.classList.remove('hidden');
+    dom.resetUsers.classList.toggle('hidden', !term && filter === 'all' && expiry === 'all');
+    dom.resultCount.textContent = total > 1
+        ? i18n.resultCount.replace('{start}', start + 1).replace('{end}', start + visible.length).replace('{total}', total)
+        : total ? i18n.oneResult : i18n.zeroResults;
+    dom.userPageLabel.textContent = i18n.userPage.replace('{page}', currentPage).replace('{pages}', pages);
+    dom.userPagination.classList.toggle('hidden', pages <= 1);
+    dom.userPrev.disabled = currentPage === 1;
+    dom.userNext.disabled = currentPage >= pages;
+    if (!total) {
+        dom.userGrid.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center col-span-full py-10">${i18n.noUsersFound}</p>`;
+        return;
+    }
+    dom.userGrid.replaceChildren(...visible.map(renderUserCard));
+}
 
-    const inactiveButtons = `
-        <button data-action="reactivate" title="${i18n.reactivate}" class="btn text-xs bg-green-600 hover:bg-green-700 text-white px-2 py-1 shadow-sm">${i18n.reactivate}</button>
-        <button data-action="copy-payment-link" title="${i18n.copyPaymentLink}" class="p-2 rounded-full text-gray-500 hover:bg-teal-100 dark:hover:bg-teal-500/20 dark:text-teal-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" /></svg></button>
-        <button data-action="delete-permanently" title="${i18n.deletePermanently}" class="btn text-xs bg-red-800 hover:bg-red-700 text-white px-2 py-1 shadow-sm">${i18n.deletePermanently}</button>
-    `;
+export function changeUserPage(step) {
+    renderUserGrid(currentPage + step);
+    dom.userGrid.focus({ preventScroll: true });
+    dom.usersSection.scrollIntoView({ block: 'start' });
+}
 
-    const activeButtons = `
-        <button data-action="renew-month" title="${i18n.addOneMonth}" class="btn text-xs bg-green-600 hover:bg-green-700 text-white px-2 py-1 shadow-sm">${i18n.addOneMonth}</button>
-        ${extendTrialButton}
-        <div class="flex items-center justify-end flex-wrap gap-1">
-            <button data-action="copy-payment-link" title="${i18n.copyPaymentLink}" class="p-2 rounded-full text-gray-500 hover:bg-teal-100 dark:hover:bg-teal-500/20 dark:text-teal-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10.293 3.293a1 1 0 011.414 0l6 6a1 1 0 010 1.414l-6 6a1 1 0 01-1.414-1.414L14.586 11H3a1 1 0 110-2h11.586l-4.293-4.293a1 1 0 010-1.414z" clip-rule="evenodd" /></svg></button>
-            <button data-action="manage-profile" title="${i18n.manageProfileAndExpiration}" class="p-2 rounded-full text-gray-500 hover:bg-green-100 dark:hover:bg-green-500/20 dark:text-green-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10 2a5 5 0 00-5 5v2a2 2 0 00-2 2v5a2 2 0 002 2h10a2 2 0 002-2v-5a2 2 0 00-2-2V7a5 5 0 00-5-5zm0 10a3 3 0 100-6 3 3 0 000 6z" /></svg></button>
-            <button data-action="payment-history" title="${i18n.paymentHistory}" class="p-2 rounded-full text-gray-500 hover:bg-yellow-100 dark:hover:bg-yellow-500/20 dark:text-yellow-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" /></svg></button>
-            <button data-action="manage-libraries" title="${i18n.manageLibraries}" class="p-2 rounded-full text-gray-500 hover:bg-purple-100 dark:hover:bg-purple-500/20 dark:text-purple-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M7 3a1 1 0 000 2h6a1 1 0 100-2H7zM4 7a1 1 0 011-1h10a1 1 0 110 2H5a1 1 0 01-1-1zM2 11a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2-2H4a2 2 0 01-2-2v-4z" /></svg></button>
-            <button data-action="manage-limit" title="${i18n.manageScreenLimit}" class="p-2 rounded-full text-gray-500 hover:bg-blue-100 dark:hover:bg-blue-500/20 dark:text-blue-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 5a2 2 0 012-2h10a2 2 0 012 2v10a2 2 0 01-2-2H5a2 2 0 01-2-2V5zm4 0h6v10H7V5z" clip-rule="evenodd" /></svg></button>
-            ${user.is_blocked ? 
-                `<button data-action="unblock" title="${i18n.unblock}" class="p-2 rounded-full text-gray-500 hover:bg-yellow-100 dark:hover:bg-yellow-500/20 dark:text-yellow-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" /></svg></button>`: 
-                `<button data-action="block" title="${i18n.block}" class="p-2 rounded-full text-gray-500 hover:bg-red-100 dark:hover:bg-red-500/20 dark:text-red-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" /></svg></button>`}
-            <button data-action="remove" title="${i18n.removeUserButton}" class="p-2 rounded-full text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-600 dark:text-gray-400 transition-colors"><svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg></button>
-        </div>
-    `;
+function expirationInfo({ trial, date, days, expired }) {
+    if (!date) return i18n.noExpiration;
+    let label = i18n.expires;
+    if (expired) label = trial ? i18n.testFinished : i18n.expiredLabel;
+    else if (trial) {
+        const minutes = Math.max(1, Math.ceil((date - Date.now()) / 60000));
+        const remaining = minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+        label = i18n.inTestWithTime.replace('{remainingTime}', remaining);
+    } else if (days === 0) label = i18n.dueToday;
+    else if (days === 1) label = i18n.dueTomorrow;
+    else if (days <= 7) label = i18n.dueSoon.replace('{days}', days);
+    const tone = expired ? 'text-rose-700 dark:text-rose-300' :
+        days <= 7 ? 'text-amber-700 dark:text-amber-300' : '';
+    return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatDateTime(date)}</time>`;
+}
 
-    const statusIndicatorColor = isInactive ? 'bg-gray-500' : (user.is_blocked ? 'bg-red-500' : 'bg-green-500');
-    const statusIndicatorTitle = isInactive ? i18n.inactiveTitle : (user.is_blocked ? i18n.blockedTitle : i18n.activeTitle);
+function renderUserCard(entry) {
+    const { user } = entry;
+    const inactive = tabs.inactive(entry);
+    const card = document.createElement('article');
+    card.className = 'min-w-0 border border-gray-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-sm hover:border-blue-300 dark:hover:border-blue-500/70 transition-colors p-3 sm:p-4';
+    const name = user.username || user.name || String(user.id);
+    const initial = Array.from(name.trim())[0] || '?';
+    const status = inactive ? i18n.inactiveTitle : user.is_blocked ? i18n.blockedTitle :
+        tabs.trial(entry) ? i18n.trial : i18n.activeTitle;
+    const color = inactive ? 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200' :
+        user.is_blocked ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' :
+        tabs.trial(entry) ? 'bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300' :
+        'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+    const screens = Number(user.screen_limit);
+    const limit = screens > 0 ? `${screens} ${screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : i18n.unlimited;
 
+    const action = (id, label, style = 'bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100') =>
+        `<button type="button" data-action="${id}" class="rounded-lg px-1 sm:px-2.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${style}">${escapeHTML(label)}</button>`;
+    const danger = 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/25 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300';
+    const primary = 'bg-blue-600 hover:bg-blue-700 text-white';
+    const extra = [action('payment-history', i18n.paymentHistory)];
+    if (inactive) {
+        extra.push(action('delete-permanently', i18n.deletePermanently, danger));
+    } else {
+        extra.push(action('manage-libraries', i18n.libraries), action('manage-limit', i18n.screenLimit));
+        if (entry.trial) extra.push(action('extend-trial', i18n.extendTrial));
+        extra.push(user.is_blocked ? action('unblock', i18n.unblock) : action('block', i18n.block, danger));
+        extra.push(action('remove', i18n.removeUserButton, danger));
+    }
+
+    card.setAttribute('aria-label', name);
     card.innerHTML = `
-        <div class="flex items-start flex-1">
-            <img src="${safeAvatar}" alt="" loading="lazy" class="user-avatar w-16 h-16 rounded-full mr-4 border border-gray-200 dark:border-gray-700 object-cover bg-gray-100 dark:bg-gray-900">
-            <div class="flex-1 min-w-0">
-                <div class="flex items-center gap-2">
-                    <div class="w-3 h-3 rounded-full ${statusIndicatorColor} shadow-sm flex-shrink-0" title="${statusIndicatorTitle}"></div>
-                    <p class="font-semibold text-gray-900 dark:text-white text-lg truncate">${sUsername}</p>
-                </div>
-                ${sName ? `<p class="text-sm text-gray-600 dark:text-gray-300 font-medium truncate">${sName}</p>` : ''}
-                <p class="text-sm text-gray-500 dark:text-gray-400 truncate">${sEmail}</p>
-                ${statusHtml}
-                ${user.screen_limit > 0 ? `<div class="mt-2 text-xs font-bold bg-blue-100 text-blue-800 dark:bg-blue-500/30 dark:text-blue-200 border border-blue-200 dark:border-blue-400/30 px-2.5 py-1 rounded-full inline-block">${user.screen_limit} ${user.screen_limit > 1 ? i18n.screenPlural : i18n.screenSingular}</div>` : ''}
+        <div class="flex items-start gap-2 sm:gap-3 lg:min-h-16">
+            <div aria-hidden="true" class="relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 grid place-items-center overflow-hidden rounded-full font-bold text-lg bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">
+                ${escapeHTML(initial.toUpperCase())}
+                ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">` : ''}
             </div>
+            <div class="flex-1 min-w-0">
+                <h3 class="font-bold text-gray-900 dark:text-white truncate" title="${escapeHTML(name)}">${escapeHTML(name)}</h3>
+                ${user.name && user.name !== name ? `<p class="text-sm text-gray-600 dark:text-gray-300 truncate" title="${escapeHTML(user.name)}">${escapeHTML(user.name)}</p>` : ''}
+                <p class="text-sm text-gray-500 dark:text-gray-400 break-all">${escapeHTML(user.email || user.id)}</p>
+            </div>
+            <span class="text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
         </div>
-        <div class="${isInactive ? 'flex flex-wrap items-center justify-end gap-1' : 'flex flex-wrap items-center justify-between gap-1'} mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
-            ${isInactive ? inactiveButtons : activeButtons}
+        <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-2.5 border-y border-gray-100 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300">
+            <span class="tabular-nums">${expirationInfo(entry)}</span>
+            <span class="inline-flex items-center gap-1.5">
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                ${limit}
+            </span>
         </div>
-    `;
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+            ${inactive ? action('reactivate', i18n.reactivate, primary) : action('manage-profile', i18n.profile, primary)}
+            ${inactive ? '' : action('renew-month', i18n.addOneMonth, 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40')}
+            ${action('copy-payment-link', i18n.paymentLink)}
+            <button type="button" aria-expanded="false" class="flex items-center justify-center gap-1 text-xs font-semibold text-gray-700 dark:text-gray-200 p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 sm:ml-auto">
+                ${i18n.moreActions}
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+        </div>
+        <div class="hidden flex flex-wrap gap-2 pt-3">${extra.join('')}</div>`;
 
-    // 🐛 CORREÇÃO: o fallback do avatar estava num atributo `onerror` inline que
-    // voltava a apontar para o mesmo endereço externo. Se esse endereço também
-    // falhasse (rede fechada, servidor em baixo), o `onerror` disparava sem fim.
-    // Agora é ligado por JS e desliga-se após a primeira tentativa.
-    const avatarImg = card.querySelector('.user-avatar');
-    if (avatarImg) {
-        avatarImg.onerror = () => {
-            avatarImg.onerror = null;
-            if (avatarImg.src !== fallbackAvatar) avatarImg.src = fallbackAvatar;
-        };
-    }
-
-    // Vincula a ação de clique nos botões recém-criados
-    card.querySelectorAll('button').forEach(button => {
-        button.onclick = () => handleUserAction(button.dataset.action, user);
+    card.querySelector('[data-action="copy-payment-link"]').title = i18n.copyPaymentLink;
+    card.querySelector('img')?.addEventListener('error', event => event.target.remove(), { once: true });
+    const toggle = card.querySelector('[aria-expanded]');
+    toggle.addEventListener('click', () => {
+        const hidden = card.lastElementChild.classList.toggle('hidden');
+        toggle.setAttribute('aria-expanded', String(!hidden));
+        toggle.querySelector('svg').classList.toggle('rotate-180', !hidden);
     });
-
+    card.addEventListener('click', async event => {
+        const button = event.target.closest('button[data-action]');
+        if (!button || button.disabled) return;
+        if (button.dataset.action !== 'copy-payment-link') {
+            handleUserAction(button.dataset.action, user);
+            return;
+        }
+        button.disabled = true;
+        try {
+            await handleUserAction(button.dataset.action, user);
+        } finally {
+            button.disabled = false;
+        }
+    });
     return card;
 }
 
-// ==========================================
-// CICLO DE VIDA (REFRESH E STATUS)
-// ==========================================
-
-/**
- * Atualiza todos os dados do painel, incluindo utilizadores e convites.
- */
 export async function loadStatus(force = false) {
-    if (dom.refreshButton) {
-        dom.refreshButton.disabled = true;
-        const icon = dom.refreshButton.querySelector('svg');
-        if (icon) icon.classList.add('animate-spin');
-    }
-    if (dom.userGrid) dom.userGrid.setAttribute('aria-busy', 'true');
-
+    const request = ++statusRequest;
+    dom.refreshButton.disabled = true;
+    dom.refreshButton.querySelector('svg').classList.add('animate-spin');
+    dom.userGrid.setAttribute('aria-busy', 'true');
+    dom.userLoadError.classList.add('hidden');
+    loadInvites();
     try {
         const data = await api.fetchStatus(force);
-        state.setAllUsersCache(data.users || []);
+        if (request !== statusRequest) return;
+        if (!Array.isArray(data?.users)) throw new Error(i18n.loadingUsersFailed);
+        state.setAllUsersCache(data.users);
         state.setAllLibraries(data.libraries || []);
         state.setTelegramEnabled(data.telegram_enabled);
         state.setDiscordEnabled(data.discord_enabled);
-        
-        updateTabCounts();
-        renderUserGrid();
-        await loadInvites(); 
-    } catch (e) {
-        if (dom.userGrid) {
-            dom.userGrid.innerHTML = `<p class="text-red-500 text-center font-semibold col-span-full py-10">${i18n.loadingUsersFailed} <br><span class="text-sm font-normal">${escapeHTML(e.message)}</span></p>`;
-        }
+        usersLoaded = true;
+        renderUserGrid(currentPage);
+    } catch {
+        if (request !== statusRequest) return;
+        if (!usersLoaded) dom.userGrid.replaceChildren();
+        dom.userLoadError.querySelector('span').textContent = usersLoaded ? i18n.staleUsers : i18n.loadingUsersFailed;
+        dom.userLoadError.classList.remove('hidden');
     } finally {
-        if (dom.refreshButton) {
+        if (request === statusRequest) {
             dom.refreshButton.disabled = false;
-            const icon = dom.refreshButton.querySelector('svg');
-            if (icon) icon.classList.remove('animate-spin');
+            dom.refreshButton.querySelector('svg').classList.remove('animate-spin');
+            dom.userGrid.setAttribute('aria-busy', 'false');
         }
-        if (dom.userGrid) dom.userGrid.setAttribute('aria-busy', 'false');
     }
-}
-
-/**
- * Atualiza os emblemas numéricos (badges) nos botões das abas superiores.
- */
-export function updateTabCounts() {
-    if (!dom.countAll) return;
-    
-    dom.countAll.textContent = state.allUsersCache.length;
-    dom.countActive.textContent = state.allUsersCache.filter(u => !u.is_blocked && u.status === 'active').length;
-    dom.countBlocked.textContent = state.allUsersCache.filter(u => u.is_blocked).length;
-    dom.countTrial.textContent = state.allUsersCache.filter(u => u.is_on_trial && u.trial_end_date && new Date(u.trial_end_date) > new Date()).length;
-    dom.countInactive.textContent = state.allUsersCache.filter(u => u.status === 'inactive').length;
 }

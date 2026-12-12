@@ -48,7 +48,7 @@ export async function getUsersForSelection() {
  */
 export async function deleteLog(logId) {
     const { urls } = state;
-    const url = urls.deleteLogBaseUrl.replace('0', logId);
+    const url = urls.deleteLogBaseUrl.replace(/0$/, logId);
     return await fetchAPI(url, 'DELETE');
 }
 

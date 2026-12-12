@@ -421,7 +421,19 @@ def get_payment_options():
         "mercadopago": config.get("MERCADOPAGO_ENABLED"),
         "gates2b": config.get("GATES2B_ENABLED")
     }
+    credit = 0
+    if config.get("REFERRAL_ENABLED"):
+        owner_id = profile_from_token.media_user_id if is_public_request else normalize_user_id(current_user.id)
+        credit = extensions.data_manager.get_available_referral_credit(owner_id)
+    # O link público mostra só o abatimento aplicável ao plano, nunca o saldo total.
+    amounts = {"available_credit": credit}
+    if is_public_request:
+        amounts = {"payable_prices": {
+            plan: round(max(0.0, float(price) - credit), 2)
+            for plan, price in available_prices.items()
+        }}
     return jsonify({
+        **amounts,
         "success": True, "prices": available_prices, "providers": enabled_providers,
         "can_downgrade": True,
         # Indica que subir de plano agora exige o pro-rata (renovação a preço
@@ -432,8 +444,10 @@ def get_payment_options():
 @payments_api_bp.route('/validate-coupon', methods=['POST'])
 @limiter.limit("5 per minute", override_defaults=False)
 def validate_coupon_route():
-    data = request.json or {}
-    
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(success=False, message=_("Dados inválidos.")), 400
+
     token = data.get('token') or request.args.get('token')
     if not token and request.referrer and '/pay/' in request.referrer:
         token = request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
@@ -444,8 +458,7 @@ def validate_coupon_route():
         profile = extensions.data_manager.perfil_por_payment_token(token)
         if profile:
             media_user_id = profile.media_user_id
-            
-    if not media_user_id and current_user.is_authenticated:
+    elif current_user.is_authenticated:
         media_user_id = normalize_user_id(current_user.id)
         
     if not media_user_id:
@@ -454,9 +467,38 @@ def validate_coupon_route():
     if not data.get('code') or data.get('screens') is None:
         return jsonify({"success": False, "message": "Código e plano são obrigatórios."}), 400
 
-    return jsonify(extensions.pricing_manager.calculate_price(
-        screens=data.get('screens'), coupon_code=data.get('code'), media_user_id=media_user_id
-    ))
+    prorata = data.get('proration') is True and not token and current_user.is_authenticated
+    calculation = extensions.pricing_manager.calculate_price(
+        screens=data.get('screens'), coupon_code=data.get('code'), media_user_id=media_user_id,
+        apply_referral_credit=not prorata and data.get('include_credit') is True
+    )
+    if token:
+        calculation.pop('referral_credit_available', None)
+        if calculation.get('success'):
+            calculation['discounted_price'] = round(calculation['discounted_price'], 2)
+    if prorata and calculation.get('success'):
+        try:
+            screens = int(data['screens'])
+        except (ValueError, TypeError):
+            return jsonify(success=False, message=_("Número de telas inválido.")), 400
+        quote = extensions.pricing_manager.calculate_upgrade_proration(media_user_id, screens)
+        if not quote.get('eligible'):
+            return jsonify(success=False, message=quote.get('reason') or _("Upgrade não disponível.")), 400
+        calculation['discounted_price'] = _valor_upgrade(quote, calculation)
+        calculation['original_price'] = quote['amount']
+    return jsonify(calculation)
+
+
+def _valor_upgrade(quote, calculation):
+    """Mesma proporção de desconto na prévia da conta e na cobrança."""
+    if quote.get('is_free'):
+        return 0.0
+    original = calculation.get('original_price') or 0
+    if not calculation.get('coupon_applied') or original <= 0:
+        return quote['amount']
+    desconto = 1 - calculation['discounted_price'] / original
+    return round(max(0.0, quote['amount'] * (1 - desconto)), 2)
+
 
 @payments_api_bp.route('/upgrade-quote', methods=['POST'])
 @login_required
@@ -493,8 +535,7 @@ def create_charge_route():
         profile_model = extensions.data_manager.perfil_por_payment_token(token)
         if profile_model:
             media_user_id, username = profile_model.media_user_id, profile_model.username
-            
-    if not media_user_id and current_user.is_authenticated:
+    elif current_user.is_authenticated:
         media_user_id, username = normalize_user_id(current_user.id), current_user.username
     
     if not media_user_id:
@@ -603,27 +644,23 @@ def _criar_cobranca_do_usuario(data, media_user_id, username):
     # registado no pagamento e só sai do saldo quando o pagamento for confirmado.
     referral_credit_to_use = float(price_calculation.get("referral_credit_applied") or 0)
 
-    # No upgrade pro-rata o preço é o valor proporcional, não o do plano. Cupões e
-    # crédito de indicações NÃO se acumulam aqui: o valor já é reduzido, e somar
-    # descontos permitiria fazer upgrade por quase nada.
     if is_proration_request and proration_quote:
-        # O preço base passa a ser o valor PROPORCIONAL. Se houver cupão válido,
-        # o desconto é aplicado sobre essa diferença (e não sobre o preço cheio do
-        # plano) — assim um cupão de 100% torna o upgrade gratuito, sem transformar
-        # o pedido numa renovação de mês inteiro.
-        final_price = proration_quote['amount']
+        final_price = _valor_upgrade(proration_quote, price_calculation)
         if price_calculation.get('coupon_applied'):
-            desconto_ratio = 0.0
-            original = price_calculation.get('original_price') or 0
-            if original > 0:
-                desconto_ratio = 1 - (price_calculation.get('discounted_price', 0) / original)
-            final_price = round(max(0.0, final_price * (1 - desconto_ratio)), 2)
             logger.info(
                 f"Cupão '{coupon_code}' aplicado ao upgrade pro-rata de '{username}': "
                 f"R$ {proration_quote['amount']:.2f} -> R$ {final_price:.2f}"
             )
         # Crédito de indicações não se acumula aqui (o valor já é reduzido).
         referral_credit_to_use = 0.0
+
+    # O saldo reservado e os preços podem mudar entre abrir o link e confirmar.
+    # O valor do navegador nunca define a cobrança: apenas impede uma divergência.
+    if 'expected_cents' in data:
+        final_price = round(final_price, 2)
+        if data['expected_cents'] != round(final_price * 100):
+            return jsonify(success=False, price_changed=True,
+                           message=_("O total mudou. Atualize os valores e confira o total antes de continuar.")), 409
 
     # 🔼 UPGRADE PRO-RATA COM VALOR ZERO (ex: cupão de 100%, ou diferença abaixo do
     # mínimo). Este ramo TEM de vir antes do bloco de renovação gratuita: sem ele, um
@@ -790,8 +827,10 @@ def get_payment_status_route(txid):
             "user_status": profile.get('status', 'unknown') if profile else 'unknown',
             "invite_link": profile.get('pending_invite_link') if profile else None
         })
-    if payment.get('status') == 'PROCESSANDO':
-        return jsonify({"success": True, "status": "PROCESSANDO"})
+    # Só cobranças ativas podem iniciar o processamento. Uma confirmação
+    # bancária posterior não desfaz uma falha ao renovar a assinatura.
+    if payment.get('status') in ('PROCESSANDO', 'FALHOU', 'EXPIRADA', 'CANCELADA'):
+        return jsonify({"success": True, "status": payment['status']})
 
     provider = payment.get('provider', 'EFI') 
     is_confirmed = False

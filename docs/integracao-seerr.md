@@ -163,10 +163,15 @@ Com o módulo ativo, o painel mantém o Seerr sincronizado:
 
 - **Ao aceitar um convite** — se a opção *"Acesso ao Seerr"* estiver marcada no
   convite, o usuário é importado para o Seerr automaticamente.
-- **Ao remover um usuário** — a conta correspondente no Seerr também é
-  removida.
+- **Ao remover um usuário do Plex**, o painel remove a conta correspondente
+  no Seerr e mantém a permissão no perfil local.
+- **Ao reativar uma conta** por renovação ou pelo painel, o usuário volta a
+  ser importado se tinha *Acesso ao Seerr*. Se o Plex enviar um novo convite,
+  a importação aguarda o aceite. Quem aceita pelo e-mail pode entrar no painel
+  para confirmar o retorno ou aguardar a sincronização de perfis.
 
-A correspondência é sempre feita pelo **e-mail**.
+A importação usa o ID da conta no Plex ou no Jellyfin. Se o Seerr estiver
+indisponível, a reativação continua válida e o painel registra a falha no log.
 
 ---
 

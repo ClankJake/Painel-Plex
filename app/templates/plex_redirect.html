@@ -69,6 +69,7 @@
                 window.location.replace(plexAuthUrl);
 
             } catch (error) {
+                window.opener?.postMessage({ type: 'plexAuthError' }, window.location.origin);
                 console.error("Erro no fluxo de autenticação do Plex:", error);
                 document.getElementById('loading-container').classList.add('hidden');
                 document.getElementById('error-message').textContent = error.message;

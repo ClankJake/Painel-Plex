@@ -7,8 +7,8 @@ export const state = {
     i18n: {},
     monthlyRevenueChart: null,
     userStatusChart: null,
-    activeTimers: {}, // Relógios de reprodução das sessões ativas (ver stream_timers.js)
-    timeAgoInterval: null,
+    activeTimers: Object.create(null), // Relógios de reprodução das sessões ativas (ver stream_timers.js)
+    streamCount: undefined,
     allUsersForSelection: [], // Cache para lista de usuários
     selectedUserIds: new Set(), // Estado para armazenar IDs selecionados
     safetyTimeout: null, // **NOVO**: Temporizador de segurança para o envio em massa
@@ -35,7 +35,24 @@ export const dom = {
     revenueCanvas: null,
     userStatusCanvas: null,
     systemHealthContainer: null,
-    activeStreamsSection: null,
+    streamCount: null,
+    streamUpdated: null,
+    streamRefresh: null,
+    streamFilters: null,
+    streamSearch: null,
+    streamFilter: null,
+    streamEmpty: null,
+    streamError: null,
+    auditSearch: null,
+    auditReason: null,
+    auditRefresh: null,
+    auditReset: null,
+    auditResults: null,
+    auditPagination: null,
+    auditPrev: null,
+    auditNext: null,
+    auditPage: null,
+    auditError: null,
     activeStreamsContainer: null,
     userSelectionModal: null, 
 };
@@ -69,7 +86,24 @@ export function initConfig() {
     dom.revenueCanvas = document.getElementById('monthlyRevenueChart');
     dom.userStatusCanvas = document.getElementById('userStatusChart');
     dom.systemHealthContainer = document.getElementById('systemHealthContainer');
-    dom.activeStreamsSection = document.getElementById('active-streams-section');
+    dom.streamCount = document.getElementById('streamCount');
+    dom.streamUpdated = document.getElementById('streamUpdated');
+    dom.streamRefresh = document.getElementById('streamRefresh');
+    dom.streamFilters = document.getElementById('streamFilters');
+    dom.streamSearch = document.getElementById('streamSearch');
+    dom.streamFilter = document.getElementById('streamFilter');
+    dom.streamEmpty = document.getElementById('streamEmpty');
+    dom.streamError = document.getElementById('streamError');
+    dom.auditSearch = document.getElementById('auditSearch');
+    dom.auditReason = document.getElementById('auditReason');
+    dom.auditRefresh = document.getElementById('auditRefresh');
+    dom.auditReset = document.getElementById('auditReset');
+    dom.auditResults = document.getElementById('auditResults');
+    dom.auditPagination = document.getElementById('auditPagination');
+    dom.auditPrev = document.getElementById('auditPrev');
+    dom.auditNext = document.getElementById('auditNext');
+    dom.auditPage = document.getElementById('auditPage');
+    dom.auditError = document.getElementById('auditError');
     dom.activeStreamsContainer = document.getElementById('activeStreamsContainer');
     dom.userSelectionModal = document.getElementById('userSelectionModal');
 }

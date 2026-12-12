@@ -402,6 +402,7 @@ class MediaServerBackend(Protocol):
     users: UserDirectory
     invites: AccountProvisioning
     subscriptions: SubscriptionScheduler
+    requests_manager: Any
     sessions: SessionsProvider
 
     # --- Ciclo de vida ---
