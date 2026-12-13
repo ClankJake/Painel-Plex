@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import timedelta, timezone
 from io import BytesIO
+from itertools import chain
 
 import requests
 from PIL import Image, ImageOps
@@ -13,7 +14,8 @@ from .media_server.jellyfin.identity import chave_de
 from ..utils.identity import normalize_user_id
 
 logger = logging.getLogger(__name__)
-POR_SECAO = 3
+TITULOS_POR_SECAO = 10
+POSTERES_POR_SECAO = 3
 
 
 @dataclass
@@ -66,7 +68,7 @@ def _selecionar(linhas, inicio, fim, assinantes=None, normalizar=normalize_user_
 
     ordem = sorted(obras, key=lambda k: (contagem[k], datas[k]), reverse=True)
     resultado = []
-    for chave in ordem[:POR_SECAO]:
+    for chave in ordem[:TITULOS_POR_SECAO]:
         obras[chave].reproducoes = contagem[chave]
         resultado.append(obras[chave])
     return resultado
@@ -126,8 +128,13 @@ def gerar_boletim(stats, config, agora):
     if not novidades and not populares:
         return None
 
+    secoes = [('Novidades da Semana', novidades), ('Os mais assistidos pelos assinantes', populares)]
+    secoes = [(titulo, obras) for titulo, obras in secoes if obras]
+    mosaico = [(titulo, obras[:POSTERES_POR_SECAO]) for titulo, obras in secoes]
+
+    # Só os destaques visuais precisam de pôster e sinopse.
     carregadas = {}
-    for obra in novidades + populares:
+    for obra in chain.from_iterable(obras for _, obras in mosaico):
         chave = (obra.tipo, obra.chave or obra.titulo.casefold())
         if chave in carregadas:
             obra.sinopse, obra.poster = carregadas[chave]
@@ -146,10 +153,8 @@ def gerar_boletim(stats, config, agora):
                 logger.warning("Não foi possível carregar um pôster do boletim.")
         carregadas[chave] = obra.sinopse, obra.poster
 
-    marca = config.get('APP_TITLE') or 'Painel Plex'
-    secoes = [('Novidades da Semana', novidades), ('Os mais assistidos pelos assinantes', populares)]
-    secoes = [(titulo, obras) for titulo, obras in secoes if obras]
+    marca = ' '.join((config.get('APP_TITLE') or 'Painel Plex').split())
     legenda = [f'{marca[:80]} • {agora:%d/%m/%Y}']
     for titulo, obras in secoes:
-        legenda.append(titulo + '\n' + '\n'.join(f'• {o.titulo[:60]}' for o in obras))
-    return renderizar(marca, agora, secoes), '\n\n'.join(legenda)
+        legenda.append(titulo + '\n' + '\n'.join(f'• {o.titulo}' for o in obras))
+    return renderizar(marca, agora, mosaico), '\n\n'.join(legenda)

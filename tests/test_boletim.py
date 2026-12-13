@@ -291,3 +291,71 @@ def test_privado_opcional_sem_duplicar_telefones(db_session, monkeypatch, proved
     chave = {'gowa': 'phone', 'waha': 'chatId', 'evolution': 'number'}[provedor]
     destinos = [c.kwargs['data' if provedor == 'gowa' else 'json'][chave] for c in post.call_args_list]
     assert destinos == ['5511999999996' + sufixo, '5511999999997' + sufixo]
+
+
+def test_dez_titulos_por_secao_e_apenas_tres_posters(monkeypatch):
+    stats = Mock()
+    stats.data_manager.assinantes_do_boletim.return_value = {'1'}
+    stats.api_client.get_recently_added.return_value = {'recently_added': [
+        dict(media_type='movie', title=f'Novo {i}', rating_key=str(i), added_at=FIM-i)
+        for i in range(12, 0, -1)
+    ]}
+    stats.api_client.get_history.return_value = {'data': [
+        dict(media_type='episode', grandparent_title=f'Série {i}', grandparent_rating_key=str(100+i),
+             user_id=1, date=INICIO+i)
+        for i in range(1, 13) for _ in range(13-i)
+    ]}
+    stats.api_client.get_metadata.return_value = dict(summary='Sinopse', thumb='/library/metadata/1/thumb')
+    poster = Mock()
+    renderizar = Mock(return_value=b'jpeg')
+    monkeypatch.setattr(boletim, '_poster', poster)
+    monkeypatch.setattr(boletim, 'renderizar', renderizar)
+    _, legenda = boletim.gerar_boletim(stats, {}, AGORA)
+    _, novidades, populares = legenda.split('\n\n')
+    assert novidades.splitlines() == ['Novidades da Semana'] + [f'• Novo {i}' for i in range(1, 11)]
+    assert populares.splitlines() == ['Os mais assistidos pelos assinantes'] + [f'• Série {i}' for i in range(1, 11)]
+    assert [[obra.titulo for obra in obras] for _, obras in renderizar.call_args.args[2]] == [
+        ['Novo 1', 'Novo 2', 'Novo 3'], ['Série 1', 'Série 2', 'Série 3']]
+    assert stats.api_client.get_metadata.call_count == poster.call_count == 6
+
+
+def test_legendas_por_canal_preservam_as_duas_listas_e_o_teste(monkeypatch):
+    config = dict(TELEGRAM_ENABLED=True, TELEGRAM_BOT_TOKEN='token', WEEKLY_TELEGRAM_CHATS='-100',
+                  WEEKLY_DISCORD=True, DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test',
+                  WEEKLY_WEBHOOK=True, WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test',
+                  WHATSAPP_ENABLED=True, WHATSAPP_INSTANCE='conta', WHATSAPP_API_URL='https://api.test',
+                  WEEKLY_WHATSAPP_GROUPS='123@g.us')
+    titulos = ['• Curta'] + [f'• Obra {i:02} ' + '🎬 Ação ' * 30 for i in range(1, 20)]
+    legenda = ('Painel • 04/09/2026\n\nNovidades da Semana\n' + '\n'.join(titulos[:10])
+               + '\n\nOs mais assistidos pelos assinantes\n' + '\n'.join(titulos[10:]))
+    notificador = NotifierManager()
+    bot = Mock()
+    monkeypatch.setattr(notificador, '_get_bot', lambda config: bot)
+    post = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr('requests.post', post)
+    assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', legenda) == 4
+    boletim_envio.enviar_teste(notificador, config, '5511999999999', b'jpeg', legenda)
+    whats, discord, webhook, teste = [chamada.kwargs for chamada in post.call_args_list]
+    curta = whats['json']['caption']
+    longa = webhook['json']['content']
+    assert bot.send_photo.call_args.kwargs['caption'] == curta
+    assert json.loads(discord['data']['payload_json'])['content'] == longa
+    assert len(longa) > len(curta)
+    assert teste['json']['caption'].startswith('[TESTE] ')
+    for texto, limite in [(curta, 1024), (longa, 2000), (teste['json']['caption'], 1024)]:
+        assert len(texto.encode('utf-16-le')) // 2 <= limite
+        _, novidades, populares = texto.split('\n\n')
+        assert novidades.splitlines()[:2] == ['Novidades da Semana', '• Curta']
+        assert populares.splitlines()[0] == 'Os mais assistidos pelos assinantes'
+        assert len(novidades.splitlines()) == len(populares.splitlines()) == 11
+        assert texto.endswith('…') and '�' not in texto
+        linhas = [linha for linha in texto.splitlines() if linha.startswith('• Obra')]
+        assert [linha[:9] for linha in linhas] == [linha[:9] for linha in titulos[1:]]
+
+
+def test_legenda_exata_e_secao_unica():
+    cabecalho = 'Painel • 04/09/2026\n\nNovidades da Semana\n• '
+    texto = cabecalho + 'A' * (1024 - len(cabecalho))
+    assert boletim_envio._ajustar_legenda(texto, 'Telegram') == texto
+    assert boletim_envio._ajustar_legenda(texto + 'B', 'WhatsApp') == texto[:-1] + '…'
+    assert boletim_envio._ajustar_legenda(texto + 'B', 'Discord') == texto + 'B'

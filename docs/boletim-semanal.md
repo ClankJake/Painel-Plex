@@ -25,10 +25,14 @@ O boletim não usa o chat administrativo do Telegram. Uma falha de envio é regi
 
 ## Como o painel escolhe os títulos
 
-- **Novidades da Semana** mostra até três obras distintas entre as 250 adições mais recentes. Episódios novos contam como novidade da série.
-- **Os mais assistidos pelos assinantes** mostra até três títulos por número de reproduções registradas. Episódios da mesma série são somados. Em caso de empate, a reprodução mais recente vem primeiro. Entram os perfis ativos do servidor, exceto o administrador, contas bloqueadas, contas em teste e perfis ocultos do ranking. O card não identifica ninguém.
+- **Novidades da Semana** lista até 10 obras distintas entre as 250 adições mais recentes. Episódios novos contam como novidade da série.
+- **Os mais assistidos pelos assinantes** lista até 10 títulos por número de reproduções registradas. Episódios da mesma série são somados. Em caso de empate, a reprodução mais recente vem primeiro. Entram os perfis ativos do servidor, exceto o administrador, contas bloqueadas, contas em teste e perfis ocultos do ranking. O card não identifica ninguém.
 - O histórico segue a fonte de estatísticas do painel. No Plex, o Tautulli tem preferência quando configurado. Sem ele, o Plex registra itens marcados como vistos. No Jellyfin, o plugin Playback Reporting registra repetições. Sem ele, o servidor informa apenas a última reprodução por usuário e item. Valem os limites de histórico da fonte.
 - Se faltar um pôster ou uma sinopse, o card usa uma indicação visual ou textual. Se só uma seção tiver títulos, ela ocupa a edição. Se ambas estiverem vazias, não há envio.
+
+A legenda lista até 20 títulos ao todo. O mosaico exibe os três primeiros de cada seção, com pôsteres e sinopses. Se a legenda ficar longa, o painel abrevia os nomes maiores com reticências, preservando a ordem e as duas listas. O cálculo inclui o nome do painel, a data, as quebras de linha e, no teste, o prefixo `[TESTE]`.
+
+O painel usa um teto de 1.024 caracteres para a legenda da foto no Telegram e no WhatsApp e de 2.000 para o texto do Discord e do webhook genérico. O teto do webhook é uma escolha do painel, pois cada receptor pode impor seu próprio limite. A contagem usa unidades UTF-16 para reservar espaço suficiente para emojis.
 
 O Pillow monta o card em memória. A imagem Docker inclui a fonte DejaVu Sans. Em instalações manuais, instale `fonts-dejavu-core` para obter a mesma tipografia.
 

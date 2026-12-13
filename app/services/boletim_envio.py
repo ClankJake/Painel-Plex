@@ -9,10 +9,52 @@ import requests
 from flask_babel import gettext as _
 
 from . import boletim_whatsapp
-from .notifier_manager import HTTP_TIMEOUT
+from .notifier_manager import DISCORD_MAX_CONTENT_LEN, HTTP_TIMEOUT, TELEGRAM_MAX_CAPTION_LEN
 
 logger = logging.getLogger(__name__)
 ARQUIVO = 'boletim.jpg'
+# Margens conservadoras para as diferentes APIs de WhatsApp e para o receptor genérico.
+LIMITES = {
+    'WhatsApp': 1024,
+    'Telegram': TELEGRAM_MAX_CAPTION_LEN,
+    'Discord': DISCORD_MAX_CONTENT_LEN,
+    'Webhook': 2000,
+}
+
+
+def _tamanho(texto):
+    # Contagem conservadora para caracteres como emojis, que usam duas unidades UTF-16.
+    return len(texto.encode('utf-16-le')) // 2
+
+
+def _abreviar(texto, limite):
+    if _tamanho(texto) <= limite:
+        return texto
+    prefixo = texto.encode('utf-16-le')[:2 * (limite - 1)]
+    return prefixo.decode('utf-16-le', errors='ignore').rstrip() + '…'
+
+
+def _ajustar_legenda(texto, canal):
+    """Preserva os dois cabeçalhos e divide o espaço entre os títulos mais longos."""
+    limite = LIMITES[canal]
+    tamanho = _tamanho(texto)
+    if tamanho <= limite:
+        return texto
+
+    linhas = texto.split('\n')
+    itens = [i for i, linha in enumerate(linhas) if i and linha.startswith('• ')]
+    # Desconta tudo que é fixo, inclusive quebras de linha e o prefixo de teste.
+    espaco = limite - tamanho + sum(_tamanho(linhas[i]) for i in itens)
+    if not itens or espaco < 3 * len(itens):
+        return _abreviar(texto, limite)
+
+    # As linhas curtas liberam sua sobra para as demais. A ordem de exibição não muda.
+    itens.sort(key=lambda i: _tamanho(linhas[i]))
+    for posicao, i in enumerate(itens):
+        cota = espaco // (len(itens) - posicao)
+        linhas[i] = _abreviar(linhas[i], cota)
+        espaco -= _tamanho(linhas[i])
+    return '\n'.join(linhas)
 
 
 def _lista(valor):
@@ -96,7 +138,8 @@ def _enviar(notificador, config, canal, destino, imagem, legenda):
 
 def enviar_teste(notificador, config, numero, imagem, legenda):
     # Nunca expandir os destinos agendados em um teste.
-    _enviar(notificador, config, 'WhatsApp', numero, imagem, '[TESTE] ' + legenda)
+    texto = _ajustar_legenda('[TESTE] ' + legenda, 'WhatsApp')
+    _enviar(notificador, config, 'WhatsApp', numero, imagem, texto)
 
 
 def _entregas(notificador, config):
@@ -121,9 +164,12 @@ def _entregas(notificador, config):
 
 def enviar_boletim(notificador, config, imagem, legenda):
     entregues = 0
+    legendas = {}
     for canal, destino in _entregas(notificador, config):
         try:
-            _enviar(notificador, config, canal, destino, imagem, legenda)
+            if canal not in legendas:
+                legendas[canal] = _ajustar_legenda(legenda, canal)
+            _enviar(notificador, config, canal, destino, imagem, legendas[canal])
             entregues += 1
         except Exception as erro:
             # URLs, credenciais e IDs podem estar na mensagem de erro do provedor.
