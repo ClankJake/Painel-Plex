@@ -24,6 +24,8 @@ def admin(client, config_file, db_session):
     {'SCREEN_PRICES': {'1': '19,909'}}, {'SCREEN_PRICES': {'duas': '25'}}, {'SCREEN_PRICES': []},
     {'RENEWAL_PRICE': 'dez'}, {'BACKUP_TIME': '25:00'}, {'CLEANUP_TIME': ''},
     {'STREAM_CHECK_INTERVAL_SECONDS': 4}, {'SHORT_LINK_MAX_AGE_DAYS': 1.5},
+    {'RECOMMENDATIONS_TRENDING_LIMIT': 0}, {'RECOMMENDATIONS_TRENDING_LIMIT': 21},
+    {'RECOMMENDATIONS_TRENDING_LIMIT': 1.5},
     {'RECOMMENDATIONS_MIN_PERCENT_WATCHED': 101}, {'XP_PER_MINUTE_WATCHED': 'NaN'},
 ])
 def test_rejeita_alteracao_inteira_sem_gravar_parte(admin, dados):
@@ -107,6 +109,17 @@ def test_falha_inicial_e_gravacao_parcial(tela):
     assert set(posts[0]) == {'APP_TITLE', 'SCREEN_PRICES'}
     assert posts[0]['SCREEN_PRICES']['2'] == '31.50'
     assert p.locator('#saveButton svg').count() == 1
+
+
+def test_altera_so_o_limite_de_titulos_em_alta(tela):
+    p, abrir, posts = tela
+    abrir()
+    p.fill('#settings-search', 'recomendacoes em alta')
+    p.press('#settings-search', 'Enter')
+    p.fill('#RECOMMENDATIONS_TRENDING_LIMIT', '10')
+    p.click('#saveButton')
+    p.wait_for_selector('#review-changes', state='hidden')
+    assert posts == [dict(RECOMMENDATIONS_TRENDING_LIMIT=10)]
 
 
 def test_busca_subaba_e_preserva_edicao_durante_gravacao(tela):

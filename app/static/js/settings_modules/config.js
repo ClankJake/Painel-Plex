@@ -202,6 +202,7 @@ export const fieldMap = {
     'RECOMMENDATIONS_MIN_CO_OCCURRENCE': { type: 'number', default: 2 },
     'RECOMMENDATIONS_MAX_SECTIONS': { type: 'number', default: 4 },
     'RECOMMENDATIONS_ITEMS_PER_SECTION': { type: 'number', default: 8 },
+    'RECOMMENDATIONS_TRENDING_LIMIT': { type: 'number', default: 3 },
     'RECOMMENDATIONS_RESPECT_PRIVACY': { type: 'checkbox', default: true },
     'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT': { type: 'number', default: 40 },
     'TELEGRAM_BULK_MESSAGE_TEMPLATE': { type: 'textarea', default: '' },

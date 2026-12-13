@@ -228,6 +228,7 @@ def load_or_create_config():
             "RECOMMENDATIONS_MIN_CO_OCCURRENCE": 2,
             "RECOMMENDATIONS_MAX_SECTIONS": 4,
             "RECOMMENDATIONS_ITEMS_PER_SECTION": 8,
+            "RECOMMENDATIONS_TRENDING_LIMIT": 3,
             "RECOMMENDATIONS_RESPECT_PRIVACY": True,
             "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
             "WHATSAPP_ENABLED": False,
@@ -454,6 +455,11 @@ def load_or_create_config():
             _set_default("RECOMMENDATIONS_MIN_PERCENT_WATCHED", 25)
             _set_default("RECOMMENDATIONS_MIN_CO_OCCURRENCE", 2)
             _set_default("RECOMMENDATIONS_MAX_SECTIONS", 4)
+            # Até aqui, a aba Em alta usava o mesmo limite das faixas de Para você.
+            limite_anterior = config.get("RECOMMENDATIONS_ITEMS_PER_SECTION")
+            if type(limite_anterior) is not int or not 1 <= limite_anterior <= 20:
+                limite_anterior = 3
+            _set_default("RECOMMENDATIONS_TRENDING_LIMIT", limite_anterior)
             _set_default("RECOMMENDATIONS_ITEMS_PER_SECTION", 8)
             _set_default("RECOMMENDATIONS_RESPECT_PRIVACY", True)
             _set_default("RECOMMENDATIONS_GENRE_LOOKUP_LIMIT", 40)

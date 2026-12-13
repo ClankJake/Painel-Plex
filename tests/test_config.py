@@ -34,6 +34,7 @@ class TestCriacaoInicial:
         assert ficheiro.exists()
         assert config["IS_CONFIGURED"] is False
         assert config["APP_TITLE"] == "Painel Plex"
+        assert config["RECOMMENDATIONS_TRENDING_LIMIT"] == 3
         assert config["SCREEN_PRICES"]["1"] == "10.00"
 
     def test_gera_chaves_secretas(self, config_env):
@@ -96,6 +97,17 @@ class TestMigracaoDeChaves:
         assert config["SCREEN_PRICES"]["6"] == "40.00"
         # O que já estava definido não pode ser alterado.
         assert config["IS_CONFIGURED"] is True
+
+    def test_em_alta_herda_o_limite_anterior_apenas_na_migracao(self, config_env):
+        ficheiro = config_env / "config.json"
+        _write(ficheiro, {"SECRET_KEY": "abc", "RECOMMENDATIONS_ITEMS_PER_SECTION": 12})
+        config_module.load_or_create_config()
+
+        gravado = json.loads(ficheiro.read_text(encoding="utf-8"))
+        assert gravado["RECOMMENDATIONS_TRENDING_LIMIT"] == 12
+        gravado["RECOMMENDATIONS_ITEMS_PER_SECTION"] = 6
+        _write(ficheiro, gravado)
+        assert config_module.load_or_create_config()["RECOMMENDATIONS_TRENDING_LIMIT"] == 12
 
     def test_a_migracao_e_persistida_em_disco(self, config_env):
         ficheiro = config_env / "config.json"

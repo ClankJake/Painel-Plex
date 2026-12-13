@@ -14,6 +14,7 @@ divergiam ao primeiro ajuste, e o JavaScript procura esses ids pelo nome.
 
 import re
 from pathlib import Path
+from time import time
 from unittest.mock import patch
 
 import pytest
@@ -94,6 +95,29 @@ class TestARota:
         dados = resposta.get_json()
         assert dados["success"] is True
         assert dados["reason"] == "ok", "o dono do servidor ficou sem sugestões"
+
+    def test_alterar_em_alta_atualiza_o_cache_sem_alterar_para_voce(self, painel, monkeypatch):
+        historico = [dict(item, date=int(time())) for item in _historico()]
+        historico.extend(
+            dict(historico[-1], user_id=uid, rating_key=str(i), title=f"Filme {i}", thumb=None)
+            for i in range(4, 16) for uid in ("9", "10")
+        )
+        monkeypatch.setattr(FonteFalsa, "get_history", lambda self, **kwargs: {"data": historico})
+        ajustes = "/api/system/settings"
+        rota = "/api/statistics/recommendations"
+        assert painel.post(ajustes, json={
+            "RECOMMENDATIONS_ITEMS_PER_SECTION": 1, "RECOMMENDATIONS_TRENDING_LIMIT": 2,
+        }).status_code == 200
+        antes = painel.get(rota).get_json()
+        assert len(antes["trending"]) == 2
+        assert antes["sections"] and all(len(s["items"]) == 1 for s in antes["sections"])
+
+        assert painel.post(ajustes, json={"RECOMMENDATIONS_TRENDING_LIMIT": 10}).status_code == 200
+        assert painel.get(ajustes).get_json()["RECOMMENDATIONS_TRENDING_LIMIT"] == 10
+        depois = painel.get(rota).get_json()
+        assert len(depois["trending"]) == 10
+        assert not {i["title"] for i in depois["trending"]} & {"Filme 1", "Filme 2"}
+        assert depois["sections"] == antes["sections"]
 
     def test_sao_as_do_PROPRIO_e_nao_as_de_outra_pessoa(self, painel):
         """Ele viu o 1 e o 2; quem os viu também viu o 3."""
