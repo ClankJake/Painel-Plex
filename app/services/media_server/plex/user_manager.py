@@ -14,6 +14,7 @@ from requests.exceptions import RequestException
 from apscheduler.jobstores.base import JobLookupError
 
 from ....extensions import cache
+from ..reativacao import alterar_acesso, serializar_seerr
 from ....utils.log_formatting import describe
 
 logger = logging.getLogger(__name__)
@@ -386,6 +387,7 @@ class PlexUserManager:
         except Exception as e:
             return {"success": False, "message": str(e)}
 
+    @serializar_seerr
     def remove_user(self, media_user_id):
         profile = self.data_manager.get_user_profile(media_user_id)
         if not profile: return {"success": False, "message": _("Usuário não encontrado.")}
@@ -432,22 +434,12 @@ class PlexUserManager:
         self.data_manager.remove_blocked_user(media_user_id)
         self.invalidate_user_cache()
 
+    @serializar_seerr
     def toggle_overseerr_access(self, media_user_id, access: bool):
         user_info = self.get_user_by_id(media_user_id)
         if not user_info: return {"success": False, "message": _("Usuário não encontrado.")}
-        profile = self.data_manager.get_user_profile(media_user_id)
-        
-        if access:
-            result = self.overseerr_manager.import_user(user_info, 'plex')
-        else:
-            # O nome como segunda via: uma conta sem email no Seerr continua a
-            # ser encontrada pela pesquisa nativa.
-            result = self.overseerr_manager.remove_user(
-                user_info.get('email'), username=user_info.get('username')
-            )
-        
+        result = alterar_acesso(self.data_manager, self.overseerr_manager, media_user_id,
+                                access, user_info, 'plex')
         if result.get("success"):
-            profile['overseerr_access'] = access
-            self.data_manager.set_user_profile(media_user_id, profile)
             return {"success": True, "message": "Sucesso."}
         return {"success": False, "message": "Erro."}

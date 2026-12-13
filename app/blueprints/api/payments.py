@@ -19,7 +19,7 @@ from ...config import load_or_create_config
 from ..auth import admin_required
 from ...locks import trava_por_chave
 from ...services import pendencias
-from ...models import UserProfile, PixPayment
+from ...models import UserProfile, PixPayment, Task
 from ...extensions import limiter
 from ...services.data_manager import get_app_timezone, normalize_coupon_code
 from ...utils.log_sanitizer import mask_token
@@ -102,18 +102,56 @@ def _avisar_administrador(titulo, mensagem, link=None):
 
 def _processar_indicacoes_apos_pagamento(media_user_id, *, premiar_indicador=True):
     """Executado depois que o pagamento confirmado já aparece no histórico."""
+    if not load_or_create_config().get('REFERRAL_ENABLED'):
+        return True
+    gestor = extensions.referral_manager
     if premiar_indicador:
-        try:
-            extensions.referral_manager.reward_referrer_on_payment(media_user_id)
-        except Exception:
-            logger.exception("Falha ao processar a recompensa da indicação.")
+        resultado = gestor.reward_referrer_on_payment(media_user_id)
+        if not resultado.get('success'):
+            return False
+    return gestor.liberar_recompensas_retidas(media_user_id).get('success', False)
+
+
+def recuperar_efeito(tipo, alvo):
+    """Cada efeito tem sua própria confirmação. Nenhum deles renova a assinatura."""
+    dados = extensions.data_manager
     try:
-        extensions.referral_manager.liberar_recompensas_retidas(media_user_id)
-    except Exception as e:
-        logger.error(
-            f"Erro ao libertar as recompensas de indicação retidas do utilizador {media_user_id}: {e}",
-            exc_info=True
-        )
+        with trava_por_chave(tipo, alvo, timeout=0):
+            if not pendencias.iniciar(tipo, alvo):
+                return
+            if tipo == 'telas':
+                with trava_por_chave('acesso', alvo):
+                    extensions.db.session.expire_all()
+                    perfil = dados.get_user_profile(alvo)
+                    if perfil and perfil.get('screen_limit') is not None:
+                        if perfil.get('pending_invite_link') or perfil['status'] != 'active':
+                            return
+                        # Um plano mais recente pode ter substituído o do recibo.
+                        resultado = extensions.media_server.update_screen_limit(alvo, perfil['screen_limit'])
+                        if resultado is False or (isinstance(resultado, dict) and not resultado.get('success')):
+                            return
+                    pendencias.concluir(tipo, alvo)
+                    extensions.db.session.commit()
+                return
+
+            pagamento = dados.get_pix_payment(alvo)
+            if not pagamento or pagamento['status'] != 'CONCLUIDA':
+                return
+            uid = pagamento['media_user_id']
+            if tipo == 'pix_token':
+                with trava_por_chave('acesso', uid):
+                    dados.rodar_payment_token(uid, txid=alvo)
+                return
+            if tipo == 'pix_indicacoes':
+                premiar = not pagamento['is_proration'] and pagamento['value'] > 0
+                if _processar_indicacoes_apos_pagamento(uid, premiar_indicador=premiar):
+                    pendencias.concluir(tipo, alvo)
+                    extensions.db.session.commit()
+    except Timeout:
+        return
+    except Exception as erro:
+        extensions.db.session.rollback()
+        logger.warning("Efeito %s pendente para %s (%s).", tipo, mask_token(alvo), type(erro).__name__)
 
 
 def _run_payment_processing_in_thread(app, txid):
@@ -154,8 +192,8 @@ def _aplicar_pagamento(payment):
                 raise ValueError("Upgrade incompatível com o perfil atual.")
             if not dados.concluir_upgrade_pix(txid, uid, limite):
                 return
-            servidor.update_screen_limit(uid, limite)
-        _processar_indicacoes_apos_pagamento(uid, premiar_indicador=False)
+        recuperar_efeito('telas', uid)
+        recuperar_efeito('pix_indicacoes', txid)
         _avisar_upgrade(payment, uid, profile, limite)
         return
 
@@ -171,10 +209,10 @@ def _aplicar_pagamento(payment):
     if not pagamento or pagamento['status'] != 'CONCLUIDA':
         raise RuntimeError("Renovação ainda não aplicada.")
     uid = pagamento['media_user_id']
+    recuperar_efeito('pix_token', txid)
+    recuperar_efeito('telas', uid)
+    recuperar_efeito('pix_indicacoes', txid)
     atualizado = dados.get_user_profile(uid)
-    _processar_indicacoes_apos_pagamento(uid)
-    if not atualizado.get('pending_invite_link'):
-        dados.rodar_payment_token(uid)
     try:
         usuario = servidor.get_user_by_id(uid) or dict(id=uid, username=atualizado['username'], email=atualizado.get('email'))
         servidor.notifier_manager.send_renewal_notification(usuario, vencimento, atualizado)
@@ -564,7 +602,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
                 profile_up = extensions.data_manager.get_user_profile(media_user_id)
                 anterior = profile_up.get('screen_limit')
                 extensions.data_manager.aplicar_upgrade_gratuito(media_user_id, screens, coupon_code)
-                extensions.media_server.update_screen_limit(media_user_id, screens)
+            recuperar_efeito('telas', media_user_id)
 
             logger.info(
                 f"Upgrade pro-rata sem custo para '{username}': {anterior} -> {screens} telas. "
@@ -611,7 +649,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
             recibo = extensions.data_manager.get_pix_payment(pagamento_com_credito['txid'])
             media_user_id = recibo['media_user_id']
 
-            _processar_indicacoes_apos_pagamento(media_user_id, premiar_indicador=False)
+            recuperar_efeito('pix_indicacoes', recibo['txid'])
 
             refreshed_profile = extensions.data_manager.get_user_profile(media_user_id)
             try:
@@ -687,11 +725,17 @@ def get_payment_status_route(txid):
     status = payment['status']
     if status == 'ATIVA' and _consultar_gateway(payment):
         status = 'PROCESSANDO'
-    return jsonify(success=True, status=status, financial_confirmed=status == 'PROCESSANDO', applied=False)
+    revisao = status in _LEGADOS and pendencias.existe('pix_revisao', txid)
+    return jsonify(success=True, status=status, financial_confirmed=status == 'PROCESSANDO' or revisao,
+                   applied=False if not revisao else None, requires_review=revisao)
+
+
+_LEGADOS = ('FALHOU', 'PROCESSANDO', 'EXPIRADA', 'CANCELADA')
+_GATEWAYS = ('EFI', 'MERCADOPAGO', 'GATES2B', 'BPIX')
 
 
 def _confirmar_retorno(payment, provider, valor, moeda='BRL'):
-    if not payment or payment['status'] != 'ATIVA' or payment['provider'] != provider:
+    if not payment or payment['provider'] != provider or payment['status'] not in ('ATIVA', *_LEGADOS):
         return False
     try:
         recebido = Decimal(str(valor))
@@ -700,12 +744,43 @@ def _confirmar_retorno(payment, provider, valor, moeda='BRL'):
     except (InvalidOperation, ValueError):
         logger.warning("Valor divergente ou ausente no retorno %s.", mask_token(payment['txid']))
         return False
+    if payment['status'] in _LEGADOS:
+        # Versões anteriores podiam falhar depois de já prorrogar a assinatura.
+        # O comprovante do banco, sozinho, não prova que falta a renovação.
+        extensions.data_manager.registrar_revisao_pix(payment['txid'], payment['status'])
+        return False
     return _process_successful_payment(payment['txid'])
+
+
+def _confirmar_gates(pagamento, dados):
+    if not isinstance(dados, dict):
+        return False
+    estado = str(dados.get('international_status') or dados.get('status') or '').strip().upper()
+    if estado not in {'PAID', 'PAYMENT_RECEIVED', 'PAGAMENTO REALIZADO', 'APPROVED', 'COMPLETED'}:
+        return False
+    try:
+        if Decimal(str(dados.get('refundedAmount', 0))) != 0:
+            return False
+    except InvalidOperation:
+        return False
+    tentativa = dados.get('lastConfirmedAttempt') or {}
+    if (not isinstance(tentativa, dict) or tentativa.get('paymentMethod', 'PIX') != 'PIX'
+            or tentativa.get('status', 'CONFIRMED') != 'CONFIRMED'):
+        return False
+    if pagamento['provider'] == 'GATES2B':
+        referencia = dados.get('externalReference')
+        if referencia and pagamento.get('external_reference') and referencia != pagamento['external_reference']:
+            return False
+    return _confirmar_retorno(pagamento, pagamento['provider'],
+                              dados.get('grossAmount', dados.get('amount')), dados.get('currency', 'BRL'))
 
 
 def _consultar_gateway(payment):
     provider, txid = payment['provider'], payment['txid']
     try:
+        if provider in ('GATES2B', 'BPIX'):
+            resposta = extensions.gates2b_manager.detail_pix_charge(txid)
+            return resposta.get('success') and _confirmar_gates(payment, resposta.get('data'))
         if provider == 'EFI':
             resposta = extensions.efi_manager.detail_pix_charge(txid)
             dados = resposta.get('data') or {}
@@ -730,8 +805,11 @@ def conciliar_cobrancas():
     """Varre lotes sem depender de o cliente manter a página aberta."""
     global _cursor_conciliacao
     linhas = PixPayment.query.filter(
-        PixPayment.deleted_at.is_(None), PixPayment.status == 'ATIVA',
-        PixPayment.provider.in_(('EFI', 'MERCADOPAGO')),
+        PixPayment.deleted_at.is_(None), PixPayment.status.in_(('ATIVA', *_LEGADOS)),
+        PixPayment.provider.in_(_GATEWAYS),
+        ~extensions.db.session.query(Task.id).filter(
+            Task.name.in_(('pix', 'pix_revisao')), Task.payload == PixPayment.txid
+        ).exists(),
         PixPayment.txid > _cursor_conciliacao,
     ).order_by(PixPayment.txid).limit(8).all()
     for pagamento in linhas:
@@ -893,29 +971,18 @@ def gates2b_webhook():
         # por pagar. Procuramos o identificador em todos os campos conhecidos.
         txid = (
             data.get("chargeId")
-            or data.get("id")
             or data.get("charge_id")
-            or data.get("transaction_pix_id")   # /payments (formato antigo)
+            or data.get("transaction_pix_id")
+            or data.get("id")   # /payments (formato antigo)
         )
 
         # Alguns webhooks encapsulam a cobrança num objeto 'charge'/'data'.
         if not txid:
             interno = data.get("charge") or data.get("data") or {}
             if isinstance(interno, dict):
-                txid = interno.get("id") or interno.get("transaction_pix_id")
+                txid = interno.get("transaction_pix_id") or interno.get("id")
 
-        estado = str(
-            data.get("status")
-            or data.get("international_status")
-            or ((data.get("charge") or data.get("data") or {}).get("status") if isinstance(data.get("charge") or data.get("data"), dict) else "")
-            or ""
-        ).strip().upper()
-
-        # Estados que significam 'pago', nos dois formatos.
-        PAGO = {"PAID", "PAYMENT_RECEIVED", "APPROVED", "COMPLETED", "PAGAMENTO REALIZADO"}
-
-        if txid and estado in PAGO:
-            logger.info(f"Pagamento {mask_token(txid)} confirmado via Webhook Gates2b (estado: {estado}). A iniciar renovação.")
+        if txid:
             from ...services.gates2b_manager import assinatura_retorno
             pagamento = extensions.data_manager.get_pix_payment(str(txid))
             if not pagamento or pagamento['provider'] not in ('GATES2B', 'BPIX'):
@@ -926,10 +993,8 @@ def gates2b_webhook():
                     assinatura_retorno(referencia), assinatura):
                 return jsonify(status="error"), 403
             corpo = data.get('charge') or data.get('data') or data
-            valor = corpo.get('grossAmount', corpo.get('amount', data.get('grossAmount', pagamento['value'])))
-            _confirmar_retorno(pagamento, pagamento['provider'], valor, corpo.get('currency', 'BRL'))
-        elif txid:
-            logger.debug(f"Webhook Gates2b recebido para {mask_token(txid)} com estado '{estado}'. Nenhuma ação necessária.")
+            if isinstance(corpo, dict):
+                _confirmar_gates(pagamento, {**data, **corpo})
         else:
             # Sem identificador não há nada a fazer — registamos para diagnóstico.
             logger.warning(f"Webhook Gates2b sem identificador reconhecível. Campos recebidos: {list(data.keys())}")
@@ -957,10 +1022,13 @@ def get_financial_summary_route():
         "success": True, 
         "summary": extensions.data_manager.get_financial_summary(year, month, renewal_days=renewal_days),
         "pending_review": [
-            dict(txid=p.txid, username=p.username, value=p.value, status=p.status, created_at=p.created_at)
-            for p in PixPayment.query.filter(
-                PixPayment.status.in_(('PROCESSANDO', 'FALHOU')), PixPayment.deleted_at.is_(None)
-            ).order_by(PixPayment.created_at).limit(100)
+            dict(txid=p.txid, username=p.username, value=p.value, status=p.status, created_at=p.created_at,
+                 confirmed_for_review=bool(revisao))
+            for p, revisao in extensions.db.session.query(PixPayment, Task.id).outerjoin(
+                Task, (Task.payload == PixPayment.txid) & (Task.name == 'pix_revisao')
+            ).filter(
+                PixPayment.status.in_(_LEGADOS), PixPayment.deleted_at.is_(None)
+            ).order_by(Task.id.is_(None), PixPayment.created_at).limit(100)
         ],
         "query_date": {"year": year, "month": month}
     })
@@ -988,8 +1056,9 @@ def add_manual_payment_route():
             payment_datetime_str = datetime.now(timezone.utc).isoformat()
 
         payment = extensions.data_manager.add_manual_payment(media_user_id, user['username'], value, desc, payment_datetime_str)
+        pendencias.registrar('pix_indicacoes', payment['txid'])
         extensions.db.session.commit()
-        _processar_indicacoes_apos_pagamento(media_user_id)
+        recuperar_efeito('pix_indicacoes', payment['txid'])
         logger.info(f"Pagamento manual de R$ {value} adicionado com sucesso para '{user['username']}' pelo Admin.")
         audit.registar('pagamento.adicionar_manual', alvo_tipo='pagamento',
                        alvo_id=payment.get('txid') if isinstance(payment, dict) else None,

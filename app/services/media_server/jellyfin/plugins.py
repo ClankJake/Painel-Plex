@@ -50,7 +50,7 @@ def esquecer_o_que_ja_foi_anunciado() -> None:
 
 def plugin_instalado(conn, identificador: str, nome: str, chave_cache: str,
                      mensagem_ao_encontrar: str = "",
-                     mensagem_ao_perder: str = "") -> bool:
+                     mensagem_ao_perder: str = "", *, incerto=False) -> Optional[bool]:
     """O plugin está instalado?
 
     `identificador` é o GUID do plugin e `nome` o seu nome — procura-se pelos
@@ -62,7 +62,7 @@ def plugin_instalado(conn, identificador: str, nome: str, chave_cache: str,
     contar com ele.
     """
     if not conn.connected:
-        return False
+        return incerto
 
     chave = f"{chave_cache}_{conn.api.base_url}"
     guardado = cache.get(chave)
@@ -75,7 +75,7 @@ def plugin_instalado(conn, identificador: str, nome: str, chave_cache: str,
         # existir: tenta-se de novo à próxima, e NÃO se toca no que já foi
         # anunciado — uma falha de rede não pode passar por "o plugin
         # desapareceu".
-        return False
+        return incerto
 
     cache.set(chave, encontrado, timeout=CACHE_SEGUNDOS)
     _anunciar_se_mudou(chave, encontrado, mensagem_ao_encontrar, mensagem_ao_perder)

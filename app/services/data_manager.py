@@ -1123,14 +1123,42 @@ class DataManager:
     def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None, reimportar=False):
         if whatsapp_do_convite:
             profile_data = self._contato_do_convite_whatsapp(media_user_id, whatsapp_do_convite, profile_data)
+        if profile_data.get('overseerr_access') is False and not {'media_user_id', 'payment_token'} <= profile_data.keys():
+            # A revogação local cancela uma importação mesmo com a API fora do ar.
+            if pendencias.concluir('seerr', media_user_id):
+                pendencias.registrar('seerr_remover', media_user_id)
+            pendencias.concluir('seerr_suspenso', media_user_id)
         perfil = self._salvar_perfil(media_user_id, profile_data)
         if reimportar:
             self._agendar_seerr(perfil)
         return perfil
 
+    @db_transaction
+    def definir_permissao_seerr(self, uid, acesso):
+        # Só uma decisão explícita pode substituir uma revogação pendente.
+        pendencias.concluir('seerr', uid)
+        pendencias.concluir('seerr_suspenso', uid)
+        if acesso and self.get_blocked_user(uid):
+            # O bloqueio pode ter sido gravado durante a chamada HTTP.
+            acesso = False
+        if acesso:
+            pendencias.concluir('seerr_remover', uid)
+        else:
+            pendencias.registrar('seerr_remover', uid)
+        return self._salvar_perfil(uid, {'overseerr_access': acesso})
+
+    def _suspender_importacao(self, uid):
+        if pendencias.concluir('seerr', uid):
+            pendencias.registrar('seerr_suspenso', uid)
+            pendencias.registrar('seerr_remover', uid)
+
     def _agendar_seerr(self, perfil):
         if perfil.get('overseerr_access') and not perfil.get('pending_invite_link'):
-            pendencias.registrar('seerr', perfil['media_user_id'])
+            uid = perfil['media_user_id']
+            if self.get_blocked_user(uid):
+                pendencias.registrar('seerr_suspenso', uid)
+            else:
+                pendencias.registrar('seerr', uid)
 
     @db_transaction
     def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False):
@@ -1146,6 +1174,7 @@ class DataManager:
         perfil = self._salvar_perfil(media_user_id, profile_data)
         if reimportar:
             self._agendar_seerr(perfil)
+        pendencias.registrar('pix_indicacoes', txid)
         if coupon_code and not self._registrar_cupom(coupon_code, media_user_id):
             raise ValueError("Cupom indisponível.")
         db.session.add(PixPayment(
@@ -1186,6 +1215,9 @@ class DataManager:
             profile.payment_token_expires_at = _validade_do_payment_token()
         
         for key, value in profile_data.items():
+            if not novo and key == 'overseerr_access' and {'media_user_id', 'payment_token'} <= profile_data.keys():
+                # Uma cópia completa pode preceder a última decisão de acesso.
+                continue
             # Depois da criação, estes campos pertencem às operações de indicação.
             if not novo and key in ('referred_by', 'referral_code', 'referral_rewarded', 'referral_credit'):
                 continue
@@ -1460,7 +1492,7 @@ class DataManager:
         return perfil.with_entities(UserProfile.payment_token).scalar()
 
     @db_transaction
-    def rodar_payment_token(self, media_user_id):
+    def rodar_payment_token(self, media_user_id, *, txid=None):
         """Troca o token depois de um pagamento confirmado.
 
         🛡️ O link já cumpriu o que tinha a fazer. Deixá-lo a funcionar era
@@ -1471,9 +1503,19 @@ class DataManager:
         Quem recarregar a página de pagamento a seguir vê a mensagem de link
         inválido, que já diz o que fazer ("solicite um novo link").
         """
-        perfil = UserProfile.query.get(media_user_id)
+        perfil = db.session.get(UserProfile, media_user_id, populate_existing=True)
         if not perfil:
             return None
+        if txid is not None:
+            tarefa = db.session.get(Task, pendencias.chave('pix_token', txid))
+            if not tarefa or perfil.pending_invite_link:
+                return None
+            esperado = tarefa.result
+            if not pendencias.concluir('pix_token', txid):
+                return None
+            if self._resumo_do_token(perfil.payment_token) != esperado:
+                # Outra renovação já invalidou o link usado neste pagamento.
+                return None
 
         perfil.payment_token = secrets.token_urlsafe(32)
         perfil.payment_token_expires_at = _validade_do_payment_token()
@@ -1563,6 +1605,19 @@ class DataManager:
         return self._row_to_dict(consulta.first())
 
     @db_transaction
+    def registrar_revisao_pix(self, txid, estado):
+        """Guarda uma confirmação legada sem conceder acesso uma segunda vez."""
+        if estado not in ('FALHOU', 'PROCESSANDO', 'EXPIRADA', 'CANCELADA'):
+            return False
+        if not PixPayment.query.filter_by(txid=txid, status=estado, deleted_at=None).update(
+                {PixPayment.status: PixPayment.status}, synchronize_session=False):
+            return False
+        if pendencias.existe('pix', txid) or pendencias.existe('pix_revisao', txid):
+            return False
+        pendencias.registrar('pix_revisao', txid)
+        return True
+
+    @db_transaction
     def confirmar_recebimento_pix(self, txid):
         """Uma única confirmação financeira, recuperável mesmo se o worker cair."""
         mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
@@ -1590,6 +1645,11 @@ class DataManager:
         if not self._concluir_pix(txid, uid):
             raise ValueError("Pagamento já aplicado ou indisponível.")
         perfil = self._salvar_perfil(uid, alteracoes)
+        pendencias.registrar('pix_indicacoes', txid)
+        token = pendencias.registrar('pix_token', txid)
+        token.result = self._resumo_do_token(perfil.get('payment_token'))
+        if alteracoes.get('screen_limit') is not None:
+            pendencias.registrar('telas', uid)
         if reimportar:
             self._agendar_seerr(perfil)
 
@@ -1603,12 +1663,15 @@ class DataManager:
         if codigo and not self._registrar_cupom(codigo, uid):
             raise ValueError("Cupom indisponível.")
         self._salvar_perfil(uid, {'screen_limit': limite})
+        pendencias.registrar('telas', uid)
 
     @db_transaction
     def concluir_upgrade_pix(self, txid, uid, limite):
         if not self._concluir_pix(txid, uid):
             return False
         self._salvar_perfil(uid, {'screen_limit': limite})
+        pendencias.registrar('telas', uid)
+        pendencias.registrar('pix_indicacoes', txid)
         return True
 
     def _concluir_pix(self, txid, uid=None):
@@ -1640,6 +1703,9 @@ class DataManager:
             if mudou:
                 pendencias.concluir('pix', txid)
                 pendencias.concluir('pix_sem_saldo', txid)
+                pendencias.concluir('pix_revisao', txid)
+                pendencias.concluir('pix_indicacoes', txid)
+                pendencias.concluir('pix_token', txid)
             return bool(mudou)
         if status == 'PROCESSANDO':
             return self.confirmar_recebimento_pix(txid)
@@ -2202,6 +2268,7 @@ class DataManager:
             user.blocked_at = datetime.now(timezone.utc).isoformat()
             user.block_reason = reason
             db.session.add(user)
+            self._suspender_importacao(media_user_id)
             db.session.commit()
             
             logger.info(f"Utilizador '{username}' (ID: {media_user_id}) adicionado/atualizado na lista de bloqueados.")
@@ -2213,6 +2280,7 @@ class DataManager:
             if user:
                 user.blocked_at = datetime.now(timezone.utc).isoformat()
                 user.block_reason = reason
+                self._suspender_importacao(media_user_id)
                 db.session.commit()
                 return self._row_to_dict(user)
                 
@@ -2257,6 +2325,11 @@ class DataManager:
         user = BlockedUser.query.get(media_user_id)
         if user:
             db.session.delete(user)
+            if pendencias.concluir('seerr_suspenso', media_user_id):
+                pendencias.concluir('seerr_remover', media_user_id)
+                perfil = self.get_user_profile(media_user_id)
+                if perfil and perfil.get('status') == 'active':
+                    self._agendar_seerr(perfil)
             return True
         return False
             

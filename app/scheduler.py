@@ -73,9 +73,12 @@ def get_app_timezone():
 
 @single_instance_job('recuperar_pix')
 def recuperar_pix():
-    from .blueprints.api.payments import _run_payment_processing_in_thread
+    from .blueprints.api.payments import _run_payment_processing_in_thread, recuperar_efeito
     from .services import pendencias
-    with _app.app_context():
+    with _app.test_request_context('/'):
+        for tipo in ('pix_token', 'pix_indicacoes', 'telas'):
+            for alvo in pendencias.pendentes(tipo):
+                recuperar_efeito(tipo, alvo)
         for txid in pendencias.pendentes('pix'):
             _run_payment_processing_in_thread(_app, txid)
 
@@ -93,7 +96,7 @@ def recuperar_seerr():
     from .services import pendencias
     from .services.media_server.reativacao import tentar_importacao
     with _app.test_request_context('/'):
-        for uid in pendencias.pendentes('seerr'):
+        for uid in pendencias.pendentes('seerr_remover') + pendencias.pendentes('seerr'):
             tentar_importacao(extensions.media_server, uid)
 
 

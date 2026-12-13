@@ -67,8 +67,12 @@ def test_seerr_persiste_e_revalida_permissoes(app, plex, data_manager, monkeypat
     confirmar_retorno(plex.servidor, dados, dados.get_user_profile('42'))
     dados.set_user_profile('42', {'overseerr_access': False})
     scheduler.recuperar_seerr()
-    assert plex.pedido.call_count == 3
+    assert [c.args[0] for c in plex.pedido.call_args_list] == ['POST', 'POST', 'POST', 'GET']
     assert not pendencias.pendentes('seerr')
+    assert pendencias.pendentes('seerr_remover') == ['42']
+    plex.pedido.return_value = {'success': True, 'data': {'results': []}}
+    scheduler.recuperar_seerr()
+    assert not pendencias.pendentes('seerr_remover')
 
 
 def test_login_sincronizacao_e_convite_concorrentes(app, plex, data_manager):

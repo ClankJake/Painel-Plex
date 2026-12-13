@@ -2,6 +2,7 @@
 
 import logging
 import requests
+import re
 import uuid
 import time
 from flask import url_for, current_app
@@ -288,21 +289,31 @@ class Gates2bManager:
             return {"success": False, "message": "Ocorreu um erro ao comunicar com o serviço de pagamentos Gates2b."}
 
     def detail_pix_charge(self, txid):
-        """
-        Verifica o estado de uma cobrança PIX. Para a Gates2b, a confirmação
-        depende primariamente do webhook. Esta função evita fazer polling
-        na API para prevenir erros de 'não encontrado' no log.
-        """
+        """Consulta a conta do gateway. BPIX guardava o id da invoice à parte."""
         if not self.auth_token:
-            return {"success": False, "message": "O serviço de pagamento Gates2b não está configurado."}
-
-        payment = self.data_manager.get_pix_payment(txid)
-        if not payment:
-            logger.warning(f"Pagamento Gates2b com TXID {mask_token(txid)} não encontrado na base de dados local durante a consulta de estado.")
-            return {"success": False, "message": "Pagamento não encontrado localmente."}
-
-        current_status = payment.get('status')
-        if current_status == 'CONCLUIDA':
-            return {"success": True, "data": {"status": "Pagamento realizado"}}
-        else:
-            return {"success": True, "data": {"status": "WAITING_PAYMENT"}}
+            return {"success": False}
+        pagamento = self.data_manager.get_pix_payment(txid)
+        if not pagamento or pagamento.get('provider') not in ('GATES2B', 'BPIX'):
+            return {"success": False}
+        legado = pagamento['provider'] == 'BPIX'
+        chave = pagamento.get('external_reference') if legado else txid
+        if not chave or not re.fullmatch(r'[a-zA-Z0-9_-]{1,128}', str(chave)):
+            return {"success": False}
+        caminho = 'payments' if legado else 'charge/me'
+        try:
+            resposta = requests.get(
+                f"{self.base_url}/{caminho}/{chave}",
+                headers={'Authorization': f'Bearer {self.auth_token}'},
+                timeout=10, allow_redirects=False,
+            )
+            if resposta.status_code != 200:
+                return {"success": False}
+            dados = resposta.json()
+            if not isinstance(dados, dict) or str(dados.get('id')) != str(chave):
+                return {"success": False}
+            if legado and str(dados.get('transaction_pix_id')) != str(txid):
+                return {"success": False}
+            return {"success": True, "data": dados}
+        except (requests.RequestException, ValueError):
+            logger.warning("Falha ao consultar cobrança Gates2b %s.", mask_token(txid))
+            return {"success": False}

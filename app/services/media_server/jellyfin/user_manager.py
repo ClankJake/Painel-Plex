@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from flask_babel import gettext as _
 
 from ....extensions import cache
+from ..reativacao import alterar_acesso, serializar_seerr
 from ....utils.identity import normalize_user_id, same_user
 from ....utils.log_formatting import describe
 from .api_client import JellyfinApiError
@@ -277,6 +278,7 @@ class JellyfinUserManager:
     # REMOÇÃO
     # =========================================================================
 
+    @serializar_seerr
     def remove_user(self, user_id) -> Dict[str, Any]:
         utilizador = self.get_user_by_id(user_id)
         username = utilizador['username'] if utilizador else str(user_id)
@@ -307,6 +309,7 @@ class JellyfinUserManager:
         self.data_manager.set_user_profile(user_id, perfil)
         self.data_manager.remove_blocked_user(user_id)
 
+    @serializar_seerr
     def toggle_overseerr_access(self, user_id, access: bool) -> Dict[str, Any]:
         """Dá ou tira o acesso ao sistema de pedidos (Jellyseerr).
 
@@ -331,15 +334,8 @@ class JellyfinUserManager:
         email = utilizador.get('email') or perfil.get('email')
         nome = utilizador.get('username') or perfil.get('username')
 
-        if access:
-            resultado = self.requests_manager.import_user(
-                {'id': user_id, 'email': email, 'username': nome}, 'jellyfin'
-            )
-        else:
-            resultado = self.requests_manager.remove_user(email, username=nome)
-
+        resultado = alterar_acesso(self.data_manager, self.requests_manager, user_id, access,
+                                   {'id': user_id, 'email': email, 'username': nome}, 'jellyfin')
         if not resultado.get('success'):
             return resultado
-
-        self.data_manager.set_user_profile(user_id, {'overseerr_access': access})
         return {"success": True, "message": resultado.get('message') or _("Acesso atualizado.")}

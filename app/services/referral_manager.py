@@ -265,6 +265,8 @@ class ReferralManager:
                     continue
 
                 resultado = self.reward_referrer_on_payment(indicado_id)
+                if not resultado.get('success'):
+                    return {"success": False, "entregues": entregues}
                 if resultado.get('rewarded'):
                     entregues.append(indicado.get('username'))
 

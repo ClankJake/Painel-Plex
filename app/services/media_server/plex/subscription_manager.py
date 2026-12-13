@@ -215,7 +215,7 @@ class PlexSubscriptionManager:
         # Tem de ser DEPOIS da gravação: a fachada relê o perfil, e antes daqui
         # releria o que ainda estava em disco. Um plano novo que só existisse no
         # painel deixava o `MaxActiveSessions` do Jellyfin no valor antigo.
-        if screens is not None and screens >= 0 and self.plex_manager:
+        if not pagamento_pix and screens is not None and screens >= 0 and self.plex_manager:
             self.plex_manager.update_screen_limit(media_user_id, screens)
 
         # 6. Avisar quem foi reativado

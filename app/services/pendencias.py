@@ -12,13 +12,17 @@ def chave(tipo, alvo):
     return str(uuid5(NAMESPACE_URL, f'painel/{tipo}/{alvo}'))
 
 
+def existe(tipo, alvo):
+    return db.session.get(Task, chave(tipo, alvo), populate_existing=True) is not None
+
+
 def registrar(tipo, alvo):
-    db.session.merge(Task(id=chave(tipo, alvo), name=tipo, payload=str(alvo),
+    return db.session.merge(Task(id=chave(tipo, alvo), name=tipo, payload=str(alvo),
                           status='pending', started_at=None, progress_current=0))
 
 
 def concluir(tipo, alvo):
-    Task.query.filter_by(id=chave(tipo, alvo)).delete(synchronize_session='fetch')
+    return Task.query.filter_by(id=chave(tipo, alvo)).delete(synchronize_session='fetch')
 
 
 def pendentes(tipo, limite=10):

@@ -569,7 +569,11 @@ class JellyfinManager:
         perfil = self.data_manager.get_user_profile(user_id)
         if perfil:
             self.data_manager.set_user_profile(user_id, {'screen_limit': screens})
-        self.stream_limit.definir_limite(user_id, screens)
+        # Ausência confirmada do plugin deixa a imposição a cargo do painel.
+        # Falha de consulta ou de escrita precisa de nova tentativa.
+        disponivel = self.stream_limit.esta_disponivel(incerto=None)
+        if disponivel is None or (disponivel and not self.stream_limit.definir_limite(user_id, screens)):
+            return False
         logger.info(f"Limite de telas para o utilizador ID '{user_id}' atualizado para {screens}.")
 
     def sync_screen_limits(self):
