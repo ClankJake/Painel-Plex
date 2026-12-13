@@ -319,3 +319,20 @@ def test_busca_abre_mensagem_no_fim_do_autoatendimento(tela):
     campo = p.locator('#whatsapp-msg-falha')
     assert campo.evaluate('el => el === document.activeElement && el.closest("details").open')
     assert campo.evaluate('el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight')
+
+
+def test_boletim_semanal_na_aba_de_tarefas(tela):
+    p, abrir, posts = tela
+    abrir()
+    p.select_option('#main-tabs-select', 'tarefas')
+    assert not p.is_checked('#WEEKLY_ENABLED')
+    assert p.input_value('#WEEKLY_TIME') == '18:00'
+    assert p.locator('a[href="/api/system/settings/boletim.jpg"]').is_visible()
+    p.check('#WEEKLY_ENABLED')
+    p.check('#WEEKLY_DISCORD')
+    p.fill('#WEEKLY_TIME', '17:45')
+    p.fill('#WEEKLY_TELEGRAM_CHATS', '@canal')
+    p.click('#saveButton')
+    p.wait_for_selector('#review-changes', state='hidden')
+    assert posts == [dict(WEEKLY_ENABLED=True, WEEKLY_DISCORD=True, WEEKLY_TIME='17:45',
+                          WEEKLY_TELEGRAM_CHATS='@canal')]

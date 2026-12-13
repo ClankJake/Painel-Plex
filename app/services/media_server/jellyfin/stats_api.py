@@ -370,7 +370,7 @@ class JellyfinStatsApi:
             return texto.split(' - ', 1)[0]
         return texto
 
-    def _detalhes(self, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def _detalhes(self, ids: List[str], campos: str = CAMPOS) -> Dict[str, Dict[str, Any]]:
         """Os metadados dos itens, numa chamada só.
 
         O plugin guarda o id e pouco mais: os géneros, o ano e a capa vêm daqui.
@@ -387,7 +387,7 @@ class JellyfinStatsApi:
         for bloco in (unicos[i:i + 200] for i in range(0, len(unicos), 200)):
             try:
                 resposta = self._conn.api.get('/Items', params={
-                    'ids': bloco, 'Fields': CAMPOS, 'Recursive': 'true',
+                    'ids': bloco, 'Fields': campos, 'Recursive': 'true',
                 }) or {}
             except Exception as e:
                 logger.debug(f"Não foi possível obter os metadados de {len(bloco)} itens: {describe(e)}")
@@ -462,6 +462,7 @@ class JellyfinStatsApi:
         for item in (resposta.get('Items') or []):
             episodio = item.get('Type') == 'Episode'
             recentes.append({
+                'grandparent_rating_key': str(item.get('SeriesId') or ''),
                 'title': item.get('Name'),
                 'year': item.get('ProductionYear'),
                 'thumb': self._capa_da_serie(item) if episodio else self._capa(item),
@@ -477,9 +478,9 @@ class JellyfinStatsApi:
 
     def get_metadata(self, rating_key: Any) -> Dict[str, Any]:
         """Os géneros de um item, que é o que a agregação vem cá buscar."""
-        detalhes = self._detalhes([str(rating_key or '')])
+        detalhes = self._detalhes([str(rating_key or '')], CAMPOS + ',Overview')
         item = detalhes.get(str(rating_key or '')) or {}
-        return self._metadados_do_item(item)
+        return dict(self._metadados_do_item(item), summary=item.get('Overview'), thumb=self._capa(item))
 
     def get_metadata_batch(self, rating_keys: List[Any]) -> Dict[str, Dict[str, Any]]:
         """Os mesmos metadados, de vários itens e numa ida só ao servidor.

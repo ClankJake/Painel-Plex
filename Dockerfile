@@ -72,6 +72,7 @@ ENV PYTHONUNBUFFERED=1
 # ter de adivinhar outra vez; a verificação final falha o build se o SECLEVEL=2
 # sobreviver ao 'sed' (por exemplo, escrito noutro formato).
 RUN apt-get update && apt-get install -y \
+    fonts-dejavu-core \
     libjpeg-dev \
     zlib1g-dev \
     libwebp-dev \

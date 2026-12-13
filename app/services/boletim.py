@@ -1,0 +1,155 @@
+"""Seleção semanal do catálogo e das reproduções públicas dos assinantes."""
+import logging
+from collections import Counter
+from dataclasses import dataclass
+from datetime import timedelta, timezone
+from io import BytesIO
+
+import requests
+from PIL import Image, ImageOps
+
+from .boletim_card import TAMANHO_POSTER, renderizar
+from .media_server.jellyfin.identity import chave_de
+from ..utils.identity import normalize_user_id
+
+logger = logging.getLogger(__name__)
+POR_SECAO = 3
+
+
+@dataclass
+class Obra:
+    titulo: str
+    tipo: str
+    chave: str
+    capa: str
+    sinopse: str
+    reproducoes: int = 0
+    poster: Image.Image | None = None
+
+
+def _obra(item):
+    tipo = item.get('media_type')
+    if tipo not in ('movie', 'episode', 'season', 'show', 'series'):
+        return None
+    prefixo = {'episode': 'grandparent_', 'season': 'parent_'}.get(tipo, '')
+    titulo = ' '.join((item.get(prefixo + 'title') or '').split())
+    if not titulo:
+        return None
+    return Obra(
+        titulo, 'Filme' if tipo == 'movie' else 'Série',
+        str(item.get(prefixo + 'rating_key') or ''),
+        item.get(prefixo + 'thumb') or item.get('thumb') or '',
+        item.get(prefixo + 'summary') or '',
+    )
+
+
+def _selecionar(linhas, inicio, fim, assinantes=None, normalizar=normalize_user_id):
+    ranking = assinantes is not None
+    obras, datas, contagem = {}, {}, Counter()
+    for item in linhas:
+        try:
+            data = int(item.get('date' if ranking else 'added_at') or 0)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if not inicio <= data < fim:
+            continue
+        if ranking and normalizar(item.get('user_id')) not in assinantes:
+            continue
+        obra = _obra(item)
+        if obra is None:
+            continue
+        chave = (obra.tipo, obra.chave or obra.titulo.casefold())
+        if data > datas.get(chave, 0):
+            obras[chave], datas[chave] = obra, data
+        if ranking:
+            contagem[chave] += 1
+
+    ordem = sorted(obras, key=lambda k: (contagem[k], datas[k]), reverse=True)
+    resultado = []
+    for chave in ordem[:POR_SECAO]:
+        obras[chave].reproducoes = contagem[chave]
+        resultado.append(obras[chave])
+    return resultado
+
+
+def _poster(api, caminho):
+    """Somente caminhos de capas do servidor configurado, inclusive na rede local."""
+    from ..blueprints.image import build_final_url
+
+    if not caminho.startswith(('/library/metadata/', '/Items/')) or '..' in caminho:
+        return None
+    origem, caminho = api.image_payload(caminho, *TAMANHO_POSTER).split(':', 1)
+    if origem not in ('plex', 'jellyfin', 'tautulli'):
+        return None
+    url, params = build_final_url(origem, caminho)
+    if not url:
+        return None
+    with requests.get(url, params=params, stream=True, timeout=(3, 8), allow_redirects=False) as resposta:
+        if resposta.status_code != 200:
+            return None
+        dados = BytesIO()
+        for bloco in resposta.iter_content(65536):
+            if dados.tell() + len(bloco) > 8 * 1024 * 1024:
+                return None
+            dados.write(bloco)
+    with Image.open(dados) as imagem:
+        if imagem.width * imagem.height > 16_000_000:
+            return None
+        return ImageOps.fit(imagem.convert('RGB'), TAMANHO_POSTER, Image.Resampling.LANCZOS)
+
+
+def gerar_boletim(stats, config, agora):
+    """Devolve o JPEG e a legenda. Uma seção indisponível não impede a outra."""
+    api = stats.api_client
+    if not api.is_configured:
+        return None
+    fim = agora.astimezone(timezone.utc)
+    inicio = fim - timedelta(days=7)
+    janela = int(inicio.timestamp()), int(fim.timestamp())
+    novidades, populares = [], []
+    try:
+        recentes = api.get_recently_added(count=250)['recently_added']
+        novidades = _selecionar(recentes, *janela)
+    except Exception:
+        logger.warning("Boletim sem novidades. Falha ao consultar o catálogo.")
+    try:
+        servidor = config.get('MEDIA_SERVER_TYPE', 'plex')
+        normalizar = chave_de if servidor == 'jellyfin' else normalize_user_id
+        assinantes = {normalizar(uid) for uid in stats.data_manager.assinantes_do_boletim(servidor)}
+        assinantes.discard(normalizar(config.get('ADMIN_USER_ID')))
+        if assinantes:
+            # O Tautulli filtra por dia local. Incluímos uma margem e cortamos por segundo.
+            historico = api.get_history(after=(inicio - timedelta(days=1)).date().isoformat())['data']
+            populares = _selecionar(historico, *janela, assinantes, normalizar)
+    except Exception:
+        logger.warning("Boletim sem ranking. Falha ao consultar assinantes ou histórico.")
+    if not novidades and not populares:
+        return None
+
+    carregadas = {}
+    for obra in novidades + populares:
+        chave = (obra.tipo, obra.chave or obra.titulo.casefold())
+        if chave in carregadas:
+            obra.sinopse, obra.poster = carregadas[chave]
+            continue
+        if obra.chave and (not obra.sinopse or not obra.capa):
+            try:
+                detalhes = api.get_metadata(obra.chave) or {}
+                obra.sinopse = detalhes.get('summary') or obra.sinopse
+                obra.capa = detalhes.get('thumb') or obra.capa
+            except Exception:
+                logger.warning("Não foi possível obter os detalhes de um título do boletim.")
+        if obra.capa:
+            try:
+                obra.poster = _poster(api, obra.capa)
+            except Exception:
+                logger.warning("Não foi possível carregar um pôster do boletim.")
+        carregadas[chave] = obra.sinopse, obra.poster
+
+    marca = config.get('APP_TITLE') or 'Painel Plex'
+    secoes = [('Novidades da Semana', novidades), ('Os mais assistidos pelos assinantes', populares)]
+    secoes = [(titulo, obras) for titulo, obras in secoes if obras]
+    legenda = [f'{marca[:80]} • {agora:%d/%m/%Y}']
+    for titulo, obras in secoes:
+        legenda.append(titulo + '\n' + '\n'.join(f'• {o.titulo[:60]}' for o in obras))
+    return renderizar(marca, agora, secoes), '\n\n'.join(legenda)

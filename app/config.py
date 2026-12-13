@@ -17,6 +17,16 @@ CONFIG_DIR = os.environ.get('PAINEL_PLEX_CONFIG_DIR') or os.path.join(
 )
 CONFIG_FILE = os.path.join(CONFIG_DIR, 'config.json')
 
+BOLETIM_PADRAO = {
+    "WEEKLY_ENABLED": False,
+    "WEEKLY_TIME": "18:00",
+    "WEEKLY_TELEGRAM_CHATS": "",
+    "WEEKLY_WHATSAPP_GROUPS": "",
+    "WEEKLY_DISCORD": False,
+    "WEEKLY_WEBHOOK": False,
+}
+
+
 def desativar_autoatendimento_sem_agente(config):
     """Desliga os atendimentos cujos canais estão desativados, inclusive em configurações antigas."""
     alterado = False
@@ -268,6 +278,7 @@ def load_or_create_config():
             # Os que foram resgatados ficam para sempre: são eles que respondem
             # ao "membro desde" de quem entrou por eles. 0 desliga a limpeza.
             "INVITE_CLEANUP_DAYS": 90,
+            **BOLETIM_PADRAO,
             "BACKUP_ENABLED": False,
             "BACKUP_TIME": "05:00",
             "BACKUP_MAX_COUNT": 7
@@ -483,6 +494,8 @@ def load_or_create_config():
             _set_default("SHORT_LINK_CLEANUP_ENABLED", True)
             _set_default("SHORT_LINK_MAX_AGE_DAYS", 30)
             _set_default("INVITE_CLEANUP_DAYS", 90)
+            for campo, valor in BOLETIM_PADRAO.items():
+                _set_default(campo, valor)
             _set_default("BACKUP_ENABLED", False)
             _set_default("BACKUP_TIME", "05:00")
             _set_default("BACKUP_MAX_COUNT", 7)

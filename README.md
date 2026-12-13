@@ -64,6 +64,7 @@ Daí saem as diferenças que você vai notar na interface. Onde um recurso não 
 -   **Recomendações nas Estatísticas**. A aba *Para você* alterna títulos vistos com frequência e escolhas recentes. O painel sugere obras que o mesmo público assistiu e completa as faixas com gêneros em comum. *Em alta* mostra títulos vistos por pelo menos duas pessoas diferentes nos últimos sete dias, inclusive para quem ainda não tem histórico. As duas opções deixam de fora o que você já viu na janela analisada e respeitam a configuração de privacidade. Filtre por filmes, séries ou gênero e use *Surpreenda-me* para sortear uma das sugestões filtradas.
 
 ### Notificações
+-   **[Boletim semanal](docs/boletim-semanal.md)**. Toda sexta-feira, publique um mosaico de pôsteres e sinopses com as novidades e os títulos mais assistidos pelos assinantes. Em **Configurações → Tarefas Agendadas → Boletim semanal**, confira a prévia, escolha os destinos e ative o envio.
 -   **Cinco canais**: **Telegram**, **WhatsApp** (via Evolution API, GOWA ou WAHA), **Discord**, **Webhook genérico** e **notificação push**.
 -   **Autoatendimento no WhatsApp**. Envie `menu` ao número do painel para consultar a conta, receber o link do Seerr ou acompanhar seus cinco pedidos recentes. O link é o endereço definido em **Configurações → Conexões → URL do Seerr**. Use um endereço que os assinantes consigam abrir no celular.
 

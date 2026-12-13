@@ -24,7 +24,7 @@ from ...extensions import media_server, stats_manager, efi_manager, mercado_pago
 # "'NoneType' object has no attribute ...". Importamos o MÓDULO e acedemos ao
 # atributo em tempo de execução, quando já está preenchido.
 from ... import extensions as _ext
-from ...config import desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
+from ...config import BOLETIM_PADRAO, desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
 from ...logging_config import LOG_LEVELS, apply_log_level
 from ...models import User
 from ..auth import admin_required, login_required
@@ -275,6 +275,20 @@ def api_settings():
         return _handle_settings()
 
 
+@system_api_bp.route('/settings/boletim.jpg')
+@login_required
+@admin_required
+@limiter.limit('5 per minute', override_defaults=False)
+def previa_boletim():
+    from ...services.boletim import gerar_boletim
+
+    agora = datetime.now(pytz.timezone(_get_safe_timezone()))
+    boletim = gerar_boletim(_ext.stats_manager, load_or_create_config(), agora)
+    if not boletim:
+        return _('Nenhum título disponível para o boletim dos últimos sete dias.'), 404
+    return current_app.response_class(boletim[0], mimetype='image/jpeg', headers={'Cache-Control': 'no-store'})
+
+
 def reaplicar_horarios():
     with _settings_lock, trava_por_chave('config', 'tarefas'):
         config = load_or_create_config()
@@ -282,7 +296,7 @@ def reaplicar_horarios():
 
 
 def _aplicar_horarios(config, anterior):
-    from ...scheduler import backup_job, cleanup_image_cache_job
+    from ...scheduler import agendar_boletim, backup_job, cleanup_image_cache_job
     pendentes = set(pendencias.pendentes('horario'))
     falhas = []
     for job, chave, opcional, func in (
@@ -291,13 +305,16 @@ def _aplicar_horarios(config, anterior):
         ('cleanup_job', 'CLEANUP_TIME', None, None),
         ('stream_check_job', 'STREAM_CHECK_INTERVAL_SECONDS', None, None),
         ('backup_job', 'BACKUP_TIME', 'BACKUP_ENABLED', backup_job),
+        ('weekly_digest_job', 'WEEKLY_TIME', 'WEEKLY_ENABLED', None),
         ('cleanup_image_cache_job', 'IMAGE_CACHE_CLEANUP_TIME', 'IMAGE_CACHE_CLEANUP_ENABLED', cleanup_image_cache_job),
     ):
         if job not in pendentes and config.get(chave) == anterior.get(chave) and (
                 not opcional or config.get(opcional) == anterior.get(opcional)):
             continue
         try:
-            if opcional and not config.get(opcional):
+            if job == 'weekly_digest_job':
+                agendar_boletim(scheduler, config, _get_safe_timezone())
+            elif opcional and not config.get(opcional):
                 if scheduler.get_job(job):
                     scheduler.remove_job(job)
             elif job == 'stream_check_job':
@@ -336,6 +353,7 @@ def _handle_settings():
             return jsonify(success=False, message=_("Nível de log inválido.")), 400
         
         fields_to_update = [
+            *BOLETIM_PADRAO,
             'APP_TITLE', 'LOG_LEVEL', 'DAYS_TO_REMOVE_BLOCKED_USER',
             'EXPIRATION_NOTIFICATION_TIME', 'BLOCK_REMOVAL_TIME', 'WEBHOOK_URL', 'WEBHOOK_ENABLED',
             'WEBHOOK_AUTHORIZATION_HEADER', 'WEBHOOK_EXPIRATION_MESSAGE_TEMPLATE', 'WEBHOOK_RENEWAL_MESSAGE_TEMPLATE', 'WEBHOOK_REACTIVATION_MESSAGE_TEMPLATE',
@@ -524,6 +542,11 @@ def _handle_settings():
         erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400
+        if BOLETIM_PADRAO.keys() & new_data.keys():
+            from ...services.boletim_envio import validar as validar_boletim
+            erro = validar_boletim(config_to_update)
+            if erro:
+                return jsonify(success=False, message=erro), 400
         if not save_app_config(config_to_update):
             return jsonify(success=False, message=_("Não foi possível salvar as configurações.")), 500
         

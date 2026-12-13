@@ -1081,6 +1081,18 @@ class DataManager:
         affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
         return affected
 
+    def assinantes_do_boletim(self, servidor):
+        """Só os IDs públicos e ativos. Um vencimento de assinatura substitui o teste."""
+        perfis = db.session.query(UserProfile.media_user_id).filter(
+            UserProfile.status == 'active',
+            UserProfile.hide_from_leaderboard.is_(False),
+            ~UserProfile.media_user_id.in_(select(BlockedUser.media_user_id)),
+            or_(UserProfile.media_server_type.is_(None), UserProfile.media_server_type == servidor),
+            or_(func.coalesce(UserProfile.trial_end_date, '') == '',
+                func.coalesce(UserProfile.expiration_date, '') != ''),
+        )
+        return {uid for (uid,) in perfis if uid}
+
     def get_private_user_ids(self):
         """Lê só os IDs privados. Uma falha de consulta não equivale a uma lista vazia."""
         privados = db.session.query(UserProfile.media_user_id).filter(UserProfile.hide_from_leaderboard.is_(True))

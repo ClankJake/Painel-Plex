@@ -565,6 +565,43 @@ def cleanup_image_cache_job():
         except Exception as e:
             logger.error(f"Erro ao limpar o cache de imagens: {e}", exc_info=True)
 
+
+def agendar_boletim(agenda, config, fuso):
+    if config.get('WEEKLY_ENABLED') is not True:
+        if agenda.get_job('weekly_digest_job'):
+            agenda.remove_job('weekly_digest_job')
+        return
+    hora, minuto = map(int, config.get('WEEKLY_TIME', '18:00').split(':'))
+    agenda.add_job(
+        id='weekly_digest_job', func=weekly_digest_job,
+        trigger=CronTrigger(day_of_week='fri', hour=hora, minute=minuto, timezone=fuso),
+        replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600
+    )
+
+
+@single_instance_job('weekly_digest_job')
+def weekly_digest_job():
+    if not _app:
+        return
+    from . import extensions
+    from .services.boletim import gerar_boletim
+    from .services.boletim_envio import enviar_boletim, validar
+
+    with _app.app_context():
+        config = load_or_create_config()
+        if config.get('WEEKLY_ENABLED') is not True:
+            return
+        if validar(config):
+            logger.warning("Boletim semanal sem destino válido. Confira os canais em Configurações.")
+            return
+        agora = datetime.now(pytz.timezone(get_app_timezone()))
+        boletim = gerar_boletim(extensions.stats_manager, config, agora)
+        if boletim:
+            enviar_boletim(extensions.notifier_manager, config, *boletim)
+        else:
+            logger.info("Nenhum título para o boletim desta semana.")
+
+
 @single_instance_job('backup_job')
 def backup_job():
     if not _app: return
@@ -782,6 +819,8 @@ def setup_scheduler(app):
             trigger=CronTrigger(hour=int(cache_cleanup_time_parts[0]), minute=int(cache_cleanup_time_parts[1]), timezone=tz_str),
             replace_existing=True, misfire_grace_time=3600
         )
+
+    agendar_boletim(extensions.scheduler, config, tz_str)
 
     if config.get("BACKUP_ENABLED", False):
         backup_time_parts = config.get("BACKUP_TIME", "05:00").split(':')

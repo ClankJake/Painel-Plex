@@ -1,0 +1,197 @@
+"""Boletim semanal com serviços de mídia e entregas simulados."""
+import base64
+import json
+from datetime import datetime, timezone
+from io import BytesIO
+from unittest.mock import MagicMock, Mock
+
+import pytest
+from PIL import Image
+
+from app import extensions, scheduler
+from app.models import UserProfile, BlockedUser
+from app.services import boletim, boletim_envio
+from app.services.notifier_manager import NotifierManager
+from tests.test_jellyfin_estatisticas import _fonte as jellyfin, _item
+from tests.test_plex_estatisticas import _fonte as plex
+from tests.test_users_api_authorization import _autenticar, _criar_perfil
+
+AGORA = datetime(2026, 9, 4, 18, tzinfo=timezone.utc)
+FIM = int(AGORA.timestamp())
+INICIO = FIM - 7 * 86400
+API = '/api/system/settings'
+
+
+def test_janela_ordenacao_e_agrupamento():
+    episodio = dict(media_type='episode', grandparent_title='Série', grandparent_rating_key='20')
+    filme = dict(media_type='movie', title='Filme', rating_key='10')
+    recentes = [
+        dict(filme, added_at=INICIO),
+        dict(episodio, added_at=INICIO+2),
+        dict(episodio, added_at=FIM-1),
+        dict(filme, rating_key='80', title='Antigo', added_at=INICIO-1),
+        dict(filme, rating_key='90', title='Futuro', added_at=FIM),
+        dict(filme, added_at='inválido'),
+        dict(media_type='track', title='Música', added_at=FIM-1),
+    ]
+    assert [o.titulo for o in boletim._selecionar(recentes, INICIO, FIM)] == ['Série', 'Filme']
+    historico = [
+        dict(filme, date=FIM-1, user_id=1),
+        dict(filme, date=FIM-2, user_id=2),
+        dict(filme, date=INICIO-1, user_id=1),
+        dict(episodio, date=INICIO, user_id='1', rating_key='21'),
+        dict(episodio, date=INICIO+1, user_id=1, rating_key='22'),
+    ]
+    ranking = boletim._selecionar(historico, INICIO, FIM, {'1'})
+    assert [(o.titulo, o.reproducoes) for o in ranking] == [('Série', 2), ('Filme', 1)]
+
+
+def test_privacidade_e_assinantes(data_manager, db_session):
+    for i, campos in enumerate([{}, dict(status='inactive'), dict(hide_from_leaderboard=True),
+                                dict(media_server_type='jellyfin'), dict(trial_end_date='2026-09-05'),
+                                dict(trial_end_date='2026-01-01', expiration_date='2027-01-01'), {}], 1):
+        db_session.add(UserProfile(media_user_id=str(i), username=f'conta{i}', **campos))
+    db_session.flush()
+    db_session.add(BlockedUser(media_user_id='7', username='conta7'))
+    db_session.commit()
+    assert data_manager.assinantes_do_boletim('plex') == {'1', '6'}
+
+
+@pytest.mark.parametrize('servidor', ['plex', 'jellyfin'])
+def test_fontes_e_mosaico(servidor, app_context, monkeypatch):
+    if servidor == 'plex':
+        fonte, _ = plex(recentes=[dict(type='episode', grandparentTitle='Marés', ratingKey='11',
+                                       grandparentRatingKey='10', addedAt=INICIO+5)],
+                        itens={'10': dict(summary='O oceano.', thumb='/library/metadata/10/thumb/1')})
+    else:
+        fonte, _ = jellyfin(itens=[_item('11', Type='Episode', SeriesName='Marés', SeriesId='10'),
+                                   _item('10', Name='Marés', Overview='O oceano.', DateCreated='2020-01-01T00:00:00Z')])
+    estatisticas = Mock(api_client=fonte)
+    estatisticas.data_manager.assinantes_do_boletim.return_value = set()
+    item = boletim._obra(fonte.get_recently_added()['recently_added'][0])
+    assert item.chave == '10' and fonte.get_metadata(item.chave)['summary'] == 'O oceano.'
+    original = BytesIO()
+    Image.new('RGB', (40, 80), 'red').save(original, 'PNG')
+    resposta = MagicMock(status_code=200)
+    resposta.iter_content.return_value = [original.getvalue()]
+    obter = MagicMock()
+    obter.return_value.__enter__.return_value = resposta
+    monkeypatch.setattr('app.blueprints.image.build_final_url', lambda *args: ('https://midia.test', {}))
+    monkeypatch.setattr(boletim.requests, 'get', obter)
+    jpg, legenda = boletim.gerar_boletim(estatisticas, {'MEDIA_SERVER_TYPE': servidor}, AGORA)
+    assert 'Marés' in legenda and 'assinantes' not in legenda
+    with Image.open(BytesIO(jpg)) as card:
+        assert card.format == 'JPEG' and card.width == 1080
+        assert card.getpixel((540, 300))[0] > 230
+    assert obter.call_args.kwargs['allow_redirects'] is False
+
+
+def test_falha_parcial_sem_capa_e_sem_identificar_assinante():
+    stats = Mock()
+    stats.api_client.get_recently_added.side_effect = TimeoutError
+    stats.data_manager.assinantes_do_boletim.return_value = {'AB-CD'}
+    stats.api_client.get_history.return_value = dict(data=[
+        dict(user_id='abcd', user='Nome privado', title='Coração', media_type='movie',
+             date=INICIO, thumb='https://externo.test/capa'),
+    ])
+    jpg, legenda = boletim.gerar_boletim(stats, {'MEDIA_SERVER_TYPE': 'jellyfin'}, AGORA)
+    assert jpg.startswith(b'\xff\xd8') and 'Coração' in legenda and 'Nome privado' not in legenda
+    stats.api_client.get_history.return_value = {'data': []}
+    assert boletim.gerar_boletim(stats, {}, AGORA) is None
+
+
+@pytest.mark.parametrize('provedor', ['waha', 'gowa', 'evolution'])
+def test_entregas_independentes_e_jid_preservado(monkeypatch, provedor, caplog):
+    config = dict(TELEGRAM_ENABLED=True, TELEGRAM_BOT_TOKEN='segredo', WEEKLY_TELEGRAM_CHATS='-100, @canal, -100',
+                  WEEKLY_DISCORD=True, DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test',
+                  WEEKLY_WEBHOOK=True, WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test',
+                  WEBHOOK_AUTHORIZATION_HEADER='X-Token: segredo',
+                  WHATSAPP_ENABLED=True, WHATSAPP_PROVIDER=provedor, WHATSAPP_INSTANCE='conta',
+                  WHATSAPP_API_URL='https://api.test', WEEKLY_WHATSAPP_GROUPS='12-34@g.us')
+    notificador = NotifierManager()
+    bot = Mock()
+    bot.send_photo.side_effect = [TimeoutError('segredo'), True]
+    monkeypatch.setattr(notificador, '_get_bot', lambda config: bot)
+    post = Mock(return_value=Mock(status_code=204))
+    monkeypatch.setattr(boletim_envio.requests, 'post', post)
+    assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', 'Legenda') == 4
+    assert bot.send_photo.call_count == 2 and bot.send_photo.call_args.kwargs['photo'].read() == b'jpeg'
+    assert 'segredo' not in caplog.text
+    whats, discord, webhook = [chamada.kwargs for chamada in post.call_args_list]
+    assert all(not chamada.kwargs['allow_redirects'] for chamada in post.call_args_list)
+    if provedor == 'gowa':
+        assert whats['data']['phone'] == '12-34@g.us' and whats['files']['image'][1] == b'jpeg'
+        assert whats['headers']['X-Device-Id'] == 'conta' and 'Content-Type' not in whats['headers']
+    elif provedor == 'waha':
+        assert whats['json']['chatId'] == '12-34@g.us'
+        assert base64.b64decode(whats['json']['file']['data']) == b'jpeg'
+    else:
+        assert whats['json']['number'] == '12-34@g.us'
+        assert base64.b64decode(whats['json']['media']) == b'jpeg'
+    assert discord['files']['files[0]'][1] == b'jpeg'
+    assert json.loads(discord['data']['payload_json'])['allowed_mentions'] == {'parse': []}
+    assert webhook['headers']['X-Token'] == 'segredo'
+    assert base64.b64decode(webhook['json']['image_base64']) == b'jpeg'
+
+
+def test_configuracao_reagenda_previa_e_desligamento(client, config_file, db_session, monkeypatch):
+    from app.blueprints.api import system
+    config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1', WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test')
+    agenda = Mock()
+    monkeypatch.setattr(system, 'scheduler', agenda)
+    gerar = Mock(return_value=(b'jpeg', 'Legenda'))
+    enviar = Mock()
+    monkeypatch.setattr(boletim, 'gerar_boletim', gerar)
+    monkeypatch.setattr(boletim_envio, 'enviar_boletim', enviar)
+    monkeypatch.setattr(scheduler, '_app', client.application)
+    _autenticar(client, 1, 'admin')
+    scheduler.weekly_digest_job()
+    gerar.assert_not_called()
+    for invalido in [dict(WEEKLY_TIME='24:00'), dict(WEEKLY_ENABLED='false'), dict(WEEKLY_ENABLED=True),
+                     dict(WEEKLY_WHATSAPP_GROUPS='123'), dict(WEEKLY_TELEGRAM_CHATS='123')]:
+        assert client.post(API, json=invalido).status_code == 400
+    dados = dict(WEEKLY_ENABLED=True, WEEKLY_WEBHOOK=True, WEEKLY_TIME='19:20')
+    assert client.post(API, json=dados).status_code == 200
+    job = agenda.add_job.call_args.kwargs
+    assert job['id'] == 'weekly_digest_job'
+    proxima = job['trigger'].get_next_fire_time(None, AGORA)
+    assert proxima.weekday() == 4 and (proxima.hour, proxima.minute) == (19, 20)
+    previa = client.get(API + '/boletim.jpg')
+    assert previa.mimetype == 'image/jpeg' and previa.data == b'jpeg' and previa.cache_control.no_store
+    enviar.assert_not_called()
+    job['func']()
+    enviar.assert_called_once_with(extensions.notifier_manager, gerar.call_args.args[1], b'jpeg', 'Legenda')
+    assert client.post(API, json={'WEEKLY_ENABLED': False}).status_code == 200
+    agenda.remove_job.assert_called_once_with('weekly_digest_job')
+
+
+def test_previa_restrita_ao_admin(client, config_file, db_session):
+    config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1')
+    _criar_perfil(2)
+    _autenticar(client, 2, 'user')
+    assert client.get(API + '/boletim.jpg').status_code == 403
+
+
+def test_sexta_a_noite_no_fuso_do_painel():
+    agenda = Mock()
+    scheduler.agendar_boletim(agenda, {'WEEKLY_ENABLED': True}, 'America/Sao_Paulo')
+    job = agenda.add_job.call_args.kwargs
+    assert job['max_instances'] == 1 and job['coalesce']
+    assert job['trigger'].get_next_fire_time(None, AGORA) == AGORA.replace(hour=21)
+
+
+def test_destinos_desligados_nao_usam_contatos_administrativos():
+    config = dict(TELEGRAM_ENABLED=True, TELEGRAM_BOT_TOKEN='token', TELEGRAM_CHAT_ID='-100',
+                  WEEKLY_DISCORD=True, DISCORD_ENABLED=False, DISCORD_WEBHOOK_URL='https://discord.test',
+                  WHATSAPP_ENABLED=False, WEEKLY_WHATSAPP_GROUPS='123@newsletter',
+                  WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test')
+    assert not list(boletim_envio.destinos(config))
+
+
+def test_textos_longos_cabem_no_mosaico():
+    from app.services.boletim_card import _fonte, _linhas
+    fonte = _fonte(26, True)
+    for titulo in ('Uma história muito longa ' * 5, 'A' * 120):
+        texto = _linhas(titulo, fonte, 324, 2)
+        assert texto.endswith('…') and len(texto.splitlines()) == 2
+        assert all(fonte.getlength(linha) <= 324 for linha in texto.splitlines())
