@@ -318,3 +318,47 @@ def test_falha_apos_commit_nao_renova_de_novo(pago, data_manager, monkeypatch):
     assert data_manager.get_user_profile('42')['expiration_date'] == vencimento
     assert data_manager.get_user_profile('42')['referral_credit'] == 2
     assert pago.servidor.invites.send_invite.call_count == 1
+
+
+def test_lista_anterior_ao_pagamento_nao_desfaz_reativacao(client, pago, data_manager, monkeypatch):
+    _autenticar(client, '1', 'admin')
+    monkeypatch.setattr(pago.servidor, 'is_connected', lambda: True)
+    monkeypatch.setattr(pago.servidor, 'get_libraries', lambda: [])
+
+    def consultar(force_refresh=False):
+        scheduler.recuperar_pix()
+        return []
+
+    monkeypatch.setattr(pago.servidor, 'get_all_users', consultar)
+    resposta = client.get('/api/users/status')
+    assert resposta.status_code == 200
+    assert resposta.get_json()['users'][0]['status'] == 'active'
+    perfil = data_manager.get_user_profile('42')
+    assert perfil['expiration_date'] and perfil['status'] == 'active'
+    assert perfil['screen_limit'] == 2 and perfil['overseerr_access']
+
+
+def test_aceite_login_e_pix_disputam_o_mesmo_retorno(app, pago, data_manager):
+    from app.blueprints.api import payments
+
+    anterior = data_manager.get_user_profile('42')
+
+    def executar(i):
+        if i:
+            return payments._run_payment_processing_in_thread(app, 'p')
+        return confirmar_retorno(pago.servidor, data_manager, anterior)
+
+    disputar(app, executar)
+    assert data_manager.get_pix_payment('p')['status'] == 'CONCLUIDA'
+    assert data_manager.get_user_profile('42')['status'] == 'active'
+    assert pago.servidor.invites.send_invite.call_count <= 1
+    assert pago.pedido.call_count == 1
+
+
+def test_meio_centavo_e_arredondado_antes_do_credito(data_manager, config_file):
+    config_file(SCREEN_PRICES={'1': 19.99}, REFERRAL_ENABLED=True)
+    data_manager.set_user_profile('42', dict(username='ana', referral_credit=3))
+    data_manager.create_coupon(dict(code='METADE', discount_type='percentage', value=50, max_uses=1))
+    preco = extensions.pricing_manager.calculate_price('1', 'METADE', '42', apply_referral_credit=True)
+    assert preco['referral_credit_applied'] == 3
+    assert preco['discounted_price'] == 7

@@ -394,10 +394,18 @@ def get_status():
         return jsonify({"error": _("Servidor de média não configurado.")}), 500
 
     force_refresh = request.args.get('force', 'false').lower() == 'true'
+    # Não desativar uma conta que voltou enquanto o servidor enviava a lista.
+    versoes = {
+        p.media_user_id: (p.expiration_date, p.last_reactivation_time, p.pending_invite_link)
+        for p in extensions.db.session.query(
+            UserProfile.media_user_id, UserProfile.expiration_date, UserProfile.last_reactivation_time,
+            UserProfile.pending_invite_link,
+        ).filter(UserProfile.status == 'active')
+    }
     all_plex_users_list = extensions.media_server.get_all_users(force_refresh=force_refresh) or []
     
     config = load_or_create_config()
-    all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'))
+    all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'), versoes)
 
     return jsonify({
         'users': sorted(all_users_to_return, key=lambda u: (u.get('username') or '').lower()),
@@ -969,7 +977,19 @@ def _get_expiration_details(profile, config):
             pass
     return expiration_info
 
-def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
+def _perfil_ausente(uid, versao):
+    with trava_por_chave('acesso', uid):
+        extensions.db.session.expire_all()
+        atual = extensions.data_manager.get_user_profile(uid)
+        if not atual or atual.get('status') != 'active':
+            return atual
+        campos = ('expiration_date', 'last_reactivation_time', 'pending_invite_link')
+        if tuple(atual.get(c) for c in campos) != versao:
+            return atual
+        return extensions.data_manager.set_user_profile(uid, {'status': 'inactive'})
+
+
+def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=None):
     """Junta a lista do servidor de média aos perfis locais, para os cartões.
 
     ⚠️ **As duas metades falam da mesma pessoa em formatos diferentes**: o Plex
@@ -1004,10 +1024,13 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
     # de pagamento e as permissões. Não é preciso recarregar a página.
     for plex_id, plex_data in plex_user_details.items():
         if plex_id not in local_profile_ids and plex_data['username'] != admin_username:
-            profile = extensions.data_manager.set_user_profile(plex_id, {
-                'username': plex_data['username'], 'email': plex_data.get('email'),
-                'screen_limit': 0, 'status': 'active', 'hide_from_leaderboard': False, 'overseerr_access': False
-            })
+            with trava_por_chave('acesso', plex_id):
+                profile = extensions.data_manager.get_user_profile(plex_id)
+                if not profile:
+                    profile = extensions.data_manager.set_user_profile(plex_id, {
+                        'username': plex_data['username'], 'email': plex_data.get('email'),
+                        'screen_limit': 0, 'status': 'active', 'hide_from_leaderboard': False, 'overseerr_access': False
+                    })
             all_profiles_from_db.append(profile)
 
     for profile in all_profiles_from_db:
@@ -1019,11 +1042,19 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
             continue
         if media_user_id not in media_user_ids:
             if profile.get('status') == 'active':
-                profile = extensions.data_manager.set_user_profile(media_user_id, {'status': 'inactive'})
+                if versoes is None:
+                    versao = (profile.get('expiration_date'), profile.get('last_reactivation_time'),
+                              profile.get('pending_invite_link'))
+                else:
+                    versao = versoes.get(media_user_id)
+                if versao is not None:
+                    profile = _perfil_ausente(media_user_id, versao)
+            if not profile:
+                continue
             all_users_to_return.append({
                 'id': media_user_id, 'username': username, 'name': profile.get('name'),
                 'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
-                'status': 'inactive', 'screen_limit': profile.get('screen_limit', 0),
+                'status': profile.get('status', 'inactive'), 'screen_limit': profile.get('screen_limit', 0),
                 'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
                 'is_on_trial': False, 'payment_token': profile.get('payment_token')
             })
@@ -1038,6 +1069,8 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username):
         is_blocked = media_user_id in blocked_users_data
         if not is_blocked and not plex_data.get('is_disabled'):
             profile = confirmar_retorno(extensions.media_server, extensions.data_manager, profile)
+            if not profile:
+                continue
         final_status = profile.get('status', 'inactive')
 
         is_on_trial = teste_a_decorrer(profile)

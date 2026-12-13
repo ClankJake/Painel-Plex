@@ -1,7 +1,7 @@
 import logging
 import hmac
 from contextlib import nullcontext
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import secrets
 from filelock import Timeout
 import csv
@@ -392,7 +392,8 @@ def _valor_upgrade(quote, calculation):
     original = calculation.get('original_price') or 0
     if not calculation.get('coupon_applied') or original <= 0:
         return round(quote['amount'], 2)
-    return round(max(0.0, quote['amount'] * calculation['discounted_price'] / original), 2)
+    liquido = Decimal(str(quote['amount'])) * Decimal(str(calculation['discounted_price'])) / Decimal(str(original))
+    return float(max(Decimal(0), liquido).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
 
 
 @payments_api_bp.route('/upgrade-quote', methods=['POST'])

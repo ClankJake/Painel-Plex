@@ -539,10 +539,10 @@ class PlexManager:
                 if email_atual.lower() == email.lower() and perfil.get('username') == username:
                     continue
 
-                perfil['email'] = email
+                alteracoes = {'email': email}
                 if username:
-                    perfil['username'] = username
-                self.data_manager.set_user_profile(media_user_id, perfil)
+                    alteracoes['username'] = username
+                self.data_manager.set_user_profile(media_user_id, alteracoes)
                 resumo["atualizados"] += 1
                 logger.info(f"Perfil de '{username}' sincronizado a partir do Plex (email preenchido).")
             except Exception as e:

@@ -632,7 +632,7 @@ def _autorizar_e_iniciar_sessao(account, config, plex_token=None):
             # Garante que o token de pagamento existe
             if not user_profile.get('payment_token'):
                 user_profile['payment_token'] = secrets.token_urlsafe(16)
-                data_manager.set_user_profile(user_profile['media_user_id'], user_profile)
+                data_manager.set_user_profile(user_profile['media_user_id'], {'payment_token': user_profile['payment_token']})
             
             flash(_("Sua conta está inativa. Por favor, efetue o pagamento para reativar seu acesso."), "info")
             reactivation_url = url_for('main.payment_page', token=user_profile.get('payment_token'), _external=False)
@@ -660,7 +660,7 @@ def _autorizar_e_iniciar_sessao(account, config, plex_token=None):
                 
                 if not user_profile.get('payment_token'):
                     user_profile['payment_token'] = secrets.token_urlsafe(16)
-                    data_manager.set_user_profile(user_profile['media_user_id'], user_profile)
+                    data_manager.set_user_profile(user_profile['media_user_id'], {'payment_token': user_profile['payment_token']})
                     
                 flash(_("Sua conta está num estado inconsistente. Por favor, efetue o pagamento para garantir seu acesso."), "warning")
                 reactivation_url = url_for('main.payment_page', token=user_profile.get('payment_token'), _external=False)

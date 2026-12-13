@@ -30,6 +30,8 @@ def tentar_importacao(servidor, uid):
                 return
             dados = servidor.data_manager
             perfil = dados.get_user_profile(uid)
+            if perfil and perfil.get('media_server_type') and perfil['media_server_type'] != servidor.SERVER_TYPE:
+                return
             if (perfil and perfil.get('status') == 'active' and perfil.get('overseerr_access')
                     and not perfil.get('pending_invite_link') and not dados.get_blocked_user(uid)):
                 seerr = servidor.requests_manager
