@@ -56,43 +56,42 @@ Clique em **Salvar Alterações**. **Não é preciso reiniciar o painel.**
 
 ## 3. Ativar em cada aparelho
 
-Ligar a opção no painel **não ativa nada sozinho**: cada pessoa autoriza no
-próprio aparelho, e cada navegador conta como um aparelho separado.
+Cada navegador e cada instalação do painel têm uma inscrição própria. Ative o
+push somente em aparelhos nos quais você aceita ver avisos na tela de bloqueio.
 
-1. Abra o painel no aparelho e faça login;
-2. Clique no **sino** (canto superior direito);
-3. No rodapé do painel de notificações, clique em
-   **"Ativar notificações neste aparelho"**;
-4. O navegador pede permissão — aceite.
+1. Entre no painel pelo endereço HTTPS.
+2. Abra o **sino** e procure **Neste aparelho**.
+3. Toque em **Ativar notificações neste aparelho** e conceda a permissão.
+4. Quando aparecer **Ativas**, toque em **Testar neste aparelho**.
 
-Pronto. O botão passa a dizer *"Desativar notificações neste aparelho"*.
+Se fechar a solicitação de permissão, você poderá tentar novamente pelo sino.
+Se o navegador negar a permissão, libere as notificações nas configurações do site.
 
-### Android (e computador)
+### Compatibilidade
 
-Funciona direto no navegador. Para virar aplicativo de verdade — ícone na tela
-de início, abre sem barra de endereço — use o menu do Chrome →
-**Instalar aplicativo** / **Adicionar à tela de início**.
+O painel verifica os recursos Web Push disponíveis no navegador. A versão do
+sistema e as permissões do dispositivo também influenciam a entrega.
 
-### iPhone e iPad
+| Ambiente | Como ativar |
+|---|---|
+| Chrome, Edge e Firefox no computador | Abra o painel em uma janela normal e use o sino. |
+| Safari no macOS com Web Push | Permita notificações do site no Safari e no sistema. |
+| Chrome, Firefox, Samsung Internet e outros navegadores Android com Web Push | Use o sino e confirme que o Android permite notificações do navegador. |
+| iPhone e iPad a partir do iOS ou iPadOS 16.4 | No Safari, toque em **Compartilhar → Adicionar à Tela de Início**. Abra pelo ícone instalado, entre na conta e use o sino. |
+| Outros navegadores com Web Push | O botão depende do serviço de notificações, da permissão do sistema e do suporte às APIs do navegador. |
 
-Aqui a instalação é **obrigatória**, não opcional:
+### Testar e desativar
 
-1. Abra o painel no **Safari** (não funciona pelo Chrome no iOS);
-2. Toque em **Compartilhar** → **Adicionar à Tela de Início**;
-3. Abra o painel **pelo ícone criado** (não pela aba do Safari);
-4. Faça login e siga os passos do sino acima.
-
-Enquanto isso não for feito, o painel mostra no lugar do botão:
-*"No iPhone, adicione o painel à tela de início para receber notificações."*
-
-### Testar
-
-De volta a **Configurações → Notificações → Push**, clique em **Enviar Teste**.
-A notificação vai para todos os aparelhos onde *você* já ativou.
-
-- *"Enviada para N dispositivo(s)"* → está tudo funcionando;
-- *"Nenhum dispositivo recebeu a notificação"* → você ainda não ativou em
-  nenhum aparelho (passo 3), ou todos foram removidos.
+- **Sino → Testar neste aparelho** envia um teste somente ao navegador atual.
+- **Configurações → Notificações → Push → Enviar Teste** testa os aparelhos
+  inscritos na conta de quem fez o pedido.
+- **Envio aceito** confirma que o serviço do navegador aceitou a mensagem.
+  Se o aviso não aparecer, confira o modo Foco ou Não Perturbe, as permissões
+  do sistema e as restrições de bateria.
+- **Pendente** indica que a inscrição precisa de confirmação. Use **Sincronizar aparelho**.
+- Em computadores compartilhados, use **Desativar notificações neste aparelho**
+  antes de sair. Ao detectar uma inscrição de outra conta, o painel desconecta
+  a inscrição no navegador e pede nova ativação.
 
 ---
 
@@ -171,13 +170,13 @@ Uma senha não pode viajar assim.
 ## 7. Resolução de problemas
 
 **O botão não aparece no sino**
-1. O painel está em `https://`? Em `http://` o navegador não oferece a opção.
-2. A opção está ligada e salva em Configurações → Notificações → Push?
-3. É um iPhone/iPad? Adicione à tela de início e abra pelo ícone.
-4. Navegador muito antigo, ou uma janela anônima: o suporte simplesmente não
-   existe e o botão fica oculto de propósito.
 
-**"As notificações estão bloqueadas nas configurações do navegador"**
+Confira se a opção foi salva em Configurações → Notificações → Push e recarregue
+a página. Se o sino mostrar **Indisponíveis**, siga a orientação exibida.
+Use HTTPS, uma janela comum e, no iPhone ou iPad, o painel instalado.
+
+**O sino mostra Bloqueadas**
+
 A permissão foi negada alguma vez nesse site — e o navegador não pergunta de
 novo. É preciso liberar à mão:
 - **Chrome/Edge:** cadeado na barra de endereço → *Notificações* → Permitir;
@@ -186,11 +185,10 @@ novo. É preciso liberar à mão:
 
 Depois recarregue a página e clique no botão de novo.
 
-**Ativei, mas o teste diz que nenhum aparelho recebeu**
-O teste envia só para *quem pediu*. Confirme que ativou no sino **com a mesma
-conta** com que está abrindo as Configurações. Se ativou como administrador e
-depois entrou como usuário comum no mesmo navegador, o aparelho passou a ser do
-usuário — é assim mesmo.
+**Ativei, mas o teste falhou**
+
+Confira se o sino mostra **Ativas** na mesma conta e no mesmo navegador que
+você quer testar. Depois de trocar de conta, pode ser necessário ativar de novo.
 
 **Recebia e parou de receber**
 1. **As chaves mudaram?** Se alguém editou `PUSH_VAPID_PUBLIC_KEY` ou
@@ -202,11 +200,12 @@ usuário — é assim mesmo.
    painel percebe sozinho na próxima tentativa e apaga o registro — basta
    reativar.
 
-**Nos logs: `O endereço de entrega não é de um serviço de push conhecido`**
-O navegador devolveu um endereço fora da lista aceita. Acontece com um serviço
-de push próprio (acrescente o domínio em `PUSH_ALLOWED_HOSTS`) ou com um
-navegador novo cujo serviço o painel ainda não conhece — nesse caso, abra um
-relato com o domínio que aparece na mensagem.
+**Serviço de push não autorizado**
+
+O servidor só aceita provedores conhecidos. Se você administra um serviço
+próprio, configure o domínio em `PUSH_ALLOWED_HOSTS`. Ao relatar uma falha,
+informe apenas o domínio do serviço. Guarde em segredo a URL completa de
+entrega e as chaves da inscrição.
 
 **Um usuário diz que não recebe, mas outros recebem**
 Ele provavelmente nunca ativou no aparelho dele. O push não segue a conta: segue
@@ -231,10 +230,13 @@ reativar.
   **sem dependência externa** — a `pywebpush` arrasta a `http-ece`, que não
   compila mais com as versões atuais do setuptools.
 - **Serviços de entrega:** `fcm.googleapis.com` (Chrome, Edge, Android),
-  `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari).
+  `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari)
+  e subdomínios de `notify.windows.com` (Windows).
   Nenhum cobra nem exige cadastro para Web Push com VAPID.
 - **Onde ficam as ativações:** tabela `push_subscriptions` do banco de dados.
-  Uma linha por aparelho, com `media_user_id` **nulo** significando "é do
+  O navegador guarda apenas o horário da última sincronização e uma impressão
+  digital da inscrição e da conta no `localStorage`. A API Push do navegador
+  mantém as chaves. O servidor usa uma linha por aparelho, com `media_user_id` **nulo** significando "é do
   administrador" — a mesma convenção das notificações do sino.
 - **Limites respeitados:** 4 KB por notificação (o painel corta em 3993 bytes e
   recusa acima disso), título em 80 caracteres e corpo em 300.

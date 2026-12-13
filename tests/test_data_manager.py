@@ -360,14 +360,14 @@ class TestPagamentos:
         assert data_manager.update_pix_payment_status("nao-existe", "CONCLUIDA") is False
 
     def test_reserva_de_credito_de_indicacoes(self, data_manager):
-        data_manager.set_user_profile(1, {"username": "ana"})
+        data_manager.set_user_profile(1, {"username": "ana", "referral_credit": 10.0})
         data_manager.create_pix_payment("tx1", 1, "ana", 25.0, "efi", 2, "ref-1")
 
         assert data_manager.set_payment_referral_credit("tx1", 5.0) is True
         assert data_manager.get_pix_payment("tx1")["referral_credit_used"] == 5.0
 
     def test_credito_reservado_em_cobrancas_abertas(self, data_manager):
-        data_manager.set_user_profile(1, {"username": "ana"})
+        data_manager.set_user_profile(1, {"username": "ana", "referral_credit": 10.0})
         data_manager.create_pix_payment("tx1", 1, "ana", 25.0, "efi", 2, "ref-1")
         data_manager.create_pix_payment("tx2", 1, "ana", 25.0, "efi", 2, "ref-2")
         data_manager.set_payment_referral_credit("tx1", 5.0)
@@ -384,7 +384,7 @@ class TestPagamentos:
         """Um PIX gerado e nunca pago não pode prender o saldo indefinidamente."""
         from datetime import datetime, timedelta, timezone
 
-        data_manager.set_user_profile(1, {"username": "ana"})
+        data_manager.set_user_profile(1, {"username": "ana", "referral_credit": 10.0})
         data_manager.create_pix_payment("tx-velha", 1, "ana", 25.0, "efi", 2, "ref-1")
         data_manager.set_payment_referral_credit("tx-velha", 5.0)
 

@@ -7,6 +7,7 @@ from flask_login import login_required, current_user
 from flask_babel import gettext as _
 
 from ... import extensions
+from ...services.push_manager import origem_seerr
 from ...extensions import data_manager, limiter
 from .decorators import validate_json
 from .schemas import RemocaoDeSubscricaoPushSchema, SubscricaoPushSchema
@@ -27,6 +28,9 @@ def get_notifications_route():
         unread_count = data_manager.get_unread_notification_count(media_user_id=target_plex_id)
 
         for n in notifications_data:
+            origem = origem_seerr(n.get('link'))
+            if origem:
+                n['seerr_origin'] = origem
             if isinstance(n.get('timestamp'), datetime):
                 n['timestamp'] = n['timestamp'].strftime('%Y-%m-%dT%H:%M:%S')
         return jsonify({"success": True, "notifications": notifications_data, "unread_count": unread_count})
@@ -85,29 +89,27 @@ def _etiqueta_do_aparelho(pedido_label):
 @limiter.limit("30 per hour")
 @validate_json(SubscricaoPushSchema)
 def subscribe_push_route(validated_data):
-    """Grava o aparelho que acabou de aceitar receber notificações.
-
-    É chamada outra vez a cada carregamento de página em que já haja permissão
-    — de propósito. A subscrição vive no navegador e a linha vive na base de
-    dados do painel: um restauro de backup, ou uma linha apagada à mão, deixava
-    o navegador convencido de que estava tudo bem e o painel sem para onde
-    entregar. Regravar é barato e conserta isso sozinho.
-    """
+    """Sincroniza uma inscrição sem transferir contas em segundo plano."""
     gestor = extensions.push_manager
     if not (gestor and gestor.disponivel):
         return jsonify({"success": False, "message": _("As notificações push não estão ativas neste painel.")}), 409
 
     try:
-        gestor.registar(
+        inscricao = gestor.registar(
             _dono_da_sessao(),
             {'endpoint': validated_data.endpoint,
              'keys': {'p256dh': validated_data.keys.p256dh, 'auth': validated_data.keys.auth}},
-            device_label=_etiqueta_do_aparelho(validated_data.device_label),
+            device_label=_etiqueta_do_aparelho(validated_data.device_label) if not validated_data.previous_endpoint else None,
+            sync=validated_data.sync or bool(validated_data.previous_endpoint),
+            previous_endpoint=validated_data.previous_endpoint,
         )
     except Exception as e:
-        logger.error(f"Erro ao registar a subscrição push: {e}", exc_info=True)
+        logger.error("Erro ao registrar inscrição push (%s)", type(e).__name__)
         return jsonify({"success": False, "message": _("Não foi possível ativar as notificações neste dispositivo.")}), 500
 
+    if inscricao is None:
+        return jsonify(success=False, code="account_changed",
+                       message=_("Ative novamente as notificações para usar esta conta.")), 409
     return jsonify({"success": True, "message": _("Notificações ativadas neste dispositivo.")})
 
 
@@ -115,17 +117,11 @@ def subscribe_push_route(validated_data):
 @login_required
 @validate_json(RemocaoDeSubscricaoPushSchema)
 def unsubscribe_push_route(validated_data):
-    """Esquece este aparelho.
-
-    Não se verifica de quem era a linha: para a apagar é preciso saber o
-    endereço, que só o próprio navegador tem — e recusar a remoção de uma
-    subscrição que mudou de dono (o mesmo computador, outra sessão) deixava
-    notificações a chegar a quem já não as queria.
-    """
+    """A conta só pode remover uma inscrição própria."""
     try:
-        removido = extensions.push_manager.remover(validated_data.endpoint)
+        removido = extensions.push_manager.remover(validated_data.endpoint, _dono_da_sessao())
     except Exception as e:
-        logger.error(f"Erro ao remover a subscrição push: {e}", exc_info=True)
+        logger.error("Erro ao remover inscrição push (%s)", type(e).__name__)
         return jsonify({"success": False, "message": _("Não foi possível desativar as notificações.")}), 500
 
     return jsonify({"success": True, "removed": bool(removido),
@@ -146,13 +142,20 @@ def test_push_route():
     if not (gestor and gestor.disponivel):
         return jsonify({"success": False, "message": _("As notificações push não estão ativas neste painel.")}), 409
 
-    entregues = gestor.enviar(
-        _dono_da_sessao(),
-        _("Notificação de teste"),
-        _("Se você está lendo isto, as notificações do painel estão funcionando."),
-        url='/', tag='teste',
-    )
+    titulo = _("Notificação de teste")
+    mensagem = _("Se você está lendo isto, as notificações do painel estão funcionando.")
+    dono = _dono_da_sessao()
+    if request.get_data():
+        dados = request.get_json(silent=True)
+        endpoint = dados.get('endpoint') if isinstance(dados, dict) else None
+        if not isinstance(endpoint, str) or not 12 <= len(endpoint) <= 512:
+            return jsonify(success=False, message=_("Dispositivo inválido.")), 400
+        # O destino vem da lista da sessão, nunca diretamente do pedido.
+        aparelhos = [a for a in gestor.aparelhos_de(dono) if a['endpoint'] == endpoint]
+        entregues = gestor.entregar(aparelhos, titulo, mensagem, url='/', tag='teste')
+    else:
+        entregues = gestor.enviar(dono, titulo, mensagem, url='/', tag='teste')
     if not entregues:
-        return jsonify({"success": False, "message": _("Nenhum dispositivo recebeu a notificação. Ative as notificações neste dispositivo e tente de novo.")}), 200
+        return jsonify({"success": False, "message": _("O serviço de push não confirmou o envio. Verifique a ativação e tente novamente.")}), 200
     return jsonify({"success": True, "sent": entregues,
-                    "message": _("Enviada para %(n)d dispositivo(s).", n=entregues)})
+                    "message": _("Envio aceito para %(n)d dispositivo(s). Confira as notificações do sistema.", n=entregues)})

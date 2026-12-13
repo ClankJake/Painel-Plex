@@ -48,9 +48,9 @@ export const copyToClipboard = async (text) => {
     document.body.appendChild(el);
     el.select();
     try {
-        document.execCommand('copy');
+        const copied = document.execCommand('copy');
         document.body.removeChild(el);
-        return true;
+        return copied;
     } catch (err) {
         document.body.removeChild(el);
         console.error('Fallback de cópia falhou', err);

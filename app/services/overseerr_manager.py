@@ -180,7 +180,7 @@ class OverseerrManager:
         """
         return self.find_user(email=email)
 
-    def find_user(self, email: str = None, username: str = None) -> Optional[Dict[str, Any]]:
+    def find_user(self, email: str = None, username: str = None, *, estrito=False) -> Optional[Dict[str, Any]]:
         """Encontra o utilizador no Seerr pelo email OU pelo nome de utilizador.
 
         ⚠️ **O email não é obrigatório em todos os servidores.** Num painel
@@ -205,7 +205,12 @@ class OverseerrManager:
             if cached and (time.time() - cached[0]) < self.USER_CACHE_TTL:
                 return cached[1]
 
-            user = self._search_user(chave) if por_email else self._search_user_por_nome(chave)
+            try:
+                user = self._search_user(chave) if por_email else self._search_user_por_nome(chave)
+            except ConnectionError:
+                if estrito:
+                    raise
+                continue
             if user:
                 with self._cache_lock:
                     self._user_cache[chave] = (time.time(), user)
@@ -290,12 +295,11 @@ class OverseerrManager:
 
     def _listar_utilizadores(self, params: Dict[str, Any]):
         """
-        Lê uma página de '/user'. Devolve (resultados, total) ou (None, None) se
-        a chamada falhar — 'None' distingue "erro" de "não há ninguém".
+        Distingue uma falha de comunicação de uma lista realmente vazia.
         """
         result = self._make_request("GET", "/user", params=params)
         if not result.get("success"):
-            return None, None
+            raise ConnectionError("Consulta de usuários do Seerr indisponível.")
 
         dados = result.get("data", {}) or {}
         return (dados.get("results", []) or []), (dados.get("pageInfo") or {}).get("results")
@@ -351,7 +355,10 @@ class OverseerrManager:
         removido e a pessoa continuava a poder pedir.
         """
         etiqueta = mask_email(email) if email else (username or '?')
-        user = self.find_user(email=email, username=username)
+        try:
+            user = self.find_user(email=email, username=username, estrito=True)
+        except ConnectionError:
+            return {"success": False, "message": _("Falha de comunicação com o servidor de pedidos.")}
         if not user:
             logger.warning(f"Seerr: utilizador '{etiqueta}' não encontrado para remoção. A ignorar.")
             return {"success": True, "message": _("Usuário não encontrado no sistema de pedidos.")}

@@ -37,6 +37,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from plexapi.exceptions import NotFound
+
 from ....utils.log_formatting import describe
 
 logger = logging.getLogger(__name__)
@@ -250,6 +252,54 @@ class PlexStatsApi:
             })
         return linhas
 
+    def get_recommendation_items(self, rating_keys: List[str]) -> Dict[str, Optional[dict]]:
+        """Confere os candidatos na biblioteca. None indica remoção, chave ausente indica incerteza."""
+        plex = self._plex
+        if plex is None:
+            return {}
+
+        chaves = [k for k in dict.fromkeys(map(str, rating_keys)) if k.isascii() and k.isdecimal()]
+        itens = {}
+        blocos = [chaves[i:i + BLOCO_DE_METADADOS] for i in range(0, len(chaves), BLOCO_DE_METADADOS)]
+        # Divisões suficientes para isolar um ID num bloco, sem disparar
+        # centenas de consultas se o servidor responder 404 a tudo.
+        divisoes = BLOCO_DE_METADADOS.bit_length()
+        while blocos:
+            bloco = blocos.pop()
+            try:
+                dados = plex.query('/library/metadata/' + ','.join(bloco), timeout=3)
+            except NotFound:
+                # Um 404 do lote não identifica qual das obras foi removida.
+                if len(bloco) == 1:
+                    itens[bloco[0]] = None
+                elif divisoes:
+                    meio = len(bloco) // 2
+                    blocos.extend((bloco[meio:], bloco[:meio]))
+                    divisoes -= 1
+                continue
+            except Exception as exc:
+                logger.debug("Falha ao conferir recomendações no Plex: %s", describe(exc))
+                break
+
+            if dados is None or dados.tag != 'MediaContainer':
+                continue
+            encontrados = {e.get('ratingKey'): e for e in dados}
+            # Uma resposta truncada ou inesperada não prova que o restante saiu.
+            total = max(_inteiro(dados.get('size')), _inteiro(dados.get('totalSize')))
+            if not encontrados.keys() <= set(bloco) or total > len(encontrados):
+                continue
+            for chave in bloco:
+                item = encontrados.get(chave)
+                if item is None or _inteiro(item.get('deletedAt')) > 0:
+                    itens[chave] = None
+                    continue
+                partes = item.findall('Media/Part')
+                if partes and all(p.get('exists') == '0' for p in partes):
+                    itens[chave] = None
+                    continue
+                itens[chave] = {'thumb': item.get('thumb'), 'media_type': item.get('type')}
+        return itens
+
     def _detalhes(self, chaves: List[Any]) -> Dict[str, Dict[str, Any]]:
         """A duração, o ano, os géneros e o realizador de cada item.
 
@@ -425,6 +475,10 @@ class FonteDeEstatisticasDoPlex:
 
     def get_metadata(self, rating_key):
         return self._fonte.get_metadata(rating_key)
+
+    def get_recommendation_items(self, rating_keys):
+        # O histórico do Tautulli sobrevive à remoção de itens no Plex.
+        return self.servidor.get_recommendation_items(rating_keys)
 
     def get_metadata_batch(self, rating_keys):
         """Os metadados de vários itens de uma vez, quando a fonte ativa souber.

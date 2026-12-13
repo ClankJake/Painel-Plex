@@ -1,12 +1,12 @@
 import { dom, state } from './config.js';
-import { renderSummaryCards, renderCharts, renderActiveStreamsDashboard, prependTerminationLog } from './ui.js';
+import { receiveSessions, refreshSessions } from './streams.js';
+import { scheduleAuditRefresh } from './terminations.js';
+import { renderSummaryCards, renderCharts } from './ui.js';
 import { 
-    resetBulkNotificationUI, 
     handleBulkProgressUpdate, 
     handleBulkProgressEnd, 
     handleBulkProgressError 
 } from './handlers.js';
-import { showToast, fetchAPI } from '../utils.js';
 
 /**
  * Atualiza o ícone e o texto do indicador de ligação no cabeçalho do Dashboard.
@@ -79,31 +79,9 @@ export function setupWebSocket() {
     const { i18n } = state;
     let streamUpdateTimeout = null;
     let fastUpdateTimeout = null; // Guarda o timer rápido
-    let fetchCounter = 0; // Previne atropelamento de dados (Race Condition)
     let isSocketConnected = false;
+    let connectedOnce = false;
 
-    // Um único ponto de leitura das sessões, partilhado pelo sinal SSE, pelo
-    // fallback e pelo regresso ao separador. O contador impede que uma resposta
-    // atrasada sobreponha outra mais recente.
-    const fetchActiveStreams = async () => {
-        const currentFetch = ++fetchCounter;
-
-        try {
-            const scriptTag = document.getElementById('dashboard-script');
-            const activeStreamsUrl = scriptTag ? scriptTag.dataset.activeStreamsUrl : '/api/system/active-streams';
-
-            const data = await fetchAPI(activeStreamsUrl);
-
-            if (currentFetch !== fetchCounter) return;
-
-            if (data && data.success) {
-                renderActiveStreamsDashboard(data.sessions);
-            }
-        } catch (error) {
-            console.error('WS: Erro ao buscar os streams:', error);
-        }
-    };
-    
     // Conexão Inteligente: Usa Polling inicial e depois atualiza para WebSocket
     const socket = io('/dashboard', {
         transports: ['polling', 'websocket'],
@@ -119,6 +97,8 @@ export function setupWebSocket() {
     // --- EVENTOS DE CONEXÃO ---
     socket.on('connect', () => {
         console.log('⚡ WS: Conectado ao dashboard.');
+        if (connectedOnce) scheduleAuditRefresh();
+        connectedOnce = true;
         isSocketConnected = true;
         updateRealtimeIndicator('connected', i18n.connected, i18n);
     });
@@ -148,13 +128,8 @@ export function setupWebSocket() {
         if (typeof renderCharts === 'function') renderCharts(data.summary);
     });
 
-    socket.on('active_streams_update', (data) => {
-        if (data && data.sessions && typeof renderActiveStreamsDashboard === 'function') {
-            renderActiveStreamsDashboard(data.sessions);
-        }
-    });
+    socket.on('active_streams_update', receiveSessions);
 
-    // --- PLEX SSE: O MILAGRE DO TEMPO REAL ⚡ ---
     socket.on('dashboard_update_streams', () => {
         if (streamUpdateTimeout) clearTimeout(streamUpdateTimeout);
         if (fastUpdateTimeout) clearTimeout(fastUpdateTimeout);
@@ -167,35 +142,34 @@ export function setupWebSocket() {
         console.log("⚡ Sinal Plex detetado! A atualizar instantaneamente...");
 
         // 1ª Chamada Rápida (400ms)
-        fastUpdateTimeout = setTimeout(fetchActiveStreams, 400);
+        fastUpdateTimeout = setTimeout(refreshSessions, 400);
 
         // 2ª Chamada Tardia (3000ms), para apanhar o estado já assente
-        streamUpdateTimeout = setTimeout(fetchActiveStreams, 3000);
+        streamUpdateTimeout = setTimeout(refreshSessions, 3000);
     });
 
     // --- LOGS DE AUDITORIA ---
-    socket.on('new_termination_log', (log) => {
-        if (log && typeof prependTerminationLog === 'function') {
-            prependTerminationLog(log);
-        }
-    });
+    socket.on('new_termination_log', scheduleAuditRefresh);
 
     // Anexa os eventos de Bulk Notifications configurados acima
     setupBulkNotificationHandlers(socket, i18n);
 
     // --- LOOP DE SEGURANÇA (FALLBACK) ---
-    // Só entra em ação quando o socket NÃO está ligado. Com o socket de pé, o
+    // Repete a consulta se houve erro ou se o socket caiu. Com o socket de pé, o
     // servidor já empurra as sessões a cada 5 segundos: este ciclo pedia a mesma
     // coisa por HTTP de 15 em 15 segundos, em todos os separadores abertos, e
     // cada pedido desses era uma chamada ao Plex.
     setInterval(() => {
-        if (document.hidden || isSocketConnected) return;
-        fetchActiveStreams();
+        if (document.hidden || (isSocketConnected && state.streamCount !== '—')) return;
+        refreshSessions();
     }, 15000);
 
     // Ao voltar ao separador, atualiza uma vez para recuperar o que passou
     // enquanto ele esteve em segundo plano.
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) fetchActiveStreams();
+        if (!document.hidden) {
+            refreshSessions();
+            if (!isSocketConnected) scheduleAuditRefresh();
+        }
     });
 }

@@ -1,7 +1,6 @@
 # app/blueprints/api/stats.py
 
 import logging
-import bleach
 from flask import Blueprint, jsonify, request
 from flask_login import login_required, current_user
 from flask_babel import gettext as _
@@ -37,7 +36,7 @@ def _dono_do_servidor():
 
 
 def _obfuscate_username(username):
-    if len(username) <= 2: return username
+    if not username or len(username) <= 2: return '***'
     return f"{username[0]}{'*' * (len(username) - 2)}{username[-1]}"
 
 @stats_api_bp.route('/')
@@ -68,7 +67,9 @@ def get_statistics_data():
     
     processed_stats = []
     for user_stat in tautulli_data.get("stats", []):
-        user_id = user_stat["user_id"]
+        # A projeção de privacidade é por visitante, a resposta em cache é compartilhada.
+        user_stat = user_stat.copy()
+        user_id = normalize_user_id(user_stat["user_id"])
         profile = all_profiles.get(user_id, {})
         
         is_private = profile.get('hide_from_leaderboard', False)
@@ -80,12 +81,13 @@ def get_statistics_data():
 
         if not current_user.is_admin() and is_private and current_user.id != str(user_id):
             user_stat["username"] = _obfuscate_username(user_stat["username"])
-            user_stat["thumb"] = f"https://placehold.co/80x80/1F2937/E5E7EB?text=?"
+            user_stat.pop("original_username", None)
+            user_stat["thumb"] = None
+            user_stat["level_info"] = None
 
         processed_stats.append(user_stat)
     
-    tautulli_data["stats"] = processed_stats
-    return jsonify(tautulli_data)
+    return jsonify({**tautulli_data, "stats": processed_stats})
 
 @stats_api_bp.route('/user/<media_user_id>')
 @login_required
@@ -102,7 +104,13 @@ def get_user_statistics(media_user_id):
 
     if not is_private or current_user.is_admin() or current_user.id == str(media_user_id):
         days = request.args.get('days', 7, type=int)
-        return jsonify(stats_manager.get_user_watch_details(media_user_id=media_user_id, days=days))
+        result = stats_manager.get_user_watch_details(media_user_id=media_user_id, days=days)
+        if result.get('success') and not current_user.is_admin() and not same_user(current_user.id, media_user_id):
+            # O modal público só mostra os indicadores, o nível e as conquistas.
+            public = {'plays', 'movie_count', 'episode_count', 'total_duration', 'total_movie_duration',
+                      'total_episode_duration', 'favorite_genre', 'level_info', 'achievements'}
+            result = {**result, 'details': {k: v for k, v in result.get('details', {}).items() if k in public}}
+        return jsonify(result)
     else:
         logger.warning(f"Acesso negado para '{current_user.username}' ao tentar ver as estatísticas privadas do utilizador ID '{media_user_id}'.")
         return jsonify({"success": False, "message": _("Este usuário prefere manter suas estatísticas privadas.")}), 403
@@ -112,11 +120,10 @@ def get_user_statistics(media_user_id):
 def get_user_watch_history_route():
     """Endpoint para obter o histórico de visualização paginado do utilizador logado."""
     try:
-        page = request.args.get('page', 1, type=int)
-        length = request.args.get('length', 15, type=int)
-        
-        raw_search = request.args.get('search', '', type=str)
-        search = bleach.clean(raw_search, strip=True)
+        page = max(1, request.args.get('page', 1, type=int))
+        length = min(100, max(1, request.args.get('length', 15, type=int)))
+        # Pesquisa em texto simples. Escapar HTML aqui trocava "&" por "&amp;".
+        search = request.args.get('search', '', type=str).strip()
 
         # Pela fachada: o Plex vai ao Tautulli, o Jellyfin ao próprio servidor.
         history_data = media_server.get_watch_history(
@@ -169,6 +176,9 @@ def get_recommendations_route():
             logger.debug("Servidor indisponível: as recomendações seguem sem links profundos.")
             return None
 
+    for item in result.get("trending", []):
+        item["item_url"] = _link(item.get("rating_key"))
+
     for section in result.get("sections", []):
         section["seed"]["item_url"] = _link(section["seed"].get("rating_key"))
         for item in section.get("items", []):
@@ -180,21 +190,12 @@ def get_recommendations_route():
 @stats_api_bp.route('/wrapped/<media_user_id>')
 @login_required
 def get_wrapped_data_route(media_user_id):
-    """
-    Retrospectiva anual estilo 'Plex Wrapped' de um utilizador. Respeita a
-    mesma configuração de privacidade (hide_from_leaderboard) do restante
-    das estatísticas.
-    """
-    # 🐛 Não ter perfil local não é "utilizador não encontrado": o
-    # administrador nunca tem um, e quem ainda não entrou no painel também não.
-    # O Wrapped sai do histórico do servidor, que existe à mesma — e o perfil
-    # aqui só serve para a preferência de privacidade.
-    profile = data_manager.get_user_profile(media_user_id) or {}
-    is_private = profile.get('hide_from_leaderboard', False)
-    if is_private and not current_user.is_admin() and current_user.id != str(media_user_id):
-        logger.warning(f"Acesso negado para '{current_user.username}' ao tentar ver o Plex Wrapped privado do utilizador ID '{media_user_id}'.")
-        return jsonify({"success": False, "message": _("Este usuário prefere manter suas estatísticas privadas.")}), 403
+    """O histórico anual detalhado pertence à conta e à administração."""
+    if not current_user.is_admin() and not same_user(current_user.id, media_user_id):
+        return jsonify({"success": False, "message": _("Acesso negado.")}), 403
 
     year = request.args.get('year', type=int)
+    if 'year' in request.args and not year:
+        return jsonify({"success": False, "message": _("Ano inválido.")}), 400
     return jsonify(stats_manager.get_wrapped_data(media_user_id=media_user_id, year=year))
 

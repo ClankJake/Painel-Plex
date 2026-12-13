@@ -3,7 +3,7 @@
  * Agrupa todas as funções que fazem chamadas à API do backend para a página de configurações.
  */
 
-import { fetchAPI, buildPinCheckUrl } from '../utils.js';
+import { fetchAPI } from '../utils.js';
 import { urls } from './config.js';
 
 export const getSettings = () => fetchAPI(urls.apiSettings);
@@ -30,8 +30,6 @@ export const getLatestRelease = (forcar = false) =>
 export const testTautulli = (payload) => fetchAPI(urls.testTautulli, 'POST', payload);
 export const testJellyfin = (payload) => fetchAPI(urls.testJellyfin, 'POST', payload);
 export const testOverseerr = (payload) => fetchAPI(urls.testOverseerr, 'POST', payload);
-export const getPlexAuthContext = () => fetchAPI(`${urls.getPlexAuthContext}?from_settings=true`);
-export const checkPlexPin = (clientId, pinId) => fetchAPI(buildPinCheckUrl(urls.checkPlexPin, clientId, pinId));
 export const getPlexServers = () => fetchAPI(`${urls.getPlexServers}?from_settings=true`);
 export const getOnlineMediaSources = () => fetchAPI(urls.onlineMediaSources);
 

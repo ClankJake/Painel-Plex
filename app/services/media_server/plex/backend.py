@@ -19,6 +19,7 @@ from .subscription_manager import PlexSubscriptionManager
 from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
 from ..base import MediaServerCapabilities
+from ..reativacao import confirmar_retorno
 
 # Importação da instância global do scheduler
 from ....extensions import scheduler as global_scheduler
@@ -87,6 +88,7 @@ class PlexManager:
         self.stats_manager = stats_manager
         self.notifier_manager = notifier_manager
         self.overseerr_manager = overseerr_manager
+        self.requests_manager = overseerr_manager
         self.app = None
 
     def init_app(self, app):
@@ -269,8 +271,7 @@ class PlexManager:
         """O Plex não sabe impor limites: aqui o limite é só do painel."""
         profile = self.data_manager.get_user_profile(media_user_id)
         if profile:
-            profile['screen_limit'] = screens
-            self.data_manager.set_user_profile(media_user_id, profile)
+            self.data_manager.set_user_profile(media_user_id, {'screen_limit': screens})
             logger.info(f"Limite de telas para o utilizador ID '{media_user_id}' atualizado para {screens}.")
 
     def _thumb_para_a_interface(self, thumb_cru):
@@ -519,13 +520,17 @@ class PlexManager:
                 username = (utilizador.get('username') or '').strip()
 
                 if not email:
-                    # Nem todos os amigos do Plex expõem o email (depende das
-                    # definições de privacidade da conta deles).
                     resumo["sem_email_no_plex"] += 1
-                    continue
 
                 perfil = self.data_manager.get_user_profile(media_user_id)
                 if not perfil:
+                    continue
+
+                # O convite pode ter sido aceito pelo e-mail, sem passar pelo painel.
+                if perfil.get('pending_invite_link') and not self.data_manager.get_blocked_user(media_user_id):
+                    perfil = confirmar_retorno(self, self.data_manager, perfil)
+
+                if not email:
                     continue
 
                 email_atual = (perfil.get('email') or '').strip()
@@ -534,10 +539,10 @@ class PlexManager:
                 if email_atual.lower() == email.lower() and perfil.get('username') == username:
                     continue
 
-                perfil['email'] = email
+                alteracoes = {'email': email}
                 if username:
-                    perfil['username'] = username
-                self.data_manager.set_user_profile(media_user_id, perfil)
+                    alteracoes['username'] = username
+                self.data_manager.set_user_profile(media_user_id, alteracoes)
                 resumo["atualizados"] += 1
                 logger.info(f"Perfil de '{username}' sincronizado a partir do Plex (email preenchido).")
             except Exception as e:
@@ -616,11 +621,11 @@ class PlexManager:
 
     # --- ASSINATURAS E RENOVAÇÕES ---
     def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
-                           *, pagamento_com_credito=None):
+                           *, pagamento_com_credito=None, pagamento_pix=None):
         return self.subscriptions.renew_subscription(
             media_user_id, months_to_add, screens=screens, base_mode=base_mode, 
             base_date_str=base_date_str, expiration_time_str=expiration_time_str, 
-            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito
+            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito, pagamento_pix=pagamento_pix
         )
 
     # --- NOTIFICAÇÕES E EXPIRAÇÕES ---

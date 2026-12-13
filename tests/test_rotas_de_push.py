@@ -41,6 +41,9 @@ def _perfil(media_user_id):
 
 
 def _autenticar(client, media_user_id, role):
+    # A fixture mantém o contexto entre pedidos. Recarregar o usuário ao trocar de sessão.
+    from flask import g
+    g.pop('_login_user', None)
     with client.session_transaction() as sessao:
         sessao["user_details"] = {"id": str(media_user_id),
                                   "username": f"pessoa-{media_user_id}",
@@ -191,3 +194,54 @@ class TestDestinoDaSubscricao:
 
         assert resposta.status_code == 400
         assert PushSubscription.query.count() == 0
+
+
+class TestSegurancaDoAparelho:
+    def test_outra_conta_nao_remove_nem_assume_em_segundo_plano(self, client, push_ligado):
+        from app.models import PushSubscription
+
+        _autenticar(client, "1", "admin")
+        aparelho = _corpo()
+        assert client.post('/api/notifications/push/subscribe', json=aparelho).status_code == 200
+        _perfil("42")
+        _autenticar(client, "42", "user")
+        resposta = client.post('/api/notifications/push/unsubscribe', json={'endpoint': aparelho['endpoint']})
+        assert resposta.get_json()['removed'] is False
+        for inscricao in (dict(aparelho, sync=True), _corpo(), dict(_corpo('b'), previous_endpoint=aparelho['endpoint'])):
+            resposta = client.post('/api/notifications/push/subscribe', json=inscricao)
+            assert resposta.status_code == 409
+            assert resposta.get_json()['code'] == 'account_changed'
+        assert PushSubscription.query.one().media_user_id is None
+
+    def test_renovar_substitui_endereco_e_preserva_etiqueta(self, client, push_ligado):
+        from app.models import PushSubscription
+
+        _autenticar(client, "1", "admin")
+        antigo = dict(_corpo(), device_label='Firefox')
+        client.post('/api/notifications/push/subscribe', json=antigo)
+        novo = dict(_corpo('novo'), previous_endpoint=antigo['endpoint'])
+        assert client.post('/api/notifications/push/subscribe', json=novo).status_code == 200
+        aparelho = PushSubscription.query.one()
+        assert aparelho.endpoint == novo['endpoint']
+        assert aparelho.device_label == 'Firefox'
+
+    def test_recusa_ponto_invalido_e_json_sem_objeto(self, client, push_ligado):
+        _autenticar(client, "1", "admin")
+        dados = _corpo()
+        dados['keys']['p256dh'] = web_push.b64url(bytes([4]) + bytes(64))
+        for invalido in (dados, [dados]):
+            assert client.post('/api/notifications/push/subscribe', json=invalido).status_code == 400
+
+    def test_teste_local_alcanca_so_o_aparelho_da_sessao(self, client, push_ligado, monkeypatch):
+        destinos = []
+        monkeypatch.setattr(web_push, 'enviar', lambda aparelho, *a, **kw: destinos.append(aparelho['endpoint']))
+        _autenticar(client, "1", "admin")
+        for aparelho in (_corpo('um'), _corpo('dois')):
+            client.post('/api/notifications/push/subscribe', json=aparelho)
+        dados = {'endpoint': aparelho['endpoint']}
+        url = '/api/notifications/push/test'
+        assert client.post(url, json=dados).get_json()['sent'] == 1
+        _perfil("42")
+        _autenticar(client, "42", "user")
+        assert not client.post(url, json=dados).get_json()['success']
+        assert destinos == [aparelho['endpoint']]

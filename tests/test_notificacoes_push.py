@@ -140,7 +140,8 @@ class _SessaoFalsa:
         self.status = status
         self.pedidos = []
 
-    def post(self, url, data=None, headers=None, timeout=None):
+    def post(self, url, data=None, headers=None, timeout=None, *, allow_redirects):
+        assert allow_redirects is False
         self.pedidos.append({'url': url, 'data': data, 'headers': headers})
         return _Resposta(self.status)
 
@@ -184,6 +185,17 @@ class TestEntrega:
                             subscricao['vapid']['privada'], 'mailto:a@b.c',
                             sessao=_SessaoFalsa(codigo))
 
+    def test_recusa_redirecionamento_sem_vazar_resposta(self, subscricao):
+        class Redirecionamento:
+            def post(self, url, **opcoes):
+                assert opcoes['allow_redirects'] is False
+                return _Resposta(307, 'identificador-sensivel')
+
+        with pytest.raises(web_push.PushRecusado, match="307") as erro:
+            web_push.enviar(subscricao['aparelho'], {'title': 'Oi'},
+                            subscricao['vapid']['privada'], 'mailto:a@b.c', sessao=Redirecionamento())
+        assert 'identificador-sensivel' not in str(erro.value)
+
     def test_uma_recusa_do_servico_levanta_push_recusado(self, subscricao):
         with pytest.raises(web_push.PushRecusado):
             web_push.enviar(subscricao['aparelho'], {'title': 'Oi'},
@@ -214,6 +226,11 @@ class TestDestinoPermitido:
         assert web_push.endpoint_permitido(endereco) is True
 
     @pytest.mark.parametrize("endereco", [
+        "https://nome@fcm.googleapis.com/wp/abc",
+        "https://fcm.googleapis.com:8443/wp/abc",
+        "https://fcm.googleapis.com:invalida/wp/abc",
+        "https://fcm.googleapis.com/wp/abc#outra",
+        "https://fcm.googleapis.com/wp/ab\\nc",
         "https://127.0.0.1/push",                  # o próprio painel
         "https://10.0.0.5:8443/api",               # rede interna
         "https://169.254.169.254/latest/meta-data",  # metadados da nuvem

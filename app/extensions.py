@@ -31,7 +31,17 @@ login_manager.login_message_category = "info"
 
 babel = Babel()
 scheduler = BackgroundScheduler(daemon=True)
-socketio = SocketIO()
+
+
+class PainelSocketIO(SocketIO):
+    def emit(self, event, *args, **kwargs):
+        if kwargs.get('namespace') == '/dashboard':
+            from .sockets import revalidar_paineis
+            revalidar_paineis()
+        return super().emit(event, *args, **kwargs)
+
+
+socketio = PainelSocketIO()
 # Adiciona a instância do cache
 cache = Cache()
 

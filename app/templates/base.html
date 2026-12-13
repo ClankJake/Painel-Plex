@@ -24,15 +24,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     
-    <script>
-        // Define o tema (claro/escuro) super rápido para evitar o "Flash" branco
-        if (localStorage.getItem('theme') === 'dark' ||
-           (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
-        }
-    </script>
+    {% include 'partials/initial_theme.html' %}
 
     <style>
         /* Tipografia Base */
@@ -54,6 +46,18 @@
             from { opacity: 0; transform: translateY(10px); }
             to { opacity: 1; transform: translateY(0); }
         }
+
+        #notification-panel {
+            display: flex;
+            flex-direction: column;
+            max-height: calc(100vh - 6rem);
+            max-height: calc(100dvh - 6rem - env(safe-area-inset-bottom));
+            overflow-y: auto;
+            overscroll-behavior: contain;
+        }
+        #notification-panel.hidden { display: none; }
+        #notification-list { min-height: 3.5rem; }
+        #push-row { flex-shrink: 0; }
 
         /* ------------------------------------------------------------------
            MENU MOBILE — abertura/fecho realmente suaves.
@@ -91,9 +95,9 @@
             overflow: hidden;
             min-height: 0;
         }
-        /* A partir do breakpoint `md` o menu nunca existe: como o seletor de ID
-           acima ganha ao utilitário `md:hidden` do Tailwind, escondemo-lo aqui. */
-        @media (min-width: 768px) {
+        /* A partir do breakpoint `lg` o menu nunca existe: como o seletor de ID
+           acima ganha ao utilitário `lg:hidden` do Tailwind, escondemo-lo aqui. */
+        @media (min-width: 1024px) {
             #mobile-menu { display: none; }
         }
 
@@ -153,23 +157,24 @@
 
     {% block header %}
     <!-- Cabeçalho Principal (Glassmorphism) -->
+    <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:p-3 focus:bg-white focus:text-gray-900">{{ _('Pular para o conteúdo') }}</a>
     <header class="bg-white/70 dark:bg-[#0f172a]/80 backdrop-blur-xl sticky top-0 z-40 border-b border-gray-200/80 dark:border-gray-800/80 shadow-sm transition-all">
-        <div class="container mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex items-center justify-between h-16 sm:h-20">
+        <div class="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between gap-3 h-16 sm:h-20">
                 
                 <!-- Logo e Título -->
-                <div class="flex items-center">
-                    <a href="{{ url_for('main.index') if current_user.is_authenticated and current_user.is_admin() else url_for(endpoint_inicial_do_utilizador()) }}" class="flex-shrink-0 flex items-center gap-2.5 group transition-transform hover:scale-105">
-                         {{ logo.simbolo('w-8 h-8 text-yellow-500 drop-shadow-sm transition-transform group-hover:rotate-12') }}
-                        <span class="hidden sm:inline text-xl font-extrabold text-gray-900 dark:text-white tracking-tight">{{ app_title }}</span>
+                <div class="flex min-w-0 items-center">
+                    <a href="{{ url_for('main.index') if current_user.is_authenticated and current_user.is_admin() else url_for(endpoint_inicial_do_utilizador()) }}" class="min-w-0 flex items-center gap-2.5 group">
+                         {{ logo.simbolo('w-8 h-8 shrink-0 text-yellow-500 drop-shadow-sm transition-transform group-hover:rotate-12') }}
+                        <span title="{{ app_title }}" class="hidden sm:inline truncate text-xl font-extrabold text-gray-900 dark:text-white tracking-tight">{{ app_title }}</span>
                     </a>
                 </div>
 
                 <!-- Menu de Navegação e Controles -->
-                <div class="flex items-center gap-2 md:gap-5">
+                <div class="shrink-0 flex items-center gap-2 xl:gap-5">
                     
                     <!-- Navegação Desktop Premium -->
-                    <nav class="hidden md:flex items-center gap-1">
+                    <nav class="hidden lg:flex items-center whitespace-nowrap gap-1 max-xl:[&>a]:px-2">
                         {% if current_user.is_authenticated and current_user.is_admin() %}
                             <a href="{{ url_for('main.index') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.index' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">{{ _('Início') }}</a>
                             <a href="{{ url_for('main.users_page') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.users_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">{{ _('Usuários') }}</a>
@@ -181,32 +186,36 @@
                         {% endif %}
                         <a href="{{ url_for('main.account_page') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.account_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">{{ _('Minha Conta') }}</a>
                         {% if current_user.is_authenticated and current_user.is_admin() %}
-                            <a href="{{ url_for('main.settings_page') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.settings_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">
+                            <a href="{{ url_for('main.settings_page') }}" aria-label="{{ _('Configurações') }}" class="px-4 py-2 rounded-xl text-sm font-semibold transition-all {% if request.endpoint == 'main.settings_page' %} bg-gray-100 text-gray-900 dark:bg-gray-800 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-700 {% else %} text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800/50 {% endif %}">
                                 <svg class="w-5 h-5 inline-block -mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
                             </a>
                         {% endif %}
                     </nav>
 
                     <!-- Zona de Ferramentas -->
-                    <div class="border-l border-gray-200 dark:border-gray-700 pl-2 md:pl-5 flex items-center gap-1.5">
+                    <div class="border-l border-gray-200 dark:border-gray-700 pl-2 xl:pl-5 flex items-center gap-1.5">
                         
                         <!-- Avatar Otimizado -->
                         <div class="hidden lg:flex items-center gap-2 mr-2">
-                             <img src="{{ current_user.thumb or 'https://placehold.co/40x40/1F2937/E5E7EB?text=?' }}" alt="Avatar" class="w-8 h-8 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover">
-                             <span class="text-sm font-medium text-gray-700 dark:text-gray-200">{{ current_user.username }}</span>
+                             {% if current_user.thumb %}
+                                 <img src="{{ current_user.thumb }}" alt="" class="w-8 h-8 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover">
+                             {% else %}
+                                 <span aria-hidden="true" class="grid place-items-center rounded-full bg-gray-200 dark:bg-gray-700 text-sm font-semibold w-8 h-8">{{ current_user.username|first|upper }}</span>
+                             {% endif %}
+                             <span title="{{ current_user.username }}" class="max-[1099px]:sr-only truncate max-w-24 xl:max-w-36 text-sm font-medium text-gray-700 dark:text-gray-200">{{ current_user.username }}</span>
                          </div>
 
                         <!-- Sino de Notificações -->
                         {% if current_user.is_authenticated %}
                         <div class="relative">
-                            <button id="notification-button" type="button" aria-label="{{ _('Notificações') }}" title="{{ _('Notificações') }}" aria-haspopup="true" aria-expanded="false" aria-controls="notification-panel" class="p-2 rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                            <button id="notification-button" type="button" aria-label="{{ _('Notificações') }}" title="{{ _('Notificações') }}" aria-expanded="false" aria-controls="notification-panel" class="p-2 rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-white transition-colors focus:outline-none focus:ring-2 focus:ring-yellow-500">
                                 <svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
                                 <!-- Ponto Vermelho (Ping) -->
                                 <div id="notification-badge" class="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-red-500 border-2 border-white dark:border-[#0f172a] hidden"></div>
                             </button>
                             
                             <!-- Dropdown de Notificações Mobile First 🚀 -->
-                            <div id="notification-panel" class="hidden opacity-0 scale-95 origin-top sm:origin-top-right fixed sm:absolute top-[72px] sm:top-full right-4 left-4 sm:right-0 sm:left-auto mt-0 sm:mt-2 w-auto sm:w-96 rounded-2xl shadow-2xl bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 focus:outline-none transition-all duration-200 ease-out z-50 overflow-hidden" role="menu" aria-orientation="vertical">
+                            <div id="notification-panel" class="hidden opacity-0 scale-95 origin-top sm:origin-top-right fixed sm:absolute top-[72px] sm:top-full right-4 left-4 sm:right-0 sm:left-auto mt-0 sm:mt-2 w-auto sm:w-96 rounded-2xl shadow-2xl bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 focus:outline-none transition-all duration-200 ease-out z-50 overflow-hidden" role="region" aria-labelledby="notification-button">
                                 <div class="px-5 py-4 flex justify-between items-center border-b border-gray-100 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/80">
                                     <h3 class="text-base font-bold text-gray-900 dark:text-white">{{ _('Notificações') }}</h3>
                                     <button id="clear-all-notifications" class="text-xs font-semibold text-red-500 hover:text-red-700 dark:hover:text-red-400 transition-colors">{{ _('Limpar Todas') }}</button>
@@ -214,16 +223,17 @@
                                 <div id="notification-list" class="py-2 max-h-[60vh] sm:max-h-[400px] overflow-y-auto custom-scrollbar" role="none">
                                     <!-- Javascript Injeta Notificações Aqui -->
                                 </div>
-                                <!-- Notificações no aparelho. Fica escondido até o
-                                     push.js confirmar que este navegador as suporta:
-                                     um botão que não pode funcionar é pior do que
-                                     botão nenhum. -->
-                                <div id="push-row" class="hidden px-5 py-3 border-t border-gray-100 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/80">
-                                    <button id="push-toggle" type="button" class="w-full flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700/60 border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+                                <div id="push-row" class="hidden px-4 py-3 border-t border-gray-100 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/80">
+                                    <div class="flex items-center justify-between gap-2 mb-2">
+                                        <span class="text-sm font-semibold">{{ _('Neste aparelho') }}</span>
+                                        <span id="push-status" class="rounded-full px-2.5 py-1 text-xs font-medium bg-gray-200 dark:bg-gray-700 data-[active=true]:bg-emerald-100 data-[active=true]:text-emerald-900 dark:data-[active=true]:bg-emerald-900 dark:data-[active=true]:text-emerald-100"></span>
+                                    </div>
+                                    <button id="push-toggle" type="button" aria-describedby="push-hint" disabled class="w-full flex items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700/60 border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
                                         <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
                                         <span id="push-toggle-text">{{ _('Ativar notificações neste aparelho') }}</span>
                                     </button>
-                                    <p id="push-hint" class="mt-2 text-xs text-center text-gray-500 dark:text-gray-400"></p>
+                                    <p id="push-hint" role="status" aria-live="polite" class="mt-2 text-xs leading-relaxed text-gray-600 dark:text-gray-300 empty:hidden"></p>
+                                    <button id="push-test" type="button" class="hidden w-full mt-1 py-2 text-sm font-semibold text-indigo-700 dark:text-indigo-300 hover:underline disabled:opacity-60">{{ _('Testar neste aparelho') }}</button>
                                 </div>
                             </div>
                         </div>
@@ -241,7 +251,7 @@
                          </a>
 
                         <!-- Botão Menu Mobile (Hamburguer) -->
-                        <div class="md:hidden ml-1">
+                        <div class="lg:hidden ml-1">
                             <button id="mobile-menu-button" type="button"
                                     aria-label="{{ _('Abrir menu') }}"
                                     aria-controls="mobile-menu" aria-expanded="false"
@@ -257,7 +267,7 @@
             <!-- Menu Mobile Dropdown.
                  A animação (altura + opacidade + cascata dos itens) vive no CSS
                  do <head>; aqui só alternamos a classe `.is-open` via JS. -->
-            <div id="mobile-menu" class="md:hidden w-full" aria-hidden="true">
+            <div id="mobile-menu" inert class="lg:hidden w-full" aria-hidden="true">
                 <div class="mobile-menu-inner">
                     <nav aria-label="{{ _('Menu principal') }}" class="flex flex-col space-y-1 border-t border-gray-100 dark:border-gray-700/50 mt-2 pt-3 pb-4">
 
@@ -265,7 +275,11 @@
                              topo está oculto (`hidden lg:flex`), pelo que não
                              havia forma de saber com que conta se está ligado. -->
                         <div class="mobile-nav-item flex items-center gap-3 px-4 pb-3 mb-1 border-b border-gray-100 dark:border-gray-700/50">
-                            <img src="{{ current_user.thumb or 'https://placehold.co/40x40/1F2937/E5E7EB?text=?' }}" alt="" class="w-9 h-9 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover flex-shrink-0">
+                            {% if current_user.thumb %}
+                                <img src="{{ current_user.thumb }}" alt="" class="w-9 h-9 rounded-full border border-gray-200 dark:border-gray-700 shadow-sm object-cover flex-shrink-0">
+                            {% else %}
+                                <span aria-hidden="true" class="grid place-items-center rounded-full bg-gray-200 dark:bg-gray-700 text-sm font-semibold w-9 h-9">{{ current_user.username|first|upper }}</span>
+                            {% endif %}
                             <span class="text-sm font-semibold text-gray-900 dark:text-white truncate">{{ current_user.username }}</span>
                         </div>
 
@@ -290,7 +304,7 @@
     {% endblock header %}
 
     <!-- Container Principal Flexível -->
-    <main class="flex-grow container mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full max-w-7xl">
+    <main id="main-content" tabindex="-1" class="flex-grow container mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full max-w-7xl">
         
         <!-- Mensagens Flash Animadas e com Ícones -->
         {% with messages = get_flashed_messages(with_categories=true) %}
@@ -319,7 +333,7 @@
                         <div class="text-sm font-medium">{{ message }}</div>
                         
                         <!-- Botão Fechar Flash -->
-                        <button onclick="this.parentElement.remove()" class="ml-auto -mx-1.5 -my-1.5 p-1.5 rounded-lg focus:ring-2 focus:ring-gray-400 hover:bg-gray-200/50 dark:hover:bg-gray-700/50 inline-flex h-8 w-8 text-gray-500 opacity-70 hover:opacity-100 transition-all">
+                        <button type="button" data-dismiss-flash class="ml-auto -mx-1.5 -my-1.5 p-1.5 rounded-lg focus:ring-2 focus:ring-gray-400 hover:bg-gray-200/50 dark:hover:bg-gray-700/50 inline-flex h-8 w-8 text-gray-500 opacity-70 hover:opacity-100 transition-all">
                             <span class="sr-only">Fechar</span>
                             <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd"></path></svg>
                         </button>
@@ -341,7 +355,7 @@
     <div id="toast" class="toast fixed top-20 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
 
     <!-- Scripts Globais -->
-    <script>
+    <script nonce="{{ csp_nonce }}">
     document.addEventListener('DOMContentLoaded', () => {
         /* ------------------------------------------------------------------
            Menu Mobile
@@ -350,6 +364,9 @@
            sincronizado. Fecha ao: clicar num link, tecla Escape, clique fora,
            abrir as notificações, ou ao passar para o layout desktop.
            ------------------------------------------------------------------ */
+        document.querySelectorAll('[data-dismiss-flash]').forEach(button => {
+            button.addEventListener('click', () => button.closest('[role=alert]')?.remove());
+        });
         const mobileMenuButton = document.getElementById('mobile-menu-button');
         const mobileMenu = document.getElementById('mobile-menu');
 
@@ -362,6 +379,7 @@
 
             const setMenu = (open) => {
                 if (open === isMenuOpen()) return;
+                mobileMenu.inert = !open;
                 mobileMenu.classList.toggle('is-open', open);
                 mobileMenu.setAttribute('aria-hidden', open ? 'false' : 'true');
                 mobileMenuButton.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -396,24 +414,11 @@
 
             // Abrir as notificações fecha o menu (evitava-se sobreposição dos dois).
             const notificationButton = document.getElementById('notification-button');
-            if (notificationButton) {
-                notificationButton.addEventListener('click', () => setMenu(false));
-
-                // O painel de notificações é controlado pelo notifications.js;
-                // observamos a classe `hidden` só para manter o `aria-expanded`
-                // do botão correto para leitores de ecrã.
-                const notificationPanel = document.getElementById('notification-panel');
-                if (notificationPanel && 'MutationObserver' in window) {
-                    new MutationObserver(() => {
-                        const visible = !notificationPanel.classList.contains('hidden');
-                        notificationButton.setAttribute('aria-expanded', visible ? 'true' : 'false');
-                    }).observe(notificationPanel, { attributes: true, attributeFilter: ['class'] });
-                }
-            }
+            notificationButton?.addEventListener('click', () => setMenu(false));
 
             // Ao passar para desktop o menu deixa de existir: garante que não
             // reaparece aberto se o ecrã voltar a encolher.
-            const desktopQuery = window.matchMedia('(min-width: 768px)');
+            const desktopQuery = window.matchMedia('(min-width: 1024px)');
             const handleBreakpoint = (e) => { if (e.matches) setMenu(false); };
             if (desktopQuery.addEventListener) {
                 desktopQuery.addEventListener('change', handleBreakpoint);
@@ -429,6 +434,7 @@
 
         const updateThemeIcons = () => {
             if (!darkIcon || !lightIcon) return;
+            themeToggleButton.setAttribute('aria-pressed', String(document.documentElement.classList.contains('dark')));
             if (document.documentElement.classList.contains('dark')) {
                 darkIcon.classList.add('hidden');
                 lightIcon.classList.remove('hidden');
@@ -442,7 +448,7 @@
             themeToggleButton.addEventListener('click', () => {
                 document.documentElement.classList.toggle('dark');
                 const isNowDark = document.documentElement.classList.contains('dark');
-                localStorage.setItem('theme', isNowDark ? 'dark' : 'light');
+                try { localStorage.setItem('theme', isNowDark ? 'dark' : 'light'); } catch { /* Preferência temporária */ }
                 updateThemeIcons();
                 window.dispatchEvent(new Event('themeChanged')); // Dispara evento para outros scripts que precisem
             });
@@ -455,22 +461,15 @@
         // anterior só controlava '/static/js/' — não a 'start_url' do manifesto,
         // que é '/'. O Android não oferecia instalar o painel, e clicar numa
         // notificação nunca encontrava a aba já aberta.
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register("{{ url_for('serve_sw') }}", { scope: '/' })
-                    .then(() => {
-                        console.log('✅ Service Worker PWA ativado.');
-                        // O registo antigo continua vivo e a servir do cache o
-                        // que estiver debaixo de '/static/js/'. Sem o apagar,
-                        // quem já tinha o painel instalado ficava com os dois.
-                        navigator.serviceWorker.getRegistrations().then(registos => {
-                            registos.forEach(registo => {
-                                if (registo.scope.includes('/static/js/')) registo.unregister();
-                            });
-                        });
-                    })
-                    .catch(error => console.log('❌ Falha no Service Worker:', error));
-            });
+        if (window.isSecureContext && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.register({{ url_for('serve_sw')|tojson }}, { scope: '/' })
+                .then(async () => {
+                    const registros = await navigator.serviceWorker.getRegistrations?.() || [];
+                    for (const registro of registros) {
+                        if (registro.scope === new URL('/static/js/', location.origin).href) await registro.unregister();
+                    }
+                })
+                .catch(() => console.warn('Serviço de notificações indisponível.'));
         }
         updateThemeIcons(); 
     });
@@ -504,15 +503,34 @@
         src="{{ url_for('static', filename='js/push.js') }}"
         data-ativo="{{ 'true' if push.ativo else 'false' }}"
         data-chave-publica="{{ push.chave_publica }}"
+        data-conta="{{ current_user.role }}:{{ current_user.id }}"
+        data-url-test="{{ url_for('notifications_api.test_push_route') }}"
         data-url-subscribe="{{ url_for('notifications_api.subscribe_push_route') }}"
         data-url-unsubscribe="{{ url_for('notifications_api.unsubscribe_push_route') }}"
+        data-i18n-checking="{{ _('Verificando…') }}"
+        data-i18n-on="{{ _('Ativas') }}"
+        data-i18n-off="{{ _('Desativadas') }}"
+        data-i18n-unavailable="{{ _('Indisponíveis') }}"
+        data-i18n-blocked="{{ _('Bloqueadas') }}"
+        data-i18n-pending="{{ _('Pendente') }}"
+        data-i18n-retry="{{ _('Tentar novamente') }}"
+        data-i18n-resync="{{ _('Sincronizar aparelho') }}"
+        data-i18n-dismissed="{{ _('Permissão adiada. Você pode ativar as notificações quando quiser.') }}"
+        data-i18n-insecure="{{ _('Abra o painel em HTTPS para receber notificações.') }}"
+        data-i18n-unsupported="{{ _('O push não está disponível neste navegador. Tente uma janela normal ou atualize o navegador.') }}"
+        data-i18n-worker="{{ _('Não foi possível iniciar o serviço de notificações. Verifique sua conexão e tente novamente.') }}"
+        data-i18n-failed-sync="{{ _('O painel não confirmou a inscrição. Sincronize novamente.') }}"
+        data-i18n-changed="{{ _('A conta ou a chave do painel mudou. Ative novamente para receber avisos desta conta.') }}"
+        data-i18n-sending="{{ _('Enviando teste…') }}"
+        data-i18n-test-failed="{{ _('Não foi possível enviar o teste. Aguarde e tente novamente.') }}"
+        data-i18n-disable-failed="{{ _('Não foi possível concluir a desativação. Tente novamente.') }}"
         data-i18n-ativar="{{ _('Ativar notificações neste aparelho') }}"
         data-i18n-desativar="{{ _('Desativar notificações neste aparelho') }}"
         data-i18n-ativando="{{ _('Ativando...') }}"
-        data-i18n-ativadas="{{ _('Este aparelho vai avisar sobre pagamentos e pedidos.') }}"
-        data-i18n-bloqueadas="{{ _('As notificações estão bloqueadas nas configurações do navegador.') }}"
+        data-i18n-ativadas="{{ _('Este aparelho está inscrito. Envie um teste para conferir a entrega.') }}"
+        data-i18n-bloqueadas="{{ _('Permita as notificações nas configurações deste site e volte ao painel.') }}"
         data-i18n-falhou="{{ _('Não foi possível ativar as notificações. Tente de novo.') }}"
-        data-i18n-instalar="{{ _('No iPhone, adicione o painel à tela de início para receber notificações.') }}"
+        data-i18n-instalar="{{ _('No iPhone ou iPad com iOS 16.4 ou superior, toque em Compartilhar, escolha Adicionar à Tela de Início e abra o painel pelo ícone.') }}"
     ></script>
     {% endif %}
 

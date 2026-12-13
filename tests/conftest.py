@@ -181,6 +181,9 @@ class FakeDataManager:
         profile.update(profile_data)
         return profile
 
+    def get_private_user_ids(self):
+        return {uid for uid, profile in self.profiles.items() if profile.get("hide_from_leaderboard")}
+
     def get_user_profiles_by_id(self, media_user_ids):
         # As chaves saem como texto, tal como no DataManager real — era o
         # último int() que restava neste duplo, e fazia o filtro de privacidade

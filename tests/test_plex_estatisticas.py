@@ -452,3 +452,86 @@ class TestDespachante:
 
         fonte.externa.is_configured = True
         assert fonte.get_history()['data'] == ["do tautulli"]
+
+    def test_a_biblioteca_e_sempre_a_do_plex(self):
+        fonte = self._despachante(True)
+        itens = fonte.get_recommendation_items(['10', '30'])
+        assert itens['10'] is not None
+        assert itens['30'] is None
+
+
+class TestBibliotecaDasRecomendacoes:
+    def test_remocao_e_reposicao_com_o_mesmo_historico(self, config_file):
+        import time
+        from app.services.tautulli.recommendations_handler import RecommendationsHandler
+
+        config_file(RECOMMENDATIONS_ITEMS_PER_SECTION=1, RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0,
+                    RECOMMENDATIONS_MIN_CO_OCCURRENCE=2)
+        agora = int(time.time()) - 60
+        entradas = [_filme(accountID=uid, viewedAt=agora) for uid in ('77', '88', '99')]
+        for uid in ('88', '99'):
+            entradas.extend([
+                _filme(accountID=uid, viewedAt=agora, ratingKey='20', title='Filme'),
+                _filme(accountID=uid, viewedAt=agora, ratingKey='31', type='episode',
+                       grandparentRatingKey='30', grandparentTitle='Série'),
+            ])
+        fonte, servidor = _fonte(entradas, itens={
+            '10': {}, '20': {}, '30': {'type': 'show', 'thumb': '/library/metadata/30/thumb/2'},
+        })
+        motor = RecommendationsHandler(fonte)
+        indice = motor.build_index()
+        del servidor.itens['20']
+        servidor.pedidos.clear()
+        resultado = motor.recommend(indice, '77')
+
+        assert [i['key'] for i in resultado['trending']] == ['show:30']
+        sugestoes = resultado['sections'][0]['items']
+        assert [i['key'] for i in sugestoes] == ['show:30']
+        assert sugestoes[0]['poster_url'] == motor._poster(servidor.itens['30'])
+        assert servidor.pedidos == ['/library/metadata/20,10', '/library/metadata/30']
+        assert 'movie:20' in indice['user_items']['88']
+
+        del servidor.itens['30']
+        vazio = motor.recommend(indice, '77')
+        assert vazio['sections'] == vazio['trending'] == []
+        assert vazio['reason'] == 'not_enough_data'
+        assert [i['key'] for i in motor.recommend(indice, 'novo')['trending']] == ['movie:10']
+        servidor.itens.clear()
+        assert motor.recommend(indice, 'novo')['trending'] == []
+
+    def test_falha_do_servidor_nao_confirma_remocao(self):
+        fonte, servidor = _fonte()
+        servidor.falhas.add('/library/metadata/10,20')
+        assert fonte.get_recommendation_items(['10', '20']) == {}
+
+    def test_so_exclui_se_todas_as_copias_sumiram(self, monkeypatch):
+        fonte, servidor = _fonte()
+        dados = ElementTree.fromstring("""
+            <MediaContainer size="3">
+                <Video ratingKey="10"><Media><Part exists="0"/></Media></Video>
+                <Video ratingKey="20"><Media><Part exists="0"/></Media><Media><Part exists="1"/></Media></Video>
+                <Video ratingKey="30" deletedAt="1700000000"/>
+            </MediaContainer>
+        """)
+        monkeypatch.setattr(servidor, 'query', lambda *args, **kwargs: dados)
+        itens = fonte.get_recommendation_items(['10', '20', '30'])
+        assert itens['10'] is None and itens['30'] is None
+        assert itens['20'] is not None
+        dados.set('totalSize', '4')
+        assert fonte.get_recommendation_items(['10', '20', '30', '40']) == {}
+
+    def test_404_no_lote_isola_o_titulo_removido(self, monkeypatch):
+        from plexapi.exceptions import NotFound
+
+        fonte, servidor = _fonte()
+        query = servidor.query
+
+        def consultar(caminho, **kwargs):
+            if '30' in caminho.rsplit('/', 1)[1].split(','):
+                raise NotFound('404')
+            return query(caminho, **kwargs)
+
+        monkeypatch.setattr(servidor, 'query', consultar)
+        itens = fonte.get_recommendation_items(['10', '20', '30'])
+        assert itens['10'] is not None and itens['20'] is not None
+        assert itens['30'] is None

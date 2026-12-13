@@ -47,27 +47,22 @@ export function formatTime(ms) {
     return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
+let relativeTime;
+const timeUnits = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]];
+
 /**
  * Formata uma data para "tempo atrás" (ex: "5min atrás").
  * @param {Date} date - O objeto Date.
  * @returns {string} - String de tempo relativo.
  */
 export function formatTimeAgo(date) {
-    const now = new Date();
-    const seconds = Math.floor((now - date) / 1000);
-
-    let interval = seconds / 31536000;
-    if (interval > 1) return `${Math.floor(interval)}a atrás`;
-    interval = seconds / 2592000;
-    if (interval > 1) return `${Math.floor(interval)}m atrás`;
-    interval = seconds / 86400;
-    if (interval > 1) return `${Math.floor(interval)}d atrás`;
-    interval = seconds / 3600;
-    if (interval > 1) return `${Math.floor(interval)}h atrás`;
-    interval = seconds / 60;
-    if (interval > 1) return `${Math.floor(interval)}min atrás`;
-    if (seconds < 5) return `agora mesmo`;
-    return `${Math.floor(seconds)}s atrás`;
+    const seconds = Math.trunc((date - Date.now()) / 1000);
+    if (!Number.isFinite(seconds)) return '';
+    relativeTime ??= new Intl.RelativeTimeFormat(document.documentElement.lang || 'pt-BR', { numeric: 'auto' });
+    for (const [unit, size] of timeUnits) {
+        if (Math.abs(seconds) >= size) return relativeTime.format(Math.trunc(seconds / size), unit);
+    }
+    return relativeTime.format(Math.abs(seconds) < 5 ? 0 : seconds, 'second');
 }
 
 /**

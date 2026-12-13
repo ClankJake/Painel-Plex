@@ -143,7 +143,7 @@ def validate_json(schema):
         @wraps(f)
         def wrapper(*args, **kwargs):
             json_data = request.get_json()
-            if not json_data:
+            if not isinstance(json_data, dict) or not json_data:
                 return jsonify({"success": False, "message": "Corpo da requisição JSON não encontrado ou vazio."}), 400
             
             try:

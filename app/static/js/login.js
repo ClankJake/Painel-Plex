@@ -1,171 +1,104 @@
-/**
- * login.js
- * Lógica para a página de login, incluindo o fluxo de autenticação com Plex.
- */
+import { lerConfiguracaoDoScript } from './utils.js';
+import { bindPlexPopup } from './plex_popup.js';
 
-import { buildPinCheckUrl, lerConfiguracaoDoScript, escapeHTML } from './utils.js';
+const { urls, i18n, config } = lerConfiguracaoDoScript('login-script');
+const form = document.getElementById('credentials-form');
+const flash = document.getElementById('flash-container');
 
-document.addEventListener('DOMContentLoaded', () => {
-    // --- ELEMENTOS E DADOS GLOBAIS ---
-    const loginButton = document.getElementById('login-button');
-    const loginButtonText = document.getElementById('login-button-text');
-    const { urls, i18n } = lerConfiguracaoDoScript('login-script');
-    
-    let pinCheckInterval = null;
-    let authWindow = null;
+function redirect(data) {
+    if (!data.redirect_url) throw new Error(i18n.authCheckError);
+    // Só o destino de conta definido pelo servidor pode substituir a página
+    // inicial. A reativação, a configuração e os demais fluxos têm prioridade.
+    location.assign(data.action === 'login' && config.accountReturn ? config.accountReturn : data.redirect_url);
+}
 
-    // --- LOGIN COM CREDENCIAIS (servidores de contas locais) ---
-    const credentialsForm = document.getElementById('credentials-form');
+if (form) {
+    const username = document.getElementById('login-username');
+    const password = document.getElementById('login-password');
+    const toggle = document.getElementById('toggle-password');
+    const caps = document.getElementById('caps-lock');
+    const button = document.getElementById('credentials-submit');
+    const error = document.getElementById('credentials-error');
 
-    credentialsForm?.addEventListener('submit', async (evento) => {
-        evento.preventDefault();
+    function busy(value) {
+        form.setAttribute('aria-busy', String(value));
+        button.disabled = toggle.disabled = username.readOnly = password.readOnly = value;
+        document.getElementById('credentials-spinner').classList.toggle('hidden', !value);
+        document.getElementById('credentials-submit-text').textContent = value ? i18n.signingIn : i18n.signIn;
+    }
 
-        const botao = document.getElementById('credentials-submit');
-        const textoBotao = document.getElementById('credentials-submit-text');
-        const spinner = document.getElementById('credentials-spinner');
-        const erro = document.getElementById('credentials-error');
-        const username = document.getElementById('login-username').value.trim();
-        const password = document.getElementById('login-password').value;
-
-        erro.textContent = '';
-
-        if (!username || !password) {
-            erro.textContent = i18n.credentialsRequired || '';
+    function reveal(visible) {
+        password.type = visible ? 'text' : 'password';
+        document.getElementById('icon-eye').classList.toggle('hidden', visible);
+        document.getElementById('icon-eye-off').classList.toggle('hidden', !visible);
+        toggle.setAttribute('aria-pressed', String(visible));
+        toggle.setAttribute('aria-label', visible ? i18n.hidePassword : i18n.showPassword);
+    }
+    toggle.addEventListener('click', () => {
+        reveal(password.type === 'password');
+        password.focus();
+    });
+    password.addEventListener('keyup', e => { caps.hidden = !e.getModifierState('CapsLock'); });
+    password.addEventListener('blur', () => { caps.hidden = true; });
+    form.addEventListener('input', () => {
+        error.textContent = '';
+        username.removeAttribute('aria-invalid');
+        password.removeAttribute('aria-invalid');
+    });
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        const name = username.value.trim();
+        flash.replaceChildren();
+        error.textContent = '';
+        if (!name || !password.value) {
+            const field = !name ? username : password;
+            field.setAttribute('aria-invalid', 'true');
+            field.focus();
+            error.textContent = i18n.credentialsRequired;
             return;
         }
 
-        botao.disabled = true;
-        spinner?.classList.remove('hidden');
-        if (textoBotao) textoBotao.textContent = i18n.signingIn || '';
-
+        reveal(false);
+        busy(true);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30000);
         try {
-            const resposta = await fetch(urls.loginCredentials, {
+            const response = await fetch(urls.loginCredentials, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password }),
+                body: JSON.stringify({ username: name, password: password.value }),
+                signal: controller.signal
             });
-            const dados = await resposta.json();
-
-            if (dados.success && dados.redirect_url) {
-                window.location.href = dados.redirect_url;
+            const data = await response.json().catch(() => null);
+            if (response.ok && data?.success) {
+                password.value = '';
+                redirect(data);
                 return;
             }
-            // Uma resposta sem corpo útil (429 do limitador, 500) deixava o
-            // campo em branco e a pessoa sem saber o que tinha acontecido.
-            erro.textContent = dados.message || dados.error || i18n.authCheckError || '';
-        } catch (e) {
-            erro.textContent = i18n.authCheckError || '';
+            error.textContent = data?.error || data?.message || (response.status === 429 ? i18n.tooMany : i18n.authCheckError);
+        } catch {
+            error.textContent = i18n.authCheckError;
         } finally {
-            // A palavra-passe não fica no campo depois de uma tentativa falhada.
-            const campoPalavraPasse = document.getElementById('login-password');
-            campoPalavraPasse.value = '';
-            campoPalavraPasse.focus();
-            spinner?.classList.add('hidden');
-            botao.disabled = false;
-            if (textoBotao) textoBotao.textContent = i18n.signIn || '';
+            clearTimeout(timer);
+        }
+        busy(false);
+        password.value = '';
+        password.focus();
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) {
+            busy(false);
+            reveal(false);
+            password.value = '';
         }
     });
-
-    // Ver o que se escreveu: numa palavra-passe de servidor local, escrita à mão
-    // num telemóvel, é a diferença entre entrar e ficar a tentar.
-    const alternarPalavraPasse = document.getElementById('toggle-password');
-    alternarPalavraPasse?.addEventListener('click', () => {
-        const campo = document.getElementById('login-password');
-        const visivel = campo.type === 'text';
-
-        campo.type = visivel ? 'password' : 'text';
-        document.getElementById('icon-eye')?.classList.toggle('hidden', !visivel);
-        document.getElementById('icon-eye-off')?.classList.toggle('hidden', visivel);
-        alternarPalavraPasse.setAttribute('aria-pressed', String(!visivel));
-        alternarPalavraPasse.setAttribute(
-            'aria-label',
-            (visivel ? i18n.showPassword : i18n.hidePassword) || ''
-        );
-        campo.focus();
+} else {
+    bindPlexPopup({
+        button: document.getElementById('login-button'), urls, i18n, onSuccess: redirect,
+        onError(message) {
+            flash.replaceChildren();
+            document.getElementById('plex-error').textContent = message;
+        }
     });
-
-    // --- FUNÇÕES AUXILIARES ---
-
-    function showFlashMessage(message, category = 'error') {
-        const container = document.getElementById('flash-container');
-        if (!container) return;
-
-        const colors = {
-            error: 'bg-red-500/80 text-white',
-            success: 'bg-green-500/80 text-white',
-            info: 'bg-blue-500/80 text-white'
-        };
-        const alertClass = colors[category] || colors.info;
-        container.innerHTML = `<div class="p-3 my-2 text-sm rounded-lg text-center font-medium ${alertClass}" role="alert">${escapeHTML(message)}</div>`;
-    }
-
-    function startPolling(pin_id, client_id) {
-        if (pinCheckInterval) clearInterval(pinCheckInterval);
-
-        pinCheckInterval = setInterval(async () => {
-            if (!authWindow || authWindow.closed) {
-                clearInterval(pinCheckInterval);
-                loginButton.disabled = false;
-                loginButtonText.textContent = i18n.loginWithPlex;
-                loginButton.classList.remove('animate-pulse');
-                window.removeEventListener('message', handleAuthMessage);
-                return;
-            }
-            
-            try {
-                const checkUrl = buildPinCheckUrl(urls.checkPlexPin, client_id, pin_id);
-                const checkResponse = await fetch(checkUrl);
-                const checkData = await checkResponse.json();
-
-                if (checkData.success) {
-                    clearInterval(pinCheckInterval);
-                    authWindow.close();
-                    // Redireciona com base na ação definida pelo backend
-                    window.location.href = checkData.redirect_url || '/';
-                } else if (checkData.message === 'auth_denied') {
-                    clearInterval(pinCheckInterval);
-                    if(!authWindow.closed) authWindow.close();
-                    showFlashMessage(checkData.error || i18n.authDenied, 'error');
-                    loginButton.disabled = false;
-                    loginButtonText.textContent = i18n.loginWithPlex;
-                    loginButton.classList.remove('animate-pulse');
-                }
-            } catch (e) {
-                clearInterval(pinCheckInterval);
-                showFlashMessage(i18n.authCheckError, 'error');
-                loginButton.disabled = false;
-                loginButtonText.textContent = i18n.loginWithPlex;
-                loginButton.classList.remove('animate-pulse');
-            }
-        }, 3000);
-    }
-
-    function handleAuthMessage(event) {
-        if (event.origin !== window.location.origin) {
-            console.warn("Mensagem de origem desconhecida ignorada:", event.origin);
-            return;
-        }
-
-        const { type, pin_id, client_id } = event.data;
-
-        if (type === 'plexAuthPin' && pin_id && client_id) {
-            startPolling(pin_id, client_id);
-            window.removeEventListener('message', handleAuthMessage);
-        }
-    }
-
-    function loginWithPlex() {
-        loginButton.disabled = true;
-        loginButtonText.textContent = i18n.waitingAuth;
-        loginButton.classList.add('animate-pulse');
-        
-        window.addEventListener('message', handleAuthMessage, false);
-        
-        authWindow = window.open(urls.redirectToAuth, 'plexAuth', 'width=800,height=700,status=no,scrollbars=yes,resizable=yes');
-    }
-
-    // --- EVENT LISTENERS ---
-    if (loginButton) {
-        loginButton.addEventListener('click', loginWithPlex);
-    }
-});
+}

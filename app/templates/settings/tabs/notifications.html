@@ -1,3 +1,23 @@
+{% macro channel_tab(key, name, active=false) -%}
+    <button type="button" data-subtab="{{ key }}" title="{{ name }}"
+            class="tab-button flex items-center justify-center gap-1.5 lg:gap-2 px-2 lg:px-4 text-sm lg:text-base
+                   {% if active %}active bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-600{% else %}text-gray-500 dark:text-gray-400{% endif %}">
+        {{ caller() }}
+        <span>{{ name }}</span>
+    </button>
+{%- endmacro %}
+
+{% macro message_tabs(channel, auto=false) -%}
+    {% set button = 'msg-subtab-button tab-button grow sm:grow-0 min-h-11 px-0.5 sm:px-4 text-xs min-[375px]:text-sm sm:text-base' %}
+    <nav class="flex sm:gap-2 overflow-x-auto pb-2" data-msg-group="{{ channel }}" aria-label="{{ _('Mensagens') }}">
+        <button type="button" class="{{ button }} shrink-0 active" data-msg-tab="sub" aria-pressed="true">{{ _('Assinatura') }}</button>
+        <button type="button" class="{{ button }} whitespace-normal break-normal !min-w-min" data-msg-tab="req" aria-pressed="false">{{ _('Pedidos (Seerr)') }}</button>
+        {% if auto %}
+        <button type="button" class="{{ button }} shrink-0" data-msg-tab="auto" aria-pressed="false">{{ _('Autoatendimento') }}</button>
+        {% endif %}
+    </nav>
+{%- endmacro %}
+
 <div id="tab-notificacoes" class="tab-content hidden animate-fade-in-up">
     <div class="bg-white dark:bg-[#1e293b] rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 overflow-hidden">
         
@@ -16,42 +36,32 @@
             
             <!-- Navegação de Sub-abas (Agentes) -->
             <div class="border-b border-gray-200 dark:border-gray-700 mb-6 pb-2">
-                <nav id="notification-tabs" class="flex space-x-2 overflow-x-auto horizontal-scroll">
-                    <button type="button" data-subtab="telegram" class="tab-button active bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm ring-1 ring-gray-200 dark:ring-gray-600 flex items-center gap-2">
-                        <svg class="w-4 h-4 text-blue-500" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.21-1.12-.33-1.08-.7.02-.19.27-.39.75-.59 2.95-1.28 4.91-2.13 5.89-2.54 2.8-1.16 3.38-1.36 3.76-1.36.08 0 .27.02.39.11.1.08.13.19.14.27-.01.06.01.24 0 .24z"/></svg>
-                        Telegram
-                    </button>
-                    <button type="button" data-subtab="discord" class="tab-button text-gray-500 dark:text-gray-400 flex items-center gap-2">
-                        <svg class="w-4 h-4 text-indigo-500" fill="currentColor" viewBox="0 0 24 24"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
-                        Discord
-                    </button>
-                    <button type="button" data-subtab="webhook" class="tab-button text-gray-500 dark:text-gray-400 flex items-center gap-2">
-                        <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>
-                        Webhook Genérico
-                    </button>
-                    <button type="button" data-subtab="whatsapp" class="tab-button text-gray-500 dark:text-gray-400 flex items-center gap-2 whitespace-nowrap flex-shrink-0">
-                        <svg class="w-4 h-4 text-emerald-500" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>
-                        WhatsApp
-                    </button>
-                    <button type="button" data-subtab="push" class="tab-button text-gray-500 dark:text-gray-400 flex items-center gap-2 whitespace-nowrap flex-shrink-0">
-                        <svg class="w-4 h-4 text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
-                        {{ _('Push (Celular)') }}
-                    </button>
+                <nav id="notification-tabs" aria-label="{{ _('Canais de notificação') }}"
+                     class="flex gap-1 lg:gap-2 p-0.5 overflow-x-auto">
+                    {% call channel_tab('telegram', 'Telegram', active=true) %}
+                        <svg aria-hidden="true" class="w-5 h-5 md:w-4 md:h-4 shrink-0 text-blue-500" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.21-1.12-.33-1.08-.7.02-.19.27-.39.75-.59 2.95-1.28 4.91-2.13 5.89-2.54 2.8-1.16 3.38-1.36 3.76-1.36.08 0 .27.02.39.11.1.08.13.19.14.27-.01.06.01.24 0 .24z"/></svg>
+                    {% endcall %}
+                    {% call channel_tab('discord', 'Discord') %}
+                        <svg aria-hidden="true" class="w-5 h-5 md:w-4 md:h-4 shrink-0 text-indigo-500" fill="currentColor" viewBox="0 0 24 24"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+                    {% endcall %}
+                    {% call channel_tab('webhook', _('Webhook Genérico')) %}
+                        <svg aria-hidden="true" class="w-5 h-5 md:w-4 md:h-4 shrink-0 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>
+                    {% endcall %}
+                    {% call channel_tab('whatsapp', 'WhatsApp') %}
+                        <svg aria-hidden="true" class="w-5 h-5 md:w-4 md:h-4 shrink-0 text-emerald-500" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg>
+                    {% endcall %}
+                    {% call channel_tab('push', _('Push (Celular)')) %}
+                        <svg aria-hidden="true" class="w-5 h-5 md:w-4 md:h-4 shrink-0 text-pink-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
+                    {% endcall %}
                 </nav>
             </div>
 
             <!-- Conteúdos dos Separadores -->
-            <div id="notification-tab-content" class="space-y-6">
+            <div id="notification-tab-content">
                 
                 <!-- ================= ABA TELEGRAM ================= -->
                 <div id="subtab-telegram" class="sub-tab-content active space-y-6 input-group animate-fade-in">
-                    <!-- Sub-abas internas: separa as mensagens de assinatura das de pedidos.
-                         Com 9 campos numa única vista, encontrar o certo obrigava a muita rolagem. -->
-                    <nav class="flex gap-2 overflow-x-auto pb-2 msg-subtabs-scroll" data-msg-group="telegram" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;">
-                        <button type="button" class="msg-subtab-button tab-button active whitespace-nowrap flex-shrink-0" data-msg-tab="sub">{{ _('Assinatura') }}</button>
-                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="req">{{ _('Pedidos (Seerr)') }}</button>
-                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="auto">{{ _('Autoatendimento') }}</button>
-                    </nav>
+                    {{ message_tabs('telegram', auto=true) }}
                     <div class="msg-subtab-panel" data-msg-group="telegram" data-msg-panel="sub">
 
                     
@@ -61,7 +71,7 @@
                             <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Permite enviar notificações diretamente para os usuários via Bot do Telegram.') }}</span>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="TELEGRAM_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="TELEGRAM_ENABLED" aria-label="{{ _('Ativar Telegram') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-500"></div>
                         </label>
                     </div>
@@ -208,12 +218,7 @@
 
                 <!-- ================= ABA DISCORD ================= -->
                 <div id="subtab-discord" class="sub-tab-content hidden space-y-6 input-group animate-fade-in">
-                    <!-- Sub-abas internas: separa as mensagens de assinatura das de pedidos.
-                         Com 9 campos numa única vista, encontrar o certo obrigava a muita rolagem. -->
-                    <nav class="flex gap-2 overflow-x-auto pb-2 msg-subtabs-scroll" data-msg-group="discord" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;">
-                        <button type="button" class="msg-subtab-button tab-button active whitespace-nowrap flex-shrink-0" data-msg-tab="sub">{{ _('Assinatura') }}</button>
-                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="req">{{ _('Pedidos (Seerr)') }}</button>
-                    </nav>
+                    {{ message_tabs('discord') }}
                     <div class="msg-subtab-panel" data-msg-group="discord" data-msg-panel="sub">
 
                     
@@ -223,7 +228,7 @@
                             <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Permite enviar notificações para um canal do Discord usando Webhooks e Embeds.') }}</span>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="DISCORD_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="DISCORD_ENABLED" aria-label="{{ _('Ativar Discord') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-indigo-500"></div>
                         </label>
                     </div>
@@ -234,7 +239,7 @@
                             <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                 <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"></path></svg>
                             </div>
-                            <input type="url" id="DISCORD_WEBHOOK_URL" class="block w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow" placeholder="https://discord.com/api/webhooks/...">
+                            <input type="password" autocomplete="new-password" id="DISCORD_WEBHOOK_URL" class="block w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow" placeholder="https://discord.com/api/webhooks/...">
                         </div>
                     </div>
 
@@ -358,7 +363,7 @@
                             <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Dispara payloads JSON para qualquer integração: n8n, Slack, Home Assistant, sistemas internos. Para WhatsApp, use a aba dedicada.') }}</span>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="WEBHOOK_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="WEBHOOK_ENABLED" aria-label="{{ _('Ativar webhook') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-green-500"></div>
                         </label>
                     </div>
@@ -370,7 +375,7 @@
                                 <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                     <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"></path></svg>
                                 </div>
-                                <input type="url" id="WEBHOOK_URL" class="block w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-green-500 focus:border-green-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow" placeholder="https://seu-servidor.com/webhook">
+                                <input type="password" autocomplete="new-password" id="WEBHOOK_URL" class="block w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-green-500 focus:border-green-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow" placeholder="https://seu-servidor.com/webhook">
                             </div>
                         </div>
                         <div>
@@ -379,7 +384,7 @@
                                 <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                     <svg class="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
                                 </div>
-                                <input type="text" id="WEBHOOK_AUTHORIZATION_HEADER" class="block w-full pl-9 pr-3 py-2.5 text-sm font-mono rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-green-500 focus:border-green-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow" placeholder="Authorization: Bearer token123">
+                                <input type="password" autocomplete="new-password" id="WEBHOOK_AUTHORIZATION_HEADER" class="block w-full pl-9 pr-3 py-2.5 text-sm font-mono rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-green-500 focus:border-green-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow" placeholder="Authorization: Bearer token123">
                             </div>
                         </div>
                     </div>
@@ -465,13 +470,7 @@
 
                 <!-- ================= ABA WHATSAPP ================= -->
                 <div id="subtab-whatsapp" class="sub-tab-content hidden space-y-6 input-group animate-fade-in">
-                    <!-- Sub-abas internas: separa as mensagens de assinatura das de pedidos.
-                         Com 9 campos numa única vista, encontrar o certo obrigava a muita rolagem. -->
-                    <nav class="flex gap-2 overflow-x-auto pb-2 msg-subtabs-scroll" data-msg-group="whatsapp" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;">
-                        <button type="button" class="msg-subtab-button tab-button active whitespace-nowrap flex-shrink-0" data-msg-tab="sub">{{ _('Assinatura') }}</button>
-                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="req">{{ _('Pedidos (Seerr)') }}</button>
-                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="auto">{{ _('Autoatendimento') }}</button>
-                    </nav>
+                    {{ message_tabs('whatsapp', auto=true) }}
                     <div class="msg-subtab-panel" data-msg-group="whatsapp" data-msg-panel="sub">
 
 
@@ -481,7 +480,7 @@
                             <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Envia cobranças e lembretes via APIs não-oficiais (Evolution API, GOWA, WAHA e outras).') }}</span>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer flex-shrink-0 ml-4">
-                            <input id="WHATSAPP_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="WHATSAPP_ENABLED" aria-label="{{ _('Ativar WhatsApp') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
                         </label>
                     </div>
@@ -537,7 +536,7 @@
                     </div>
 
                     <div class="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center pt-2 border-t border-gray-200 dark:border-gray-700/50">
-                        <input type="text" id="whatsapp-test-phone" placeholder="{{ _('Número para teste (ex: 5511988887777)') }}" class="flex-1 min-w-0 p-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-emerald-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+                        <input type="text" id="whatsapp-test-phone" aria-label="{{ _('Número de WhatsApp para teste') }}" placeholder="{{ _('Número para teste (ex: 5511988887777)') }}" class="flex-1 min-w-0 p-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-emerald-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
                         <button type="button" id="testWhatsapp" class="btn bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 text-sm font-semibold whitespace-nowrap flex-shrink-0">{{ _('Enviar Teste') }}</button>
                     </div>
 
@@ -653,10 +652,7 @@
 
                 <!-- ================= ABA PUSH ================= -->
                 <div id="subtab-push" class="sub-tab-content space-y-6 input-group animate-fade-in">
-                    <nav class="flex gap-2 overflow-x-auto pb-2 msg-subtabs-scroll" data-msg-group="push" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;">
-                        <button type="button" class="msg-subtab-button tab-button active whitespace-nowrap flex-shrink-0" data-msg-tab="sub">{{ _('Assinatura') }}</button>
-                        <button type="button" class="msg-subtab-button tab-button whitespace-nowrap flex-shrink-0" data-msg-tab="req">{{ _('Pedidos (Seerr)') }}</button>
-                    </nav>
+                    {{ message_tabs('push') }}
                     <div class="msg-subtab-panel" data-msg-group="push" data-msg-panel="sub">
 
                     <div class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700/50 shadow-sm">
@@ -665,14 +661,14 @@
                             <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Avisos no celular e no navegador, mesmo com o painel fechado. Cada pessoa ativa no próprio aparelho, pelo sino do painel.') }}</span>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="PUSH_ENABLED" type="checkbox" class="sr-only peer">
+                            <input id="PUSH_ENABLED" aria-label="{{ _('Ativar notificações push') }}" type="checkbox" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-pink-500"></div>
                         </label>
                     </div>
 
                     <div class="p-4 rounded-xl border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
-                        <p>{{ _('O navegador só permite notificações em sites com HTTPS — preencha o Endereço Base da Aplicação nas Configurações Gerais com um endereço https.') }}</p>
-                        <p>{{ _('No iPhone e no iPad, a pessoa precisa adicionar o painel à tela de início antes de conseguir ativar.') }}</p>
+                        <p>{{ _('Acesse o painel por HTTPS e informe o endereço público em Configurações Gerais. Após salvar, atualize a página e abra o sino para ativar o aparelho.') }}</p>
+                        <p>{{ _('No iPhone ou iPad com iOS 16.4 ou superior, adicione o painel à tela de início e abra pelo ícone.') }}</p>
                     </div>
 
                     <div class="disablable-input pl-1 space-y-6">
@@ -683,7 +679,7 @@
                                     <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Manda ao seu aparelho cada pagamento confirmado.') }}</span>
                                 </div>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input id="PUSH_ADMIN_PAYMENTS" type="checkbox" class="sr-only peer">
+                                    <input id="PUSH_ADMIN_PAYMENTS" aria-label="{{ _('Receber avisos de pagamento') }}" type="checkbox" class="sr-only peer">
                                     <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-pink-500"></div>
                                 </label>
                             </div>
@@ -693,7 +689,7 @@
                                     <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Manda ao seu aparelho cada pedido de conteúdo que chega do Seerr.') }}</span>
                                 </div>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input id="PUSH_ADMIN_MEDIA_REQUESTS" type="checkbox" class="sr-only peer">
+                                    <input id="PUSH_ADMIN_MEDIA_REQUESTS" aria-label="{{ _('Receber avisos de pedidos de mídia') }}" type="checkbox" class="sr-only peer">
                                     <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-pink-500"></div>
                                 </label>
                             </div>
@@ -703,7 +699,7 @@
                                     <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Manda ao seu aparelho cada pessoa que entra por um convite.') }}</span>
                                 </div>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input id="PUSH_ADMIN_INVITES" type="checkbox" class="sr-only peer">
+                                    <input id="PUSH_ADMIN_INVITES" aria-label="{{ _('Receber avisos de convites') }}" type="checkbox" class="sr-only peer">
                                     <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-pink-500"></div>
                                 </label>
                             </div>
@@ -712,12 +708,12 @@
                         <div>
                             <label for="PUSH_VAPID_SUBJECT" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('Contato de quem envia (opcional)') }}</label>
                             <input type="text" id="PUSH_VAPID_SUBJECT" placeholder="mailto:voce@exemplo.com" class="block w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-pink-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">{{ _('É por aqui que o serviço de push do navegador entra em contato se algo der errado. Em branco, o painel usa o Endereço Base da Aplicação.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">{{ _('Informe um contato mailto: ou a URL HTTPS do responsável. Em branco, o painel usa a origem HTTPS pública configurada, se disponível.') }}</p>
                         </div>
 
-                        <div class="flex items-center gap-3">
+                        <div class="flex flex-col items-start sm:flex-row sm:items-center gap-3">
                             <button type="button" id="testPush" class="btn bg-pink-600 hover:bg-pink-500 text-white px-4 py-2.5 text-sm font-semibold whitespace-nowrap flex-shrink-0">{{ _('Enviar Teste') }}</button>
-                            <p class="text-xs text-gray-500 dark:text-gray-400">{{ _('Manda uma notificação para os aparelhos onde você já ativou. Salve as configurações antes de testar.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">{{ _('O teste envia um aviso a todos os aparelhos da sua conta. Para testar somente este, use o sino.') }}</p>
                         </div>
 
                         <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/30">

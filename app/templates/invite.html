@@ -59,25 +59,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-    <script>
-        // Define o tema antes da primeira pintura, para não haver "flash" branco.
-        // O try/catch é necessário: `localStorage` LANÇA (não devolve null) em
-        // modo privado do Safari e sempre que o utilizador bloqueia dados de
-        // sites — e uma exceção aqui deixava a página sempre no tema claro.
-        try {
-            var storedTheme = localStorage.getItem('theme');
-            var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-            if (storedTheme === 'dark' || (storedTheme === null && prefersDark)) {
-                document.documentElement.classList.add('dark');
-            } else {
-                document.documentElement.classList.remove('dark');
-            }
-        } catch (e) {
-            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-                document.documentElement.classList.add('dark');
-            }
-        }
-    </script>
+    {% include 'partials/initial_theme.html' %}
     <style>
         body {
             font-family: 'Inter', sans-serif;

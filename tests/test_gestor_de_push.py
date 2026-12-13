@@ -9,9 +9,17 @@ nenhum — dá o aviso de um pagamento a chegar ao celular errado.
 import pytest
 
 from app.services import web_push
-from app.services.push_manager import PushManager
+from app.services.push_manager import PushManager, origem_seerr
 
 pytestmark = pytest.mark.integration
+
+
+def test_origem_autorizada_dos_pedidos(config_file):
+    config_file(OVERSEERR_URL='https://seerr.test:5055/api/v1')
+    assert origem_seerr('https://seerr.test:5055/movie/100') == 'https://seerr.test:5055'
+    assert origem_seerr('https://outro.test/movie/100') is None
+    assert origem_seerr('http://seerr.test:5055/movie/100') is None
+    assert origem_seerr('/account') is None
 
 
 @pytest.fixture()
@@ -217,6 +225,20 @@ class TestChaves:
         gestor = PushManager(data_manager=DataManager())
 
         assert gestor.garantir_chaves() == certo['publica']
+
+    def test_restauro_sem_chave_publica_preserva_inscricoes(self, app_context, config_file):
+        from app.config import load_or_create_config
+        par = web_push.gerar_par_de_chaves()
+        config_file(PUSH_ENABLED=True, PUSH_VAPID_PUBLIC_KEY="", PUSH_VAPID_PRIVATE_KEY=par['privada'])
+        gestor = PushManager()
+        assert gestor.garantir_chaves() == par['publica']
+        assert load_or_create_config()['PUSH_VAPID_PRIVATE_KEY'] == par['privada']
+
+    def test_contato_vapid_sem_localhost_ou_parametros_privados(self, gestor):
+        gestor.assunto = "https://localhost:5000"
+        assert 'localhost' not in gestor._assunto_do_jwt()
+        gestor.assunto = "https://painel.test/contato?codigo=privado"
+        assert gestor._assunto_do_jwt() == 'https://painel.test/contato'
 
     def test_o_assunto_recai_no_endereco_do_painel(self, app_context, db_session, config_file):
         from app.services.data_manager import DataManager

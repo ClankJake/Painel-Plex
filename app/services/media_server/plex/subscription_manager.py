@@ -11,6 +11,8 @@ from apscheduler.jobstores.base import JobLookupError
 from sqlalchemy.exc import OperationalError
 
 from ....config import load_or_create_config
+from ... import pendencias
+from ..reativacao import reimportar_no_seerr, serializar_por_conta
 
 logger = logging.getLogger(__name__)
 
@@ -106,8 +108,9 @@ class PlexSubscriptionManager:
         logger.info(f"[Referral] {days} dia(s) somados a '{profile.get('username')}'. Novo vencimento: {new_expiration_date.strftime('%d/%m/%Y')}.")
         return new_expiration_date
 
+    @serializar_por_conta
     def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
-                           *, pagamento_com_credito=None):
+                           *, pagamento_com_credito=None, pagamento_pix=None):
         """
         Renova a subscrição de um utilizador, calcula a nova data de vencimento
         e reagenda a sua tarefa de expiração.
@@ -131,8 +134,14 @@ class PlexSubscriptionManager:
         if self.plex_manager:
             is_still_plex_friend = self.plex_manager.get_user_by_id(media_user_id) is not None
 
+        if pagamento_pix or pagamento_com_credito:
+            # Uma confirmação de convite pode ter vencido a corrida com o webhook.
+            is_reactivation = False
+            base_mode = 'expiry_date'
         if profile.get('status') == 'inactive' or not is_still_plex_friend:
             is_reactivation = True
+        if profile.get('pending_invite_link') and (pagamento_pix or pagamento_com_credito or not is_still_plex_friend):
+            is_reactivation = False
 
         # 0.5 Repor o acesso ao SERVIDOR, antes de mexer na assinatura.
         #
@@ -143,7 +152,13 @@ class PlexSubscriptionManager:
         # limite de telas ficavam gravados no identificador antigo — que a essa
         # altura já não existe. Feito aqui, o resto da função corre todo sobre
         # a identidade certa.
-        restauro = self._repor_acesso_ao_servidor(media_user_id, profile, is_reactivation)
+        restauro = pendencias.acesso_restaurado(pagamento_pix) if pagamento_pix and is_reactivation else None
+        if not restauro:
+            restauro = self._repor_acesso_ao_servidor(media_user_id, profile, is_reactivation)
+            if pagamento_pix and is_reactivation:
+                if not (restauro or {}).get('success'):
+                    raise RuntimeError("Acesso ainda não restaurado.")
+                pendencias.registrar_acesso(pagamento_pix, restauro)
         media_user_id, profile = self._seguir_a_identidade(media_user_id, profile, restauro)
 
         # 1. Atualizar o estado básico do perfil (Status e Limite de Telas)
@@ -172,17 +187,35 @@ class PlexSubscriptionManager:
         if is_reactivation:
             profile['last_reactivation_time'] = time.time()
 
-        # O perfil já usa a identidade final mesmo quando houve recriação da conta.
-        if pagamento_com_credito:
-            self.data_manager.salvar_renovacao_com_credito(media_user_id, profile, **pagamento_com_credito)
+        # O convite pendente precisa sobreviver mesmo sem notificações configuradas.
+        if restauro:
+            profile['pending_invite_link'] = restauro.get('link_pendente')
+
+        importar = bool(restauro and restauro.get('success') and not profile.get('pending_invite_link')
+                        and profile.get('overseerr_access'))
+        opcoes = {'reimportar': True} if importar else {}
+        # Não sobrescrever permissões nem tokens com a cópia anterior à chamada de rede.
+        campos = ('expiration_date', 'billing_day', 'trial_end_date', 'trial_job_id',
+                  'expiration_job_id', 'status', 'last_reactivation_time', 'pending_invite_link')
+        if screens is not None:
+            campos += ('screen_limit',)
+        alteracoes = {k: profile[k] for k in campos if k in profile}
+        if pagamento_pix:
+            self.data_manager.salvar_renovacao_pix(pagamento_pix, media_user_id, alteracoes, **opcoes)
+        elif pagamento_com_credito:
+            self.data_manager.salvar_renovacao_com_credito(
+                media_user_id, alteracoes, **pagamento_com_credito, **opcoes)
         else:
-            self.data_manager.set_user_profile(media_user_id, profile)
+            self.data_manager.set_user_profile(media_user_id, alteracoes, **opcoes)
+
+        if importar:
+            reimportar_no_seerr(self.plex_manager, profile)
 
         # 5b. Levar o limite de telas ao servidor, onde ele o saiba impor.
         # Tem de ser DEPOIS da gravação: a fachada relê o perfil, e antes daqui
         # releria o que ainda estava em disco. Um plano novo que só existisse no
         # painel deixava o `MaxActiveSessions` do Jellyfin no valor antigo.
-        if screens is not None and screens >= 0 and self.plex_manager:
+        if not pagamento_pix and screens is not None and screens >= 0 and self.plex_manager:
             self.plex_manager.update_screen_limit(media_user_id, screens)
 
         # 6. Avisar quem foi reativado
@@ -240,7 +273,7 @@ class PlexSubscriptionManager:
         if not restauro.get('success'):
             logger.warning(
                 f"Reativação de '{profile.get('username')}': o acesso ao servidor não foi "
-                f"reposto ({restauro.get('message')}). A assinatura FICA renovada."
+                f"reposto ({restauro.get('message')})."
             )
         return restauro
 
@@ -250,15 +283,7 @@ class PlexSubscriptionManager:
             user_info = (self.plex_manager.get_user_by_id(media_user_id)
                          or {'id': media_user_id, 'username': profile.get('username')})
 
-            # 🔗 O link pendente é o que faz aparecer o botão de confirmação
-            # manual na página de pagamento. Só existe onde sobra mesmo alguma
-            # coisa por aceitar (o convite do Plex); onde a conta é local não há
-            # nada a confirmar, e mostrar o botão à toa seria pedir à pessoa que
-            # fizesse um passo que não existe.
             latest_profile = self.data_manager.get_user_profile(media_user_id) or profile
-            latest_profile['pending_invite_link'] = restauro.get('link_pendente')
-            self.data_manager.set_user_profile(media_user_id, latest_profile)
-
             notificador = self.plex_manager.notifier_manager
             notificador.send_reactivation_notification(
                 user_info, new_expiration_date, latest_profile, restauro.get('link')

@@ -1,0 +1,9 @@
+{# Aplicar o tema antes da primeira pintura, mesmo com o armazenamento bloqueado. #}
+<script nonce="{{ csp_nonce }}">
+    (() => {
+        let theme;
+        try { theme = localStorage.getItem('theme'); } catch { /* Preferência indisponível */ }
+        const dark = theme === 'dark' || (!theme && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', Boolean(dark));
+    })();
+</script>

@@ -1,28 +1,57 @@
-{#
-  A secção "Feito a Pensar em Si", partilhada pelas DUAS visões da /statistics.
-
-  ⚠️ Está num partial e não copiada porque as recomendações são de QUEM ESTÁ A
-  VER, e o administrador também assiste — a rota devolve sempre as do próprio.
-  Duas cópias da mesma marcação divergiam ao primeiro ajuste, e o
-  `statistics.js` procura estes ids pelo nome.
-
-  ⚠️ `{% include %}` e não `{% import %}`: um macro importado NÃO vê o contexto
-  do template, e aqui é preciso — os textos passam todos por `_()`.
-#}
-<!-- Secção Recomendações: "Porque assistiu X, pode gostar de Y" -->
-<section id="recommendations-section" class="hidden bg-white dark:bg-gray-800/60 p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50" aria-labelledby="recommendations-heading">
-    <div class="flex items-start justify-between gap-4 mb-2">
-        <div>
-            <h3 id="recommendations-heading" class="text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                <span class="text-purple-500" aria-hidden="true">🎯</span> {{ _('Feito Pensando em Você') }}
-            </h3>
-            <p class="text-sm text-gray-500 dark:text-gray-400 mt-1">
-                {{ _('Cruzamos o seu histórico com o de quem assiste coisas parecidas para encontrar o próximo título.') }}
-            </p>
+{# Recomendações pessoais nas duas visões da página de estatísticas. #}
+<section id="recommendations-section" class="hidden bg-white dark:bg-gray-800/60 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50" aria-labelledby="recommendations-heading">
+    <div class="flex items-center flex-wrap justify-between gap-3">
+        <h3 id="recommendations-heading" class="text-base sm:text-xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <svg class="w-5 h-5 sm:w-6 sm:h-6 text-purple-600 dark:text-purple-400" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m10 4 2.4 7.6L20 14l-7.6 2.4L10 24l-2.4-7.6L0 14l7.6-2.4L10 4ZM19 1v8m-4-4h8"/>
+            </svg>
+            {{ _('Recomendações') }}
+        </h3>
+        <button type="button" id="recommendations-pick" aria-haspopup="dialog" class="hidden inline-flex items-center gap-2 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-purple-700 hover:bg-purple-800 focus-visible:ring-2 focus-visible:ring-purple-400 focus-visible:ring-offset-2">
+            <svg class="hidden sm:block w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 6h2c5 0 9 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-3.5m4-5C16 7 17 6 19 6h2m-3-3 3 3-3 3"/>
+            </svg>
+            {{ _('Surpreenda-me') }}
+        </button>
+    </div>
+    <div id="recommendations-controls" class="hidden flex flex-wrap gap-3 items-center justify-between mt-4">
+        <div id="recommendations-modes" role="group" aria-label="{{ _('Fonte das recomendações') }}" class="flex gap-1 bg-gray-100 dark:bg-gray-900/70 p-1 rounded-xl w-full sm:w-auto">
+            {% for mode, label in [('personal', _('Para você')), ('trending', _('Em alta'))] %}
+            <button type="button" data-mode="{{ mode }}" aria-controls="recommendations-container"
+                    class="flex-1 whitespace-nowrap px-4 py-2 rounded-lg text-sm font-semibold text-gray-600 dark:text-gray-300 aria-pressed:bg-white aria-pressed:shadow-sm aria-pressed:text-purple-700 dark:aria-pressed:bg-gray-700 dark:aria-pressed:text-purple-300">
+                {{ label }}
+            </button>
+            {% endfor %}
         </div>
+        <div class="flex gap-2 w-full sm:w-auto min-w-0">
+            <select id="recommendations-type" aria-label="{{ _('Tipo de título') }}" class="min-w-0 flex-1 sm:flex-auto bg-white text-gray-700 dark:bg-gray-900 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-2 text-sm">
+                <option value="">{{ _('Filmes e séries') }}</option>
+                <option value="movie">{{ _('Filmes') }}</option>
+                <option value="show">{{ _('Séries') }}</option>
+            </select>
+            <select id="recommendations-genre" aria-label="{{ _('Gênero') }}" class="min-w-0 flex-1 sm:flex-auto sm:max-w-[15rem] bg-white text-gray-700 dark:bg-gray-900 dark:text-gray-200 border border-gray-200 dark:border-gray-600 rounded-lg px-2 py-2 text-sm">
+                <option value="">{{ _('Todos os gêneros') }}</option>
+            </select>
+        </div>
+        <span class="sr-only" role="status" id="recommendations-count"></span>
     </div>
-    <div id="recommendations-container" class="space-y-8 mt-6">
-        <!-- Faixas injetadas via JS -->
-    </div>
-</section>
+    <div id="recommendations-container" class="space-y-8 mt-5"></div>
 
+    <dialog id="recommendations-dialog" aria-labelledby="recommendations-choice" class="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl p-0 text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-800 shadow-xl backdrop:bg-gray-950/70 backdrop:backdrop-blur-sm">
+        <div class="p-5 sm:p-6">
+            <div class="flex items-center justify-between mb-4">
+                <p class="font-semibold text-purple-700 dark:text-purple-300">{{ _('Que tal assistir?') }}</p>
+                <form method="dialog">
+                    <button type="submit" autofocus class="w-9 h-9 flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-700" aria-label="{{ _('Fechar') }}">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+                    </button>
+                </form>
+            </div>
+            <div id="recommendations-result" class="flex items-center gap-4" aria-live="polite" aria-atomic="true"></div>
+            <div class="flex flex-wrap gap-3 mt-6">
+                <button type="button" id="recommendations-again" class="grow rounded-lg px-3 py-2.5 text-sm font-semibold border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700">{{ _('Sortear outro') }}</button>
+                <a id="recommendations-watch" target="_blank" rel="noopener noreferrer" class="grow rounded-lg px-3 py-2.5 text-center text-sm font-semibold text-white bg-purple-700 hover:bg-purple-800">{{ _('Ver no %(servidor)s', servidor=media_server.short_name) }}</a>
+            </div>
+        </div>
+    </dialog>
+</section>

@@ -4,6 +4,7 @@ import os
 import hashlib
 import json
 import logging
+import math
 import secrets
 import calendar
 import pytz
@@ -11,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 from ..extensions import db
+from . import pendencias
 from ..models import (
     Invitation, BlockedUser, UserProfile, PixPayment, Notification, PasswordReset,
     UnlockedAchievement, ShortLink, Coupon, CouponUsage, Task, StreamTerminationLog,
@@ -129,7 +131,11 @@ def db_transaction(f):
             return result
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Erro na transação da base de dados em {f.__name__}: {e}", exc_info=True)
+            if any(k in f.__name__ for k in ('push', 'pix', 'renovacao', 'set_user_profile')):
+                # Os parâmetros SQL podem incluir credenciais, links de convite ou tokens.
+                logger.error("Falha na operação %s (%s)", f.__name__, type(e).__name__)
+            else:
+                logger.error(f"Erro na transação da base de dados em {f.__name__}: {e}", exc_info=True)
             raise
     return wrapper
 
@@ -286,6 +292,9 @@ class DataManager:
 
     @db_transaction
     def record_coupon_usage(self, code, media_user_id):
+        return self._registrar_cupom(code, media_user_id)
+
+    def _registrar_cupom(self, code, media_user_id):
         """
         Regista o uso de um cupão. É IDEMPOTENTE: registar duas vezes o mesmo par
         (utilizador, cupão) não faz nada e não levanta erro.
@@ -353,7 +362,7 @@ class DataManager:
             query = db.session.query(func.count(PixPayment.txid)).filter(
                 func.upper(PixPayment.coupon_code) == normalizado,
                 PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                PixPayment.created_at >= cutoff,
+                or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
                 PixPayment.deleted_at.is_(None),
             )
             return int(query.scalar() or 0)
@@ -379,7 +388,7 @@ class DataManager:
                 PixPayment.media_user_id == media_user_id,
                 func.upper(PixPayment.coupon_code) == normalizado,
                 PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                PixPayment.created_at >= cutoff,
+                or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
                 PixPayment.deleted_at.is_(None),
             ).first()
             return existe is not None
@@ -448,16 +457,27 @@ class DataManager:
 
     @db_transaction
     def registar_push_subscription(self, media_user_id, endpoint, p256dh, auth,
-                                   device_label=None):
-        """Grava (ou atualiza) a subscrição de um aparelho.
+                                   device_label=None, *, sync=False, previous_endpoint=None):
+        """Renova o aparelho e aposenta o endereço anterior na mesma transação."""
+        from hmac import compare_digest
+        from .web_push import de_b64url
 
-        ⚠️ A chave é o ENDEREÇO, não a pessoa. O mesmo navegador devolve sempre
-        o mesmo endereço, e o que muda é de quem ele é agora — a sessão do
-        administrador e a de um usuário comum no mesmo computador partilham-no.
-        Sem esta atualização, as notificações continuavam a ir para o dono
-        anterior.
-        """
+        media_user_id = normalize_user_id(media_user_id)
         subscricao = PushSubscription.query.filter_by(endpoint=endpoint).first()
+        if subscricao is not None and subscricao.media_user_id != media_user_id:
+            # A troca explícita de conta no mesmo navegador exige as duas chaves.
+            if (sync or not compare_digest(de_b64url(subscricao.auth), de_b64url(auth))
+                    or not compare_digest(de_b64url(subscricao.p256dh), de_b64url(p256dh))):
+                return None
+        if previous_endpoint and previous_endpoint != endpoint:
+            anterior = PushSubscription.query.filter_by(endpoint=previous_endpoint).first()
+            if anterior is not None:
+                if anterior.media_user_id != media_user_id:
+                    return None
+                if not device_label:
+                    device_label = anterior.device_label
+                db.session.delete(anterior)
+
         if subscricao is None:
             subscricao = PushSubscription(endpoint=endpoint)
             db.session.add(subscricao)
@@ -471,9 +491,12 @@ class DataManager:
         return self._row_to_dict(subscricao)
 
     @db_transaction
-    def remover_push_subscription(self, endpoint):
-        """Apaga a subscrição de um aparelho. Devolve se alguma foi apagada."""
-        apagadas = PushSubscription.query.filter_by(endpoint=endpoint).delete(
+    def remover_push_subscription(self, endpoint, media_user_id, *, auth=None):
+        """Não apaga uma inscrição que já trocou de conta ou foi renovada."""
+        query = PushSubscription.query.filter_by(endpoint=endpoint, media_user_id=media_user_id)
+        if auth is not None:
+            query = query.filter_by(auth=auth)
+        apagadas = query.delete(
             synchronize_session=False)
         return apagadas > 0
 
@@ -509,6 +532,7 @@ class DataManager:
             timestamp=timestamp or datetime.now(timezone.utc)
         )
         db.session.add(log_entry)
+        db.session.flush()  # O evento em tempo real precisa do ID gerado pelo banco.
         return self._row_to_dict(log_entry)
 
     def get_last_termination_timestamp(self, reason):
@@ -527,12 +551,28 @@ class DataManager:
                   .first())
         return ultimo.timestamp if ultimo else None
 
-    def get_stream_termination_logs(self, limit=20):
-        logs = (StreamTerminationLog.query
+    def _visible_terminations(self):
+        return (StreamTerminationLog.query
                 .filter(StreamTerminationLog.deleted_at.is_(None))
-                .order_by(StreamTerminationLog.timestamp.desc())
-                .limit(limit).all())
-        return [self._row_to_dict(log) for log in logs]
+                .order_by(StreamTerminationLog.timestamp.desc(), StreamTerminationLog.id.desc()))
+
+    def get_stream_termination_logs(self, limit=20):
+        return [self._row_to_dict(log) for log in self._visible_terminations().limit(limit)]
+
+    def termination_page(self, page, size, search='', reason=''):
+        query = self._visible_terminations()
+        if reason:
+            query = query.filter(StreamTerminationLog.reason == reason)
+        if search:
+            fields = (StreamTerminationLog.username, StreamTerminationLog.media_title,
+                      StreamTerminationLog.platform)
+            query = query.filter(or_(*(field.icontains(search, autoescape=True) for field in fields)))
+        total = query.order_by(None).count()
+        pages = max(1, (total + size - 1) // size)
+        page = min(page, pages)
+        rows = query.offset((page - 1) * size).limit(size)
+        return {'logs': [self._row_to_dict(row) for row in rows], 'total': total,
+                'pagina': page, 'paginas': pages, 'por_pagina': size}
 
     @db_transaction
     def delete_stream_termination_log(self, log_id):
@@ -918,32 +958,31 @@ class DataManager:
         if wanted <= 0:
             return 0.0
 
-        # Caso normal: há saldo suficiente. O WHERE garante que dois abatimentos
-        # simultâneos nunca gastam o mesmo crédito duas vezes.
-        if UserProfile.query.filter(
-            UserProfile.media_user_id == uid,
-            UserProfile.referral_credit >= wanted
-        ).update(
-            {UserProfile.referral_credit: UserProfile.referral_credit - wanted},
-            synchronize_session=False
-        ):
-            return wanted
+        self._travar_saldo(uid)
+        valor = min(wanted, self.get_available_referral_credit(uid))
+        saldo = UserProfile.referral_credit
+        if valor:
+            UserProfile.query.filter_by(media_user_id=uid).update(
+                {saldo: func.round(saldo - valor, 2)}, synchronize_session=False)
+        return valor
 
-        # Saldo insuficiente: leva o que restar e deixa o saldo a zero.
-        row = db.session.query(UserProfile.referral_credit).filter(
-            UserProfile.media_user_id == uid
-        ).first()
-        available = round(float(row[0] or 0), 2) if row else 0.0
-        if available <= 0:
-            return 0.0
+    def _travar_saldo(self, uid):
+        # O primeiro UPDATE serializa escritores também no SQLite, onde
+        # SELECT FOR UPDATE não oferece exclusão mútua.
+        saldo = UserProfile.referral_credit
+        UserProfile.query.filter_by(media_user_id=uid).update({saldo: saldo}, synchronize_session=False)
 
-        if UserProfile.query.filter(
-            UserProfile.media_user_id == uid,
-            UserProfile.referral_credit > 0,
-            UserProfile.referral_credit <= wanted
-        ).update({UserProfile.referral_credit: 0.0}, synchronize_session=False):
-            return available
-        return 0.0
+    def _validar_reserva(self, uid, valor, txid):
+        valor = float(valor or 0)
+        if not math.isfinite(valor) or valor < 0 or valor != round(valor, 2):
+            raise ValueError("Crédito inválido.")
+        reservado = self._consulta_credito_reservado(uid, exclude_txid=txid).scalar_subquery()
+        saldo = UserProfile.referral_credit
+        if not UserProfile.query.filter(
+                UserProfile.media_user_id == uid, func.round(saldo - reservado, 2) >= valor
+        ).update({saldo: saldo}, synchronize_session=False):
+            raise ValueError("Saldo insuficiente para reservar crédito.")
+        return valor
 
     def _consulta_credito_reservado(self, media_user_id, exclude_txid=None,
                                    max_age_hours=RESERVED_CREDIT_MAX_AGE_HOURS):
@@ -952,7 +991,9 @@ class DataManager:
             PixPayment.media_user_id == media_user_id,
             PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
             PixPayment.referral_credit_used > 0,
-            PixPayment.created_at >= corte,
+            PixPayment.txid.not_in(select(Task.payload).where(
+                Task.name == 'pix_sem_saldo', Task.payload.isnot(None))),
+            or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= corte),
             PixPayment.deleted_at.is_(None),
         )
         if exclude_txid:
@@ -1040,6 +1081,11 @@ class DataManager:
         affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
         return affected
 
+    def get_private_user_ids(self):
+        """Lê só os IDs privados. Uma falha de consulta não equivale a uma lista vazia."""
+        privados = db.session.query(UserProfile.media_user_id).filter(UserProfile.hide_from_leaderboard.is_(True))
+        return {uid for (uid,) in privados}
+
     def get_user_profiles_by_id(self, media_user_ids):
         if not media_user_ids: return {}
         try:
@@ -1074,26 +1120,69 @@ class DataManager:
         return dados
 
     @db_transaction
-    def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None):
+    def set_user_profile(self, media_user_id, profile_data, *, whatsapp_do_convite=None, reimportar=False):
         if whatsapp_do_convite:
             profile_data = self._contato_do_convite_whatsapp(media_user_id, whatsapp_do_convite, profile_data)
-        return self._salvar_perfil(media_user_id, profile_data)
+        if profile_data.get('overseerr_access') is False and not {'media_user_id', 'payment_token'} <= profile_data.keys():
+            # A revogação local cancela uma importação mesmo com a API fora do ar.
+            if pendencias.concluir('seerr', media_user_id):
+                pendencias.registrar('seerr_remover', media_user_id)
+            pendencias.concluir('seerr_suspenso', media_user_id)
+        perfil = self._salvar_perfil(media_user_id, profile_data)
+        if reimportar:
+            self._agendar_seerr(perfil)
+        return perfil
 
     @db_transaction
-    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code):
+    def definir_permissao_seerr(self, uid, acesso):
+        # Só uma decisão explícita pode substituir uma revogação pendente.
+        pendencias.concluir('seerr', uid)
+        pendencias.concluir('seerr_suspenso', uid)
+        if acesso and self.get_blocked_user(uid):
+            # O bloqueio pode ter sido gravado durante a chamada HTTP.
+            acesso = False
+        if acesso:
+            pendencias.concluir('seerr_remover', uid)
+        else:
+            pendencias.registrar('seerr_remover', uid)
+        return self._salvar_perfil(uid, {'overseerr_access': acesso})
+
+    def _suspender_importacao(self, uid):
+        if pendencias.concluir('seerr', uid):
+            pendencias.registrar('seerr_suspenso', uid)
+            pendencias.registrar('seerr_remover', uid)
+
+    def _agendar_seerr(self, perfil):
+        if perfil.get('overseerr_access') and not perfil.get('pending_invite_link'):
+            uid = perfil['media_user_id']
+            if self.get_blocked_user(uid):
+                pendencias.registrar('seerr_suspenso', uid)
+            else:
+                pendencias.registrar('seerr', uid)
+
+    @db_transaction
+    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False):
         """O débito, o vencimento e o recibo da renovação gratuita têm o mesmo commit."""
+        if not math.isfinite(credito) or credito < 0 or credito != round(credito, 2):
+            raise ValueError("Crédito inválido.")
         reservado = self._consulta_credito_reservado(media_user_id).scalar_subquery()
         saldo = UserProfile.referral_credit
         if not UserProfile.query.filter(
             UserProfile.media_user_id == media_user_id, func.round(saldo - reservado, 2) >= credito
         ).update({UserProfile.referral_credit: func.round(saldo - credito, 2)}, synchronize_session=False):
             raise ValueError("Saldo de indicação insuficiente para renovar.")
-        self._salvar_perfil(media_user_id, profile_data)
+        perfil = self._salvar_perfil(media_user_id, profile_data)
+        if reimportar:
+            self._agendar_seerr(perfil)
+        pendencias.registrar('pix_indicacoes', txid)
+        if coupon_code and not self._registrar_cupom(coupon_code, media_user_id):
+            raise ValueError("Cupom indisponível.")
         db.session.add(PixPayment(
-            txid=txid, media_user_id=media_user_id, username=profile_data['username'],
+            txid=txid, media_user_id=media_user_id, username=perfil['username'],
             value=0.0, provider='Manual', status='CONCLUIDA', screens=profile_data.get('screen_limit'),
             created_at=datetime.now(timezone.utc).isoformat(), coupon_code=coupon_code,
-            description="Renovação com crédito de indicação", referral_credit_used=credito,
+            description="Renovação com crédito de indicação" if credito else f"Renovação Cupom 100% ({coupon_code})",
+            referral_credit_used=credito,
         ))
 
     def _salvar_perfil(self, media_user_id, profile_data):
@@ -1126,6 +1215,9 @@ class DataManager:
             profile.payment_token_expires_at = _validade_do_payment_token()
         
         for key, value in profile_data.items():
+            if not novo and key == 'overseerr_access' and {'media_user_id', 'payment_token'} <= profile_data.keys():
+                # Uma cópia completa pode preceder a última decisão de acesso.
+                continue
             # Depois da criação, estes campos pertencem às operações de indicação.
             if not novo and key in ('referred_by', 'referral_code', 'referral_rewarded', 'referral_credit'):
                 continue
@@ -1400,7 +1492,7 @@ class DataManager:
         return perfil.with_entities(UserProfile.payment_token).scalar()
 
     @db_transaction
-    def rodar_payment_token(self, media_user_id):
+    def rodar_payment_token(self, media_user_id, *, txid=None):
         """Troca o token depois de um pagamento confirmado.
 
         🛡️ O link já cumpriu o que tinha a fazer. Deixá-lo a funcionar era
@@ -1411,9 +1503,19 @@ class DataManager:
         Quem recarregar a página de pagamento a seguir vê a mensagem de link
         inválido, que já diz o que fazer ("solicite um novo link").
         """
-        perfil = UserProfile.query.get(media_user_id)
+        perfil = db.session.get(UserProfile, media_user_id, populate_existing=True)
         if not perfil:
             return None
+        if txid is not None:
+            tarefa = db.session.get(Task, pendencias.chave('pix_token', txid))
+            if not tarefa or perfil.pending_invite_link:
+                return None
+            esperado = tarefa.result
+            if not pendencias.concluir('pix_token', txid):
+                return None
+            if self._resumo_do_token(perfil.payment_token) != esperado:
+                # Outra renovação já invalidou o link usado neste pagamento.
+                return None
 
         perfil.payment_token = secrets.token_urlsafe(32)
         perfil.payment_token_expires_at = _validade_do_payment_token()
@@ -1438,7 +1540,9 @@ class DataManager:
     @db_transaction
     def create_pix_payment(self, txid, media_user_id, username, value, provider, screens, external_reference, coupon_code=None,
                            *, referral_credit_used=0.0, is_proration=False):
-        payment = PixPayment.query.get(txid)
+        if referral_credit_used:
+            self._travar_saldo(media_user_id)
+        payment = db.session.get(PixPayment, txid, populate_existing=True)
         if payment is not None:
             # Um retorno repetido do provedor não reabre uma cobrança confirmada.
             if (payment.media_user_id != normalize_user_id(media_user_id)
@@ -1447,6 +1551,8 @@ class DataManager:
                     or payment.is_proration != is_proration or payment.referral_credit_used != referral_credit_used):
                 raise ValueError("Os dados da cobrança diferem do registro existente.")
             return self._row_to_dict(payment)
+        if referral_credit_used:
+            referral_credit_used = self._validar_reserva(media_user_id, referral_credit_used, txid)
         payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration)
         payment.media_user_id = media_user_id
         payment.username = username
@@ -1470,14 +1576,18 @@ class DataManager:
         payment = PixPayment.query.get(txid)
         if not payment:
             return False
-        payment.referral_credit_used = float(amount or 0)
+        self._travar_saldo(payment.media_user_id)
+        db.session.refresh(payment)
+        if payment.status != 'ATIVA' or payment.deleted_at:
+            return False
+        payment.referral_credit_used = self._validar_reserva(payment.media_user_id, amount, txid)
         return True
 
     @db_transaction
     def mark_payment_as_proration(self, txid):
         """Marca uma cobrança como upgrade pro-rata (não estende o vencimento)."""
         payment = PixPayment.query.get(txid)
-        if not payment:
+        if not payment or payment.status != 'ATIVA' or payment.deleted_at:
             return False
         payment.is_proration = True
         return True
@@ -1495,27 +1605,118 @@ class DataManager:
         return self._row_to_dict(consulta.first())
 
     @db_transaction
+    def registrar_revisao_pix(self, txid, estado):
+        """Guarda uma confirmação legada sem conceder acesso uma segunda vez."""
+        if estado not in ('FALHOU', 'PROCESSANDO', 'EXPIRADA', 'CANCELADA'):
+            return False
+        if not PixPayment.query.filter_by(txid=txid, status=estado, deleted_at=None).update(
+                {PixPayment.status: PixPayment.status}, synchronize_session=False):
+            return False
+        if pendencias.existe('pix', txid) or pendencias.existe('pix_revisao', txid):
+            return False
+        pendencias.registrar('pix_revisao', txid)
+        return True
+
+    @db_transaction
+    def confirmar_recebimento_pix(self, txid):
+        """Uma única confirmação financeira, recuperável mesmo se o worker cair."""
+        mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
+            {PixPayment.status: 'PROCESSANDO'}, synchronize_session=False)
+        if not mudou:
+            return False
+        pendencias.registrar('pix', txid)
+        pagamento = db.session.get(PixPayment, txid, populate_existing=True)
+        if pagamento.referral_credit_used:
+            # Um retorno tardio não pode tomar o saldo reservado por outro PIX.
+            try:
+                self._validar_reserva(pagamento.media_user_id, pagamento.referral_credit_used, txid)
+            except ValueError:
+                pendencias.registrar('pix_sem_saldo', txid)
+                logger.warning("Crédito indisponível em confirmação tardia de PIX.")
+        return True
+
+    @db_transaction
     def concluir_pagamento_pix(self, txid):
         """Confirma a cobrança e debita o crédito reservado exatamente uma vez."""
-        processando = PixPayment.query.filter_by(txid=txid, status='PROCESSANDO')
+        return self._concluir_pix(txid)
+
+    @db_transaction
+    def salvar_renovacao_pix(self, txid, uid, alteracoes, reimportar=False):
+        if not self._concluir_pix(txid, uid):
+            raise ValueError("Pagamento já aplicado ou indisponível.")
+        perfil = self._salvar_perfil(uid, alteracoes)
+        pendencias.registrar('pix_indicacoes', txid)
+        token = pendencias.registrar('pix_token', txid)
+        token.result = self._resumo_do_token(perfil.get('payment_token'))
+        if alteracoes.get('screen_limit') is not None:
+            pendencias.registrar('telas', uid)
+        if reimportar:
+            self._agendar_seerr(perfil)
+
+    @db_transaction
+    def garantir_reserva_pix(self, txid, uid, valor):
+        self._validar_reserva(uid, valor, txid)
+        pendencias.concluir('pix_sem_saldo', txid)
+
+    @db_transaction
+    def aplicar_upgrade_gratuito(self, uid, limite, codigo):
+        if codigo and not self._registrar_cupom(codigo, uid):
+            raise ValueError("Cupom indisponível.")
+        self._salvar_perfil(uid, {'screen_limit': limite})
+        pendencias.registrar('telas', uid)
+
+    @db_transaction
+    def concluir_upgrade_pix(self, txid, uid, limite):
+        if not self._concluir_pix(txid, uid):
+            return False
+        self._salvar_perfil(uid, {'screen_limit': limite})
+        pendencias.registrar('telas', uid)
+        pendencias.registrar('pix_indicacoes', txid)
+        return True
+
+    def _concluir_pix(self, txid, uid=None):
+        processando = PixPayment.query.filter_by(txid=txid, status='PROCESSANDO', deleted_at=None)
+        if uid is not None:
+            processando = processando.filter_by(media_user_id=uid)
         if not processando.update({PixPayment.status: 'CONCLUIDA'}, synchronize_session=False):
             return False
-        pagamento = db.session.get(PixPayment, txid)
+        pagamento = db.session.get(PixPayment, txid, populate_existing=True)
+        uid = pagamento.media_user_id
         if pagamento.referral_credit_used:
+            valor = self._validar_reserva(uid, pagamento.referral_credit_used, txid)
             saldo = UserProfile.referral_credit
-            UserProfile.query.filter_by(media_user_id=pagamento.media_user_id).update(
-                {saldo: func.max(0.0, func.round(saldo - pagamento.referral_credit_used, 2))},
-                synchronize_session=False,
-            )
+            UserProfile.query.filter_by(media_user_id=uid).update(
+                {saldo: func.round(saldo - valor, 2)}, synchronize_session=False)
+        if pagamento.coupon_code:
+            self._registrar_cupom(pagamento.coupon_code, uid)
+        pendencias.concluir('pix', txid)
+        pendencias.concluir('pix_sem_saldo', txid)
         return True
 
     @db_transaction
     def update_pix_payment_status(self, txid, status):
-        payment = PixPayment.query.get(txid)
-        if payment: 
-            payment.status = status
-            return True
-        return False
+        # Nunca reabrir uma confirmação, mesmo sob uma atualização concorrente.
+        if status == 'REVERTIDO':
+            mudou = PixPayment.query.filter(
+                PixPayment.txid == txid, PixPayment.status != 'REVERTIDO'
+            ).update({PixPayment.status: status}, synchronize_session=False)
+            if mudou:
+                pendencias.concluir('pix', txid)
+                pendencias.concluir('pix_sem_saldo', txid)
+                pendencias.concluir('pix_revisao', txid)
+                pendencias.concluir('pix_indicacoes', txid)
+                pendencias.concluir('pix_token', txid)
+            return bool(mudou)
+        if status == 'PROCESSANDO':
+            return self.confirmar_recebimento_pix(txid)
+        if status not in ('CONCLUIDA', 'FALHOU'):
+            return False
+        novo = 'PROCESSANDO' if status == 'CONCLUIDA' else status
+        mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
+            {PixPayment.status: novo}, synchronize_session=False)
+        if mudou and status == 'CONCLUIDA':
+            return self._concluir_pix(txid)
+        return bool(mudou)
 
     def add_manual_payment(self, media_user_id, username, value, description, payment_date_str):
         txid = f"manual_{secrets.token_hex(12)}"
@@ -1545,13 +1746,11 @@ class DataManager:
         e continua na base de dados, com a data em que saiu. A auditoria guarda
         quem a mandou apagar.
         """
-        payment = PixPayment.query.filter(
-            PixPayment.txid == txid, PixPayment.deleted_at.is_(None)
-        ).first()
-        if payment:
-            payment.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
-            return True
-        return False
+        return bool(PixPayment.query.filter(
+            PixPayment.txid == txid, PixPayment.deleted_at.is_(None),
+            PixPayment.status != 'PROCESSANDO',
+        ).update({PixPayment.deleted_at: datetime.now(timezone.utc).replace(tzinfo=None)},
+                 synchronize_session=False))
 
     @db_transaction
     def restaurar_pix_payment(self, txid):
@@ -1563,6 +1762,8 @@ class DataManager:
         payment = PixPayment.query.get(txid)
         if not payment or payment.deleted_at is None:
             return False
+        if payment.status == 'ATIVA' and payment.referral_credit_used:
+            self._validar_reserva(payment.media_user_id, payment.referral_credit_used, txid)
         payment.deleted_at = None
         return True
 
@@ -1571,12 +1772,11 @@ class DataManager:
     def delete_old_pending_payments(self, days_old):
         if not isinstance(days_old, int) or days_old <= 0: return 0
         cutoff_date_str = (datetime.now(timezone.utc) - timedelta(days=days_old)).isoformat()
-        # ⚠️ Estas são apagadas MESMO, e continua certo: uma cobrança nunca
-        # concluída e abandonada há semanas não é histórico financeiro nenhum —
-        # é lixo de QR codes que ninguém chegou a pagar. A remoção suave existe
-        # para o que tem valor, e guardar isto para sempre só faria a tabela
-        # crescer sem que nada a fosse ler.
-        num_deleted = PixPayment.query.filter(PixPayment.status != 'CONCLUIDA', PixPayment.created_at < cutoff_date_str).delete(synchronize_session=False)
+        # Cobranças de gateways são necessárias para conciliar retornos tardios.
+        num_deleted = PixPayment.query.filter(
+            PixPayment.status == 'ATIVA', PixPayment.created_at < cutoff_date_str,
+            or_(PixPayment.provider.is_(None), PixPayment.provider == 'Manual'),
+        ).delete(synchronize_session=False)
         if num_deleted > 0: 
             logger.info(f"{num_deleted} cobranças PIX pendentes com mais de {days_old} dias foram apagadas.")
         return num_deleted
@@ -2068,6 +2268,7 @@ class DataManager:
             user.blocked_at = datetime.now(timezone.utc).isoformat()
             user.block_reason = reason
             db.session.add(user)
+            self._suspender_importacao(media_user_id)
             db.session.commit()
             
             logger.info(f"Utilizador '{username}' (ID: {media_user_id}) adicionado/atualizado na lista de bloqueados.")
@@ -2079,6 +2280,7 @@ class DataManager:
             if user:
                 user.blocked_at = datetime.now(timezone.utc).isoformat()
                 user.block_reason = reason
+                self._suspender_importacao(media_user_id)
                 db.session.commit()
                 return self._row_to_dict(user)
                 
@@ -2123,6 +2325,11 @@ class DataManager:
         user = BlockedUser.query.get(media_user_id)
         if user:
             db.session.delete(user)
+            if pendencias.concluir('seerr_suspenso', media_user_id):
+                pendencias.concluir('seerr_remover', media_user_id)
+                perfil = self.get_user_profile(media_user_id)
+                if perfil and perfil.get('status') == 'active':
+                    self._agendar_seerr(perfil)
             return True
         return False
             

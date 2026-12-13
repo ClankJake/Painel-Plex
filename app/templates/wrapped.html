@@ -9,7 +9,15 @@
     #wrapped-overlay {
         position: fixed;
         inset: 0;
-        z-index: 60;
+        width: 100%;
+        height: 100dvh;
+        max-width: none;
+        max-height: none;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: #17122b;
+        color: white;
         overflow: hidden;
     }
 
@@ -21,12 +29,17 @@
         align-items: center;
         justify-content: center;
         text-align: center;
-        padding: 2rem;
+        padding: 5rem 1rem 6rem;
+        overflow-y: auto;
+        overflow-wrap: anywhere;
+        justify-content: safe center;
+        overscroll-behavior: contain;
         opacity: 0;
         transform: scale(1.05);
         pointer-events: none;
         transition: opacity 0.5s ease, transform 0.5s ease;
     }
+    .wrapped-slide:not(.active) [class*="wrapped-animate-"] { animation: none; }
     .wrapped-slide.active {
         opacity: 1;
         transform: scale(1);
@@ -46,9 +59,9 @@
         width: 0%;
         background: white;
         border-radius: 999px;
-        transition: width 0.2s linear;
+
     }
-    .wrapped-progress-fill.filled { width: 100% !important; transition: width 0.4s ease; }
+
 
     @keyframes wrapped-pop-in {
         0% { opacity: 0; transform: translateY(16px) scale(0.9); }
@@ -71,15 +84,25 @@
         background: rgba(255,255,255,0.85);
         transition: height 0.6s ease;
     }
+    .wrapped-slide > * { flex-shrink: 0; max-width: min(100%, 44rem); }
+    .wrapped-bar.peak { background: #fde047; box-shadow: 0 0 14px #fde04766; }
+    body:has(#wrapped-overlay[open]) { overflow: hidden; }
+    #wrapped-overlay button:focus-visible { outline: 3px solid white; outline-offset: 2px; }
+    #wrapped-overlay::backdrop { background: #17122b; }
+    @media (prefers-reduced-motion: reduce) {
+        #wrapped-overlay * { animation: none !important; transition: none !important; }
+    }
 </style>
 {% endblock %}
 
 {% block content %}
 <!-- Estado antes de entrar no modo imersivo: seletor de ano + botão "começar" -->
-<div id="wrapped-intro" class="max-w-lg mx-auto text-center py-16">
-    <div class="text-6xl mb-4">🎬✨</div>
+<div id="wrapped-intro" class="max-w-xl mx-auto text-center py-8 sm:py-16">
+    <div aria-hidden="true" class="inline-flex gap-1.5 items-center justify-center mb-5 rounded-3xl bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 w-24 h-24 shadow-lg">
+        {% for height in [18, 36, 54, 28, 42, 18] %}<span class="rounded-full bg-white w-1.5" style="height: {{ height }}px"></span>{% endfor %}
+    </div>
     <h2 class="text-3xl font-bold text-gray-900 dark:text-white mb-2">{{ _('O Seu %(servidor)s Wrapped', servidor=media_server.short_name) }}</h2>
-    <p class="text-gray-500 dark:text-gray-400 mb-8">{{ _('A sua retrospectiva pessoal de visualizações — filmes, séries, madrugadas e tudo mais.') }}</p>
+    <p class="text-gray-500 dark:text-gray-400 mb-8">{{ _('Descubra seus títulos favoritos, sua maior sequência de dias e os meses em que você mais assistiu.') }}</p>
 
     <div class="bg-white dark:bg-gray-800/50 p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700 space-y-4">
         <div>
@@ -93,33 +116,31 @@
         </button>
     </div>
 
-    <div id="wrapped-no-data" class="hidden mt-6 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
+    <div id="wrapped-no-data" role="status" class="hidden mt-6 text-sm text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-700 rounded-xl p-4">
         {{ _('Ainda não há dados suficientes de visualização para este ano.') }}
     </div>
 
-    <div id="wrapped-loading" class="hidden mt-6 flex items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+    <div id="wrapped-loading" role="status" class="hidden mt-6 flex items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
         <div class="animate-spin rounded-full h-4 w-4 border-b-2 border-purple-500"></div>
         {{ _('Preparando a sua retrospectiva...') }}
     </div>
 </div>
 
 <!-- Modo imersivo (escondido até o utilizador clicar em "Começar") -->
-<div id="wrapped-overlay" class="hidden">
-    <!-- Barras de progresso estilo Stories -->
-    <div id="wrapped-progress-container" class="absolute top-0 left-0 right-0 z-10 flex gap-1.5 p-4 pt-5"></div>
-
-    <!-- Botão fechar -->
-    <button id="wrapped-close-btn" class="absolute top-4 right-4 z-10 text-white/80 hover:text-white p-2 rounded-full hover:bg-white/10 transition-colors" aria-label="{{ _('Fechar') }}">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-    </button>
-
-    <!-- Zonas de clique invisíveis para navegar (esquerda = voltar, direita = avançar) -->
-    <div id="wrapped-nav-prev" class="absolute inset-y-0 left-0 w-1/3 z-[5] cursor-pointer"></div>
-    <div id="wrapped-nav-next" class="absolute inset-y-0 right-0 w-1/3 z-[5] cursor-pointer"></div>
-
-    <!-- Os slides são injetados aqui via JS -->
+<dialog id="wrapped-overlay" aria-label="{{ _('Retrospectiva anual') }}">
+    <div id="wrapped-progress-container" class="absolute top-0 left-0 right-0 z-10 flex gap-1 p-3 pointer-events-none"></div>
+    <div class="absolute top-5 inset-x-4 z-10 flex items-center gap-2">
+        <span id="wrapped-counter" aria-live="polite" class="mr-auto font-semibold tabular-nums text-sm rounded-full bg-black/30 px-3 py-1"></span>
+        <button type="button" id="wrapped-pause-btn" autofocus class="px-4 h-11 text-sm font-semibold rounded-full bg-black/30 hover:bg-black/50"></button>
+        <button type="button" id="wrapped-close-btn" class="w-11 h-11 text-2xl rounded-full bg-black/30 hover:bg-black/50" aria-label="{{ _('Fechar') }}">×</button>
+    </div>
     <div id="wrapped-slides-container" class="w-full h-full relative"></div>
-</div>
+    <div class="absolute bottom-4 inset-x-0 z-10 flex justify-center gap-4">
+        <button type="button" id="wrapped-nav-prev" class="rounded-full bg-black/30 hover:bg-black/50 px-4 h-11 disabled:opacity-40">← {{ _('Anterior') }}</button>
+        <button type="button" id="wrapped-nav-next" class="rounded-full bg-black/30 hover:bg-black/50 px-4 h-11 disabled:opacity-40">{{ _('Próximo') }} →</button>
+    </div>
+    <span role="status" id="wrapped-feedback" class="absolute bottom-16 inset-x-2 bg-black/70 text-center rounded-xl text-sm empty:hidden p-2"></span>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
@@ -152,7 +173,13 @@
         data-i18n-plays="{{ _('reproduções') }}"
         data-i18n-genres-explored="{{ _('gêneros explorados no total') }}"
         data-i18n-your-favourites="{{ _('Os seus destaques') }}"
-        data-i18n-months-short="{{ _('J,F,M,A,M,J,J,A,S,O,N,D') }}"
+        data-i18n-pause="{{ _('Pausar') }}"
+        data-i18n-resume="{{ _('Continuar') }}"
+        data-i18n-streak="{{ _('Sua maior sequência de dias') }}"
+        data-i18n-average="{{ _('minutos por dia ativo') }}"
+        data-i18n-weekday="{{ _('Dia favorito') }}"
+        data-i18n-top-titles="{{ _('Mais reproduzidos') }}"
+        data-i18n-peak="{{ _('Mês de destaque') }}"
         data-i18n-xp-title="{{ _('A sua evolução') }}"
         data-i18n-level="{{ _('Nível') }}"
         data-i18n-xp-earned-in-year="{{ _('XP ganho em {year}') }}"

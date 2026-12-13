@@ -14,6 +14,7 @@ from flask import current_app
 from flask_babel import gettext as _
 
 from ..config import load_or_create_config
+from ..sockets import anunciar_corte
 from ..utils.image_proxy import proxied_image_url
 from ..utils.log_formatting import NETWORK_ERRORS, ThrottledReporter, describe
 
@@ -81,6 +82,8 @@ class StreamManager:
         # Instante-limite do debounce em curso (ver SSE_MAX_DEBOUNCE_SECONDS).
         self._sse_debounce_deadline = None
         # Cache curta do estado 'Reproduzindo Agora' (ver NOW_PLAYING_CACHE_SECONDS).
+        self._cut_lock = threading.Lock()
+        self._cuts_in_flight = set()
         self._now_playing_lock = threading.Lock()
         self._now_playing_cache = None
         self._now_playing_cached_at = 0.0
@@ -366,6 +369,7 @@ class StreamManager:
 
                 now_playing_sessions.append({
                     "session_key": session.session_key,
+                    "playback_key": session.playback_key,
                     "user": username,
                     "user_thumb": user_thumb,
                     "title": session.title,
@@ -452,26 +456,46 @@ class StreamManager:
         }.get(block_reason, "O seu acesso ao servidor foi bloqueado pelo administrador.")
 
         msg_template = config.get(msg_template_key) or default_msg
-        placeholders = self._build_placeholders(user_id, username, profile, valid_sessions[0])
-        reason_text = msg_template.format(**placeholders)
-
         for session in valid_sessions:
-            if session.session_key:
-                self._marcar_como_cortada(session, spam_timeout)
-            else:
-                cache.set(f"buffer_spam_{username}_{session.media_title}", True, timeout=15)
+            self._cut_and_record(session, user_id, username, profile, msg_template, default_msg,
+                                 f'blocked_{block_reason}', spam_timeout)
 
-            db_log_key = f"db_log_block_{user_id}_{session.media_title}"
-            if not cache.get(db_log_key):
-                self.data_manager.log_stream_termination(
-                    media_user_id=user_id, username=username,
-                    media_title=session.media_title,
-                    platform=session.platform,
-                    reason=f'blocked_{block_reason}'
+    def _cut_and_record(self, session, user_id, username, profile, template, default, reason, timeout, context=None):
+        """Só confirma na auditoria uma ordem de parada aceita pelo servidor."""
+        from app.extensions import cache
+
+        # O agendador e o listener podem observar a mesma reprodução ao mesmo tempo.
+        key = (str(user_id), session.playback_key)
+        with self._cut_lock:
+            if key in self._cuts_in_flight:
+                return
+            self._cuts_in_flight.add(key)
+        try:
+            if self._acabou_de_ser_cortada(session):
+                return
+            fields = self._build_placeholders(user_id, username, profile, session, context)
+            try:
+                message = template.format(**fields)
+            except (KeyError, IndexError, ValueError, AttributeError, TypeError):
+                logger.warning("Modelo de mensagem de corte inválido para %s. Usando o padrão.", reason)
+                message = default.format(**fields)
+            if not self._terminate_session(session, message):
+                return
+            self._marcar_como_cortada(session, timeout)
+            log_key = f"db_log_corte_{user_id}_{reason}_{session.playback_key}"
+            if not cache.get(log_key):
+                record = self.data_manager.log_stream_termination(
+                    media_user_id=user_id, username=username, media_title=session.media_title,
+                    platform=session.platform, reason=reason,
                 )
-                cache.set(db_log_key, True, timeout=120)
-
-            self._terminate_session(session, reason_text)
+                if record:
+                    cache.set(log_key, True, timeout=120)
+                    anunciar_corte(record)
+        except Exception as exc:
+            logger.warning("Falha ao processar corte do usuário %s: %s", user_id, describe(exc))
+        finally:
+            with self._cut_lock:
+                self._cuts_in_flight.discard(key)
 
     def _enforce_screen_limits(self, user_id, username, sessions, profile, config):
         from app.extensions import cache
@@ -497,41 +521,15 @@ class StreamManager:
             # quem já estava a assistir há mais tempo.
             sorted_sessions = sorted(active_sessions, key=lambda s: s.view_offset or 0, reverse=sort_reverse)
 
-            msg_template = config.get('TERMINATION_MSG_SCREEN_LIMIT') or "Você excedeu o seu limite de {limit} telas simultâneas."
-            placeholders = self._build_placeholders(user_id, username, profile, sorted_sessions[0], context={'limit': screen_limit})
-            reason_text = msg_template.format(**placeholders)
-
-            for i in range(excess_count):
-                session_to_terminate = sorted_sessions[i]
-
-                self._marcar_como_cortada(session_to_terminate, spam_timeout)
-
-                db_log_key = f"db_log_limit_{user_id}_{session_to_terminate.media_title}"
-                if not cache.get(db_log_key):
-                    self.data_manager.log_stream_termination(
-                        media_user_id=user_id, username=username,
-                        media_title=session_to_terminate.media_title,
-                        platform=session_to_terminate.platform,
-                        reason='limit_exceeded'
-                    )
-                    cache.set(db_log_key, True, timeout=120)
-
-                self._terminate_session(session_to_terminate, reason_text)
+            default = "Você excedeu o seu limite de {limit} telas simultâneas."
+            template = config.get('TERMINATION_MSG_SCREEN_LIMIT') or default
+            for session in sorted_sessions[:excess_count]:
+                self._cut_and_record(session, user_id, username, profile, template, default,
+                                     'limit_exceeded', spam_timeout, {'limit': screen_limit})
 
     # Quantas vezes se pede educadamente antes de assumir que o cliente não vai
     # obedecer. Com a janela anti-repetição a 30s, são cerca de dois minutos.
     TENTATIVAS_ANTES_DE_FORCAR = 3
-
-    def _contar_tentativa(self, session):
-        """Quantas vezes já mandámos parar ESTA reprodução."""
-        from app.extensions import cache
-
-        chave = f"stop_tentativas_{session.playback_key}"
-        tentativas = (cache.get(chave) or 0) + 1
-        # A contagem dura bem mais do que a janela anti-repetição: é isso que
-        # permite distinguir "ainda a obedecer" de "está a ignorar".
-        cache.set(chave, tentativas, timeout=600)
-        return tentativas
 
     def _forcar_fim_da_reproducao(self, session, reason, tentativas):
         """O cliente ignorou a ordem vezes de mais. Há algo mais forte a fazer?"""
@@ -548,7 +546,7 @@ class StreamManager:
 
         if not (ha_ultimo_recurso and config.get('FORCE_STREAM_TERMINATION')):
             # Um aviso por reprodução, para não encher o log de repetições.
-            chave_aviso = f"aviso_ignorou_{session.playback_key}"
+            chave_aviso = f"aviso_ignorou_{session.user_id}_{session.playback_key}"
             if not cache.get(chave_aviso):
                 cache.set(chave_aviso, True, timeout=600)
                 conselho = (
@@ -569,7 +567,7 @@ class StreamManager:
         # volta da verificação: um pedido falhado e um ERROR no log de 15 em 15
         # segundos, para sempre. Tenta-se uma vez por reprodução; se não
         # resultar, diz-se porquê e não se insiste.
-        chave_recusa = f"forcar_falhou_{session.playback_key}"
+        chave_recusa = f"forcar_falhou_{session.user_id}_{session.playback_key}"
         if cache.get(chave_recusa):
             return False
 
@@ -593,27 +591,31 @@ class StreamManager:
         # Sem esta contagem, o painel ficava a pedir para sempre — a cada volta
         # mandava parar, o servidor aceitava, e o stream seguia. Do lado de fora
         # parecia que o limite de telas simplesmente não funcionava.
-        tentativas = self._contar_tentativa(session)
-        if tentativas > self.TENTATIVAS_ANTES_DE_FORCAR:
-            if self._forcar_fim_da_reproducao(session, reason, tentativas):
-                return
-
-        if self.sessions.terminate(session, reason):
+        # Uma sessão em buffer ou uma recusa de rede não é uma ordem ignorada.
+        key = f"stop_tentativas_{session.user_id}_{session.playback_key}"
+        accepted = (cache.get(key) or 0) if session.playback_key else 0
+        forced = (accepted >= self.TENTATIVAS_ANTES_DE_FORCAR and
+                  self._forcar_fim_da_reproducao(session, reason, accepted))
+        if forced or self.sessions.terminate(session, reason):
+            if not forced and session.playback_key:
+                cache.set(key, accepted + 1, timeout=600)
+            self.invalidate_now_playing_cache()
             try:
                 from app.extensions import socketio
                 socketio.emit('dashboard_update_streams', namespace='/dashboard')
             except Exception:
-                pass
-            return
+                logger.debug("Não foi possível atualizar as sessões via socket.", exc_info=True)
+            return True
 
         # O servidor ainda não consegue encerrar esta sessão (tipicamente uma
         # reprodução a carregar, sem identificador interno). Volta-se a tentar
         # daqui a pouco, mas só uma vez por sessão: sem esta trava, cada ciclo
         # agendava uma nova verificação atrasada para a mesma sessão.
-        buffer_lock_key = f"buffer_wait_{session.username_fallback}_{session.media_title}_{session.platform}"
+        buffer_lock_key = f"buffer_wait_{session.user_id}_{session.playback_key or session.platform}"
         if not cache.get(buffer_lock_key):
             cache.set(buffer_lock_key, True, timeout=10)
             self._schedule_delayed_check()
+        return False
 
     def _janela_anti_repeticao(self, config):
         """Durante quanto tempo uma reprodução já cortada é ignorada.
@@ -635,7 +637,7 @@ class StreamManager:
         from app.extensions import cache
 
         chave = session.playback_key
-        if not chave or not cache.get(f"kill_spam_{chave}"):
+        if not chave or not cache.get(f"kill_spam_{session.user_id}_{chave}"):
             return False
 
         logger.debug(
@@ -648,7 +650,7 @@ class StreamManager:
         from app.extensions import cache
 
         if session.playback_key:
-            cache.set(f"kill_spam_{session.playback_key}", True, timeout=timeout)
+            cache.set(f"kill_spam_{session.user_id}_{session.playback_key}", True, timeout=timeout)
 
     def _filter_duplicate_cast_sessions(self, sessions):
         """Pergunta ao servidor quais destas sessões são a mesma reprodução.

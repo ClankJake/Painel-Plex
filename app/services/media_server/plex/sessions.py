@@ -446,18 +446,14 @@ class PlexSessionsProvider:
             if not (session.session_key and id_interno):
                 return False
 
-            try:
-                bruta.stop(reason=str(reason))
-            except AttributeError as e:
-                if "'NoneType' object has no attribute 'id'" not in str(e):
-                    raise
+            bruta.stop(reason=str(reason))
             return True
         except NotFound:
             # A sessão já não existe: para efeitos práticos está encerrada.
             return True
         except Exception as e:
-            logger.debug(f"Não foi possível encerrar a sessão {session.session_key}: {describe(e)}")
-            return True
+            logger.warning(f"Não foi possível encerrar a sessão {session.session_key}: {describe(e)}")
+            return False
 
     def suporta_corte_forcado(self) -> bool:
         """Não há. É por isto que a definição de forçar o corte se esconde aqui."""

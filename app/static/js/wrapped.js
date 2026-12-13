@@ -6,7 +6,9 @@
 
 import { fetchAPI, showToast, lerConfiguracaoDoScript } from './utils.js';
 
-const scriptTag = document.getElementById('wrapped-script');
+const overlay = document.getElementById('wrapped-overlay');
+const pauseButton = document.getElementById('wrapped-pause-btn');
+const feedback = document.getElementById('wrapped-feedback');
 const i18n = {};
 let wrappedUrl = '';
 let currentYear = new Date().getFullYear();
@@ -27,9 +29,9 @@ const state = {
     year: currentYear,
     slides: [],
     index: 0,
-    timerId: null,
+    elapsed: 0,
     progressRafId: null,
-    slideStartedAt: 0,
+    lastFrame: null,
     paused: false,
 };
 
@@ -90,11 +92,27 @@ function buildSlides(w, year) {
         </div>
     `);
 
+    const locale = document.documentElement.lang || 'pt-BR';
+    if (w.longest_streak) {
+        const streak = w.longest_streak;
+        const weekday = w.favorite_weekday == null ? '' : new Date(2024, 0, 1 + Number(w.favorite_weekday))
+            .toLocaleDateString(locale, { weekday: 'long' });
+        slides.push(`
+            <p class="text-xl font-semibold wrapped-animate-1">${esc(i18n.streak)}</p>
+            <h2 class="wrapped-big-number my-3 wrapped-animate-2">${fmt(streak.days)}</h2>
+            <p class="text-xl font-semibold wrapped-animate-2">${esc(streak.start)}${streak.days > 1 ? ' — ' + esc(streak.end) : ''}</p>
+            <div class="rounded-2xl bg-black/20 p-5 space-y-1 mt-6 wrapped-animate-3">
+                <p><strong>${fmt(w.average_daily_minutes)}</strong> ${esc(i18n.average)}</p>
+                ${weekday ? `<p>${esc(i18n.weekday)} · <strong>${esc(weekday)}</strong></p>` : ''}
+            </div>
+        `);
+    }
+
     // 4. Género favorito
     if (w.top_genre) {
         slides.push(`
             <p class="text-white/80 text-xl font-semibold wrapped-animate-1">${esc(i18n.genreTitle || 'Seu gênero favorito foi')}</p>
-            <h2 class="text-white text-5xl sm:text-6xl font-black my-4 wrapped-animate-2">${esc(w.top_genre)}</h2>
+            <h2 class="text-white text-4xl sm:text-6xl font-black my-4 wrapped-animate-2">${esc(w.top_genre)}</h2>
             <p class="text-white/60 text-sm wrapped-animate-3">${fmt(w.unique_genres_count)} ${esc(i18n.genresExplored || 'gêneros explorados no total')}</p>
         `);
     }
@@ -120,6 +138,21 @@ function buildSlides(w, year) {
         `);
     }
 
+    if (w.top_titles?.length > 1) {
+        slides.push(`
+            <h2 class="text-3xl font-bold wrapped-animate-1">${esc(i18n.topTitles)}</h2>
+            <p class="mt-2 mb-6 text-white/80">${fmt(w.total_plays)} ${esc(i18n.plays)}</p>
+            <ol class="space-y-3 w-full text-left">
+                ${w.top_titles.map((item, index) => `
+                    <li class="flex gap-3 items-center bg-black/20 rounded-2xl p-4 wrapped-animate-${index + 1}">
+                        <span class="text-3xl font-black text-white/80">${index + 1}</span>
+                        <span class="flex-1 min-w-0 font-bold">${item.type === 'show' ? '📺' : '🎬'} ${esc(item.title)}</span>
+                        <strong class="tabular-nums">${fmt(item.plays)}×</strong>
+                    </li>`).join('')}
+            </ol>
+        `);
+    }
+
     // 6. Dia mais épico
     if (w.busiest_day) {
         slides.push(`
@@ -131,18 +164,20 @@ function buildSlides(w, year) {
     }
 
     // 7. Gráfico mensal
-    const maxMonth = Math.max(...(w.monthly_hours || [0]), 1);
-    const monthLabels = (i18n.monthsShort || 'J,F,M,A,M,J,J,A,S,O,N,D').split(',');
-    slides.push(`
-        <p class="text-white/80 text-xl font-semibold mb-8 wrapped-animate-1">${esc(i18n.monthlyTitle || 'O seu ano, mês a mês')}</p>
-        <div class="flex items-end justify-center gap-2 h-48 wrapped-animate-2">
-            ${(w.monthly_hours || []).map((h, i) => `
-                <div class="flex flex-col items-center gap-2">
-                    <div class="wrapped-bar" style="height: ${Math.max(4, (h / maxMonth) * 170)}px" title="${fmt(h)}h"></div>
-                    <span class="text-white/50 text-[10px]">${esc(monthLabels[i] || '')}</span>
+    const months = w.monthly_hours || [];
+    const maxMonth = Math.max(...months, 0.1);
+    const labels = months.map((_, i) => new Date(year, i, 1).toLocaleDateString(locale, { month: 'short' }).replace('.', ''));
+    if (months.length) slides.push(`
+        <p class="text-white text-xl font-semibold mb-8 wrapped-animate-1">${esc(i18n.monthlyTitle)}</p>
+        <div class="flex items-end justify-center w-full h-48 wrapped-animate-2">
+            ${months.map((h, i) => `
+                <div class="flex flex-col flex-1 min-w-0 items-center gap-2" role="img" aria-label="${esc(labels[i])} ${fmt(h)}h">
+                    <div class="wrapped-bar ${i === w.peak_month ? 'peak' : ''}" style="height: ${Math.max(2, (h / maxMonth) * 165)}px" title="${fmt(h)}h"></div>
+                    <span class="text-white text-[10px] sm:text-sm">${esc(labels[i])}</span>
                 </div>
             `).join('')}
         </div>
+        ${w.peak_month != null ? `<p class="mt-6 rounded-full bg-black/30 px-4 py-2 wrapped-animate-3">${esc(i18n.peak)} · <strong>${esc(labels[w.peak_month])} · ${fmt(months[w.peak_month])}h</strong></p>` : ''}
     `);
 
     // 8. XP e nível (integração com o sistema de gamificação)
@@ -152,7 +187,7 @@ function buildSlides(w, year) {
             <p class="text-white/80 text-xl font-semibold wrapped-animate-1">${esc(i18n.xpTitle || 'A sua evolução')}</p>
             <div class="text-7xl my-4 wrapped-animate-2">${esc(lvl.level_icon)}</div>
             <p class="text-white text-3xl font-black wrapped-animate-2">${esc(lvl.level_name)}</p>
-            <p class="text-white/70 text-sm mb-6 wrapped-animate-2">${esc(i18n.level || 'Nível')} ${lvl.level_number}${lvl.total_levels ? ` / ${lvl.total_levels}` : ''}</p>
+            <p class="text-white/70 text-sm mb-6 wrapped-animate-2">${esc(i18n.level || 'Nível')} ${fmt(lvl.level_number)}${lvl.total_levels ? ` / ${fmt(lvl.total_levels)}` : ''}</p>
             <div class="w-full max-w-xs space-y-2 wrapped-animate-3">
                 ${w.year_xp != null ? `
                 <div class="flex justify-between text-sm">
@@ -175,7 +210,7 @@ function buildSlides(w, year) {
         <div class="text-7xl my-4 wrapped-animate-2">${esc(p.icon || '🎭')}</div>
         <h2 class="text-white text-4xl font-black mb-3 wrapped-animate-2">${esc(p.title || '')}</h2>
         <p class="text-white/80 max-w-md wrapped-animate-3">${esc(p.description || '')}</p>
-        <div class="flex flex-col sm:flex-row gap-3 mt-10 wrapped-animate-3">
+        <div class="flex flex-wrap justify-center gap-3 mt-6 wrapped-animate-3">
             <button id="wrapped-share-img-btn" class="btn bg-white text-gray-900 hover:bg-white/90 font-bold px-6 py-3">
                 📸 ${esc(i18n.saveImage || 'Salvar Imagem')}
             </button>
@@ -201,7 +236,7 @@ function renderSlides() {
     if (!container || !progress) return;
 
     container.innerHTML = state.slides.map((html, i) => `
-        <section class="wrapped-slide" data-slide="${i}" style="background: ${GRADIENTS[i % GRADIENTS.length]}">
+        <section inert class="wrapped-slide" data-slide="${i}" style="background: ${GRADIENTS[i % GRADIENTS.length]}">
             ${html}
         </section>
     `).join('');
@@ -211,77 +246,59 @@ function renderSlides() {
     `).join('');
 }
 
-function stopTimers() {
-    if (state.timerId) { clearTimeout(state.timerId); state.timerId = null; }
-    if (state.progressRafId) { cancelAnimationFrame(state.progressRafId); state.progressRafId = null; }
+function stopProgress() {
+    cancelAnimationFrame(state.progressRafId);
+    state.lastFrame = null;
 }
 
-function animateProgress() {
-    const fill = document.querySelector(`[data-fill="${state.index}"]`);
-    if (!fill) return;
+function updateProgress() {
+    stopProgress();
+    pauseButton.textContent = state.paused ? i18n.resume : i18n.pause;
+    if (state.paused || pauseButton.disabled || document.hidden || !overlay.open) return;
 
-    const step = () => {
-        if (state.paused) { state.progressRafId = requestAnimationFrame(step); return; }
-        const elapsed = performance.now() - state.slideStartedAt;
-        const pct = Math.min(100, (elapsed / SLIDE_DURATION_MS) * 100);
-        fill.style.width = `${pct}%`;
-        if (pct < 100) state.progressRafId = requestAnimationFrame(step);
+    const fill = overlay.querySelector(`[data-fill="${state.index}"]`);
+    const step = now => {
+        if (state.lastFrame !== null) state.elapsed += now - state.lastFrame;
+        state.lastFrame = now;
+        if (state.elapsed >= SLIDE_DURATION_MS) {
+            goToSlide(state.index + 1);
+            return;
+        }
+        fill.style.width = `${100 * state.elapsed / SLIDE_DURATION_MS}%`;
+        state.progressRafId = requestAnimationFrame(step);
     };
     state.progressRafId = requestAnimationFrame(step);
 }
 
 function goToSlide(index) {
-    if (index < 0) return;
-    if (index >= state.slides.length) return; // fica no último
-
-    stopTimers();
+    if (index < 0 || index >= state.slides.length) return;
     state.index = index;
-
-    document.querySelectorAll('.wrapped-slide').forEach((el, i) => {
-        el.classList.toggle('active', i === index);
-        // Reinicia as animações de entrada do slide ativo
-        if (i === index) {
-            el.querySelectorAll('[class*="wrapped-animate-"]').forEach(node => {
-                node.style.animation = 'none';
-                void node.offsetWidth;
-                node.style.animation = '';
-            });
-        }
-    });
-
-    document.querySelectorAll('.wrapped-progress-fill').forEach((el, i) => {
-        el.classList.toggle('filled', i < index);
-        if (i > index) el.style.width = '0%';
-        if (i < index) el.style.width = '100%';
-        if (i === index) el.style.width = '0%';
-    });
-
+    state.elapsed = 0;
+    feedback.textContent = '';
     const isLast = index === state.slides.length - 1;
-    if (isLast) {
-        bindFinalSlideButtons();
-        const fill = document.querySelector(`[data-fill="${index}"]`);
-        if (fill) fill.style.width = '100%';
-        return; // o último slide não avança sozinho
-    }
-
-    state.slideStartedAt = performance.now();
-    animateProgress();
-    state.timerId = setTimeout(() => goToSlide(state.index + 1), SLIDE_DURATION_MS);
+    overlay.querySelectorAll('.wrapped-slide').forEach((slide, i) => {
+        slide.inert = i !== index;
+        slide.classList.toggle('active', i === index);
+        if (i === index) slide.scrollTop = 0;
+    });
+    overlay.querySelectorAll('.wrapped-progress-fill').forEach((fill, i) => {
+        fill.style.width = i < index || isLast ? '100%' : '0%';
+    });
+    document.getElementById('wrapped-counter').textContent = `${index + 1} / ${state.slides.length}`;
+    document.getElementById('wrapped-nav-prev').disabled = index === 0;
+    document.getElementById('wrapped-nav-next').disabled = isLast;
+    pauseButton.disabled = isLast;
+    pauseButton.hidden = isLast;
+    if (isLast) document.getElementById('wrapped-close-btn').focus({ preventScroll: true });
+    else if (index === 0) pauseButton.focus({ preventScroll: true });
+    updateProgress();
 }
 
 function openOverlay() {
-    document.getElementById('wrapped-intro')?.classList.add('hidden');
-    const overlay = document.getElementById('wrapped-overlay');
-    overlay?.classList.remove('hidden');
-    document.body.style.overflow = 'hidden';
+    state.paused = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    bindFinalSlideButtons();
+    overlay.showModal();
     goToSlide(0);
-}
-
-function closeOverlay() {
-    stopTimers();
-    document.getElementById('wrapped-overlay')?.classList.add('hidden');
-    document.getElementById('wrapped-intro')?.classList.remove('hidden');
-    document.body.style.overflow = '';
 }
 
 // ---------------------------------------------------------------------------
@@ -321,7 +338,7 @@ function downloadShareCard() {
 
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.font = F(38, '600');
-    ctx.fillText(w.username || '', canvas.width / 2, 130);
+    ctx.fillText(w.username || '', canvas.width / 2, 130, canvas.width - 120);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = F(150, '900');
@@ -383,30 +400,26 @@ function downloadShareCard() {
         ctx.fillText(w.personality.title || '', canvas.width / 2, 1300);
     }
 
-    canvas.toBlob((blob) => {
-        if (!blob) return;
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `plex-wrapped-${state.year}.png`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        showToast(i18n.imageSaved || 'Imagem guardada!', 'success');
-    }, 'image/png');
+    // Manter o download dentro do gesto do usuário, inclusive ao salvar novamente.
+    const link = document.createElement('a');
+    link.href = canvas.toDataURL('image/png');
+    link.download = `wrapped-${state.year}.png`;
+    overlay.appendChild(link);
+    link.click();
+    link.remove();
+    feedback.textContent = i18n.imageSaved;
 }
 
 function bindFinalSlideButtons() {
     document.getElementById('wrapped-replay-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         goToSlide(0);
-    }, { once: true });
+    });
 
     document.getElementById('wrapped-share-img-btn')?.addEventListener('click', (e) => {
         e.stopPropagation();
         downloadShareCard();
-    }, { once: true });
+    });
 
     document.getElementById('wrapped-share-btn')?.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -420,15 +433,15 @@ function bindFinalSlideButtons() {
                 const titulo = `${i18n.shareTitle || 'Wrapped'} ${state.year}`;
                 await navigator.share({ title: titulo, text });
                 return;
-            } catch { /* utilizador cancelou — cai no fallback */ }
+            } catch (error) { if (error.name === 'AbortError') return; }
         }
         try {
             await navigator.clipboard.writeText(text);
-            showToast(i18n.shareCopied || 'Resumo copiado!', 'success');
+            feedback.textContent = i18n.shareCopied;
         } catch {
-            showToast(text, 'info');
+            feedback.textContent = text;
         }
-    }, { once: true });
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -446,9 +459,11 @@ async function startWrapped() {
     noData?.classList.add('hidden');
     loading?.classList.remove('hidden');
     if (startBtn) startBtn.disabled = true;
+    if (yearSelect) yearSelect.disabled = true;
 
     try {
         const result = await fetchAPI(`${wrappedUrl}?year=${state.year}`);
+        if (!result.success) throw new Error(i18n.loadingFailed);
         if (!result.has_data || !result.wrapped) {
             noData?.classList.remove('hidden');
             return;
@@ -457,11 +472,12 @@ async function startWrapped() {
         state.slides = buildSlides(result.wrapped, state.year);
         renderSlides();
         openOverlay();
-    } catch (error) {
-        showToast(`${i18n.loadingFailed || 'Falha ao carregar a sua retrospectiva.'} ${error.message}`, 'error');
+    } catch {
+        showToast(i18n.loadingFailed, 'error');
     } finally {
         loading?.classList.add('hidden');
         if (startBtn) startBtn.disabled = false;
+        if (yearSelect) yearSelect.disabled = false;
     }
 }
 
@@ -480,38 +496,45 @@ function initYearSelect() {
 function initNavigation() {
     document.getElementById('wrapped-nav-next')?.addEventListener('click', () => goToSlide(state.index + 1));
     document.getElementById('wrapped-nav-prev')?.addEventListener('click', () => goToSlide(state.index - 1));
-    document.getElementById('wrapped-close-btn')?.addEventListener('click', closeOverlay);
-
-    // Teclado: setas para navegar, espaço para pausar, Esc para sair.
-    document.addEventListener('keydown', (e) => {
-        const overlay = document.getElementById('wrapped-overlay');
-        if (!overlay || overlay.classList.contains('hidden')) return;
-
-        if (e.key === 'ArrowRight') goToSlide(state.index + 1);
-        else if (e.key === 'ArrowLeft') goToSlide(state.index - 1);
-        else if (e.key === 'Escape') closeOverlay();
-        else if (e.key === ' ') {
-            e.preventDefault();
-            state.paused = !state.paused;
-            if (state.paused) {
-                if (state.timerId) { clearTimeout(state.timerId); state.timerId = null; }
-            } else {
-                // Retoma o tempo restante do slide atual
-                const elapsed = performance.now() - state.slideStartedAt;
-                const remaining = Math.max(0, SLIDE_DURATION_MS - elapsed);
-                state.timerId = setTimeout(() => goToSlide(state.index + 1), remaining);
-            }
+    document.getElementById('wrapped-close-btn').addEventListener('click', () => overlay.close());
+    overlay.addEventListener('close', () => {
+        stopProgress();
+        document.getElementById('wrapped-start-btn').focus();
+    });
+    pauseButton.addEventListener('click', () => {
+        state.paused = !state.paused;
+        updateProgress();
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (overlay.open) updateProgress();
+    });
+    overlay.addEventListener('keydown', event => {
+        if (event.key === 'ArrowRight') goToSlide(state.index + 1);
+        else if (event.key === 'ArrowLeft') goToSlide(state.index - 1);
+        else if (event.key === ' ' && !event.target.closest('button')) {
+            event.preventDefault();
+            pauseButton.click();
         }
     });
 
-    // Gestos de swipe em ecrãs táteis
-    let touchStartX = 0;
-    const overlay = document.getElementById('wrapped-overlay');
-    overlay?.addEventListener('touchstart', (e) => { touchStartX = e.changedTouches[0].screenX; }, { passive: true });
-    overlay?.addEventListener('touchend', (e) => {
-        const delta = e.changedTouches[0].screenX - touchStartX;
-        if (Math.abs(delta) < 50) return;
-        goToSlide(delta < 0 ? state.index + 1 : state.index - 1);
+    const slides = document.getElementById('wrapped-slides-container');
+    slides.addEventListener('click', event => {
+        if (event.target.closest('button')) return;
+        const fraction = event.clientX / slides.clientWidth;
+        if (fraction < 1 / 3) goToSlide(state.index - 1);
+        else if (fraction > 2 / 3) goToSlide(state.index + 1);
+        else pauseButton.click();
+    });
+    let start;
+    slides.addEventListener('touchstart', event => {
+        start = event.target.closest('button') || event.touches.length !== 1 ? null : event.touches[0];
+    }, { passive: true });
+    slides.addEventListener('touchend', event => {
+        if (!start) return;
+        const dx = event.changedTouches[0].clientX - start.clientX;
+        const dy = event.changedTouches[0].clientY - start.clientY;
+        start = null;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) goToSlide(state.index + Math.sign(-dx));
     }, { passive: true });
 }
 

@@ -2,7 +2,11 @@
 
 import logging
 from datetime import datetime
-from flask_login import current_user
+from hashlib import sha256
+import secrets
+from flask import request, session, current_app
+from flask_login import current_user, user_logged_in, user_logged_out
+from .config import load_or_create_config
 
 from . import extensions
 
@@ -26,6 +30,71 @@ _last_sessions_emitted = None
 # alteração real.
 _force_next_emit = False
 
+
+_paineis = {}
+
+
+def _chave_sessao():
+    # Sessões anteriores à atualização não têm um identificador independente.
+    valor = session.get('dashboard_id') or request.cookies.get(current_app.config['SESSION_COOKIE_NAME'], '')
+    return 'dashboard-revogado-' + sha256(valor.encode()).hexdigest()
+
+
+@user_logged_in.connect
+def _identificar_sessao(sender, user, **kwargs):
+    if user.is_admin():
+        session['dashboard_id'] = secrets.token_urlsafe(32)
+
+
+@user_logged_out.connect
+def _revogar_sessao(sender, user, **kwargs):
+    if user and user.is_admin():
+        chave = _chave_sessao()
+        try:
+            extensions.cache.set(chave, True, timeout=int(sender.permanent_session_lifetime.total_seconds()))
+        except Exception:
+            logger.warning("Falha ao compartilhar revogação entre processos.")
+        finally:
+            revalidar_paineis(chave)
+
+
+def _autorizado(credenciais, config):
+    chave, uid, nomes = credenciais
+    if extensions.cache.get(chave):
+        return False
+    admin_id = str(config.get('ADMIN_USER_ID') or '').strip()
+    if admin_id:
+        return admin_id == uid
+    admin = str(config.get('ADMIN_USER') or '').strip().lower()
+    return bool(admin and admin in nomes)
+
+
+def revalidar_paineis(revogada=None):
+    if not _paineis:
+        return
+    with app_instance.app_context():
+        try:
+            config = load_or_create_config()
+        except Exception:
+            config = {}
+        for sid, dados in list(_paineis.items()):
+            if dados[0] == revogada or not _autorizado(dados, config):
+                extensions.socketio.server.disconnect(sid, namespace='/dashboard')
+
+
+def anunciar_corte(registro):
+    """Notifica os painéis após a gravação, sem interferir na reprodução."""
+    if not registro:
+        return
+    try:
+        payload = dict(registro)
+        if isinstance(payload.get('timestamp'), datetime):
+            payload['timestamp'] = payload['timestamp'].strftime('%Y-%m-%dT%H:%M:%S')
+        extensions.socketio.emit('new_termination_log', payload, namespace='/dashboard')
+    except Exception:
+        logger.warning("Falha ao anunciar corte na página inicial.", exc_info=True)
+
+
 def _safe_get_active_sessions():
     """Busca as sessões com tratamento seguro de erros de rede."""
     try:
@@ -33,16 +102,17 @@ def _safe_get_active_sessions():
             success, _ = extensions.media_server.reload_connections(from_job=True)
             if not success:
                 logger.debug("Socket: servidor de média inacessível. A saltar verificação de streams.")
-                return 0, []
+                return None, None
 
         streams_data = extensions.media_server.get_active_sessions()
-        if streams_data and streams_data.get('success'):
-            return streams_data.get('stream_count', 0), streams_data.get('sessions', [])
+        if streams_data and streams_data.get('success') and isinstance(streams_data.get('sessions'), list):
+            sessions = streams_data['sessions']
+            return len(sessions), sessions
             
     except Exception as e:
         logger.error(f"Erro ao buscar sessões para Socket: {e}")
         
-    return 0, []
+    return None, None
 
 def _build_summary_data(active_streams_count):
     """Constrói o objeto de sumário com os dados da Base de Dados."""
@@ -109,6 +179,7 @@ def background_task():
         
         # O try/except global impede que a Thread morra se houver erro isolado
         try:
+            revalidar_paineis()
             summary_data, active_sessions = get_data_for_socket()
             force = _force_next_emit
             _force_next_emit = False
@@ -117,8 +188,12 @@ def background_task():
                 extensions.socketio.emit('dashboard_update', {'summary': summary_data}, namespace='/dashboard')
                 _last_summary_emitted = summary_data
 
-            if active_sessions is not None and (force or active_sessions != _last_sessions_emitted):
-                extensions.socketio.emit('active_streams_update', {'sessions': active_sessions}, namespace='/dashboard')
+            # Uma falha não é uma lista vazia. Avisar também na recuperação,
+            # mesmo que as sessões sejam idênticas às da última leitura válida.
+            if force or active_sessions != _last_sessions_emitted:
+                extensions.socketio.emit('active_streams_update', {
+                    'success': active_sessions is not None, 'sessions': active_sessions
+                }, namespace='/dashboard')
                 _last_sessions_emitted = active_sessions
                 
         except Exception as e:
@@ -143,7 +218,15 @@ def handle_dashboard_connect():
     global background_task_greenlet
     global _force_next_emit
 
-    connected_clients += 1
+    if not current_user.is_authenticated or not current_user.is_admin():
+        return False
+
+    nomes = {str(getattr(current_user, k, '') or '').strip().lower() for k in ('username', 'email')}
+    dados = (_chave_sessao(), str(current_user.id), nomes)
+    if not _autorizado(dados, load_or_create_config()):
+        return False
+    _paineis[request.sid] = dados
+    connected_clients = len(_paineis)
     # O painel que acabou de ligar ainda não recebeu nada por esta via: a próxima
     # ronda é emitida mesmo que os dados não tenham mudado desde a anterior.
     _force_next_emit = True
@@ -154,12 +237,12 @@ def handle_dashboard_connect():
         background_task_greenlet = extensions.socketio.start_background_task(background_task)
 
 @extensions.socketio.on('disconnect', namespace='/dashboard')
-def handle_dashboard_disconnect():
+def handle_dashboard_disconnect(reason=None):
     """Acionado quando um utilizador fecha a aba do Painel."""
     global connected_clients
     
-    if connected_clients > 0:
-        connected_clients -= 1
+    _paineis.pop(request.sid, None)
+    connected_clients = len(_paineis)
     logger.debug(f"Socket: Cliente desconectado do Dashboard. Restantes: {connected_clients}")
 
 @extensions.socketio.on('connect', namespace='/')

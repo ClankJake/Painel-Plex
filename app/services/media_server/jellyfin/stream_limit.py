@@ -46,14 +46,14 @@ class JellyfinStreamLimit:
     def __init__(self, connection):
         self.conn = connection
 
-    def esta_disponivel(self) -> bool:
+    def esta_disponivel(self, *, incerto=False):
         """O plugin está instalado neste servidor? (com cache — ver `plugins.py`)"""
         return plugin_instalado(
             self.conn, ID_DO_PLUGIN, NOME_DO_PLUGIN, 'jellyfin_stream_limiter',
             "Plugin StreamLimiter encontrado: o limite de telas passa a ser imposto pelo servidor.",
             "O plugin StreamLimiter já não está instalado: o limite de telas volta a ser "
             "imposto apenas pelo painel, e os clientes que ignoram a ordem de parar "
-            "deixam de ser travados.",
+            "deixam de ser travados.", incerto=incerto,
         )
 
     # =========================================================================

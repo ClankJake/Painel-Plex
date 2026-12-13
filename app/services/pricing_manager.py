@@ -2,6 +2,7 @@
 
 import logging
 import math
+from decimal import Decimal, ROUND_HALF_UP
 from datetime import datetime, timezone
 from flask_babel import gettext as _
 
@@ -37,7 +38,7 @@ class PricingManager:
         já chama este método (ex: a pré-visualização de preço com cupão).
         """
         original_price = self._get_base_price(screens)
-        if original_price is None:
+        if original_price is None or not math.isfinite(original_price) or original_price <= 0:
             return {"success": False, "message": _("Preço para o plano selecionado não encontrado.")}
 
         result = {
@@ -303,7 +304,7 @@ class PricingManager:
         # Um valor não positivo nunca desconta nada — e, em percentagem negativa,
         # chegava a AUMENTAR o preço a pagar.
         try:
-            if float(coupon.get('value')) <= 0:
+            if not math.isfinite(float(coupon.get('value'))) or float(coupon.get('value')) <= 0:
                 raise ValueError
         except (TypeError, ValueError):
             logger.error(f"Cupão '{coupon.get('code')}' tem um valor inválido ({coupon.get('value')}) e foi recusado.")
@@ -369,19 +370,13 @@ class PricingManager:
 
     def _apply_discount(self, original_price, coupon):
         """Calcula a matemática do desconto."""
-        discounted_price = original_price
-        valor = float(coupon['value'])
-
+        preco = Decimal(str(original_price))
+        valor = Decimal(str(coupon['value']))
         if coupon['discount_type'] == 'percentage':
-            # Barreira dupla: a API já recusa percentagens fora de 0-100, mas um
-            # cupão antigo gravado antes desta validação não pode aumentar o preço.
-            percentagem = min(max(valor, 0.0), 100.0)
-            discounted_price = original_price * (1 - percentagem / 100)
-        elif coupon['discount_type'] == 'fixed':
-            discounted_price = original_price - max(valor, 0.0)
-
-        # O preço nunca pode ser negativo nem superior ao preço de tabela
-        return max(0.0, min(discounted_price, original_price))
+            valor = preco * valor / 100
+        liquido = max(Decimal(0), min(preco, preco - valor))
+        # Arredondar uma única vez, antes de dividir o preço entre saldo e PIX.
+        return float(liquido.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
     def _get_public_plans(self, current_screens, screen_prices, renewal_price):
         """Filtra os planos para requisições de links públicos (apenas renovação exata ou fallback inteligente)."""

@@ -46,16 +46,18 @@ try {
     }
 } catch (error) {
     console.warn('Erro ao ler viewState do localStorage. A restaurar definições padrão.', error);
-    localStorage.removeItem('userListViewState');
+
 }
 
-// 🐛 CORREÇÃO: antes era `savedViewState || <padrão>`. Um objeto guardado de forma
-// incompleta (por exemplo `{}`, de uma versão anterior ou de uma escrita
-// interrompida) é na mesma "verdadeiro", pelo que substituía o padrão INTEIRO e
-// deixava `sortBy` a undefined — o comparador de ordenação chamava então
-// `order.startsWith(...)` sobre undefined e a grelha nunca chegava a desenhar-se.
-// Fundir sobre o padrão garante que todas as chaves existem sempre.
-export let viewState = { ...DEFAULT_VIEW_STATE, ...(savedViewState || {}) };
+// Validar antes de usar a preferência em seletores ou na ordenação.
+// Busca e vencimento são temporários e não ficam salvos no navegador.
+export let viewState = { ...DEFAULT_VIEW_STATE, expiry: 'all' };
+if (['all', 'active', 'trial', 'blocked', 'inactive'].includes(savedViewState?.filter)) {
+    viewState.filter = savedViewState.filter;
+}
+if (['name_asc', 'name_desc', 'exp_asc', 'exp_desc'].includes(savedViewState?.sortBy)) {
+    viewState.sortBy = savedViewState.sortBy;
+}
 
 // ==========================================
 // SETTERS (FUNÇÕES DE ATUALIZAÇÃO BÁSICA)
@@ -80,7 +82,8 @@ export function setInviteCheckInterval(intervalId) {
 export function setViewState(newState) {
     viewState = { ...viewState, ...newState };
     try {
-        localStorage.setItem('userListViewState', JSON.stringify(viewState));
+        const { filter, sortBy } = viewState;
+        localStorage.setItem('userListViewState', JSON.stringify({ filter, sortBy }));
     } catch (e) {
         console.warn('Falha ao guardar viewState no localStorage', e);
     }

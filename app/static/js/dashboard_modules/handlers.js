@@ -1,7 +1,8 @@
 // Funções de manipulação de eventos e lógica de negócios
 import { dom, state } from './config.js';
 import { deleteLog, clearAllLogs, sendBulkNotification } from './api.js';
-import { renderTerminationLogs, updateSpecificUserLabel, openUserSelectionModal } from './ui.js';
+import { refreshAudit } from './terminations.js';
+import { updateSpecificUserLabel, openUserSelectionModal } from './ui.js';
 import { showToast, createModal } from '../utils.js';
 
 
@@ -39,28 +40,7 @@ export async function handleDeleteLog(logId) {
         const result = await deleteLog(logId);
         showToast(result.message, result.success ? 'success' : 'error');
         
-        if (result.success) {
-            const logElement = document.querySelector(`[data-log-id="${logId}"]`);
-            if (logElement) {
-                // Animação de remoção suave
-                Object.assign(logElement.style, {
-                    transition: 'all 0.3s ease-out',
-                    opacity: '0',
-                    maxHeight: '0',
-                    padding: '0',
-                    margin: '0',
-                    border: 'none'
-                });
-                
-                setTimeout(() => {
-                    logElement.remove();
-                    // Renderiza estado vazio se não houver mais logs
-                    if (dom.auditLogContainer?.children.length === 0) {
-                        renderTerminationLogs([]); 
-                    }
-                }, 300);
-            }
-        }
+        if (result.success) await refreshAudit();
     } catch (error) {
         showToast(error.message || 'Erro ao apagar log.', 'error');
     }
@@ -71,20 +51,7 @@ export async function handleClearAllLogs() {
         const result = await clearAllLogs();
         showToast(result.message, result.success ? 'success' : 'error');
         
-        if (result.success && dom.auditLogContainer) {
-            const children = Array.from(dom.auditLogContainer.children);
-            
-            // Efeito cascata para apagar os logs visualmente
-            children.forEach((child, index) => {
-                setTimeout(() => {
-                    child.style.transition = 'opacity 0.2s ease-out';
-                    child.style.opacity = '0';
-                }, Math.min(index * 30, 500)); 
-            });
-            
-            const totalDelay = Math.min(children.length * 30, 500) + 200;
-            setTimeout(() => renderTerminationLogs([]), totalDelay);
-        }
+        if (result.success) await refreshAudit(1);
     } catch (error) {
         showToast(error.message || 'Erro ao limpar logs.', 'error');
     }

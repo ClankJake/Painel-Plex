@@ -11,7 +11,7 @@
 // oferecer instalar o painel e impedia uma notificação clicada de encontrar a
 // aba já aberta. A rota `serve_sw` existe precisamente para isto.
 
-const CACHE_NAME = 'painel-estaticos-v2';
+const CACHE_NAME = 'painel-estaticos-v4';
 
 // ⚠️ **Só se trata do que está em '/static/'.** Quando o alcance passou a ser
 // a raiz, a estratégia antiga — procurar TUDO no cache primeiro — passaria a
@@ -32,7 +32,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
     event.waitUntil((async () => {
         const nomes = await caches.keys();
-        await Promise.all(nomes.filter((n) => n !== CACHE_NAME).map((n) => caches.delete(n)));
+        await Promise.all(nomes.filter((n) => n.startsWith('painel-estaticos-') && n !== CACHE_NAME).map((n) => caches.delete(n)));
         // Assume o controlo das abas já abertas, para o push funcionar sem
         // obrigar a pessoa a recarregar a página.
         await self.clients.claim();
@@ -58,7 +58,11 @@ self.addEventListener('fetch', (event) => {
         const daRede = fetch(event.request).then((resposta) => {
             // Uma resposta de erro nunca entra no cache: guardá-la fixava um
             // 404 até alguém limpar os dados do navegador.
-            if (resposta && resposta.ok) cache.put(event.request, resposta.clone());
+            if (resposta.ok && resposta.status === 200 && !resposta.redirected &&
+                !/text\/html/i.test(resposta.headers.get('Content-Type')) &&
+                !/no-store/i.test(resposta.headers.get('Cache-Control'))) {
+                cache.put(event.request, resposta.clone()).catch(() => {});
+            }
             return resposta;
         }).catch(() => guardado);
         return guardado || daRede;
@@ -78,12 +82,13 @@ self.addEventListener('push', (event) => {
         dados = { body: event.data ? event.data.text() : '' };
     }
 
+    if (!dados || typeof dados !== 'object') dados = { body: String(dados ?? '') };
     const titulo = dados.title || 'Painel';
     const opcoes = {
         body: dados.body || '',
         icon: '/static/icons/icon-192x192.png',
         badge: '/static/icons/icon-192x192.png',
-        data: { url: dados.url || '/' },
+        data: { url: dados.url || '/', seerrOrigin: dados.seerr_origin },
     };
     if (dados.tag) {
         // Mesma etiqueta = substitui a anterior em vez de empilhar. O
@@ -93,7 +98,15 @@ self.addEventListener('push', (event) => {
         opcoes.renotify = true;
     }
 
-    event.waitUntil(self.registration.showNotification(titulo, opcoes));
+    event.waitUntil((async () => {
+        try {
+            await self.registration.showNotification(titulo, opcoes);
+        } catch (error) {
+            // Algumas implementações rejeitam as opções avançadas.
+            if (error.name !== 'TypeError' && error.name !== 'NotSupportedError') throw error;
+            await self.registration.showNotification(titulo, { body: opcoes.body, data: opcoes.data });
+        }
+    })());
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -104,52 +117,68 @@ self.addEventListener('notificationclick', (event) => {
         let alvo;
         try {
             alvo = new URL(destino, self.location.origin);
+            const seerr = event.notification.data?.seerrOrigin;
+            const permitido = alvo.origin === self.location.origin || (seerr && alvo.origin === new URL(seerr).origin);
+            if (!permitido || !/^https?:$/.test(alvo.protocol) || alvo.username || alvo.password) {
+                alvo = new URL('/', self.location.origin);
+            }
         } catch (e) {
             alvo = new URL('/', self.location.origin);
         }
 
-        // Reaproveita uma aba do painel já aberta em vez de abrir a quarta.
-        // `includeUncontrolled` é preciso para apanhar as abas que foram
-        // abertas antes deste service worker assumir o controlo.
+        // Priorize a aba do destino. Não substitua um formulário aberto em outra aba.
         const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        for (const janela of janelas) {
-            if (new URL(janela.url).origin !== alvo.origin) continue;
-            if ('navigate' in janela && janela.url !== alvo.href) {
-                const focada = await janela.navigate(alvo.href);
-                return focada ? focada.focus() : janela.focus();
-            }
-            return janela.focus();
+        const aberta = janelas.find(janela => janela.url === alvo.href);
+        if (aberta) {
+            try { return await aberta.focus(); } catch { /* A aba já fechou. */ }
+        }
+        const inicio = janelas.find(janela => janela.url === self.location.origin + '/');
+        if (inicio?.navigate && alvo.origin === self.location.origin) {
+            try {
+                const destinoAberto = await inicio.navigate(alvo.href);
+                if (destinoAberto) return await destinoAberto.focus();
+            } catch { /* Abre uma nova janela se o navegador não permite navegar. */ }
         }
         if (self.clients.openWindow) return self.clients.openWindow(alvo.href);
     })());
 });
 
-// 🐛 **O navegador pode trocar a subscrição sozinho** (o serviço de push
-// renova-a, o utilizador limpa dados do site). Quando isso acontece o painel
-// fica com um endereço morto e as notificações param — sem erro nenhum do lado
-// de cá. Aqui volta-se a subscrever com a mesma chave do painel e grava-se a
-// nova; a antiga é apagada pelo próprio painel, ao levar com um 410.
+// Se a sessão expirou ou o aparelho está offline, a próxima visita autenticada
+// sincroniza a inscrição atual. Nunca solicitar permissão em segundo plano.
 self.addEventListener('pushsubscriptionchange', (event) => {
     event.waitUntil((async () => {
-        const antiga = event.oldSubscription || await self.registration.pushManager.getSubscription();
-        const chave = antiga && antiga.options && antiga.options.applicationServerKey;
-        if (!chave) return;
-
-        const nova = await self.registration.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: chave,
-        });
-        const dados = nova.toJSON();
-        await fetch('/api/notifications/push/subscribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            // O pedido parte do service worker, fora de qualquer página: sem
-            // isto não leva o cookie da sessão e o painel responde 401.
-            credentials: 'include',
-            body: JSON.stringify({
-                endpoint: dados.endpoint,
-                keys: { p256dh: dados.keys.p256dh, auth: dados.keys.auth },
-            }),
-        });
+        const anterior = event.oldSubscription;
+        const chave = anterior?.options?.applicationServerKey;
+        try {
+            let nova = event.newSubscription || await self.registration.pushManager.getSubscription();
+            if (!nova && chave && self.Notification?.permission === 'granted') {
+                nova = await self.registration.pushManager.subscribe({
+                    userVisibleOnly: true, applicationServerKey: chave,
+                });
+            }
+            if (!nova || !anterior?.endpoint) return;
+            const dados = nova.toJSON?.();
+            if (!dados?.keys?.auth || !dados.keys.p256dh) return;
+            const resposta = await fetch('/api/notifications/push/subscribe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
+                redirect: 'error',
+                body: JSON.stringify({
+                    endpoint: nova.endpoint,
+                    keys: dados.keys,
+                    previous_endpoint: anterior.endpoint,
+                    sync: true,
+                }),
+            });
+            if (resposta.status === 409 && (await resposta.json()).code === 'account_changed') {
+                await nova.unsubscribe();
+            }
+        } catch {
+            // A inscrição permanece no navegador para a próxima sincronização.
+        } finally {
+            const abas = await self.clients.matchAll({ type: 'window' });
+            for (const aba of abas) aba.postMessage({ type: 'push-subscription-changed' });
+        }
     })());
 });

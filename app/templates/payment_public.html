@@ -1,297 +1,150 @@
-{% import 'partials/logo.html' as logo %}
 <!DOCTYPE html>
 <html lang="{{ current_locale.language }}">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ _('Renovação de Assinatura') }} - {{ app_title }}</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='gold'><path d='M12.0001 1.5C11.3001 1.5 10.7301 2.01 10.6501 2.71L9.50006 12.35L4.08006 15.2C3.36006 15.65 3.11006 16.59 3.56006 17.31C3.88006 17.84 4.48006 18.15 5.12006 18.15H6.28006L8.47006 22.29C8.91006 23.12 9.87006 23.57 10.7601 23.36C11.6501 23.15 12.3001 22.35 12.3001 21.42V14.88L17.5301 17.9C18.1501 18.25 18.8901 18.06 19.3501 17.48L21.8201 13.94C22.2801 13.36 22.1801 12.55 21.6501 12.01L15.2701 5.68C14.7301 5.14 13.8801 5.21 13.4301 5.76L12.3001 7.15V2.85C12.3001 2.1 11.7001 1.5 12.0001 1.5Z'/></svg>">
-    {# ⚠️ **O CSS vem do BUILD, não do CDN.** Esta era a única página do painel
-       a carregar o `cdn.tailwindcss.com`: um pedido a um terceiro no meio do
-       fluxo de pagamento, que numa rede sem saída deixava quem ia pagar com
-       uma página sem estilo nenhum — e que compilava o CSS no navegador de
-       cada pessoa. O `output.css` já é gerado a partir destes templates e do
-       `app/static/js` (ver o `content` do tailwind.config.js), por isso as
-       classes daqui entram nele sozinhas. ⚠️ Só as LITERAIS: uma classe
-       montada em tempo de execução (`bg-${cor}-500`) funcionava com o CDN e
-       deixa de funcionar aqui — é a mesma regra do resto do painel.
-
-       ⚠️ E o tema escuro passa a seguir a CLASSE (`darkMode: 'class'`, na
-       configuração) em vez da preferência do sistema, que é o padrão do CDN.
-       É o que corrige: o script abaixo escreve a classe `dark` a partir do
-       `localStorage`, e o CSS próprio desta página (`.dark .bg-ambient`) já
-       seguia a classe — só as utilitárias `dark:` é que seguiam o sistema.
-       Quem tivesse o computador em claro e o painel em escuro via metade de
-       cada. #}
+    <meta name="referrer" content="no-referrer">
     <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script>
-        if (localStorage.getItem('theme') === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
-        }
-    </script>
-    <style>
-        body { font-family: 'Inter', sans-serif; }
-        
-        /* Fundo dinâmico Premium */
-        .bg-ambient {
-            background-color: #f3f4f6;
-            background-image: radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), radial-gradient(at 50% 0%, hsla(225,39%,30%,1) 0, transparent 50%), radial-gradient(at 100% 0%, hsla(339,49%,30%,1) 0, transparent 50%);
-        }
-        .dark .bg-ambient {
-            background-color: #0f172a;
-            background-image: radial-gradient(at 0% 0%, hsla(253,16%,7%,1) 0, transparent 50%), radial-gradient(at 50% 0%, hsla(225,39%,15%,1) 0, transparent 50%), radial-gradient(at 100% 0%, hsla(339,49%,15%,1) 0, transparent 50%);
-        }
-
-        /* Notificações Toasts (Estilo Moderno) */
-        .toast { position: fixed; top: auto; bottom: 2rem; right: 50%; transform: translateX(50%) translateY(100px); padding: 1rem 1.5rem; border-radius: 9999px; color: white; opacity: 0; transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1); z-index: 9999; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.2); font-weight: 500; text-align: center; white-space: nowrap; max-width: 90vw;}
-        @media (min-width: 640px) { .toast { right: 2rem; transform: translateX(0) translateY(100px); } }
-        .toast.show { opacity: 1; transform: translateX(50%) translateY(0); }
-        @media (min-width: 640px) { .toast.show { transform: translateX(0) translateY(0); } }
-        .toast.success { background-color: #10B981; }
-        .toast.error { background-color: #EF4444; }
-        
-        /* Modais */
-        .modal-backdrop { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(15, 23, 42, 0.75); display: flex; justify-content: center; align-items: center; z-index: 50; backdrop-filter: blur(8px); opacity: 0; transition: opacity 0.3s ease; pointer-events: none;}
-        .modal-backdrop:not(.hidden) { opacity: 1; pointer-events: auto;}
-        /* 🐛 CORREÇÃO: aqui estava `@apply bg-white dark:bg-[#1e293b]`. Esta
-           página usa o CDN do Tailwind, que só processa `@apply` dentro de um
-           <style type="text/tailwindcss"> — num <style> normal a diretiva chega
-           ao browser como CSS inválido e a declaração é descartada. O resto da
-           regra aplicava-se na mesma, pelo que sobrava uma moldura TRANSPARENTE
-           de 1.5rem, com sombra pesada, à volta do cartão branco interior.
-           Escrito agora em CSS puro, com a variante do tema escuro. */
-        .modal-content { background-color: #ffffff; padding: 1.5rem; border-radius: 1.5rem; max-width: 90%; width: 500px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); transform: scale(0.95); transition: transform 0.3s ease;}
-        .dark .modal-content { background-color: #1e293b; }
-        .modal-backdrop:not(.hidden) .modal-content { transform: scale(1); }
-        
-        /* Utilidades */
-        .btn { display: inline-flex; align-items: center; justify-content: center; padding: 0.875rem 1.5rem; border-radius: 0.75rem; font-weight: 600; transition: all 0.2s ease-in-out; cursor: pointer;}
-        .btn:active { transform: scale(0.97); }
-        .animate-fade-in-up { animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        
-        /* Esconder scrollbar na caixa do PIX Copia e Cola */
-        .no-scrollbar::-webkit-scrollbar { display: none; }
-        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-    </style>
+    {% include 'partials/public_theme.html' %}
 </head>
-<body class="bg-gray-50 dark:bg-[#0f172a] text-gray-800 dark:text-gray-200 min-h-screen flex flex-col selection:bg-yellow-500 selection:text-white relative overflow-x-hidden">
-
-    <!-- Fundo Blur Decorativo -->
-    <div class="fixed inset-0 z-0 pointer-events-none">
-        <div class="absolute top-0 inset-x-0 h-[500px] bg-gradient-to-b from-yellow-400/20 to-transparent dark:from-yellow-500/10 dark:to-transparent"></div>
-    </div>
-
-    <div class="relative z-10 flex flex-col items-center justify-center min-h-screen p-4 sm:p-6 w-full">
-        <div class="w-full max-w-md animate-fade-in-up">
-            
-            <!-- Título do Servidor -->
-            <div class="text-center mb-8">
-                <h1 class="text-3xl sm:text-4xl font-extrabold text-gray-900 dark:text-white tracking-tight">{{ app_title }}</h1>
-                <p class="text-gray-500 dark:text-gray-400 mt-2 font-medium">{{ _('Portal de Assinatura') }}</p>
+<body class="text-gray-900 dark:text-gray-100">
+<main class="grid place-items-center px-4 py-6 sm:py-10">
+    <div class="w-full min-w-0 max-w-md">
+        {% set public_section = _('Portal de Assinatura') %}
+        {% include 'partials/public_brand.html' %}
+        <div id="main-container" class="p-5 sm:p-7 rounded-3xl bg-white dark:bg-gray-900 shadow-xl shadow-gray-900/5 ring-1 ring-gray-200 dark:ring-gray-700">
+            <noscript>{{ _('Ative o JavaScript para consultar o pagamento.') }}</noscript>
+            <div id="loadingIndicator" role="status" class="py-12 text-center">
+                <div class="mx-auto mb-4 rounded-full w-9 h-9 border-4 border-gray-200 border-t-yellow-500 animate-spin"></div>
+                {{ _('Carregando sua conta...') }}
             </div>
-
-            <!-- Cartão Principal -->
-            <div id="main-container" class="bg-white/90 dark:bg-[#1e293b]/90 backdrop-blur-xl p-6 sm:p-8 rounded-[2rem] shadow-2xl border border-gray-100 dark:border-gray-700/60 overflow-hidden relative">
-                
-                <!-- Indicador de Carregamento -->
-                <div id="loadingIndicator" class="text-center py-12 flex flex-col items-center justify-center">
-                    <div class="relative w-16 h-16 mb-6">
-                        <div class="absolute inset-0 rounded-full border-t-2 border-yellow-500 animate-spin"></div>
-                        <div class="absolute inset-2 rounded-full border-r-2 border-yellow-300 dark:border-yellow-700 animate-spin" style="animation-direction: reverse; animation-duration: 1.5s;"></div>
-                    </div>
-                    <p class="text-lg font-medium text-gray-500 dark:text-gray-400">{{ _('Carregando sua conta...') }}</p>
-                </div>
-
-                <!-- Estado de Erro -->
-                <div id="errorContainer" class="hidden text-center py-10 px-4 bg-red-50 dark:bg-red-900/10 rounded-2xl border border-red-100 dark:border-red-800/30">
-                    <div class="inline-flex p-3 bg-red-100 dark:bg-red-900/30 text-red-500 rounded-full mb-4">
-                        <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
-                    </div>
-                    <p class="text-lg font-bold text-red-700 dark:text-red-400">{{ _('Conexão Inválida') }}</p>
-                    <p id="errorMessage" class="text-sm text-red-600/80 dark:text-red-400/80 mt-2 font-medium"></p>
-                </div>
-                
-                <!-- Estado de Pagamento/Renovação -->
-                <div id="paymentContainer" class="hidden" data-is-reactivation="{{ 'true' if is_reactivation else 'false' }}">
-                    
-                    <!-- Cabeçalho do Utilizador -->
-                    <div id="user-info-header" class="flex flex-col items-center text-center">
-                        <div class="relative mb-5">
-                            <div class="absolute inset-0 bg-gradient-to-tr from-yellow-400 to-yellow-600 rounded-full blur opacity-40"></div>
-                            <img id="user-thumb" src="https://placehold.co/128x128/1F2937/E5E7EB?text=?" alt="Avatar" class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-white dark:border-[#1e293b] shadow-xl object-cover">
+            <div id="errorContainer" class="hidden text-center space-y-4">
+                <h2 class="text-xl font-bold">{{ _('Pagamento indisponível') }}</h2>
+                <p id="errorMessage" role="alert" class="text-sm text-red-700 dark:text-red-300"></p>
+                <button type="button" id="retry-load" class="bg-gray-100 dark:bg-gray-800 px-4 py-3 rounded-xl font-semibold">{{ _('Tentar novamente') }}</button>
+            </div>
+            <div id="paymentContainer" class="hidden" data-is-reactivation="{{ 'true' if is_reactivation else 'false' }}">
+                <ol id="payment-steps" class="flex items-center justify-between gap-2 mb-6 text-xs font-semibold">
+                    {% for step in [_('Plano'), _('Pagamento'), _('Confirmação')] %}
+                    <li class="flex-1 min-w-0 text-gray-500 dark:text-gray-400">
+                        <div class="rounded-full h-1 mb-2 bg-gray-200 dark:bg-gray-700"></div>{{ step }}
+                    </li>
+                    {% endfor %}
+                </ol>
+                <section id="user-info-header" class="mb-5 pb-5 border-b border-gray-200 dark:border-gray-700">
+                    <div class="flex gap-3 items-center">
+                        <div aria-hidden="true" class="relative shrink-0 w-14 h-14 bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200 text-xl rounded-full font-bold grid place-items-center overflow-hidden">
+                            <span id="avatar-initial">{{ username[:1]|upper }}</span>
+                            <img id="user-thumb" hidden alt="" class="absolute inset-0 w-full h-full object-cover">
                         </div>
-                        
-                        {# 🐛 **Eram dois estados, e o terceiro ia parar ao errado.** Quem
-                           está em TESTE não tem `expiration_date` — só `trial_end_date` —,
-                           por isso caía no ramo do assinante em dia: uma etiqueta verde a
-                           dizer "Acesso Ativo", sem data nenhuma por baixo, numa página
-                           cujo único botão é o de pagar. `teste` vem do servidor
-                           (`estado_do_teste`) e vale 'a_decorrer', 'terminado' ou nada. #}
+                        <div class="min-w-0">
+                            <h2 class="font-bold text-xl mb-1" id="user-username">{{ username }}</h2>
+                            <span id="access-badge" class="inline-flex px-2 py-1 rounded-md text-xs font-semibold
+                                {% if is_reactivation or teste == 'terminado' %}bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200
+                                {% elif teste %}bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200
+                                {% else %}bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200{% endif %}">
+                                {% if is_reactivation %}{{ _('Período de Teste Encerrado') if teste else _('Acesso Suspenso') }}
+                                {% elif teste == 'a_decorrer' %}{{ _('Período de Teste') }}
+                                {% elif teste == 'terminado' %}{{ _('Período de Teste Encerrado') }}
+                                {% else %}{{ _('Acesso Ativo') }}{% endif %}
+                            </span>
+                        </div>
+                    </div>
+                    <div class="mt-3 text-sm text-gray-600 dark:text-gray-300">
                         {% if is_reactivation %}
-                        <div class="inline-block px-3 py-1 bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 rounded-full text-xs font-bold uppercase tracking-wider mb-3">
-                            {{ _('Período de Teste Encerrado') if teste else _('Acesso Suspenso') }}
-                        </div>
-                        <h2 class="text-2xl font-black text-gray-900 dark:text-white tracking-tight" id="user-username">{{ _('Olá, %(username)s!', username=username) }}</h2>
-                        {# ⚠️ "Sua assinatura terminou" é falso para quem nunca assinou: a
-                           conta dele acabou de sair de um período de teste. #}
-                        <p class="text-sm text-gray-500 dark:text-gray-400 mt-2 max-w-sm">
-                            {%- if teste -%}
-                            {{ _('Seu período de teste terminou. Faça o pagamento abaixo para ativar seu acesso e continuar assistindo.') }}
-                            {%- else -%}
-                            {{ _('Sua assinatura terminou. Efetue o pagamento abaixo para reativar seu acesso instantaneamente e voltar a assistir.') }}
-                            {%- endif -%}
-                        </p>
+                            {{ _('Seu período de teste terminou. Escolha um plano para continuar assistindo.') if teste else _('Sua assinatura terminou. Confirme o pagamento para reativar o acesso.') }}
                         {% elif teste == 'a_decorrer' %}
-                        <div class="inline-block px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-full text-xs font-bold uppercase tracking-wider mb-3">
-                            {{ _('Período de Teste') }}
-                        </div>
-                        <h2 class="text-2xl font-black text-gray-900 dark:text-white tracking-tight" id="user-username"></h2>
-                        <p class="text-sm font-medium text-gray-500 dark:text-gray-400 mt-1">
-                            {%- if fim_do_periodo_de_teste -%}
-                            {{ _('Seu teste termina em %(date)s', date=fim_do_periodo_de_teste) }}
-                            {%- else -%}
-                            {{ _('Assine abaixo para manter seu acesso quando o teste terminar.') }}
-                            {%- endif -%}
-                        </p>
+                            {{ _('Seu teste termina em %(date)s.', date=fim_do_periodo_de_teste) if fim_do_periodo_de_teste else _('Assine para continuar assistindo após o teste.') }}
                         {% elif teste == 'terminado' %}
-                        {# O teste já passou da hora e a conta ainda não foi bloqueada — a
-                           tarefa datada corre a seguir, ou a varredura de 15 em 15 minutos.
-                           Dizer "Acesso Ativo" aqui era prometer o que está a acabar. #}
-                        <div class="inline-block px-3 py-1 bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 rounded-full text-xs font-bold uppercase tracking-wider mb-3">
-                            {{ _('Período de Teste Encerrado') }}
-                        </div>
-                        <h2 class="text-2xl font-black text-gray-900 dark:text-white tracking-tight" id="user-username"></h2>
-                        <p class="text-sm font-medium text-gray-500 dark:text-gray-400 mt-1">
-                            {%- if fim_do_periodo_de_teste -%}
-                            {{ _('Seu teste terminou em %(date)s', date=fim_do_periodo_de_teste) }}
-                            {%- else -%}
-                            {{ _('Seu período de teste terminou.') }}
-                            {%- endif -%}
-                        </p>
+                            {{ _('Seu teste terminou em %(date)s.', date=fim_do_periodo_de_teste) if fim_do_periodo_de_teste else _('Seu período de teste terminou.') }}
                         {% else %}
-                        <div class="inline-block px-3 py-1 bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400 rounded-full text-xs font-bold uppercase tracking-wider mb-3">
-                            {{ _('Acesso Ativo') }}
-                        </div>
-                        <h2 class="text-2xl font-black text-gray-900 dark:text-white tracking-tight" id="user-username"></h2>
-                        <p class="text-sm font-medium text-gray-500 dark:text-gray-400 mt-1" id="user-expiration"></p>
+                            <p id="user-expiration"></p>
                         {% endif %}
                     </div>
-
-                    <!-- Divisória Elegante -->
-                    <hr class="border-t border-gray-100 dark:border-gray-700/50 my-6">
-
-                    <!-- Área Dinâmica de Botões de Pagamento -->
-                    <div id="payment-section" class="space-y-4">
-                        <!-- Botões injetados via JS -->
+                </section>
+                <section id="payment-section" class="space-y-5">
+                    <fieldset class="min-w-0">
+                        <legend class="font-semibold mb-2">{{ _('Plano de assinatura') }}</legend>
+                        <div id="plan-options" class="space-y-2"></div>
+                    </fieldset>
+                    <form id="coupon-form">
+                        <label for="couponCodeInput" class="block text-sm font-medium mb-2">{{ _('Cupom de desconto (opcional)') }}</label>
+                        <div class="flex gap-2">
+                            <input type="text" id="couponCodeInput" autocomplete="off" spellcheck="false" placeholder="{{ _('Digite o código') }}"
+                                class="min-w-0 flex-1 rounded-xl p-3 border border-gray-300 bg-white uppercase placeholder:normal-case dark:bg-gray-800 dark:border-gray-600">
+                            <button type="submit" id="applyCouponBtn" disabled class="py-3 px-4 rounded-xl font-semibold text-sm bg-gray-800 text-white dark:bg-gray-700 hover:bg-gray-600">{{ _('Aplicar') }}</button>
+                        </div>
+                        <p id="coupon-status" role="status" class="text-sm mt-2 empty:hidden"></p>
+                    </form>
+                    <dl class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2 tabular-nums">
+                        <div id="coupon-line" class="hidden flex items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
+                            <dt>{{ _('Desconto do cupom') }}</dt><dd></dd>
+                        </div>
+                        <div id="credit-line" class="hidden flex items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
+                            <dt>{{ _('Crédito de indicação') }}</dt><dd></dd>
+                        </div>
+                        <div class="flex flex-wrap gap-2 items-baseline justify-between font-bold">
+                            <dt>{{ _('Total a pagar') }}</dt><dd id="payment-total" class="text-xl" aria-live="polite"></dd>
+                        </div>
+                    </dl>
+                    <button id="initiatePixButton" type="button" class="w-full bg-emerald-700 hover:bg-emerald-800 rounded-xl py-3 px-3 text-white font-bold">
+                        <span id="btn-text-content"></span>
+                    </button>
+                    <p id="charge-error" role="alert" class="empty:hidden text-sm text-red-700 dark:text-red-300"></p>
+                    <button id="refresh-prices" type="button" hidden class="w-full p-2 text-blue-700 dark:text-blue-300 font-semibold">{{ _('Atualizar valores') }}</button>
+                </section>
+                <section id="pix-display" class="hidden text-center space-y-4">
+                    <h2 id="pix-title" tabindex="-1" class="text-xl font-bold">{{ _('Pague com PIX') }}</h2>
+                    <p id="pix-amount" class="text-2xl font-extrabold tabular-nums"></p>
+                    <div id="pix-tools" class="space-y-4">
+                        <img id="pix-qr-code" hidden class="w-52 max-w-full mx-auto rounded-xl p-3 bg-white border border-gray-200" alt="{{ _('QR Code PIX') }}">
+                        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _('No app do seu banco, use o QR Code ou escolha PIX Copia e Cola.') }}</p>
+                        <input type="text" id="pix-copy-paste" aria-label="{{ _('PIX Copia e Cola') }}" readonly class="w-full p-3 font-mono text-sm rounded-xl bg-gray-100 dark:bg-gray-800">
+                        <button type="button" id="copy-pix-code" class="w-full bg-yellow-400 hover:bg-yellow-300 text-gray-950 py-3 font-semibold rounded-xl">{{ _('Copiar código PIX') }}</button>
+                        <p id="copy-status" role="status" class="empty:hidden text-sm"></p>
                     </div>
-
-                    <!-- Visor do PIX -->
-                    <div id="pix-display" class="hidden text-center mt-4">
-                        <div class="bg-gray-50 dark:bg-gray-900/50 rounded-2xl p-5 border border-gray-100 dark:border-gray-700/50 shadow-inner">
-                            <h3 class="font-bold text-gray-900 dark:text-white flex items-center justify-center gap-2 mb-4">
-                                <svg class="w-5 h-5 text-teal-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm14 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"></path></svg>
-                                {{ _('Pagamento PIX Gerado') }}
-                            </h3>
-                            
-                            <div class="bg-white p-3 rounded-xl shadow-sm inline-block mb-5">
-                                <img id="pix-qr-code" src="" class="w-48 h-48 sm:w-56 sm:h-56" alt="QR Code PIX">
-                            </div>
-                            
-                            <div class="relative flex items-center w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden shadow-sm focus-within:ring-2 focus-within:ring-yellow-500/50 transition-shadow">
-                                <input type="text" id="pix-copy-paste" readonly class="w-full p-3.5 text-sm font-mono text-gray-600 dark:text-gray-300 bg-transparent border-none focus:outline-none no-scrollbar whitespace-nowrap overflow-x-scroll">
-                                <button id="copy-pix-code" class="absolute right-1 top-1 bottom-1 bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-200 px-4 rounded-lg font-bold text-sm transition-colors flex items-center gap-1.5 border border-gray-200 dark:border-gray-600">
-                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
-                                    {{ _('Copiar') }}
-                                </button>
-                            </div>
-                        </div>
-
-                        <div class="mt-6 flex flex-col items-center">
-                            <div class="flex items-center gap-2 text-sm font-semibold text-yellow-600 dark:text-yellow-500 mb-2 bg-yellow-50 dark:bg-yellow-500/10 px-4 py-1.5 rounded-full">
-                                <span class="relative flex h-2.5 w-2.5">
-                                  <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-400 opacity-75"></span>
-                                  <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-yellow-500"></span>
-                                </span>
-                                <span id="polling-status">{{ _('Salvando a confirmação...') }}</span>
-                            </div>
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 px-4">{{ _('Não feche esta página. A ativação será feita automaticamente assim que pagar.') }}</p>
-                        </div>
+                    <div class="pt-4 border-t border-gray-200 dark:border-gray-700 text-sm">
+                        <p id="polling-status" role="status" class="text-gray-600 dark:text-gray-300"></p>
+                        <button type="button" id="check-payment" class="text-blue-700 dark:text-blue-300 font-semibold mt-1 p-2">{{ _('Conferir pagamento') }}</button>
                     </div>
-
-                    <!-- Ecrã de Sucesso Mágico -->
-                    <div id="success-display" class="hidden text-center space-y-5 animate-fade-in-up py-4">
-                        <div class="inline-flex items-center justify-center w-20 h-20 rounded-full bg-green-100 dark:bg-green-900/30 text-green-500 mb-2">
-                            <svg class="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
-                        </div>
-                        <h2 id="success-title" class="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white tracking-tight"></h2>
-                        <p id="success-message" class="text-base text-gray-600 dark:text-gray-400 font-medium"></p>
-                        
-                        <!-- Botão de Reativação Automática -->
-                        {# ⚠️ Este bloco é do fluxo de CONVITE: só existe onde o servidor
-                           convida contas que já existem noutro sítio (o Plex). Num
-                           servidor de contas locais não há convite para aceitar nem PIN
-                           para pedir — e o que aparecia era o símbolo do Plex e um
-                           "Entrar no Plex" a abrir um fluxo que não leva a lado nenhum. #}
+                </section>
+                <section id="success-display" class="hidden text-center space-y-4">
+                    <svg class="w-14 h-14 text-emerald-600 mx-auto" stroke="currentColor" stroke-width="1.8" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
+                    <h2 id="success-title" tabindex="-1" class="text-2xl font-bold"></h2>
+                    <p id="success-message" class="text-gray-600 dark:text-gray-300"></p>
+                    <div id="reactivation-action-area" class="hidden">
                         {% if media_server.capabilities.convites_nativos %}
-                        <div id="reactivation-action-area" class="hidden pt-6 mt-6 border-t border-gray-100 dark:border-gray-700/50">
-                            <div class="bg-blue-50 dark:bg-blue-900/10 p-5 rounded-2xl border border-blue-100 dark:border-blue-800/30">
-                                <p class="text-sm text-blue-800 dark:text-blue-300 mb-4 font-semibold">{{ _('Último passo! Clique abaixo para aceitar o convite e voltar a assistir:') }}</p>
-                                <button id="reactivate-plex-login-btn" class="w-full btn bg-[#e5a00d] hover:bg-[#c98c0b] text-white shadow-xl shadow-[#e5a00d]/30 py-3.5 text-base font-bold transform hover:-translate-y-0.5 transition-all flex justify-center items-center gap-2">
-                                    {{ logo.simbolo('w-5 h-5') }}
-                                    {{ _('Entrar no Plex') }}
-                                </button>
-
-                                <!-- Botão alternativo: link direto do convite (fallback caso a ativação automática falhe) -->
-                                <div id="reactivation-invite-link-area" class="hidden mt-3">
-                                    <p class="text-xs text-blue-700/80 dark:text-blue-400/70 mb-2 text-center">{{ _('Ou, se preferir, confirme diretamente pelo link do convite:') }}</p>
-                                    <a id="reactivation-invite-link-btn" href="#" target="_blank" rel="noopener noreferrer" class="w-full btn bg-white dark:bg-gray-800 border-2 border-blue-200 dark:border-blue-800/50 hover:bg-blue-50 dark:hover:bg-blue-900/20 text-blue-700 dark:text-blue-300 py-3 text-sm font-bold transition-all flex justify-center items-center gap-2">
-                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
-                                        {{ _('Confirmar Convite') }}
-                                    </a>
-                                </div>
-                            </div>
+                        <button type="button" id="reactivate-plex-login-btn" class="w-full py-3 px-4 bg-yellow-400 hover:bg-yellow-300 text-gray-950 rounded-xl font-bold"><span>{{ _('Entrar no Plex') }}</span></button>
+                        <button type="button" id="cancel-plex" hidden class="mt-2 py-2 px-4 font-semibold">{{ _('Cancelar') }}</button>
+                        <p id="plex-error" role="alert" class="empty:hidden mt-2 text-sm text-red-700 dark:text-red-300"></p>
+                        <div id="reactivation-invite-link-area" class="hidden mt-4">
+                            <a id="reactivation-invite-link-btn" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold text-blue-700 dark:text-blue-300 hover:underline">{{ _('Confirmar convite pelo link') }}</a>
                         </div>
                         {% else %}
-                        {# A conta é local: o painel não a pode repor sozinho quando ela
-                           já foi apagada do servidor, porque teria de inventar uma
-                           palavra-passe nova e entregá-la. Dizer a verdade é melhor do
-                           que oferecer um botão que não faz nada. #}
-                        <div id="reactivation-action-area" class="hidden pt-6 mt-6 border-t border-gray-100 dark:border-gray-700/50">
-                            <div class="bg-amber-50 dark:bg-amber-900/10 p-5 rounded-2xl border border-amber-100 dark:border-amber-800/30">
-                                <p class="text-sm text-amber-800 dark:text-amber-300 font-semibold">
-                                    {{ _('O seu pagamento foi confirmado. Fale com o administrador para lhe devolver o acesso ao servidor.') }}
-                                </p>
-                            </div>
-                        </div>
+                        <p class="rounded-xl bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-800 dark:text-amber-200">{{ _('Fale com o administrador para concluir a reativação. Não é necessário pagar novamente.') }}</p>
                         {% endif %}
-
-                        <!-- Botão de Voltar padrão -->
-                        <div class="pt-4" id="default-login-btn-container">
-                            <a id="login-button" href="#" class="inline-flex w-full sm:w-auto items-center justify-center px-8 py-3.5 border border-transparent text-sm font-bold rounded-xl shadow-lg text-white bg-gray-900 hover:bg-gray-800 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-900 transition-all transform hover:-translate-y-0.5">
-                                <!-- Texto injetado por JS -->
-                            </a>
-                        </div>
                     </div>
-                </div>
+                    <div id="default-login-btn-container">
+                        <a id="login-button" href="{{ url_for('auth.login') }}" class="block rounded-xl bg-yellow-400 hover:bg-yellow-300 text-gray-950 font-bold py-3">{{ _('Acessar painel') }}</a>
+                    </div>
+                </section>
             </div>
         </div>
     </div>
-
-    <!-- Modais e Notificações Injetáveis -->
-    <div id="providerChoiceModal" class="modal-backdrop hidden"></div>
-    <div id="toast" class="toast"></div>
-
+</main>
+<dialog id="providerChoiceModal" aria-labelledby="provider-heading" class="p-5 w-[calc(100%-2rem)] max-w-sm m-auto rounded-2xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white backdrop:bg-gray-950/60">
+    <h2 id="provider-heading" class="font-bold text-xl">{{ _('Escolha o provedor do PIX') }}</h2>
+    <div id="provider-options" class="space-y-2 my-4"></div>
+    <form method="dialog"><button id="cancel-provider" class="w-full rounded-xl p-3 font-semibold bg-gray-100 dark:bg-gray-700">{{ _('Cancelar') }}</button></form>
+</dialog>
     <script id="payment-public-script"
         type="module"
         src="{{ url_for('static', filename='js/payment_public.js') }}"
         data-token="{{ token }}"
         data-username="{{ username }}"
         
-        data-urls-get-plex-auth-context="{{ url_for('auth.get_plex_auth_context') }}"
         data-urls-check-plex-pin="{{ url_for('auth.check_plex_pin_for_token', client_id='__CLIENT_ID__', pin_id=999999) }}"
         data-urls-redirect-to-auth="{{ url_for('auth.redirect_to_auth') }}"
         data-urls-finalize-reactivation="{{ url_for('users_api.finalize_reactivation_route') }}"
@@ -301,30 +154,33 @@
         data-create-charge-url="{{ url_for('payments_api.create_charge_route') }}"
         data-get-payment-status-base-url="{{ url_for('payments_api.get_payment_status_route', txid='__TXID__') }}"
         data-validate-coupon-url="{{ url_for('payments_api.validate_coupon_route') }}"
-        data-login-page-url="{{ url_for('auth.login') }}"
-        data-i18n-error="{{ _('Erro') }}"
+        {% include 'partials/plex_messages.html' %}
+        data-i18n-waiting-auth="{{ _('Aguardando autenticação…') }}"
+        data-i18n-pending="{{ _('Aguardando a confirmação do banco…') }}"
+        data-i18n-payment-status="{{ _('Situação do pagamento') }}"
+        data-i18n-processing="{{ _('Pagamento recebido. Atualizando seu acesso…') }}"
+        data-i18n-payment-review="{{ _('Não foi possível concluir a atualização. Se você já pagou, não repita o PIX. Fale com o administrador.') }}"
+        data-i18n-unconfirmed="{{ _('A confirmação ainda não chegou. Confira o comprovante antes de fazer outro pagamento.') }}"
+        data-i18n-copy-failed="{{ _('Selecione e copie o código manualmente.') }}"
+        data-i18n-default-plan="{{ _('Plano padrão') }}"
+        data-i18n-expired="{{ _('Assinatura vencida') }}"
+        data-i18n-load-error="{{ _('Não foi possível consultar os dados. Confira sua conexão e tente novamente.') }}"
+        data-i18n-charge-error="{{ _('Não foi possível confirmar a geração do PIX. Verifique a cobrança antes de tentar de novo.') }}"
+        data-i18n-pending-access="{{ _('Pagamento confirmado. Seu acesso ainda está pendente.') }}"
         data-i18n-no-provider="{{ _('Nenhum provedor de pagamento ou plano está habilitado pelo administrador.') }}"
-        data-i18n-generate-pix="{{ _('Gerar PIX') }}"
         data-i18n-generate-pix-for-price="{{ _('Renovar por R$ {price}') }}"
         data-i18n-reactivate-for-price="{{ _('Reativar por R$ {price}') }}"
         data-i18n-activate-free-subscription="{{ _('Ativar Assinatura Gratuita') }}"
-        data-i18n-choose-provider="{{ _('Escolha um Provedor') }}"
         data-i18n-pay-with-efi="{{ _('Pagar com Efí') }}"
         data-i18n-pay-with-mp="{{ _('Pagar com Mercado Pago') }}"
         data-i18n-pay-with-gates2b="{{ _('Pagar com Gates2b') }}"
-        data-i18n-cancel="{{ _('Cancelar') }}"
         data-i18n-wait="{{ _('Aguarde...') }}"
-        data-i18n-polling-error="{{ _('Erro ao verificar o estado do pagamento (a tentar novamente):') }}"
-        data-i18n-payment-confirmed="{{ _('Pagamento confirmado!') }}"
-        data-i18n-polling-confirmed="{{ _('Pagamento confirmado! Atualizando...') }}"
+        data-i18n-polling-error="{{ _('Não foi possível confirmar o PIX agora. Vamos tentar novamente.') }}"
         data-i18n-code-copied="{{ _('Código PIX copiado!') }}"
         data-i18n-screen-singular="{{ _('Tela') }}"
         data-i18n-screen-plural="{{ _('Telas') }}"
         data-i18n-expires-on="{{ _('Vence em:') }}"
         data-i18n-expired-on="{{ _('Vencido em:') }}"
-        data-i18n-current-plan="{{ _('Seu Plano Atual') }}"
-        data-i18n-no-plan-price="{{ _('O seu plano atual não possui um preço de renovação definido. Por favor, contacte o administrador.') }}"
-        data-i18n-login-button-text="{{ _('Acessar Painel') }}"
         data-i18n-reactivation-success-title="{{ _('Conta Reativada com Sucesso!') }}"
         data-i18n-reactivation-success-message="{{ _('Seu pagamento foi confirmado. Você já pode acessar o seu painel.') }}"
         data-i18n-renewal-success-title="{{ _('Renovação Confirmada!') }}"
@@ -334,8 +190,6 @@
         data-i18n-auth-denied="{{ _('A autenticação foi cancelada ou falhou.') }}"
         data-i18n-auth-check-error="{{ _('Erro ao verificar autenticação.') }}"
         data-i18n-activating="{{ _('Ativando...') }}"
-        data-i18n-invite-link-button="{{ _('Confirmar Convite') }}"
-        data-i18n-invite-link-hint="{{ _('Ou, se preferir, confirme diretamente pelo link do convite:') }}"
     ></script>
 </body>
 </html>

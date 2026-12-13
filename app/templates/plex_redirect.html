@@ -22,13 +22,14 @@
     <div id="error-container" class="hidden text-center">
         <h1 class="text-2xl font-bold text-red-500">Erro de Autenticação</h1>
         <p id="error-message" class="text-gray-400 mt-2"></p>
-        <button onclick="window.close()" class="mt-6 px-4 py-2 bg-yellow-500 text-gray-900 font-semibold rounded-lg">Fechar Janela</button>
+        <button type="button" id="close-window" class="mt-6 px-4 py-2 bg-yellow-500 text-gray-900 font-semibold rounded-lg">Fechar Janela</button>
     </div>
 
-    <script>
+    <script nonce="{{ csp_nonce }}">
+        document.getElementById('close-window').addEventListener('click', () => window.close());
         async function initiatePlexAuth() {
             try {
-                const contextResponse = await fetch("{{ get_plex_auth_context_url }}");
+                const contextResponse = await fetch({{ get_plex_auth_context_url|tojson }});
                 if (!contextResponse.ok) throw new Error("Falha ao comunicar com o servidor para obter o contexto de autenticação.");
                 const contextData = await contextResponse.json();
                 if (!contextData.success) throw new Error(contextData.message);
@@ -69,6 +70,7 @@
                 window.location.replace(plexAuthUrl);
 
             } catch (error) {
+                window.opener?.postMessage({ type: 'plexAuthError' }, window.location.origin);
                 console.error("Erro no fluxo de autenticação do Plex:", error);
                 document.getElementById('loading-container').classList.add('hidden');
                 document.getElementById('error-message').textContent = error.message;

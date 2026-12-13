@@ -73,6 +73,25 @@ class TestAsRotas:
         assert client.get(f'/api/statistics/wrapped/{OUTRA}').status_code == 403
 
 
+    def test_ranking_privado_e_detalhes_publicos_nao_expoem_historico(self, client, configurada, db_session,
+                                                                       data_manager, monkeypatch):
+        from app.blueprints.api import stats
+        data_manager.set_user_profile('123', {"username": "ana"})
+        data_manager.set_user_profile(OUTRA, {"username": "rita", "hide_from_leaderboard": True})
+        _autenticar(client, media_user_id='123', role="user")
+        linha = dict(user_id=OUTRA, username='rita', thumb='foto', plays=2)
+        monkeypatch.setattr(stats.media_server, 'get_all_users', lambda: [])
+        monkeypatch.setattr(stats.stats_manager, 'get_watch_stats', lambda **kw: dict(success=True, stats=[linha]))
+        resposta = client.get('/api/statistics/').get_json()['stats'][0]
+        assert 'original_username' not in resposta and resposta['username'] != 'rita'
+        assert resposta['thumb'] is None and linha['username'] == 'rita'
+        data_manager.set_user_profile(OUTRA, {"username": "rita", "hide_from_leaderboard": False})
+        monkeypatch.setattr(stats.stats_manager, 'get_user_watch_details',
+                            lambda **kw: dict(success=True, details=dict(plays=2, recent=['Duna'])))
+        assert client.get(f'/api/statistics/user/{OUTRA}').get_json()['details'] == {'plays': 2}
+        assert client.get(f'/api/statistics/wrapped/{OUTRA}').status_code == 403
+
+
 class TestONomeDeQuemNaoTemPerfil:
     """
     O nome só serve para as notificações de conquistas e para o XP — e quem o
@@ -181,6 +200,28 @@ class TestOsDetalhesSaemNaMesma:
         resposta = manager.get_wrapped_data(media_user_id=ADMIN, year=agora.year)
 
         assert resposta['has_data'] is True
+
+
+    def test_wrapped_conta_dias_seguidos_e_so_reproducoes_do_ano(self, app_context, monkeypatch):
+        from datetime import datetime, timezone
+
+        def item(mes, dia, ano=2024, **campos):
+            data = datetime(ano, mes, dia, tzinfo=timezone.utc)
+            return self._reproducao(date=str(int(data.timestamp())), **campos)
+
+        historico = [
+            item(1, 1, 2025), item(3, 1), item(2, 29, duration='1800'), item(2, 29, duration=-5),
+            item(2, 28, media_type='episode', grandparent_title='A série'), item(1, 1),
+            item(12, 31, 2023), None, {'date': 'inválida'},
+        ]
+        wrapped = self._manager(monkeypatch, historico).get_wrapped_data(media_user_id=ADMIN, year=2024)['wrapped']
+        assert wrapped['longest_streak'] == dict(days=3, start='28/02', end='01/03')
+        assert wrapped['peak_month'] == 1
+        assert wrapped['top_titles'] == [dict(title='Duna', type='movie', plays=4),
+                                         dict(title='A série', type='show', plays=1)]
+        assert wrapped['total_hours'] == 3.5
+        assert wrapped['unique_days_active'] == 4
+        assert wrapped['average_daily_minutes'] == 52
 
 
 class TestOPerfilQueOXpCria:

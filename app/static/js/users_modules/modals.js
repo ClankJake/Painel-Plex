@@ -17,11 +17,20 @@ import * as ui from './ui.js';
 /**
  * Alterna a seleção de todas as checkboxes dentro de um contentor.
  */
-function toggleSelectAll(container, button) {
-    const checkboxes = container.querySelectorAll('input[type="checkbox"]');
-    const areAllSelected = Array.from(checkboxes).every(cb => cb.checked);
-    checkboxes.forEach(cb => cb.checked = !areAllSelected);
-    button.textContent = areAllSelected ? i18n.unselectAll : i18n.selectAll;
+function setupLibrarySelection(container, button) {
+    const boxes = [...container.querySelectorAll('input[type="checkbox"]')];
+    const allChecked = () => boxes.every(box => box.checked);
+    const updateLabel = () => {
+        button.textContent = boxes.length && allChecked() ? i18n.unselectAll : i18n.selectAll;
+    };
+    button.disabled = boxes.length === 0;
+    button.onclick = () => {
+        const checked = !allChecked();
+        boxes.forEach(box => { box.checked = checked; });
+        updateLabel();
+    };
+    container.addEventListener('change', updateLabel);
+    updateLabel();
 }
 
 // Estilo padrão para o botão de Cancelar para manter a consistência em todos os modais
@@ -289,7 +298,7 @@ export function showCreateInviteModal() {
                     
     const modal = createModal('createInviteModal', i18n.createInvite, body, footer);
 
-    modal.querySelector('#inviteSelectAllLibs').onclick = () => toggleSelectAll(modal.querySelector('#inviteLibrariesList'), modal.querySelector('#inviteSelectAllLibs'));
+    setupLibrarySelection(modal.querySelector('#inviteLibrariesList'), modal.querySelector('#inviteSelectAllLibs'));
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
     
     modal.querySelector('#generateInviteButton').onclick = async () => {
@@ -343,16 +352,16 @@ export function showCreateInviteModal() {
     };
 }
 
-export function showInviteLinkModal(inviteUrl) {
+export function showInviteLinkModal(inviteUrl, title = i18n.inviteLinkGenerated, description = i18n.shareThisLink) {
     const body = `
-        <p class="mb-4 text-gray-700 dark:text-gray-300">${i18n.shareThisLink}</p>
+        <p class="mb-4 text-gray-700 dark:text-gray-300">${sanitizeHTML(description)}</p>
         <div class="flex items-center relative">
             <input type="text" id="inviteLinkInput" readonly class="w-full pl-3 pr-24 py-3 text-sm font-mono text-gray-600 bg-gray-100 rounded-lg border border-gray-200 dark:bg-gray-800 dark:border-gray-700 dark:text-gray-300 focus:outline-none focus:ring-2 focus:ring-yellow-500/50">
             <button id="copyInviteLink" class="absolute right-1.5 px-4 py-1.5 rounded-md bg-blue-600 text-white text-sm font-bold hover:bg-blue-500 transition-colors">${i18n.copy}</button>
         </div>`;
         
     const footer = `<button id="modalClose" class="${btnCancelClass} w-full">${i18n.close}</button>`;
-    const modal = createModal('showInviteLinkModal', i18n.inviteLinkGenerated, body, footer);
+    const modal = createModal('showInviteLinkModal', sanitizeHTML(title), body, footer);
 
     // Atribuição de valor via JS previne XSS de injeção de atributo
     modal.querySelector('#inviteLinkInput').value = inviteUrl;
@@ -476,6 +485,8 @@ export async function showLibraryManagementModal(user = null) {
     const footer = `<div id="lib-modal-dynamic-footer" class="w-full flex justify-end"></div>`;
         
     const modal = createModal('libraryManagementModal', title, body, footer);
+    const modalBody = modal.querySelector('#lib-modal-dynamic-body');
+    const modalFooter = modal.querySelector('#lib-modal-dynamic-footer');
 
     try {
         let userLibraries = [];
@@ -526,15 +537,14 @@ export async function showLibraryManagementModal(user = null) {
             </div>
         `;
 
-        const modalBody = modal.querySelector('#lib-modal-dynamic-body');
-        const modalFooter = modal.querySelector('#lib-modal-dynamic-footer');
+        if (!modalBody.isConnected) return;
         
         modalBody.innerHTML = `
             <div class="flex justify-between items-center mb-4">
                 <p class="text-sm text-gray-500 dark:text-gray-400">${i18n.selectAllowedAccess || 'Selecione o acesso permitido:'}</p>
                 <button type="button" id="modalSelectAllLibs" class="text-xs bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-200 hover:bg-gray-300 dark:hover:bg-gray-600 px-3 py-1.5 rounded-md transition-colors font-bold">${i18n.selectAll}</button>
             </div>
-            <div class="space-y-2 max-h-[40vh] overflow-y-auto custom-scrollbar pr-2">
+            <div id="libraryOptions" class="space-y-2 max-h-[40vh] overflow-y-auto custom-scrollbar pr-2">
                 ${checkboxesHtml}
             </div>
             ${allowSyncHtml}
@@ -548,9 +558,9 @@ export async function showLibraryManagementModal(user = null) {
 
         const selectAllButton = modal.querySelector('#modalSelectAllLibs');
         const saveButton = modal.querySelector('#saveLibraryBtn');
-        const libsContainer = modalBody;
+        const libsContainer = modalBody.querySelector('#libraryOptions');
 
-        selectAllButton.onclick = () => toggleSelectAll(libsContainer, selectAllButton);
+        setupLibrarySelection(libsContainer, selectAllButton);
         modal.querySelector('#libMgmtCancel').onclick = () => modal.classList.add('hidden');
 
         saveButton.onclick = async () => {
@@ -588,8 +598,7 @@ export async function showLibraryManagementModal(user = null) {
         };
 
     } catch (e) {
-        const modalBody = modal.querySelector('#lib-modal-dynamic-body');
-        const modalFooter = modal.querySelector('#lib-modal-dynamic-footer');
+        if (!modalBody.isConnected) return;
         
         modalBody.innerHTML = `
             <div class="text-center">
@@ -612,9 +621,13 @@ export async function showUserProfileModal(user) {
         `<div id="profile-modal-dynamic-body"><div class="flex justify-center py-10"><div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div></div></div>`, footer);
         
     const modalBody = modal.querySelector('#profile-modal-dynamic-body');
+    modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
+    const saveButton = modal.querySelector('#saveProfileButton');
+    saveButton.disabled = true;
 
     try {
         const data = await api.fetchUserProfile(user.id);
+        if (!modalBody.isConnected) return;
         if (!data.success) throw new Error(data.message);
 
         const profile = data.profile || {};
@@ -710,10 +723,7 @@ export async function showUserProfileModal(user) {
         modal.querySelector('#profileExpirationTime').value = expirationTimeValue;
 
         const expirationTimeInput = modal.querySelector('#profileExpirationTime');
-        const saveButton = modal.querySelector('#saveProfileButton');
-        
-        modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
-        
+        saveButton.disabled = false;
         saveButton.onclick = async () => {
             saveButton.disabled = true;
             const dateValue = modal.querySelector('#profileExpiration').value;
@@ -757,12 +767,16 @@ export async function showUserProfileModal(user) {
         };
 
         modal.querySelector('#profileOverseerrAccess').onchange = async (e) => {
+            e.target.disabled = true;
             try {
                 const result = await api.toggleOverseerr(user.id, e.target.checked);
-                showToast(result.message, result.success ? 'success' : 'error');
+                if (!result.success) throw new Error(result.message || i18n.syncError);
+                showToast(result.message, 'success');
             } catch (error) {
                 showToast(error.message, 'error');
-                e.target.checked = !e.target.checked; // revert
+                e.target.checked = !e.target.checked;
+            } finally {
+                e.target.disabled = false;
             }
         };
 
@@ -969,7 +983,7 @@ export async function showReactivationModal(user) {
     const selectAllButton = modal.querySelector('#modalSelectAllLibs');
     const confirmButton = modal.querySelector('#modalConfirm');
 
-    selectAllButton.onclick = () => toggleSelectAll(modalLibsContainer, selectAllButton);
+    setupLibrarySelection(modalLibsContainer, selectAllButton);
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
 
     confirmButton.onclick = async () => {

@@ -2,6 +2,7 @@ import os
 import logging
 import atexit
 import signal
+import secrets
 import uuid
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -406,7 +407,7 @@ def create_app() -> Flask:
         app.extensions['cache'] = app.extensions.get('caching')
 
     # Inicializa Sockets
-    extensions.socketio.init_app(app, async_mode='gevent', cors_allowed_origins="*")
+    extensions.socketio.init_app(app, async_mode='gevent')
     sockets.app_instance = app
 
     # ==========================================
@@ -491,6 +492,34 @@ def create_app() -> Flask:
     # HOOKS E ERROR HANDLERS
     # ==========================================
 
+    def script_nonce():
+        # A autorização pertence à resposta, nunca à sessão ou à aplicação.
+        if not has_request_context():
+            return ''
+        if 'painel.nonce' not in request.environ:
+            request.environ['painel.nonce'] = secrets.token_urlsafe(24)
+        return request.environ['painel.nonce']
+
+    @app.after_request
+    def protect_response(response):
+        headers = response.headers
+        headers.setdefault('X-Content-Type-Options', 'nosniff')
+        headers.setdefault('Referrer-Policy', 'same-origin')
+        if request.endpoint == 'image.proxy_image':
+            # Uma imagem aberta em outra aba continua sendo conteúdo de terceiros.
+            headers['Content-Security-Policy'] = "sandbox; default-src 'none'"
+        elif response.mimetype == 'text/html':
+            headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
+            headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+            headers['Content-Security-Policy'] = (
+                f"script-src 'self' 'nonce-{script_nonce()}'; script-src-attr 'none'; "
+                "object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'"
+            )
+            headers['Cache-Control'] = 'no-store'
+        elif response.is_json and request.path.startswith('/api/'):
+            headers.setdefault('Cache-Control', 'no-store')
+        return response
+
     @app.context_processor
     def inject_global_vars():
         # Os templates perguntam pelas CAPACIDADES do servidor, não pela marca:
@@ -521,6 +550,7 @@ def create_app() -> Flask:
         }
 
         return {
+            'csp_nonce': script_nonce(),
             'current_locale': get_locale(),
             'app_title': app.config.get('APP_TITLE', 'Painel Plex'),
             'push': info_push,
@@ -594,7 +624,7 @@ def create_app() -> Flask:
 
     @app.route('/manifest.json')
     def serve_manifest():
-        return render_template('manifest.json')
+        return app.response_class(render_template('manifest.json'), mimetype='application/manifest+json')
 
     @app.route('/service-worker.js')
     def serve_sw():

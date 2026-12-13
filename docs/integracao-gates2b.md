@@ -5,9 +5,8 @@ Guia para configurar o gateway de pagamentos **Gates2b** no Painel Plex.
 > **Migração da BPIX:** a Gates2b é a continuação do antigo gateway BPIX
 > (`api.bpix.app` → `api.gates2b.com`). Se já tinha a BPIX configurada, as suas
 > credenciais são migradas **automaticamente** no primeiro arranque após a
-> atualização — não é preciso fazer nada. O antigo endereço de webhook
-> (`/api/payments/webhook/bpix`) continua a funcionar, por isso integrações já
-> registadas no painel do gateway não deixam de funcionar.
+> atualização. O endereço `/api/payments/webhook/bpix` continua disponível,
+> mas notificações sem assinatura não autorizam a renovação.
 
 ---
 
@@ -25,26 +24,15 @@ A chave é usada no cabeçalho `Authorization: Bearer {chave}` de todos os pedid
 
 ---
 
-## 2. Configurar o Webhook (obrigatório)
+## 2. Configurar o retorno das cobranças
 
-Sem webhook, o painel **não fica a saber** quando um pagamento é confirmado — as
-renovações não seriam processadas automaticamente.
+Configure o URL Base público da aplicação com HTTPS. O painel envia à Gates2b
+um `webhookUrl` próprio para cada cobrança com o parâmetro `assinatura`.
+O proxy deve preservar a query string. Evite registrar ou divulgar esse URL,
+pois a assinatura é específica da cobrança.
 
-No painel da Gates2b, em **Integração → Webhook URL**, defina:
-
-```
-https://SEU-DOMINIO/api/payments/webhook/gates2b
-```
-
-Requisitos:
-
-- Tem de ser acessível publicamente (HTTPS recomendado).
-- Deve responder HTTP 2xx — o painel já o faz automaticamente.
-- A Gates2b repete até 3 vezes em caso de falha; o painel trata repetições de
-  forma idempotente (um pagamento já processado não é processado outra vez).
-
-Este URL é configurado **uma única vez** ao nível da conta e serve para todas as
-transações. Não é enviado a cada cobrança.
+A conciliação periódica também consulta o gateway quando a notificação se
+perde. Uma URL fixa configurada na conta não contém a assinatura individual.
 
 ---
 
@@ -139,20 +127,18 @@ O painel guarda o `id` da cobrança (`chg_...`) como identificador interno.
 O endpoint antigo `/payments` foi **descontinuado a 01/09/2026**. O painel usa
 agora o `/charge`. Não é preciso fazer nada: a alteração é interna.
 
-O webhook aceita **os dois formatos** durante a transição, por isso cobranças
-criadas antes da atualização e ainda por pagar continuam a ser confirmadas
-normalmente.
+A consulta usa `GET /charge/me/{id}` para Gates2b. Para BPIX, o painel tenta
+`GET /payments/{id}` com o identificador histórico e verifica também o
+`transaction_pix_id`. O provedor pode já não disponibilizar esses registros.
+Sem confirmação verificável, confira o extrato e siga as orientações de
+[conciliação e recuperação](recuperacao-de-pagamentos.md).
 
-### Payload recebido no webhook
+### Confirmação
 
-O painel considera o pagamento confirmado quando recebe:
-
-- `status` = `"Pagamento realizado"`, **ou**
-- `international_status` = `"PAYMENT_RECEIVED"`
-
-Outros estados possíveis: `WAITING_PAYMENT`, `PAID`, `DENIED`, `CANCELED`,
-`REFUNDED`, `REFUND_IN_PROGRESS`, `REFUND_COMPLETED`, `REFUND_FAILED`,
-`REFUND_CANCELLED`.
+O painel reconhece estados de pagamento concluído como `PAID` e
+`PAYMENT_RECEIVED`. Exige o valor bruto recebido (`grossAmount` ou `amount`)
+igual ao da cobrança. Divergências de moeda, método ou referência e valores
+reembolsados impedem a confirmação automática.
 
 ---
 
@@ -170,10 +156,9 @@ confirmar a chave.
 A chave expirou ou foi revogada. Gere uma nova em painel.gates2b.com → Integração.
 
 **Pagamento feito mas a subscrição não renovou**
-Quase sempre é o webhook. Confirme que:
-1. O URL está registado no painel da Gates2b.
-2. O domínio é acessível a partir da internet (não `localhost` nem IP privado).
-3. Nos logs do painel aparece `Pagamento ... confirmado via Webhook Gates2b`.
+Verifique se o domínio é acessível, se a assinatura chega intacta e se
+o gateway ainda responde à consulta. Confira o estado da cobrança e as
+pendências antes de qualquer ajuste manual.
 
 **"O valor mínimo aceite pelo gateway é de R$ 3,00"**
 O valor da cobrança ficou abaixo do mínimo. Ver secção 4.

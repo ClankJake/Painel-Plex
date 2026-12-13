@@ -29,6 +29,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let isPanelOpen = false;
     let hasUnread = false;
+    let transitionTimer;
+    let requestId = 0;
+
+    function notificationLink(link, seerrOrigin) {
+        if (!link) return '#';
+        try {
+            const url = new URL(link, location.origin);
+            const trusted = url.origin === location.origin || (seerrOrigin && url.origin === new URL(seerrOrigin).origin);
+            if (trusted && /^https?:$/.test(url.protocol) && !url.username && !url.password) {
+                return url.href;
+            }
+        } catch { /* Destino inválido. */ }
+        return '#';
+    }
 
     try {
         const socket = io('/', { transports: ['websocket'] });
@@ -54,20 +68,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function formatTimeAgo(dateString) {
-        const date = new Date(dateString);
-        const now = new Date();
-        const seconds = Math.floor((now - date) / 1000);
+        if (!dateString) return '';
+        const date = new Date(/(Z|[+-]\d{2}:?\d{2})$/i.test(dateString) ? dateString : dateString + 'Z');
+        if (Number.isNaN(date.getTime())) return '';
+        const seconds = Math.max(0, Math.floor((Date.now() - date) / 1000));
 
         let interval = seconds / 31536000;
-        if (interval > 1) return `${Math.floor(interval)}a atrás`;
+        if (interval >= 1) return `${Math.floor(interval)}a atrás`;
         interval = seconds / 2592000;
-        if (interval > 1) return `${Math.floor(interval)}m atrás`;
+        if (interval >= 1) return `${Math.floor(interval)}m atrás`;
         interval = seconds / 86400;
-        if (interval > 1) return `${Math.floor(interval)}d atrás`;
+        if (interval >= 1) return `${Math.floor(interval)}d atrás`;
         interval = seconds / 3600;
-        if (interval > 1) return `${Math.floor(interval)}h atrás`;
+        if (interval >= 1) return `${Math.floor(interval)}h atrás`;
         interval = seconds / 60;
-        if (interval > 1) return `${Math.floor(interval)}min atrás`;
+        if (interval >= 1) return `${Math.floor(interval)}min atrás`;
         return `${Math.floor(seconds)}s atrás`;
     }
 
@@ -82,11 +97,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function fetchNotifications() {
+        const id = ++requestId;
         try {
             const data = await fetchAPI(urls.getNotifications);
-            if (data.success) {
+            if (id === requestId && data.success) {
                 hasUnread = data.unread_count > 0;
                 updateNotificationUI(data.notifications, data.unread_count);
+                if (isPanelOpen) markAllAsRead();
             }
         } catch (error) {
             console.error("Erro ao buscar notificações:", error);
@@ -113,12 +130,12 @@ document.addEventListener('DOMContentLoaded', () => {
             // `base.html`, um nome como `<img src=x onerror=…>` corria em TODAS as
             // páginas do administrador, sem ele clicar em nada.
             notificationList.innerHTML = notifications.map(n => `
-                <a href="${escapeHTML(n.link || '#')}" class="block px-4 py-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 ${!n.is_read ? 'font-bold' : ''}">
+                <a href="${escapeHTML(notificationLink(n.link, n.seerr_origin))}" class="block px-4 py-3 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 ${!n.is_read ? 'font-bold' : ''}">
                     <div class="flex items-start gap-3">
                         <div class="flex-shrink-0 pt-1">${getIconForCategory(n.category)}</div>
                         <div>
                             <p class="break-words">${escapeHTML(n.message)}</p>
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">${formatTimeAgo(n.timestamp + 'Z')}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">${formatTimeAgo(n.timestamp)}</p>
                         </div>
                     </div>
                 </a>
@@ -130,7 +147,9 @@ document.addEventListener('DOMContentLoaded', () => {
     async function markAllAsRead() {
         if (!hasUnread) return;
         try {
-            await fetchAPI(urls.markAllRead, 'POST');
+            const id = requestId;
+            const result = await fetchAPI(urls.markAllRead, 'POST');
+            if (id !== requestId || !result.success) return;
             hasUnread = false;
             notificationBadge.classList.add('hidden');
             // Remove o negrito das mensagens na UI
@@ -141,10 +160,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function togglePanel() {
+        clearTimeout(transitionTimer);
         isPanelOpen = !isPanelOpen;
+        notificationButton.setAttribute('aria-expanded', String(isPanelOpen));
+        notificationPanel.inert = !isPanelOpen;
         if (isPanelOpen) {
             notificationPanel.classList.remove('hidden');
-            setTimeout(() => {
+            transitionTimer = setTimeout(() => {
                 notificationPanel.classList.remove('opacity-0', 'scale-95');
                 notificationPanel.classList.add('opacity-100', 'scale-100');
             }, 10);
@@ -152,7 +174,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             notificationPanel.classList.remove('opacity-100', 'scale-100');
             notificationPanel.classList.add('opacity-0', 'scale-95');
-            setTimeout(() => notificationPanel.classList.add('hidden'), 200);
+            transitionTimer = setTimeout(() => notificationPanel.classList.add('hidden'), 200);
         }
     }
 
@@ -165,6 +187,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isPanelOpen && !notificationPanel.contains(e.target)) {
             togglePanel();
         }
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && isPanelOpen) {
+            togglePanel();
+            notificationButton.focus();
+        }
+    });
+    document.getElementById('mobile-menu-button')?.addEventListener('click', () => {
+        if (isPanelOpen) togglePanel();
     });
 
     clearAllButton.addEventListener('click', () => {
@@ -190,5 +222,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Carga inicial e polling
     fetchNotifications();
-    setInterval(fetchNotifications, 30000); // Verifica a cada 30 segundos
+    const refreshVisible = () => { if (!document.hidden) fetchNotifications(); };
+    document.addEventListener('visibilitychange', refreshVisible);
+    setInterval(refreshVisible, 30000);
 });
