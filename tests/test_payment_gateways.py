@@ -394,6 +394,7 @@ def test_cobranca_pix_reserva_o_credito_antes_de_entregar_o_qr(
         sdk.pix_create_immediate_charge.return_value = {"txid": "1234", "loc": {"id": 1}}
         sdk.pix_generate_qrcode.return_value = {"qrcode": "pix", "imagemQrcode": "abc"}
     else:
+        monkeypatch.setitem(extensions.gates2b_manager.config, "APP_BASE_URL", "https://painel.exemplo.test")
         monkeypatch.setattr(extensions.gates2b_manager, "auth_token", "teste")
         monkeypatch.setattr(gates2b_module.requests, "post", lambda *a, **kw: RespostaFalsa(
             {"chargeId": "1234", "checkoutMeta": {"qr_text": "pix", "qr_image": "abc"}}

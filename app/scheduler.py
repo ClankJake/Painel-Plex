@@ -71,6 +71,39 @@ def get_app_timezone():
 # DEFINIÇÃO DAS TAREFAS (BACKGROUND JOBS)
 # ==========================================
 
+@single_instance_job('recuperar_pix')
+def recuperar_pix():
+    from .blueprints.api.payments import _run_payment_processing_in_thread
+    from .services import pendencias
+    with _app.app_context():
+        for txid in pendencias.pendentes('pix'):
+            _run_payment_processing_in_thread(_app, txid)
+
+
+@single_instance_job('conciliar_pix')
+def conciliar_pix():
+    from .blueprints.api.payments import conciliar_cobrancas
+    with _app.test_request_context('/'):
+        conciliar_cobrancas()
+
+
+@single_instance_job('recuperar_seerr')
+def recuperar_seerr():
+    from . import extensions
+    from .services import pendencias
+    from .services.media_server.reativacao import tentar_importacao
+    with _app.test_request_context('/'):
+        for uid in pendencias.pendentes('seerr'):
+            tentar_importacao(extensions.media_server, uid)
+
+
+@single_instance_job('recuperar_horarios')
+def recuperar_horarios():
+    from .blueprints.api.system import reaplicar_horarios
+    with _app.app_context():
+        reaplicar_horarios()
+
+
 @single_instance_job('task_processor_job')
 def task_processor_job():
     if not _app: return
@@ -663,6 +696,14 @@ def setup_scheduler(app):
     except Exception: pass
     try: extensions.scheduler.remove_job('startup_sweep_job')
     except Exception: pass
+
+    # A indisponibilidade de um serviço externo não atrasa as outras filas.
+    for func, segundos in ((recuperar_pix, 60), (conciliar_pix, 300),
+                           (recuperar_seerr, 60), (recuperar_horarios, 60)):
+        extensions.scheduler.add_job(
+            id=func.__name__, func=func, trigger='interval', seconds=segundos,
+            replace_existing=True, coalesce=True, max_instances=1, misfire_grace_time=60,
+        )
 
     # Cadastrando as tarefas...
     extensions.scheduler.add_job(

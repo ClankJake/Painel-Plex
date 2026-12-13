@@ -22,6 +22,7 @@ from ...models import UserProfile
 from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit
+from ...locks import trava_por_chave
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
@@ -94,6 +95,20 @@ def finalize_reactivation_route():
     if not plex_token or not payment_token:
         return jsonify({"success": False, "message": _("Dados incompletos.")}), 400
 
+    perfil = extensions.data_manager.perfil_por_payment_token(payment_token)
+    if not perfil:
+        return jsonify(success=False, message=_("Perfil local não encontrado.")), 404
+    with trava_por_chave('acesso', perfil.media_user_id):
+        extensions.db.session.expire_all()
+        perfil = extensions.data_manager.perfil_por_payment_token(payment_token)
+        if not perfil:
+            return jsonify(success=False, message=_("Perfil local não encontrado.")), 404
+        if perfil.status == 'active' and not perfil.pending_invite_link:
+            return jsonify(success=True, redirect_url=url_for('main.account_page'))
+        return _aceitar_convite(plex_token, payment_token)
+
+
+def _aceitar_convite(plex_token, payment_token):
     result = extensions.media_server.invites.accept_invite_via_token(plex_token)
     if not result.get('success'):
         return jsonify(result), 400
@@ -125,14 +140,11 @@ def finalize_reactivation_route():
             profile.username = plex_user_obj.username
             profile.email = plex_user_obj.email
 
-        reativando = profile.status == 'inactive' or bool(profile.pending_invite_link)
-        profile.status = 'active'
-        profile.pending_invite_link = None
-        extensions.db.session.commit()
+        perfil_atual = extensions.data_manager.set_user_profile(profile.media_user_id, {
+            'status': 'active', 'pending_invite_link': None,
+        }, reimportar=True)
         extensions.media_server.invalidate_user_cache()
-        if reativando:
-            perfil_atual = extensions.data_manager.get_user_profile(profile.media_user_id)
-            reimportar_no_seerr(extensions.media_server, perfil_atual)
+        reimportar_no_seerr(extensions.media_server, perfil_atual)
 
         logger.info(f"Reativação finalizada com sucesso para o utilizador público: {profile.username}")
         return jsonify({"success": True, "message": _("Conta reativada com sucesso!"), "redirect_url": url_for('main.account_page')})
@@ -607,6 +619,12 @@ def reactivate_user_route():
     if not media_user_id or not libraries:
         return jsonify({"success": False, "message": _("Dados incompletos fornecidos.")}), 400
 
+    with trava_por_chave('acesso', media_user_id):
+        extensions.db.session.expire_all()
+        return _reativar_usuario(media_user_id, libraries)
+
+
+def _reativar_usuario(media_user_id, libraries):
     profile = extensions.data_manager.get_user_profile(media_user_id)
     if not profile or profile.get('status') != 'inactive':
         return jsonify({"success": False, "message": _("Apenas usuários inativos podem ser reativados.")}), 404
@@ -635,7 +653,7 @@ def reactivate_user_route():
             'status': 'active',
             'libraries': json.dumps(libraries),
             'pending_invite_link': restauro.get('link_pendente'),
-        })
+        }, reimportar=True)
         extensions.data_manager.remove_blocked_user(media_user_id)
         reimportar_no_seerr(extensions.media_server, perfil_atual)
 

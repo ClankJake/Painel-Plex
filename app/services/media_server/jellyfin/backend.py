@@ -568,8 +568,7 @@ class JellyfinManager:
         """
         perfil = self.data_manager.get_user_profile(user_id)
         if perfil:
-            perfil['screen_limit'] = screens
-            self.data_manager.set_user_profile(user_id, perfil)
+            self.data_manager.set_user_profile(user_id, {'screen_limit': screens})
         self.stream_limit.definir_limite(user_id, screens)
         logger.info(f"Limite de telas para o utilizador ID '{user_id}' atualizado para {screens}.")
 

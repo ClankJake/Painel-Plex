@@ -57,3 +57,9 @@ def single_instance_job(lock_name: str, timeout: int = 0):
                 
         return wrapper
     return decorator
+
+
+def trava_por_chave(tipo, valor, timeout=30):
+    from hashlib import sha256
+    chave = sha256(str(valor).strip().encode()).hexdigest()
+    return FileLock(os.path.join(LOCK_DIR, f'{tipo}-{chave}.lock'), timeout=timeout)

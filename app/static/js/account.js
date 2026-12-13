@@ -658,7 +658,8 @@ const bindPaymentEvents = (providers, credit = 0) => {
     pix.addEventListener('click', () => {
         if (!plan || waiting || pix.disabled) return;
         handlePixGenerationRequest({
-            screens: plan.value, coupon_code: coupon?.code || null, proration: prorata()
+            screens: plan.value, coupon_code: coupon?.code || null, proration: prorata(),
+            expected_cents: Math.round((total() + Number.EPSILON) * 100)
         }, providers, total() === 0);
     });
 };

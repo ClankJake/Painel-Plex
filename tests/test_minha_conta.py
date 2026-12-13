@@ -244,7 +244,7 @@ def test_cotacao_atrasada_nao_altera_o_plano_ou_o_pix(conta):
         pendentes[0].fulfill(json=dict(success=True, eligible=True, amount=10, days_remaining=15))
     p.click("#initiatePixButton")
     p.wait_for_selector("#pix-display")
-    assert ("/api/payments/create-charge", dict(screens="2", coupon_code=None, proration=False, provider="EFI")) in chamadas
+    assert ("/api/payments/create-charge", dict(screens="2", coupon_code=None, proration=False, provider="EFI", expected_cents=3500)) in chamadas
     assert not p.is_visible("#proration-box")
 
 

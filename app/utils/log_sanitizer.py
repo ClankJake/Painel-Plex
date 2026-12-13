@@ -104,7 +104,7 @@ def mask_code(code, visible=4):
 
 
 # Nomes de parâmetros cujo VALOR nunca deve aparecer num log.
-_CHAVES_SENSIVEIS = ('token', 'code', 'key', 'secret', 'password', 'senha')
+_CHAVES_SENSIVEIS = ('token', 'code', 'key', 'secret', 'password', 'senha', 'assinatura', 'hmac')
 
 
 def mask_link(url):

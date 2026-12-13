@@ -271,8 +271,7 @@ class PlexManager:
         """O Plex não sabe impor limites: aqui o limite é só do painel."""
         profile = self.data_manager.get_user_profile(media_user_id)
         if profile:
-            profile['screen_limit'] = screens
-            self.data_manager.set_user_profile(media_user_id, profile)
+            self.data_manager.set_user_profile(media_user_id, {'screen_limit': screens})
             logger.info(f"Limite de telas para o utilizador ID '{media_user_id}' atualizado para {screens}.")
 
     def _thumb_para_a_interface(self, thumb_cru):
@@ -622,11 +621,11 @@ class PlexManager:
 
     # --- ASSINATURAS E RENOVAÇÕES ---
     def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
-                           *, pagamento_com_credito=None):
+                           *, pagamento_com_credito=None, pagamento_pix=None):
         return self.subscriptions.renew_subscription(
             media_user_id, months_to_add, screens=screens, base_mode=base_mode, 
             base_date_str=base_date_str, expiration_time_str=expiration_time_str, 
-            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito
+            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito, pagamento_pix=pagamento_pix
         )
 
     # --- NOTIFICAÇÕES E EXPIRAÇÕES ---

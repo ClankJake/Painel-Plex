@@ -407,7 +407,7 @@ def create_app() -> Flask:
         app.extensions['cache'] = app.extensions.get('caching')
 
     # Inicializa Sockets
-    extensions.socketio.init_app(app, async_mode='gevent', cors_allowed_origins="*")
+    extensions.socketio.init_app(app, async_mode='gevent')
     sockets.app_instance = app
 
     # ==========================================

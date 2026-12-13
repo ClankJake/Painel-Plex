@@ -28,7 +28,8 @@ from ...config import desativar_autoatendimento_sem_agente, load_or_create_confi
 from ...logging_config import LOG_LEVELS, apply_log_level
 from ...models import User
 from ..auth import admin_required, login_required
-from ...services import audit, settings_validation
+from ...services import audit, settings_validation, pendencias
+from ...locks import trava_por_chave
 from .decorators import chave_de_api_necessaria
 
 logger = logging.getLogger(__name__)
@@ -270,8 +271,55 @@ _settings_lock = threading.Lock()
 @admin_required
 def api_settings():
     # Uma gravação automática e uma manual podem chegar ao mesmo tempo.
-    with _settings_lock:
+    with _settings_lock, trava_por_chave('config', 'tarefas'):
         return _handle_settings()
+
+
+def reaplicar_horarios():
+    with _settings_lock, trava_por_chave('config', 'tarefas'):
+        config = load_or_create_config()
+        return _aplicar_horarios(config, config)
+
+
+def _aplicar_horarios(config, anterior):
+    from ...scheduler import backup_job, cleanup_image_cache_job
+    pendentes = set(pendencias.pendentes('horario'))
+    falhas = []
+    for job, chave, opcional, func in (
+        ('expiration_notification_job', 'EXPIRATION_NOTIFICATION_TIME', None, None),
+        ('removal_job', 'BLOCK_REMOVAL_TIME', None, None),
+        ('cleanup_job', 'CLEANUP_TIME', None, None),
+        ('stream_check_job', 'STREAM_CHECK_INTERVAL_SECONDS', None, None),
+        ('backup_job', 'BACKUP_TIME', 'BACKUP_ENABLED', backup_job),
+        ('cleanup_image_cache_job', 'IMAGE_CACHE_CLEANUP_TIME', 'IMAGE_CACHE_CLEANUP_ENABLED', cleanup_image_cache_job),
+    ):
+        if job not in pendentes and config.get(chave) == anterior.get(chave) and (
+                not opcional or config.get(opcional) == anterior.get(opcional)):
+            continue
+        try:
+            if opcional and not config.get(opcional):
+                if scheduler.get_job(job):
+                    scheduler.remove_job(job)
+            elif job == 'stream_check_job':
+                scheduler.reschedule_job(job, trigger='interval', seconds=int(config[chave]))
+            else:
+                hora, minuto = map(int, config[chave].split(':')[:2])
+                trigger = CronTrigger(hour=hora, minute=minuto, timezone=_get_safe_timezone())
+                if opcional:
+                    scheduler.add_job(id=job, func=func, replace_existing=True,
+                                      misfire_grace_time=3600, trigger=trigger)
+                else:
+                    scheduler.reschedule_job(job, trigger=trigger)
+        except Exception:
+            logger.exception("Falha ao reagendar %s.", job)
+            falhas.append(job)
+            pendencias.registrar('horario', job)
+        else:
+            if job in pendentes:
+                pendencias.concluir('horario', job)
+    if falhas or pendentes:
+        _ext.db.session.commit()
+    return falhas
 
 
 def _handle_settings():
@@ -555,52 +603,7 @@ def _handle_settings():
         if efi_changed and config_to_update.get("EFI_ENABLED"):
             efi_manager.configure_webhook()
 
-        failed_jobs = []
-        def reschedule_job(job_id, config_key, old_config, new_config, trigger_type='cron'):
-            new_value = new_config.get(config_key)
-            if new_value and new_value != old_config.get(config_key):
-                try:
-                    if trigger_type == 'cron':
-                        hour, minute = map(int, new_value.split(':')[:2])
-                        tz_str = _get_safe_timezone()
-                        
-                        scheduler.reschedule_job(job_id, trigger=CronTrigger(hour=hour, minute=minute, timezone=tz_str))
-                        logger.info(f"Tarefa '{job_id}' reagendada para as {hour:02d}:{minute:02d} ({tz_str}).")
-                    elif trigger_type == 'interval':
-                        seconds = int(new_value)
-                        scheduler.reschedule_job(job_id, trigger='interval', seconds=seconds)
-                        logger.info(f"Tarefa '{job_id}' reagendada para um intervalo de {seconds} segundos.")
-                except Exception as e:
-                    failed_jobs.append(job_id)
-                    logger.error(f"Falha ao reagendar a tarefa '{job_id}': {e}", exc_info=True)
-
-        reschedule_job('expiration_notification_job', 'EXPIRATION_NOTIFICATION_TIME', old_config, config_to_update)
-        reschedule_job('removal_job', 'BLOCK_REMOVAL_TIME', old_config, config_to_update)
-        reschedule_job('cleanup_job', 'CLEANUP_TIME', old_config, config_to_update)
-        reschedule_job('stream_check_job', 'STREAM_CHECK_INTERVAL_SECONDS', old_config, config_to_update, trigger_type='interval')
-
-        # Se uma tarefa opcional estava desligada na inicialização, ainda não
-        # existe um job para reagendar. Aplicar também as mudanças do interruptor.
-        from ...scheduler import backup_job, cleanup_image_cache_job
-        for job_id, func, prefix in (
-            ('backup_job', backup_job, 'BACKUP'),
-            ('cleanup_image_cache_job', cleanup_image_cache_job, 'IMAGE_CACHE_CLEANUP'),
-        ):
-            enabled, clock = prefix + '_ENABLED', prefix + '_TIME'
-            if not _changed(enabled, clock):
-                continue
-            try:
-                if config_to_update.get(enabled):
-                    hour, minute = map(int, config_to_update[clock].split(':')[:2])
-                    scheduler.add_job(
-                        id=job_id, func=func, replace_existing=True, misfire_grace_time=3600,
-                        trigger=CronTrigger(hour=hour, minute=minute, timezone=_get_safe_timezone())
-                    )
-                elif old_config.get(enabled) and scheduler.get_job(job_id):
-                    scheduler.remove_job(job_id)
-            except Exception:
-                failed_jobs.append(job_id)
-                logger.exception("Falha ao atualizar a tarefa %s.", job_id)
+        failed_jobs = _aplicar_horarios(config_to_update, old_config)
 
         # 🛡️ A gravação das Configurações reescreve preços, URLs e credenciais
         # dos gateways, e até aqui não deixava rasto nenhum: nem no log, nem em

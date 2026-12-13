@@ -1,43 +1,75 @@
 """Restauração dos pedidos após a volta de uma conta ao servidor de mídia."""
 
 import logging
+from functools import wraps
+
+from flask import has_app_context
+from filelock import Timeout
+
+from ...extensions import db, scheduler
+from ...locks import trava_por_chave
+from .. import pendencias
 
 logger = logging.getLogger(__name__)
 
 
-def reimportar_no_seerr(servidor, perfil):
-    """A remoção mantém a permissão local, mas pode apagar a conta no Seerr."""
-    if not perfil or not perfil.get('overseerr_access') or perfil.get('pending_invite_link'):
-        return
+def serializar_por_conta(func):
+    @wraps(func)
+    def executar(self, media_user_id, *args, **kwargs):
+        with trava_por_chave('acesso', media_user_id):
+            if has_app_context():
+                db.session.expire_all()
+            return func(self, media_user_id, *args, **kwargs)
+    return executar
 
-    identificador = perfil.get('media_user_id')
+
+def tentar_importacao(servidor, uid):
     try:
-        seerr = servidor.requests_manager
-        if not seerr or not seerr.enabled or not identificador:
-            return
-        if servidor.data_manager.get_blocked_user(identificador):
-            return
-
-        resultado = seerr.import_user({
-            'id': identificador,
-            'username': perfil.get('username'),
-            'email': perfil.get('email'),
-        }, servidor.SERVER_TYPE)
-        if not resultado.get('success'):
-            logger.warning("Não foi possível reimportar o usuário %s no Seerr após a reativação: %s",
-                           identificador, resultado.get('message'))
+        with trava_por_chave('seerr', uid, timeout=0):
+            if not pendencias.iniciar('seerr', uid):
+                return
+            dados = servidor.data_manager
+            perfil = dados.get_user_profile(uid)
+            if (perfil and perfil.get('status') == 'active' and perfil.get('overseerr_access')
+                    and not perfil.get('pending_invite_link') and not dados.get_blocked_user(uid)):
+                seerr = servidor.requests_manager
+                if not seerr or not seerr.enabled:
+                    return
+                resultado = seerr.import_user({
+                    'id': uid, 'username': perfil.get('username'), 'email': perfil.get('email'),
+                }, servidor.SERVER_TYPE)
+                if not resultado.get('success'):
+                    logger.warning("Reimportação no Seerr pendente para %s.", uid)
+                    return
+            pendencias.concluir('seerr', uid)
+            db.session.commit()
+    except Timeout:
+        return
     except Exception:
-        # O Seerr pode estar indisponível mesmo com o servidor de mídia funcionando.
-        logger.exception("Falha ao reimportar o usuário %s no Seerr após a reativação.", identificador)
+        db.session.rollback()
+        logger.exception("Falha ao reimportar %s no Seerr. O agendador tentará novamente.", uid)
+
+
+def reimportar_no_seerr(servidor, perfil):
+    # Com o scheduler ativo, a chamada de rede fica fora da renovação.
+    if (perfil and perfil.get('overseerr_access') and not perfil.get('pending_invite_link')
+            and has_app_context() and not scheduler.running):
+        tentar_importacao(servidor, perfil['media_user_id'])
 
 
 def confirmar_retorno(servidor, dados, perfil):
-    """Confirma o retorno detectado pelo login ou pela lista de usuários."""
+    """Login, sincronização e aceite concorrem pela mesma transição."""
     if perfil.get('status') != 'inactive' and not perfil.get('pending_invite_link'):
         return perfil
-
-    atualizado = dados.set_user_profile(perfil['media_user_id'], {
-        'status': 'active', 'pending_invite_link': None,
-    })
-    reimportar_no_seerr(servidor, atualizado)
-    return atualizado
+    uid = perfil['media_user_id']
+    with trava_por_chave('acesso', uid):
+        if has_app_context():
+            db.session.expire_all()
+        atual = dados.get_user_profile(uid)
+        if not atual or (atual.get('status') != 'inactive' and not atual.get('pending_invite_link')):
+            return atual
+        atualizado = dados.set_user_profile(uid, {
+            'status': 'active', 'pending_invite_link': None,
+        }, reimportar=True)
+        reimportar_no_seerr(servidor, atualizado)
+        return atualizado

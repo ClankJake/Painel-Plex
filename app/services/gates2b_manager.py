@@ -4,7 +4,8 @@ import logging
 import requests
 import uuid
 import time
-from flask import url_for
+from flask import url_for, current_app
+import hmac
 from flask_babel import gettext as _
 from datetime import datetime, timedelta, timezone
 
@@ -12,6 +13,14 @@ from ..config import load_or_create_config
 from ..utils.log_sanitizer import mask_token
 
 logger = logging.getLogger(__name__)
+
+def assinatura_retorno(referencia):
+    """O URL de retorno só vale para a cobrança indicada."""
+    chave = current_app.secret_key
+    if isinstance(chave, str):
+        chave = chave.encode()
+    return hmac.digest(chave, f'gates2b:{referencia}'.encode(), 'sha256').hex()
+
 
 class Gates2bManager:
     """Gerencia a comunicação com a API do gateway Gates2b (api.gates2b.com)."""
@@ -190,8 +199,9 @@ class Gates2bManager:
         # a notificação chega mesmo que o URL não esteja configurado no painel do
         # gateway — uma causa comum de "paguei e não renovou".
         webhook_url = self._build_webhook_url()
-        if webhook_url:
-            payload["webhookUrl"] = webhook_url
+        if not webhook_url:
+            return {"success": False, "message": _("Configure a URL base para confirmar pagamentos Gates2b.")}
+        payload["webhookUrl"] = f"{webhook_url}?assinatura={assinatura_retorno(external_reference)}"
 
         try:
             logger.info(f"A criar cobrança PIX na Gates2b para o utilizador '{user_info['username']}' no valor de {price:.2f}.")
