@@ -15,15 +15,45 @@
         <label for="WEEKLY_TIME" class="text-sm text-gray-700 dark:text-gray-300">{{ _('Horário do painel') }}</label>
         <input type="time" id="WEEKLY_TIME" class="px-3 py-2 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
     </div>
+    <fieldset class="min-w-0 border-y border-gray-200 dark:border-gray-700 py-4 mb-5">
+        <legend class="px-1 font-semibold text-gray-800 dark:text-gray-200">{{ _('Destinos do WhatsApp') }}</legend>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="boletim-selecao" class="text-sm text-gray-700 dark:text-gray-300" aria-live="polite"></span>
+            <button id="boletim-atualizar" type="button" data-url="{{ url_for('system_api.grupos_boletim') }}"
+                    class="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50">
+                {{ _('Atualizar grupos') }}
+            </button>
+        </div>
+        <p id="boletim-estado" role="status" class="my-2 text-sm text-gray-600 dark:text-gray-400"></p>
+        <div id="boletim-grupos" class="grid gap-2 md:grid-cols-2 max-h-64 overflow-y-auto"></div>
+        <details class="mt-3">
+            <summary class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">{{ _('Editar IDs ou incluir um canal manualmente') }}</summary>
+            <label for="WEEKLY_WHATSAPP_GROUPS" class="block text-xs mt-2 mb-1 text-gray-600 dark:text-gray-400">{{ _('WhatsApp · IDs dos grupos e canais selecionados') }}</label>
+            <input type="text" id="WEEKLY_WHATSAPP_GROUPS" placeholder="120363123456789@g.us, 123456@newsletter"
+                   class="w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+        </details>
+        <label class="mt-4 flex items-start gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="WEEKLY_WHATSAPP_PRIVATE" class="mt-0.5 w-4 h-4 shrink-0 rounded">
+            {{ _('Enviar no privado de cada assinante ativo com WhatsApp cadastrado') }}
+        </label>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ _('Para enviar só aos grupos e canais, deixe essa opção desmarcada. Se marcar as duas formas, um assinante poderá receber nos dois lugares.') }}</p>
+        <div class="mt-4 p-3 rounded-xl bg-gray-100 dark:bg-gray-900/60">
+            <label for="boletim-telefone" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ _('Seu WhatsApp para teste') }}</label>
+            <div class="flex flex-wrap items-center gap-2 mt-2">
+                <input type="tel" id="boletim-telefone" autocomplete="off" placeholder="+55 11 99999-9999"
+                       class="min-w-0 w-full sm:w-auto sm:flex-1 px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+                <button id="boletim-teste" type="button" data-url="{{ url_for('system_api.teste_boletim') }}"
+                        class="w-full sm:w-auto rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white text-sm hover:bg-blue-700 disabled:opacity-50">
+                    {{ _('Enviar boletim de teste') }}
+                </button>
+            </div>
+            <p class="mt-2 text-xs text-gray-600 dark:text-gray-400">{{ _('O teste vai somente para esse número. Ele não será salvo nem incluído nos envios semanais.') }}</p>
+        </div>
+    </fieldset>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div>
+        <div class="md:col-span-2">
             <label for="WEEKLY_TELEGRAM_CHATS" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('Telegram · Grupos e canais') }}</label>
             <input type="text" id="WEEKLY_TELEGRAM_CHATS" placeholder="-100123456789, @canal"
-                   class="w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
-        </div>
-        <div>
-            <label for="WEEKLY_WHATSAPP_GROUPS" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('WhatsApp · Grupos e canais') }}</label>
-            <input type="text" id="WEEKLY_WHATSAPP_GROUPS" placeholder="120363123456789@g.us, 123456@newsletter"
                    class="w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
         </div>
         <label class="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">

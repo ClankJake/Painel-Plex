@@ -214,6 +214,7 @@ export const fieldMap = {
     'WEEKLY_TIME': { type: 'text', default: '18:00' },
     'WEEKLY_TELEGRAM_CHATS': { type: 'text', default: '' },
     'WEEKLY_WHATSAPP_GROUPS': { type: 'text', default: '' },
+    'WEEKLY_WHATSAPP_PRIVATE': { type: 'checkbox', default: false },
     'WEEKLY_DISCORD': { type: 'checkbox', default: false },
     'WEEKLY_WEBHOOK': { type: 'checkbox', default: false },
     'BACKUP_ENABLED': { type: 'checkbox', default: false },

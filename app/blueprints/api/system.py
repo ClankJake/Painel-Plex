@@ -289,6 +289,51 @@ def previa_boletim():
     return current_app.response_class(boletim[0], mimetype='image/jpeg', headers={'Cache-Control': 'no-store'})
 
 
+@system_api_bp.route('/settings/boletim/grupos')
+@login_required
+@admin_required
+@limiter.limit('10 per minute', override_defaults=False)
+def grupos_boletim():
+    from ...services import boletim_whatsapp
+
+    config = load_or_create_config()
+    if not boletim_whatsapp.disponivel(config):
+        return jsonify(success=False, message=_('Ative e configure o WhatsApp em Notificações.')), 400
+    try:
+        grupos = boletim_whatsapp.listar_grupos(config)
+    except Exception:
+        return jsonify(success=False, message=_(
+            'Não foi possível listar os grupos. Confira a conexão do WhatsApp ou informe os IDs manualmente.')), 502
+    return jsonify(success=True, grupos=grupos), 200, {'Cache-Control': 'no-store'}
+
+
+@system_api_bp.route('/settings/boletim/teste', methods=['POST'])
+@login_required
+@admin_required
+@limiter.limit('3 per minute', override_defaults=False)
+def teste_boletim():
+    from ...services import boletim_whatsapp
+    from ...services.boletim import gerar_boletim
+    from ...services.boletim_envio import enviar_teste
+
+    config = load_or_create_config()
+    if not boletim_whatsapp.disponivel(config):
+        return jsonify(success=False, message=_('Ative e configure o WhatsApp em Notificações.')), 400
+    dados = request.get_json(silent=True)
+    numero = boletim_whatsapp.telefone(dados.get('telefone'), config) if isinstance(dados, dict) else None
+    if not numero:
+        return jsonify(success=False, message=_('Informe um número de WhatsApp válido com DDD.')), 400
+    agora = datetime.now(pytz.timezone(_get_safe_timezone()))
+    boletim = gerar_boletim(_ext.stats_manager, config, agora)
+    if not boletim:
+        return jsonify(success=False, message=_('Nenhum título disponível para o boletim dos últimos sete dias.')), 404
+    try:
+        enviar_teste(_ext.notifier_manager, config, numero, *boletim)
+    except Exception:
+        return jsonify(success=False, message=_('Falha ao enviar o teste. Confira o número e o provedor.')), 502
+    return jsonify(success=True, message=_('Boletim de teste enviado somente ao número informado.'))
+
+
 def reaplicar_horarios():
     with _settings_lock, trava_por_chave('config', 'tarefas'):
         config = load_or_create_config()

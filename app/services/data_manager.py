@@ -1081,17 +1081,28 @@ class DataManager:
         affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
         return affected
 
-    def assinantes_do_boletim(self, servidor):
-        """Só os IDs públicos e ativos. Um vencimento de assinatura substitui o teste."""
-        perfis = db.session.query(UserProfile.media_user_id).filter(
+    def _perfis_do_boletim(self, servidor):
+        """Um vencimento de assinatura substitui o teste."""
+        return db.session.query(UserProfile).filter(
             UserProfile.status == 'active',
-            UserProfile.hide_from_leaderboard.is_(False),
             ~UserProfile.media_user_id.in_(select(BlockedUser.media_user_id)),
             or_(UserProfile.media_server_type.is_(None), UserProfile.media_server_type == servidor),
             or_(func.coalesce(UserProfile.trial_end_date, '') == '',
                 func.coalesce(UserProfile.expiration_date, '') != ''),
         )
-        return {uid for (uid,) in perfis if uid}
+
+    def assinantes_do_boletim(self, servidor):
+        perfis = self._perfis_do_boletim(servidor).filter(UserProfile.hide_from_leaderboard.is_(False))
+        return {uid for (uid,) in perfis.with_entities(UserProfile.media_user_id) if uid}
+
+    def telefones_do_boletim(self, config):
+        from .boletim_whatsapp import telefone
+        perfis = self._perfis_do_boletim(config.get('MEDIA_SERVER_TYPE', 'plex')).filter(
+            UserProfile.phone_number.isnot(None),
+            UserProfile.media_user_id != str(config.get('ADMIN_USER_ID') or ''),
+        )
+        return sorted({numero for (valor,) in perfis.with_entities(UserProfile.phone_number)
+                       if (numero := telefone(valor, config))})
 
     def get_private_user_ids(self):
         """Lê só os IDs privados. Uma falha de consulta não equivale a uma lista vazia."""

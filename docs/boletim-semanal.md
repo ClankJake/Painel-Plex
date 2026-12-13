@@ -6,8 +6,11 @@ O painel gera um JPEG com os pôsteres e as sinopses curtas dos últimos sete di
 
 1. Em **Configurações → Notificações**, ative os canais que deseja usar e salve as credenciais.
 2. Em **Configurações → Tarefas Agendadas → Boletim semanal**, use **Ver prévia sem enviar**. A prévia é exclusiva do administrador e usa o servidor já configurado. Confira o público antes de publicar, pois a seleção considera todas as bibliotecas visíveis para o servidor do painel.
-3. Preencha os grupos ou canais desejados. Separe vários IDs por vírgulas. Para Discord e webhook, marque as opções correspondentes.
-4. Ajuste o horário, marque **Ativar envio semanal** e salve. Para interromper os envios, desmarque a opção e salve novamente.
+3. Em **Destinos do WhatsApp**, marque os grupos pelo nome. A lista é carregada da conta conectada. Use **Atualizar grupos** para consultar novamente. Para adicionar canais ou grupos ausentes da lista, abra **Editar IDs ou incluir um canal manualmente**. Uma falha na consulta preserva os IDs selecionados.
+4. Para enviar só aos grupos e canais do WhatsApp, mantenha o envio privado desmarcado. Se quiser enviar apenas no privado, desmarque os grupos, retire os IDs manuais e marque **Enviar no privado de cada assinante ativo com WhatsApp cadastrado**. Ao combinar as opções, quem participa de um grupo também pode receber uma cópia no privado.
+5. Para conferir a entrega, informe seu número com DDD em **Seu WhatsApp para teste** e clique em **Enviar boletim de teste**. A mensagem vai apenas para o número informado, inclusive com o agendamento desligado. O painel não salva o número de teste.
+6. Escolha os demais canais desejados. Separe os IDs do Telegram por vírgulas. Para Discord e webhook, marque as opções correspondentes.
+7. Ajuste o horário, marque **Ativar envio semanal** e salve. Para interromper os envios, desmarque a opção e salve novamente.
 
 | Canal | Destino e requisitos |
 | --- | --- |
@@ -16,7 +19,9 @@ O painel gera um JPEG com os pôsteres e as sinopses curtas dos últimos sete di
 | Discord | Usa o webhook do canal configurado em Notificações. Envia o JPEG como anexo e desativa menções na legenda. |
 | Webhook | Usa a URL e o cabeçalho de autorização configurados em Notificações. O receptor deve aceitar um POST JSON com a imagem em Base64. |
 
-O boletim não usa o chat administrativo do Telegram nem os contatos individuais cadastrados no painel. Uma falha de envio é registrada por canal e os demais destinos continuam recebendo a edição.
+O envio privado é opcional e vem desligado. Ele usa os telefones válidos dos perfis ativos do servidor, exceto o administrador, contas bloqueadas e contas em teste. O painel normaliza os números, envia uma vez por telefone e respeita o intervalo de envio em massa. A privacidade do ranking continua independente dessa opção.
+
+O boletim não usa o chat administrativo do Telegram. Uma falha de envio é registrada por canal e os demais destinos continuam recebendo a edição.
 
 ## Como o painel escolhe os títulos
 

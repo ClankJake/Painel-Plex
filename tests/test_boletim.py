@@ -195,3 +195,99 @@ def test_textos_longos_cabem_no_mosaico():
         texto = _linhas(titulo, fonte, 324, 2)
         assert texto.endswith('…') and len(texto.splitlines()) == 2
         assert all(fonte.getlength(linha) <= 324 for linha in texto.splitlines())
+
+
+@pytest.fixture()
+def whatsapp_admin(client, config_file, db_session):
+    config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1', WHATSAPP_ENABLED=True,
+                WHATSAPP_API_URL='https://whatsapp.test', WHATSAPP_INSTANCE='sessao',
+                WHATSAPP_API_KEY='segredo', WHATSAPP_PROVIDER='evolution',
+                WEEKLY_WHATSAPP_GROUPS='123@g.us', WEEKLY_WHATSAPP_PRIVATE=True)
+    _autenticar(client, 1, 'admin')
+    return client
+
+
+@pytest.mark.parametrize('provedor,corpo,caminho,chave', [
+    ('evolution', [{'id': '123@g.us', 'subject': 'Time', 'participants': ['oculto']},
+                   {'id': '456@s.whatsapp.net', 'subject': 'Contato'}],
+     '/group/fetchAllGroups/sessao', 'apikey'),
+    ('gowa', {'results': {'data': [{'jid': '123@g.us', 'name': 'Time'}, {'JID': '123@g.us', 'Name': 'Time'}]}},
+     '/user/my/groups', 'Authorization'),
+    ('waha', [{'id': {'_serialized': '123@g.us'}, 'name': 'Time'}], '/api/sessao/groups', 'X-Api-Key'),
+    ('waha', {'123@g.us': {'subject': 'Time'}}, '/api/sessao/groups', 'X-Api-Key'),
+])
+def test_listar_grupos_sem_expor_membros(whatsapp_admin, config_file, monkeypatch, provedor, corpo, caminho, chave):
+    config_file(WHATSAPP_PROVIDER=provedor)
+    resposta = Mock(status_code=200)
+    resposta.json.return_value = corpo
+    consulta = Mock(return_value=resposta)
+    monkeypatch.setattr('requests.get', consulta)
+    retorno = whatsapp_admin.get(API + '/boletim/grupos')
+    assert retorno.get_json() == dict(success=True, grupos=[dict(id='123@g.us', nome='Time')])
+    assert retorno.cache_control.no_store
+    assert consulta.call_args.args == ('https://whatsapp.test' + caminho,)
+    opcoes = consulta.call_args.kwargs
+    assert not opcoes['allow_redirects'] and opcoes['headers'][chave].endswith('segredo')
+    if provedor == 'gowa':
+        assert opcoes['headers']['X-Device-Id'] == 'sessao'
+
+
+def test_canal_inativo_ou_api_indisponivel(whatsapp_admin, config_file, monkeypatch):
+    consulta = Mock(side_effect=TimeoutError('segredo'))
+    monkeypatch.setattr('requests.get', consulta)
+    retorno = whatsapp_admin.get(API + '/boletim/grupos')
+    assert retorno.status_code == 502 and b'segredo' not in retorno.data
+    config_file(WHATSAPP_ENABLED=False)
+    assert whatsapp_admin.get(API + '/boletim/grupos').status_code == 400
+    assert whatsapp_admin.post(API + '/boletim/teste', json={'telefone': '11999999999'}).status_code == 400
+    consulta.assert_called_once()
+
+
+def test_envio_teste_so_para_numero_informado(whatsapp_admin, monkeypatch):
+    gerar = Mock(return_value=(b'jpeg', 'Resumo'))
+    monkeypatch.setattr(boletim, 'gerar_boletim', gerar)
+    post = Mock(return_value=Mock(status_code=201))
+    monkeypatch.setattr('requests.post', post)
+    rota = API + '/boletim/teste'
+    assert whatsapp_admin.post(rota, json={'telefone': '1234567890@g.us'}).status_code == 400
+    gerar.assert_not_called()
+    assert whatsapp_admin.post(rota, json={'telefone': '(11) 99999-9999'}).status_code == 200
+    post.assert_called_once()
+    assert post.call_args.kwargs['json']['number'] == '5511999999999'
+    assert post.call_args.kwargs['json']['caption'] == '[TESTE] Resumo'
+
+
+def test_grupos_e_teste_restritos_ao_admin(client, config_file, db_session):
+    config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1')
+    _criar_perfil(2)
+    _autenticar(client, 2, 'user')
+    assert client.get(API + '/boletim/grupos').status_code == 403
+    assert client.post(API + '/boletim/teste', json={'telefone': '11999999999'}).status_code == 403
+
+
+@pytest.mark.parametrize('provedor,sufixo', [('evolution', ''), ('gowa', '@s.whatsapp.net'), ('waha', '@c.us')])
+def test_privado_opcional_sem_duplicar_telefones(db_session, monkeypatch, provedor, sufixo):
+    for i, campos in enumerate([{}, dict(status='inactive'), dict(trial_end_date='2026-01-01'),
+                                dict(media_server_type='jellyfin'), {}, {}, {}], 1):
+        db_session.add(UserProfile(media_user_id=str(i), username=f'conta{i}', phone_number=f'1199999999{i}', **campos))
+    db_session.add(UserProfile(media_user_id='8', username='outra', phone_number='+55 (11) 99999-9996'))
+    db_session.flush()
+    db_session.add(BlockedUser(media_user_id='5', username='conta5'))
+    db_session.commit()
+    config = dict(ADMIN_USER_ID='1', WHATSAPP_ENABLED=True, WHATSAPP_API_URL='https://whatsapp.test',
+                  WHATSAPP_PROVIDER=provedor, WHATSAPP_INSTANCE='conta', WEEKLY_ENABLED=True,
+                  WEEKLY_WHATSAPP_GROUPS='123@g.us', BULK_SEND_INTERVAL_SECONDS=0.4)
+    notificador = NotifierManager()
+    pausa = Mock()
+    monkeypatch.setattr(notificador, '_sleep', pausa)
+    post = Mock(return_value=Mock(status_code=200))
+    monkeypatch.setattr('requests.post', post)
+    assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', 'Resumo') == 1
+    post.reset_mock()
+    config.update(WEEKLY_WHATSAPP_PRIVATE=True, WEEKLY_WHATSAPP_GROUPS='')
+    assert boletim_envio.validar(config) is None
+    assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', 'Resumo') == 2
+    pausa.assert_called_once_with(0.4)
+    chave = {'gowa': 'phone', 'waha': 'chatId', 'evolution': 'number'}[provedor]
+    destinos = [c.kwargs['data' if provedor == 'gowa' else 'json'][chave] for c in post.call_args_list]
+    assert destinos == ['5511999999996' + sufixo, '5511999999997' + sufixo]

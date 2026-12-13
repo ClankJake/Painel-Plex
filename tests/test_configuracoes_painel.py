@@ -336,3 +336,40 @@ def test_boletim_semanal_na_aba_de_tarefas(tela):
     p.wait_for_selector('#review-changes', state='hidden')
     assert posts == [dict(WEEKLY_ENABLED=True, WEEKLY_DISCORD=True, WEEKLY_TIME='17:45',
                           WEEKLY_TELEGRAM_CHATS='@canal')]
+
+
+def test_destinos_whatsapp_do_boletim(tela, admin):
+    p, abrir, posts = tela
+    config = admin.get(API).get_json()
+    config.update(WHATSAPP_ENABLED=True, WEEKLY_WHATSAPP_GROUPS='123@g.us, 654@newsletter')
+    p.route('**' + API, lambda route: route.fulfill(json=config), times=1)
+    grupos = [dict(id='123@g.us', nome='Assinantes'), dict(id='456@g.us', nome='VIP <b>2</b>')]
+    p.route('**' + API + '/boletim/grupos', lambda route: route.fulfill(json=dict(grupos=grupos)))
+    testes = []
+
+    def testar(route):
+        testes.append(route.request.post_data_json)
+        route.fulfill(json=dict(success=True, message='Teste entregue'))
+
+    p.route('**' + API + '/boletim/teste', testar)
+    abrir()
+    p.select_option('#main-tabs-select', 'tarefas')
+    p.wait_for_selector('#boletim-grupos input[value="456@g.us"]')
+    assert p.is_checked('#boletim-grupos input[value="123@g.us"]')
+    assert not p.is_checked('#WEEKLY_WHATSAPP_PRIVATE')
+    assert not p.locator('#boletim-grupos b').count()
+    assert 'VIP <b>2</b>' in p.inner_text('#boletim-grupos')
+    p.uncheck('#boletim-grupos input[value="123@g.us"]')
+    p.check('#boletim-grupos input[value="456@g.us"]')
+    p.check('#WEEKLY_WHATSAPP_PRIVATE')
+    p.fill('#boletim-telefone', '11999999999')
+    p.click('#boletim-teste')
+    p.wait_for_selector('#boletim-teste:enabled')
+    assert testes == [dict(telefone='11999999999')] and not posts
+    p.route('**' + API + '/boletim/grupos', lambda route: route.fulfill(status=502, json=dict(message='Sem conexão')))
+    p.click('#boletim-atualizar')
+    p.wait_for_selector('#boletim-estado:text("Sem conexão")')
+    assert p.is_checked('#boletim-grupos input[value="456@g.us"]')
+    p.click('#saveButton')
+    p.wait_for_selector('#review-changes', state='hidden')
+    assert posts == [dict(WEEKLY_WHATSAPP_GROUPS='654@newsletter, 456@g.us', WEEKLY_WHATSAPP_PRIVATE=True)]

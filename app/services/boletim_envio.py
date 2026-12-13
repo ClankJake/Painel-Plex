@@ -1,4 +1,4 @@
-"""Destinos explícitos do boletim. Nunca usa os contatos individuais dos perfis."""
+"""Destinos do boletim. O envio privado exige ativação explícita."""
 import base64
 import json
 import logging
@@ -8,6 +8,7 @@ from io import BytesIO
 import requests
 from flask_babel import gettext as _
 
+from . import boletim_whatsapp
 from .notifier_manager import HTTP_TIMEOUT
 
 logger = logging.getLogger(__name__)
@@ -22,9 +23,7 @@ def destinos(config):
     if config.get('TELEGRAM_ENABLED') is True and config.get('TELEGRAM_BOT_TOKEN'):
         for chat in _lista(config.get('WEEKLY_TELEGRAM_CHATS', '')):
             yield 'Telegram', chat
-    if (config.get('WHATSAPP_ENABLED') is True and config.get('WHATSAPP_API_URL')
-            and config.get('WHATSAPP_PROVIDER', 'evolution') in ('evolution', 'gowa', 'waha')
-            and (config.get('WHATSAPP_PROVIDER', 'evolution') != 'evolution' or config.get('WHATSAPP_INSTANCE'))):
+    if boletim_whatsapp.disponivel(config):
         for grupo in _lista(config.get('WEEKLY_WHATSAPP_GROUPS', '')):
             yield 'WhatsApp', grupo
     if (config.get('DISCORD_ENABLED') is True and config.get('WEEKLY_DISCORD') is True
@@ -36,18 +35,19 @@ def destinos(config):
 
 
 def validar(config):
-    for campo in ('WEEKLY_ENABLED', 'WEEKLY_DISCORD', 'WEEKLY_WEBHOOK'):
+    for campo in ('WEEKLY_ENABLED', 'WEEKLY_DISCORD', 'WEEKLY_WEBHOOK', 'WEEKLY_WHATSAPP_PRIVATE'):
         if not isinstance(config.get(campo, False), bool):
             return _('Confira as opções do boletim semanal.')
     for campo, formato, erro in (
         ('WEEKLY_TELEGRAM_CHATS', r'-[0-9]+|@[A-Za-z0-9_]{5,32}', _('Confira os grupos ou canais do Telegram.')),
-        ('WEEKLY_WHATSAPP_GROUPS', r'[0-9]+(?:-[0-9]+)?@g\.us|[0-9]+@newsletter',
+        ('WEEKLY_WHATSAPP_GROUPS', boletim_whatsapp.DESTINO,
          _('Confira os IDs dos grupos ou canais do WhatsApp.')),
     ):
         valor = config.get(campo, '')
         if not isinstance(valor, str) or any(not re.fullmatch(formato, v) for v in _lista(valor)):
             return erro
-    if config.get('WEEKLY_ENABLED') and not any(destinos(config)):
+    privados = config.get('WEEKLY_WHATSAPP_PRIVATE') is True and boletim_whatsapp.disponivel(config)
+    if config.get('WEEKLY_ENABLED') and not privados and not any(destinos(config)):
         return _('Selecione pelo menos um destino com o canal ativo em Notificações.')
     return None
 
@@ -76,23 +76,52 @@ def _enviar(notificador, config, canal, destino, imagem, legenda):
     elif canal == 'WhatsApp':
         url, headers, payload = notificador._build_whatsapp_media_request(config, destino, legenda, None)
         provedor = config.get('WHATSAPP_PROVIDER', 'evolution')
+        # O construtor já aplica o sufixo correto para telefones individuais.
         if provedor == 'gowa':
             headers.pop('Content-Type', None)
             if config.get('WHATSAPP_INSTANCE'):
                 headers['X-Device-Id'] = config['WHATSAPP_INSTANCE']
-            _post(url, headers=headers, data={'phone': destino, 'caption': legenda}, files={'image': anexo})
+            telefone = destino if '@' in destino else payload['phone']
+            _post(url, headers=headers, data={'phone': telefone, 'caption': legenda}, files={'image': anexo})
         else:
             dados = base64.b64encode(imagem).decode('ascii')
             if provedor == 'waha':
-                payload.update(chatId=destino, file=dict(data=dados, mimetype='image/jpeg', filename=ARQUIVO))
+                if '@' in destino:
+                    payload['chatId'] = destino
+                payload['file'] = dict(data=dados, mimetype='image/jpeg', filename=ARQUIVO)
             else:
                 payload.update(media=dados, mimetype='image/jpeg', fileName=ARQUIVO)
             _post(url, headers=headers, json=payload)
 
 
+def enviar_teste(notificador, config, numero, imagem, legenda):
+    # Nunca expandir os destinos agendados em um teste.
+    _enviar(notificador, config, 'WhatsApp', numero, imagem, '[TESTE] ' + legenda)
+
+
+def _entregas(notificador, config):
+    yield from destinos(config)
+    if config.get('WEEKLY_WHATSAPP_PRIVATE') is not True or not boletim_whatsapp.disponivel(config):
+        return
+    from .. import extensions
+    try:
+        numeros = extensions.data_manager.telefones_do_boletim(config)
+    except Exception:
+        logger.warning('Falha ao consultar destinatários privados do boletim.')
+        return
+    try:
+        intervalo = max(0, float(config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
+    except (TypeError, ValueError):
+        intervalo = 0.2
+    for i, numero in enumerate(numeros):
+        if i and intervalo:
+            notificador._sleep(intervalo)
+        yield 'WhatsApp', numero
+
+
 def enviar_boletim(notificador, config, imagem, legenda):
     entregues = 0
-    for canal, destino in destinos(config):
+    for canal, destino in _entregas(notificador, config):
         try:
             _enviar(notificador, config, canal, destino, imagem, legenda)
             entregues += 1
