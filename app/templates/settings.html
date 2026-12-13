@@ -3,7 +3,7 @@
 {% block title %}{{ _('Configurações') }} - {{ app_title }}{% endblock %}
 
 {% block extra_head %}
-<script type="importmap">{{ {'imports': importacoes}|tojson }}</script>
+<script type="importmap" nonce="{{ csp_nonce }}">{{ {'imports': importacoes}|tojson }}</script>
 <style>
     #save-bar:not([data-pending]) { display: none; }
     #settingsForm .settings-match { outline: 3px solid #eab308; outline-offset: 3px; }
@@ -225,7 +225,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='dist/socket.io.min.js') }}"></script>
 <script id="settings-script"
     type="module"
     src="{{ url_for('static', filename='js/settings.js') }}"
@@ -388,7 +387,7 @@
     data-i18n-saving-templates="{{ _('Salvando templates...') }}"
 ></script>
 
-<script>
+<script nonce="{{ csp_nonce }}">
     // Script rápido de Fallback para fechar o Modal caso o handlers.js demore
     document.getElementById('btnFooterCloseHelp').addEventListener('click', function() {
         document.getElementById('placeholderHelpModal').classList.add('hidden');

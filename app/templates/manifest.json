@@ -1,7 +1,9 @@
 {
-  "name": "{{ app_title }}",
-  "short_name": "{{ app_title }}",
+  "name": {{ app_title | tojson }},
+  "short_name": {{ app_title | tojson }},
   "description": "Uma aplicação para gerir o seu servidor Plex.",
+  "id": "/",
+  "scope": "/",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#111827",

@@ -321,8 +321,13 @@ class ChavesDaSubscricaoPush(BaseModel):
     @validator('p256dh')
     def validar_p256dh(cls, v):
         bruto = cls._bytes_da_chave(v, 'p256dh', 65)
+        from cryptography.hazmat.primitives.asymmetric import ec
         if bruto[0] != 0x04:
             raise ValueError("A chave pública do navegador não é um ponto não comprimido.")
+        try:
+            ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), bruto)
+        except ValueError:
+            raise ValueError("Chave pública do aparelho inválida.") from None
         return v.strip()
 
     @validator('auth')
@@ -344,6 +349,8 @@ class SubscricaoPushSchema(BaseModel):
     keys: ChavesDaSubscricaoPush
     # Como a pessoa reconhece este aparelho na lista ("Chrome no Android").
     device_label: Optional[str] = Field(None, max_length=120)
+    previous_endpoint: Optional[str] = Field(None, min_length=12, max_length=512)
+    sync: bool = False
 
     @validator('endpoint')
     def validar_endpoint(cls, v):

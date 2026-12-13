@@ -1,225 +1,240 @@
-// app/static/js/push.js
-//
-// As notificações que chegam ao aparelho mesmo com o painel fechado.
-//
-// O que este ficheiro faz é pouco e tem uma ordem que importa:
-//   1. confirmar que este navegador suporta push (nem todos suportam);
-//   2. pedir permissão à pessoa, e só quando ela clica no botão — pedi-la ao
-//      abrir a página faz o Chrome bloquear o pedido para sempre nesse site;
-//   3. subscrever no serviço de push do navegador com a chave pública do painel;
-//   4. mandar essa subscrição ao painel, que é quem a vai usar para entregar.
-//
-// ⚠️ **No iPhone e no iPad isto só existe depois de o painel ser adicionado à
-// tela de início.** O Safari não expõe o `PushManager` numa aba normal, por
-// mais permissões que se peçam — e o sintoma, sem o aviso, é um botão que
-// simplesmente não aparece e ninguém sabe porquê.
+// Web Push é habilitado pelas APIs do navegador. O nome do aparelho é apenas uma etiqueta.
+const SYNC_KEY = 'push:ultima-sincronia';
+const DAY = 86400000;
+const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
-import { fetchAPI, showToast } from './utils.js';
-
-/** Converte a chave pública VAPID (base64 de URL) para os bytes que o navegador pede. */
-function chaveParaBytes(base64UrlSemPreenchimento) {
-    const preenchimento = '='.repeat((4 - (base64UrlSemPreenchimento.length % 4)) % 4);
-    const base64 = (base64UrlSemPreenchimento + preenchimento).replace(/-/g, '+').replace(/_/g, '/');
-    const bruto = window.atob(base64);
-    return Uint8Array.from(bruto, (c) => c.charCodeAt(0));
+function etiqueta() {
+    const ua = navigator.userAgent;
+    const navegadores = [
+        [/Edg(?:A|iOS)?\//, 'Edge'], [/SamsungBrowser\//, 'Samsung Internet'],
+        [/OPR\/|OPiOS\//, 'Opera'], [/Vivaldi\//, 'Vivaldi'],
+        [/Firefox\/|FxiOS\//, 'Firefox'], [/Chrome\/|CriOS\//, 'Chrome'],
+        [/Safari\//, 'Safari'],
+    ];
+    const navegador = navegadores.find(([regex]) => regex.test(ua))?.[1];
+    const sistema = iOS ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows'
+        : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+    return [navegador, sistema].filter(Boolean).join(' · ') || null;
 }
 
-/** Um nome curto para a pessoa reconhecer o aparelho na lista. */
-function etiquetaDoAparelho() {
-    const ua = navigator.userAgent || '';
-    const navegador = /Edg\//.test(ua) ? 'Edge'
-        : /OPR\//.test(ua) ? 'Opera'
-        : /Chrome\//.test(ua) ? 'Chrome'
-        : /Firefox\//.test(ua) ? 'Firefox'
-        : /Safari\//.test(ua) ? 'Safari' : null;
-    const sistema = /Android/.test(ua) ? 'Android'
-        : /iPhone|iPad|iPod/.test(ua) ? 'iOS'
-        : /Windows/.test(ua) ? 'Windows'
-        : /Mac OS X/.test(ua) ? 'macOS'
-        : /Linux/.test(ua) ? 'Linux' : null;
-    if (navegador && sistema) return `${navegador} no ${sistema}`;
-    return navegador || sistema || null;
+function bytes(chave) {
+    const base64 = chave.replace(/-/g, '+').replace(/_/g, '/');
+    return Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), c => c.charCodeAt(0));
 }
 
-/** O painel está instalado na tela de início? É o que o iOS exige para haver push. */
-function estaInstalado() {
-    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+function base64url(buffer) {
+    return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-    const scriptTag = document.getElementById('push-script');
-    if (!scriptTag) return;
-
-    const i18n = {
-        ativar: scriptTag.dataset.i18nAtivar || 'Ativar notificações neste aparelho',
-        desativar: scriptTag.dataset.i18nDesativar || 'Desativar notificações neste aparelho',
-        ativando: scriptTag.dataset.i18nAtivando || 'Ativando...',
-        ativadas: scriptTag.dataset.i18nAtivadas || 'Este aparelho vai avisar sobre pagamentos e pedidos.',
-        bloqueadas: scriptTag.dataset.i18nBloqueadas || 'As notificações estão bloqueadas nas configurações do navegador.',
-        falhou: scriptTag.dataset.i18nFalhou || 'Não foi possível ativar as notificações. Tente de novo.',
-        instalar: scriptTag.dataset.i18nInstalar || 'No iPhone, adicione o painel à tela de início para receber notificações.',
+function dadosInscricao(inscricao) {
+    const json = inscricao.toJSON?.() || {};
+    const chave = nome => json.keys?.[nome] || base64url(inscricao.getKey(nome));
+    return {
+        endpoint: inscricao.endpoint,
+        keys: { p256dh: chave('p256dh'), auth: chave('auth') },
+        device_label: etiqueta(),
     };
-    const urls = {
-        subscribe: scriptTag.dataset.urlSubscribe,
-        unsubscribe: scriptTag.dataset.urlUnsubscribe,
-    };
-    const chavePublica = scriptTag.dataset.chavePublica || '';
-    const ativoNoPainel = scriptTag.dataset.ativo === 'true';
+}
 
+function comPrazo(promise) {
+    let timer;
+    const limite = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), 10000);
+    });
+    return Promise.race([promise, limite]).finally(() => clearTimeout(timer));
+}
+
+async function enviar(url, dados) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+        const resposta = await fetch(url, {
+            method: 'POST', credentials: 'same-origin', redirect: 'error',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal, body: JSON.stringify(dados),
+        });
+        const json = await resposta.json();
+        if (resposta.status === 409 && json.code === 'account_changed') return json;
+        if (!resposta.ok || !json.success) throw new Error('push');
+        return json;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Navegadores com a assinatura antiga chamam o callback e não retornam uma Promise.
+function permissao() {
+    if (Notification.permission === 'granted') return Promise.resolve('granted');
+    return new Promise((resolve, reject) => {
+        const pedido = Notification.requestPermission(resolve);
+        pedido?.then(resolve, reject);
+    });
+}
+
+async function identificador(conta, inscricao) {
+    // A sincronização diária vale para uma conta e inscrição específicas.
+    // Nunca gravar o endereço de entrega ou as chaves em localStorage.
+    if (!crypto.subtle) return null;
+    const texto = JSON.stringify([conta, inscricao.endpoint, inscricao.keys.p256dh]);
+    return base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto)));
+}
+
+function sincronizada(id) {
+    try {
+        const salvo = JSON.parse(localStorage.getItem(SYNC_KEY));
+        if (salvo?.endpoint) localStorage.removeItem(SYNC_KEY); // formato anterior
+        const idade = Date.now() - salvo?.quando;
+        return id && salvo?.id === id && idade >= 0 && idade < DAY;
+    } catch { return false; }
+}
+
+function memorizar(id) {
+    try {
+        if (id) localStorage.setItem(SYNC_KEY, JSON.stringify({ id, quando: Date.now() }));
+        else localStorage.removeItem(SYNC_KEY);
+    } catch { /* Sem armazenamento, reconcilia no próximo carregamento. */ }
+}
+
+function iniciar() {
+    const cfg = document.getElementById('push-script')?.dataset;
     const linha = document.getElementById('push-row');
+    if (!linha || cfg?.ativo !== 'true' || !cfg.chavePublica) return;
     const botao = document.getElementById('push-toggle');
     const rotulo = document.getElementById('push-toggle-text');
     const dica = document.getElementById('push-hint');
-    if (!linha || !botao || !rotulo) return;
+    const teste = document.getElementById('push-test');
+    const status = document.getElementById('push-status');
+    let registo;
+    let atual;
+    let ocupado = false;
+    let acao;
 
-    const suportado = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-
-    // Sem suporte, o botão não aparece — menos no iPhone por instalar, onde a
-    // ausência TEM explicação e a explicação é acionável.
-    if (!ativoNoPainel || !chavePublica) return;
-    if (!suportado) {
-        const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
-        if (iOS && !estaInstalado()) {
-            linha.classList.remove('hidden');
-            botao.classList.add('hidden');
-            if (dica) dica.textContent = i18n.instalar;
-        }
-        return;
+    function mostrar(estado, texto, proxima, mensagem = '') {
+        status.textContent = estado;
+        status.dataset.active = String(proxima === desativar);
+        acao = proxima;
+        rotulo.textContent = texto;
+        botao.classList.toggle('hidden', !proxima);
+        botao.disabled = !proxima || ocupado;
+        teste.classList.toggle('hidden', proxima !== desativar);
+        dica.textContent = mensagem;
     }
 
-    linha.classList.remove('hidden');
+    const indisponivel = mensagem => mostrar(cfg.i18nUnavailable, '', null, mensagem);
+    const desligado = mensagem => mostrar(cfg.i18nOff, cfg.i18nAtivar, ativar, mensagem);
+    const ligado = mensagem => mostrar(cfg.i18nOn, cfg.i18nDesativar, desativar, mensagem || cfg.i18nAtivadas);
+    const bloqueado = () => mostrar(cfg.i18nBlocked, '', null, cfg.i18nBloqueadas);
+    const pendente = () => mostrar(cfg.i18nPending, cfg.i18nResync, () => sincronizar(true), cfg.i18nFailedSync);
 
-    function desenhar(subscrito, mensagem) {
-        rotulo.textContent = subscrito ? i18n.desativar : i18n.ativar;
-        botao.disabled = false;
-        if (dica) dica.textContent = mensagem || (subscrito ? i18n.ativadas : '');
-    }
-
-    async function registoDoServiceWorker() {
-        // `ready` só resolve quando há um service worker ATIVO a controlar a
-        // página. Numa primeira visita ele ainda está a instalar, e subscrever
-        // antes disso rejeita sem explicação.
-        return navigator.serviceWorker.ready;
-    }
-
-    async function subscricaoAtual() {
-        const registo = await registoDoServiceWorker();
-        return registo.pushManager.getSubscription();
-    }
-
-    /**
-     * Manda a subscrição ao painel.
-     *
-     * É chamada também no arranque, quando já há permissão: a subscrição vive
-     * no navegador e a linha vive na base de dados do painel. Um restauro de
-     * backup apagava a segunda e deixava a primeira — o navegador convencido
-     * de que estava tudo ligado, o painel sem para onde entregar.
-     */
-    async function guardarNoPainel(subscricao) {
-        const dados = subscricao.toJSON();
-        await fetchAPI(urls.subscribe, 'POST', {
-            endpoint: dados.endpoint,
-            keys: { p256dh: dados.keys.p256dh, auth: dados.keys.auth },
-            device_label: etiquetaDoAparelho(),
-        });
-        marcarSincronizado(dados.endpoint);
-    }
-
-    // ⚠️ A reconciliação é BARATA mas não é grátis: um pedido por página vista
-    // gastava o limite de ritmo da rota a meio de uma sessão de trabalho normal,
-    // e a partir daí respondia 429. Uma vez por dia por aparelho chega para
-    // apanhar uma base de dados restaurada.
-    const CHAVE_SINCRONIA = 'push:ultima-sincronia';
-    const INTERVALO_DA_SINCRONIA = 24 * 60 * 60 * 1000;
-
-    function precisaDeSincronizar(endpoint) {
+    async function executar(tarefa) {
+        if (ocupado || !tarefa) return;
+        ocupado = true;
+        botao.disabled = teste.disabled = true;
+        linha.setAttribute('aria-busy', 'true');
         try {
-            const guardado = JSON.parse(localStorage.getItem(CHAVE_SINCRONIA) || 'null');
-            if (!guardado || guardado.endpoint !== endpoint) return true;
-            return (Date.now() - guardado.quando) > INTERVALO_DA_SINCRONIA;
-        } catch (e) {
-            // Sem localStorage (janela anónima, dados bloqueados) sincroniza-se
-            // sempre: é o comportamento correto, só menos eficiente.
-            return true;
+            await tarefa();
+        } catch {
+            if (Notification.permission === 'denied') bloqueado();
+            else if (tarefa === testar) ligado(cfg.i18nTestFailed);
+            else if (tarefa === desativar) ligado(cfg.i18nDisableFailed);
+            else if (tarefa === verificar) mostrar(cfg.i18nPending, cfg.i18nRetry, verificar, cfg.i18nWorker);
+            else if (atual) pendente();
+            else desligado(cfg.i18nFalhou);
+        } finally {
+            ocupado = false;
+            botao.disabled = !acao;
+            teste.disabled = false;
+            linha.setAttribute('aria-busy', 'false');
         }
     }
 
-    function marcarSincronizado(endpoint) {
-        try {
-            localStorage.setItem(CHAVE_SINCRONIA, JSON.stringify({ endpoint, quando: Date.now() }));
-        } catch (e) {
-            /* não há onde guardar; volta a sincronizar na próxima página */
+    async function desconectar() {
+        memorizar(null);
+        if (!await atual.unsubscribe() && await comPrazo(registo.pushManager.getSubscription())) {
+            throw new Error('unsubscribe');
         }
+        atual = null;
+    }
+
+    async function sincronizar(automatica = false) {
+        const dados = dadosInscricao(atual);
+        const id = await identificador(cfg.conta, dados);
+        if (automatica && sincronizada(id)) return ligado();
+        const resultado = await enviar(cfg.urlSubscribe, { ...dados, sync: automatica });
+        if (resultado.code === 'account_changed') {
+            await desconectar();
+            desligado(cfg.i18nChanged);
+            return;
+        }
+        memorizar(id);
+        ligado();
     }
 
     async function ativar() {
-        botao.disabled = true;
-        rotulo.textContent = i18n.ativando;
-
-        const permissao = await Notification.requestPermission();
-        if (permissao !== 'granted') {
-            desenhar(false, i18n.bloqueadas);
-            return;
-        }
-
-        const registo = await registoDoServiceWorker();
-        const subscricao = await registo.pushManager.subscribe({
-            // Sem isto o Chrome recusa a subscrição: ele exige o compromisso de
-            // que toda a mensagem entregue vai ser mostrada à pessoa.
-            userVisibleOnly: true,
-            applicationServerKey: chaveParaBytes(chavePublica),
+        rotulo.textContent = cfg.i18nAtivando;
+        // O pedido precisa ocorrer no próprio clique, antes de qualquer consulta assíncrona.
+        const resposta = await permissao();
+        if (resposta === 'denied') return bloqueado();
+        if (resposta !== 'granted') return desligado(cfg.i18nDismissed);
+        atual = await registo.pushManager.subscribe({
+            userVisibleOnly: true, applicationServerKey: bytes(cfg.chavePublica),
         });
-        await guardarNoPainel(subscricao);
-        desenhar(true);
-        showToast(i18n.ativadas, 'success');
+        await sincronizar();
     }
 
     async function desativar() {
-        botao.disabled = true;
-        const subscricao = await subscricaoAtual();
-        if (subscricao) {
-            // Primeiro o painel, depois o navegador: se a ordem fosse ao
-            // contrário e o pedido falhasse, ficava uma linha a entregar para
-            // uma subscrição que já não existe — e ninguém a podia apagar,
-            // porque o endereço tinha-se perdido com ela.
-            await fetchAPI(urls.unsubscribe, 'POST', { endpoint: subscricao.endpoint });
-            await subscricao.unsubscribe();
-        }
-        desenhar(false);
+        await enviar(cfg.urlUnsubscribe, { endpoint: atual.endpoint });
+        await desconectar();
+        desligado();
     }
 
-    botao.addEventListener('click', async () => {
-        try {
-            const subscricao = await subscricaoAtual();
-            if (subscricao) {
-                await desativar();
-            } else {
-                await ativar();
-            }
-        } catch (erro) {
-            console.error('Falha ao mudar o estado das notificações push:', erro);
-            desenhar(false, i18n.falhou);
-            showToast(i18n.falhou, 'error');
-        }
-    });
+    async function testar() {
+        dica.textContent = cfg.i18nSending;
+        const resultado = await enviar(cfg.urlTest, { endpoint: atual.endpoint });
+        ligado(resultado.message);
+    }
 
-    // Estado inicial, e a reconciliação silenciosa com o painel.
-    (async () => {
-        try {
-            if (Notification.permission === 'denied') {
-                desenhar(false, i18n.bloqueadas);
-                botao.disabled = true;
-                return;
-            }
-            const subscricao = await subscricaoAtual();
-            desenhar(Boolean(subscricao));
-            if (subscricao && precisaDeSincronizar(subscricao.endpoint)) {
-                // Uma falha aqui não é da pessoa e não a deve incomodar: fica
-                // no console, e o botão continua a dizer a verdade.
-                guardarNoPainel(subscricao).catch((e) => console.warn('Push não reconciliado:', e));
-            }
-        } catch (erro) {
-            console.warn('Não foi possível ler o estado das notificações push:', erro);
+    async function verificar() {
+        if (Notification.permission === 'denied') return bloqueado();
+        registo = await comPrazo(navigator.serviceWorker.ready);
+        const manager = registo?.pushManager;
+        if (!manager?.getSubscription || !manager.subscribe) return indisponivel(cfg.i18nUnsupported);
+        atual = await comPrazo(manager.getSubscription());
+        if (!atual) {
+            memorizar(null);
+            return desligado();
         }
-    })();
-});
+        const chave = atual.options?.applicationServerKey;
+        if ((chave && base64url(chave) !== base64url(bytes(cfg.chavePublica)))
+                || (atual.expirationTime && atual.expirationTime <= Date.now())) {
+            await enviar(cfg.urlUnsubscribe, { endpoint: atual.endpoint });
+            await desconectar();
+            return desligado(cfg.i18nChanged);
+        }
+        try { await sincronizar(true); } catch { pendente(); }
+    }
+
+    linha.classList.remove('hidden');
+    if (!window.isSecureContext) return indisponivel(cfg.i18nInsecure);
+    const instalado = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    if (iOS && !instalado) return indisponivel(cfg.i18nInstalar);
+    if (!navigator.serviceWorker || !window.Notification?.requestPermission) return indisponivel(cfg.i18nUnsupported);
+
+    mostrar(cfg.i18nChecking, '', null);
+    botao.addEventListener('click', () => executar(acao));
+    teste.addEventListener('click', () => executar(testar));
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) executar(verificar);
+    });
+    navigator.serviceWorker.addEventListener('message', event => {
+        if (event.data?.type === 'push-subscription-changed') executar(verificar);
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) executar(verificar);
+    });
+    executar(verificar);
+}
+
+document.addEventListener('DOMContentLoaded', iniciar);

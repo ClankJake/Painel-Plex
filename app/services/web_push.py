@@ -114,13 +114,23 @@ def endpoint_permitido(endpoint) -> bool:
     """
     from ..utils.url_safety import match_domain
 
+    if not isinstance(endpoint, str) or not endpoint or len(endpoint) > 512:
+        return False
+    if not endpoint.isascii() or any(ord(c) <= 32 or ord(c) == 127 or c in '\\#' for c in endpoint):
+        return False
     try:
-        partes = urlsplit((endpoint or '').strip())
+        partes = urlsplit(endpoint)
+        if partes.scheme != 'https' or not partes.hostname or partes.username is not None:
+            return False
+        # Portas alternativas só para os serviços que o operador configurou.
+        port = partes.port
+        if partes.netloc.endswith(':') or port == 0:
+            return False
+        if match_domain(partes.hostname, SERVICOS_DE_PUSH):
+            return port in (None, 443)
+        return match_domain(partes.hostname, hosts_de_push()) is not None
     except ValueError:
         return False
-    if partes.scheme != 'https':
-        return False
-    return match_domain(partes.hostname, hosts_de_push()) is not None
 
 
 class PushExpirado(Exception):
@@ -152,9 +162,9 @@ def de_b64url(texto) -> bytes:
     if isinstance(texto, bytes):
         bruto = texto
     else:
-        bruto = str(texto or '').strip().encode('ascii', 'ignore')
+        bruto = str(texto or '').strip().encode('ascii')
     bruto = bruto.replace(b'+', b'-').replace(b'/', b'_').rstrip(b'=')
-    return base64.urlsafe_b64decode(bruto + b'=' * (-len(bruto) % 4))
+    return base64.b64decode(bruto + b'=' * (-len(bruto) % 4), altchars=b'-_', validate=True)
 
 
 def _hkdf(sal: bytes, ikm: bytes, info: bytes, tamanho: int) -> bytes:
@@ -214,8 +224,11 @@ def publica_de(privada) -> str:
 def _origem_de(endpoint: str) -> str:
     partes = urlsplit(endpoint)
     if not partes.scheme or not partes.netloc:
-        raise PushRecusado(f"Endereço de push inválido: {endpoint[:40]}")
-    return f"{partes.scheme}://{partes.netloc}"
+        raise PushRecusado("Endereço de push inválido.")
+    origem = partes.hostname
+    if partes.port and partes.port != 443:
+        origem = f"{origem}:{partes.port}"
+    return f"{partes.scheme}://{origem}"
 
 
 def cabecalho_vapid(endpoint: str, privada, assunto: str, agora=None) -> str:
@@ -329,10 +342,7 @@ def enviar(subscricao: dict, payload: dict, privada, assunto: str, ttl: int = 86
     # porque uma linha pode ter entrado na tabela por outro caminho: um backup
     # restaurado de antes desta versão, ou um INSERT à mão.
     if not endpoint_permitido(endpoint):
-        raise PushRecusado(
-            "O endereço de entrega não é de um serviço de push conhecido "
-            f"({urlsplit(endpoint).hostname})."
-        )
+        raise PushRecusado("Serviço de push não autorizado.")
 
     corpo = cifrar(
         json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8'),
@@ -349,18 +359,14 @@ def enviar(subscricao: dict, payload: dict, privada, assunto: str, ttl: int = 86
 
     try:
         resposta = (sessao or _sessao()).post(
-            endpoint, data=corpo, headers=cabecalhos, timeout=TEMPO_LIMITE
+            endpoint, data=corpo, headers=cabecalhos, timeout=TEMPO_LIMITE, allow_redirects=False
         )
     except requests.RequestException as e:
-        raise PushRecusado(f"Falha de rede ao entregar o push: {e}") from e
+        raise PushRecusado(f"Falha de rede ao entregar o push ({type(e).__name__}).") from None
 
     if resposta.status_code in (404, 410):
         raise PushExpirado(f"Subscrição já não existe ({resposta.status_code}).")
-    if resposta.status_code >= 300:
-        # O corpo da resposta traz a razão (chave VAPID errada, payload grande
-        # demais); é curto, e sem ele o log não diz nada acionável.
-        raise PushRecusado(
-            f"O serviço de push respondeu {resposta.status_code}: "
-            f"{(resposta.text or '')[:200]}"
-        )
+    if not 200 <= resposta.status_code < 300:
+        # O corpo de erro do provedor pode incluir o endereço de entrega.
+        raise PushRecusado(f"O serviço de push respondeu {resposta.status_code}.")
     return resposta.status_code

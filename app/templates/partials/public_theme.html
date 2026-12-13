@@ -1,5 +1,5 @@
 {# Páginas públicas usam a mesma preferência do painel. #}
-<script>
+<script nonce="{{ csp_nonce }}">
     (() => {
         const system = window.matchMedia('(prefers-color-scheme: dark)');
         const root = document.documentElement;

@@ -136,6 +136,6 @@
     data-i18n-hide-password="{{ _('Esconder a senha') }}"
 ></script>
 
-<script>document.getElementById('current-year').textContent = new Date().getFullYear();</script>
+<script nonce="{{ csp_nonce }}">document.getElementById('current-year').textContent = new Date().getFullYear();</script>
 </body>
 </html>

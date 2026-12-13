@@ -286,6 +286,15 @@ class TestTraducao:
 
 
 class TestTerminar:
+    def test_erro_de_comunicacao_nao_confirma_o_corte(self, provider, monkeypatch):
+        sessao = SessaoFalsa(session_key="1", session=type("S", (), {"id": "interno"})())
+
+        def falha(reason):
+            raise ConnectionError('Servidor indisponível')
+
+        monkeypatch.setattr(sessao, 'stop', falha)
+        assert provider.terminate(provider._traduzir(sessao), "motivo") is False
+
     def test_encerra_a_sessao_com_o_motivo(self, provider):
         sessao = SessaoFalsa(session_key="1", session=type("S", (), {"id": "interno"})())
 

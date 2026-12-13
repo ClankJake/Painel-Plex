@@ -667,8 +667,8 @@
                     </div>
 
                     <div class="p-4 rounded-xl border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
-                        <p>{{ _('O navegador só permite notificações em sites com HTTPS — preencha o Endereço Base da Aplicação nas Configurações Gerais com um endereço https.') }}</p>
-                        <p>{{ _('No iPhone e no iPad, a pessoa precisa adicionar o painel à tela de início antes de conseguir ativar.') }}</p>
+                        <p>{{ _('Acesse o painel por HTTPS e informe o endereço público em Configurações Gerais. Após salvar, atualize a página e abra o sino para ativar o aparelho.') }}</p>
+                        <p>{{ _('No iPhone ou iPad com iOS 16.4 ou superior, adicione o painel à tela de início e abra pelo ícone.') }}</p>
                     </div>
 
                     <div class="disablable-input pl-1 space-y-6">
@@ -708,12 +708,12 @@
                         <div>
                             <label for="PUSH_VAPID_SUBJECT" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('Contato de quem envia (opcional)') }}</label>
                             <input type="text" id="PUSH_VAPID_SUBJECT" placeholder="mailto:voce@exemplo.com" class="block w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-pink-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">{{ _('É por aqui que o serviço de push do navegador entra em contato se algo der errado. Em branco, o painel usa o Endereço Base da Aplicação.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2">{{ _('Informe um contato mailto: ou a URL HTTPS do responsável. Em branco, o painel usa a origem HTTPS pública configurada, se disponível.') }}</p>
                         </div>
 
-                        <div class="flex items-center gap-3">
+                        <div class="flex flex-col items-start sm:flex-row sm:items-center gap-3">
                             <button type="button" id="testPush" class="btn bg-pink-600 hover:bg-pink-500 text-white px-4 py-2.5 text-sm font-semibold whitespace-nowrap flex-shrink-0">{{ _('Enviar Teste') }}</button>
-                            <p class="text-xs text-gray-500 dark:text-gray-400">{{ _('Manda uma notificação para os aparelhos onde você já ativou. Salve as configurações antes de testar.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400">{{ _('O teste envia um aviso a todos os aparelhos da sua conta. Para testar somente este, use o sino.') }}</p>
                         </div>
 
                         <div class="p-4 rounded-xl border border-gray-200 dark:border-gray-700/50 bg-gray-50/50 dark:bg-gray-800/30">

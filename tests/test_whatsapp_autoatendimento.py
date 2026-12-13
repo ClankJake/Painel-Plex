@@ -231,7 +231,7 @@ def test_configuracao_no_painel(client, gowa, config_file):
     assert b'WHATSAPP_GOWA_BUTTONS' in pagina.data
     # Mesmo se o PWA ainda servir handlers.js da versão anterior, o import
     # relativo de config.js deve carregar os campos da versão do formulário.
-    mapa = re.search(r'<script type="importmap">(.*?)</script>', pagina.get_data(as_text=True), re.S)
+    mapa = re.search(r'<script type="importmap" nonce="[^"]+">(.*?)</script>', pagina.get_data(as_text=True), re.S)
     assert mapa is not None
     campos = '/static/js/settings_modules/config.js'
     url_campos = json.loads(mapa[1])['imports'][campos]

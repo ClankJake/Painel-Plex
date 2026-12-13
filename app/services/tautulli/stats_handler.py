@@ -494,7 +494,7 @@ class StatsHandler:
                     if user_id not in user_stats:
                         user_stats[user_id] = {"plays": 0, "total_duration": 0, "username": item.get("user")}
                     user_stats[user_id]["plays"] += 1
-                    user_stats[user_id]["total_duration"] += item.get("duration", 0)
+                    user_stats[user_id]["total_duration"] += max(0, _safe_int_float(item.get("duration")))
 
             # 🎮 Nível/XP: busca em lote (1 única query) os perfis de todos os utilizadores
             # que aparecem no leaderboard, para anexar o ícone/nome do nível ao lado do nome.
@@ -554,7 +554,13 @@ class StatsHandler:
             after_date_str = f"{year}-01-01"
             history_response = self.api.get_history(after=after_date_str, user_id=media_user_id)
             all_history = history_response.get('data', []) if isinstance(history_response, dict) else []
-            history = [item for item in all_history if start_ts <= item.get('date', 0) < end_ts]
+            history = []
+            for item in all_history:
+                if not isinstance(item, dict):
+                    continue
+                timestamp = _safe_int_float(item.get('date'))
+                if start_ts <= timestamp < end_ts:
+                    history.append({**item, 'date': timestamp, 'duration': max(0, _safe_int_float(item.get('duration')))})
 
             if not history:
                 return {"success": True, "year": year, "has_data": False, "wrapped": None}
@@ -586,7 +592,32 @@ class StatsHandler:
             top_genre = stats["genre_counts"].most_common(1)
             top_director = stats["director_counts"].most_common(1)
 
+            # Contar dias distintos em ordem cronológica também cobre anos bissextos.
+            dates = sorted(daily_duration)
+            first = last = start = previous = dates[0]
+            for day in dates[1:]:
+                if day - previous != timedelta(days=1):
+                    start = day
+                if day - start > last - first:
+                    first, last = start, day
+                previous = day
+
+            titles = [
+                {"title": title, "type": kind, "plays": count}
+                for kind, counter in (("movie", stats["top_movies"]), ("show", stats["top_shows"]))
+                for title, count in counter.items() if title
+            ]
+            titles.sort(key=lambda entry: (-entry["plays"], entry["title"].casefold()))
+            week = stats["weekly_activity_python"]
             wrapped_data = {
+                "longest_streak": {
+                    "days": (last - first).days + 1,
+                    "start": first.strftime('%d/%m'), "end": last.strftime('%d/%m'),
+                },
+                "top_titles": titles[:3],
+                "average_daily_minutes": round(stats["total_duration"] / (60 * len(dates))),
+                "favorite_weekday": week.index(max(week)) if max(week) else None,
+                "peak_month": monthly_duration.index(max(monthly_duration)) if max(monthly_duration) else None,
                 "username": username,
                 "total_hours": round(stats["total_duration"] / 3600, 1),
                 "total_plays": stats["plays"],
@@ -626,11 +657,9 @@ class StatsHandler:
                 wrapped_data["year_xp"] = int(year_xp)
 
             return {"success": True, "year": year, "has_data": True, "wrapped": wrapped_data}
-        except RequestException as e:
-            return {"success": False, "message": str(e)}
-        except Exception as e:
-            logger.error(f"Erro inesperado ao gerar o Plex Wrapped para o utilizador {media_user_id}: {e}", exc_info=True)
-            return {"success": False, "message": str(e)}
+        except Exception:
+            logger.exception("Erro ao gerar o Wrapped do utilizador %s", media_user_id)
+            return {"success": False, "message": _("Não foi possível carregar a retrospectiva.")}
 
     def _determine_wrapped_personality(self, stats: Dict[str, Any]) -> Dict[str, str]:
         """
@@ -761,8 +790,8 @@ class StatsHandler:
 
     def _process_history_item(self, item: Dict[str, Any], stats: Dict[str, Any], series_genre_cache: Dict[str, Any], recently_added_lookup: Optional[Dict[str, int]] = None) -> None:
         """Trata cada entrada do histórico alimentando as métricas parciais."""
-        dt = datetime.fromtimestamp(item.get('date', 0), tz=timezone.utc)
-        duration = item.get('duration', 0)
+        dt = datetime.fromtimestamp(_safe_int_float(item.get('date')), tz=timezone.utc)
+        duration = max(0, _safe_int_float(item.get('duration')))
         media_type = item.get("media_type")
 
         stats["plays"] += 1
@@ -788,7 +817,7 @@ class StatsHandler:
             added_at_ts = recently_added_lookup.get(rating_key)
             if added_at_ts:
                 window_hours = recently_added_lookup.get('_window_hours', 48)
-                watched_ts = item.get('date', 0)
+                watched_ts = _safe_int_float(item.get('date'))
                 elapsed_hours = (watched_ts - added_at_ts) / 3600
                 if 0 <= elapsed_hours <= window_hours:
                     stats["pioneer_count"] += 1

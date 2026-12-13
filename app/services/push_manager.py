@@ -18,9 +18,9 @@ entrega é isolada, e o pior que acontece é um aviso no log.
 """
 
 import logging
+from urllib.parse import urlsplit
 
 from ..config import load_or_create_config, save_app_config
-from ..utils.log_sanitizer import mask_link
 from . import web_push
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,21 @@ MAXIMO_DO_CORPO = 300
 # `APP_BASE_URL` nem assunto configurado, este endereço identifica o software —
 # é o que a norma pede (um contacto de quem envia), não um endereço de pessoa.
 ASSUNTO_PADRAO = 'https://github.com/ClankJake/Painel-Plex'
+
+
+def origem_seerr(link):
+    """Permite abrir pedidos somente no Seerr configurado, sem divulgar a configuração em outros avisos."""
+    if not isinstance(link, str) or not link.startswith(('https://', 'http://')):
+        return None
+    try:
+        base = urlsplit(load_or_create_config().get('OVERSEERR_URL') or '')
+        destino = urlsplit(link)
+        if (destino.scheme == base.scheme and destino.netloc == base.netloc
+                and destino.hostname and destino.username is None and '\\' not in destino.netloc):
+            return f'{base.scheme}://{base.netloc}'
+    except ValueError:
+        pass
+    return None
 
 
 def _cortar(texto, limite):
@@ -72,33 +87,26 @@ class PushManager:
         )
 
     def _assunto_do_jwt(self):
-        if self.assunto:
-            return self.assunto
-        base = (load_or_create_config().get('APP_BASE_URL') or '').strip().rstrip('/')
-        return base or ASSUNTO_PADRAO
+        # A Apple recusa um JWT que identifica o remetente como localhost.
+        origem = self.assunto or (load_or_create_config().get('APP_BASE_URL') or '').strip().rstrip('/')
+        if origem.startswith('mailto:') and '@' in origem:
+            return origem
+        try:
+            partes = urlsplit(origem)
+            if (partes.scheme == 'https' and partes.hostname and partes.username is None
+                    and partes.hostname not in ('localhost', '127.0.0.1', '::1')):
+                caminho = partes.path if self.assunto else ''
+                return f'https://{partes.netloc}{caminho}'
+        except ValueError:
+            pass
+        return ASSUNTO_PADRAO
 
     def garantir_chaves(self):
-        """Cria o par VAPID na primeira vez, e devolve a chave pública.
-
-        ⚠️ **Só gera quando NÃO HÁ nada utilizável.** A chave pública fica
-        registada no serviço de push no momento em que cada aparelho subscreve:
-        trocá-la invalida de uma vez todas as subscrições já feitas, e o sintoma
-        é toda a gente deixar de receber notificações sem ninguém dar por isso.
-        Por isso um par já existente nunca é substituído — nem sequer para o
-        "corrigir".
-        """
-        if self.chave_publica and web_push.chave_privada_valida(self._chave_privada):
-            # ⚠️ Um par DESEMPARELHADO (uma edição manual do config.json, um
-            # restauro a meio) responde 403 em cada envio e mais nada. Vale a
-            # pena repor a pública a partir da privada, que é a que os
-            # aparelhos já subscritos não conseguem ver.
+        """Preserva uma chave privada válida, mesmo após uma restauração parcial."""
+        if web_push.chave_privada_valida(self._chave_privada):
             correspondente = web_push.publica_de(self._chave_privada)
             if correspondente != self.chave_publica:
-                logger.warning(
-                    "As chaves VAPID no config.json não são do mesmo par. "
-                    "A chave pública foi reposta a partir da privada — os "
-                    "aparelhos subscritos antes disto vão ter de ser religados."
-                )
+                logger.warning("Chave pública VAPID ausente ou incompatível. Restaurando a partir da privada.")
                 self._guardar_chaves(correspondente, self._chave_privada)
             return self.chave_publica
 
@@ -117,7 +125,7 @@ class PushManager:
 
     # --- Subscrições -------------------------------------------------------
 
-    def registar(self, media_user_id, subscricao, device_label=None):
+    def registar(self, media_user_id, subscricao, device_label=None, *, sync=False, previous_endpoint=None):
         """Guarda o aparelho que acabou de aceitar receber notificações."""
         endpoint = (subscricao or {}).get('endpoint')
         chaves = (subscricao or {}).get('keys') or {}
@@ -126,10 +134,11 @@ class PushManager:
             raise ValueError("Inscrição incompleta: faltam o endereço ou as chaves.")
 
         return self.data_manager.registar_push_subscription(
-            media_user_id, endpoint, p256dh, auth, device_label=device_label)
+            media_user_id, endpoint, p256dh, auth, device_label=device_label,
+            sync=sync, previous_endpoint=previous_endpoint)
 
-    def remover(self, endpoint):
-        return self.data_manager.remover_push_subscription(endpoint)
+    def remover(self, endpoint, media_user_id):
+        return self.data_manager.remover_push_subscription(endpoint, media_user_id)
 
     def aparelhos_de(self, media_user_id=None):
         return self.data_manager.get_push_subscriptions(media_user_id)
@@ -151,7 +160,7 @@ class PushManager:
         try:
             aparelhos = self.data_manager.get_push_subscriptions(media_user_id)
         except Exception as e:
-            logger.warning(f"Não foi possível ler as subscrições push: {e}")
+            logger.warning("Falha ao ler inscrições push (%s)", type(e).__name__)
             return 0
 
         return self.entregar(aparelhos, titulo, corpo, url=url, tag=tag, urgencia=urgencia)
@@ -182,6 +191,9 @@ class PushManager:
         }
         if url:
             payload['url'] = url
+            origem = origem_seerr(url)
+            if origem:
+                payload['seerr_origin'] = origem
         if tag:
             # Notificações com a mesma etiqueta substituem-se no aparelho, em
             # vez de se empilharem: cinco pagamentos seguidos deixam um aviso,
@@ -204,22 +216,21 @@ class PushManager:
             # revogada) responde 410 para sempre. Deixá-la na tabela era um
             # erro no log por cada notificação, a cada pagamento, sem nada a
             # fazer sobre ele. Apaga-se: a pessoa volta a ligar quando quiser.
-            logger.info(
-                f"Subscrição push removida — o aparelho já não existe "
-                f"({mask_link(endpoint)})."
-            )
             try:
-                self.data_manager.remover_push_subscription(endpoint)
+                self.data_manager.remover_push_subscription(
+                    endpoint, aparelho.get('media_user_id'), auth=aparelho.get('auth'))
             except Exception as e:
-                logger.warning(f"Falha ao remover a subscrição push expirada: {e}")
+                logger.warning("Falha ao remover a inscrição expirada (%s)", type(e).__name__)
+            return False
+        except web_push.PushRecusado as e:
+            logger.warning("Entrega push recusada para o aparelho %s. %s", aparelho.get('id'), e)
             return False
         except Exception as e:
-            logger.warning(f"Notificação push não entregue a {mask_link(endpoint)}: {e}")
+            logger.warning("Falha ao enviar push para o aparelho %s (%s)", aparelho.get('id'), type(e).__name__)
             return False
 
         try:
             self.data_manager.marcar_push_entregue(endpoint)
         except Exception as e:
-            # A entrega ACONTECEU; falhar a anotar a data é irrelevante.
-            logger.debug(f"Não foi possível anotar a entrega do push: {e}")
+            logger.debug("Falha ao registrar entrega (%s)", type(e).__name__)
         return True

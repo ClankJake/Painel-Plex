@@ -48,6 +48,11 @@ const initializeConfigAndDOM = () => {
     });
 
     // Extração de URLs e Traduções injetados pelo backend no script tag
+    document.getElementById('requests-container')?.addEventListener('error', event => {
+        if (!event.target.matches('img[data-request-poster]')) return;
+        event.target.nextElementSibling.style.display = 'flex';
+        event.target.remove();
+    }, true);
     const configuracao = lerConfiguracaoDoScript('account-script');
     Object.assign(state.i18n, configuracao.i18n);
     Object.assign(state.urls, configuracao.urls);
@@ -374,7 +379,7 @@ function buildRequestCard(req) {
     const capa = req.poster_url
         ? `<img src="${escapeHTML(req.poster_url)}" alt="" loading="lazy"
                 class="w-14 h-20 object-cover rounded-lg shadow-sm bg-gray-200 dark:bg-gray-700"
-                onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                data-request-poster>
            <div class="w-14 h-20 rounded-lg bg-gray-200 dark:bg-gray-700 items-center justify-center text-2xl" style="display:none">🎞️</div>`
         : `<div class="w-14 h-20 rounded-lg bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-2xl">${isSerie ? '📺' : '🎬'}</div>`;
 

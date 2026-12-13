@@ -120,7 +120,13 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const formatTimeAgo = (dateString) => {
-        const seconds = Math.floor((new Date() - new Date(dateString)) / 1000);
+        if (!dateString) return '';
+        const timestamp = Number(dateString);
+        const millis = Number.isFinite(timestamp)
+            ? timestamp * (timestamp < 1e12 ? 1000 : 1)
+            : Date.parse(dateString);
+        if (!Number.isFinite(millis)) return '';
+        const seconds = Math.floor((Date.now() - millis) / 1000);
         const intervals = [
             { label: i18n.yearsAgo, seconds: 31536000 },
             { label: i18n.monthsAgo, seconds: 2592000 },
@@ -141,8 +147,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="p-4 rounded-xl flex items-center gap-4 transition-all duration-300 ${colorClass}">
                 <div class="p-3 bg-white/20 rounded-lg">${icon}</div>
                 <div class="min-w-0 flex-1">
-                    <p class="text-sm font-medium opacity-80">${label}</p>
-                    <p class="${valueClass} font-bold truncate" title="${value}">${value}</p>
+                    <p class="text-sm font-medium opacity-80">${escapeHTML(label)}</p>
+                    <p class="${valueClass} font-bold break-words" title="${escapeHTML(value)}">${escapeHTML(value)}</p>
                 </div>
             </div>
         `;
@@ -159,7 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
         leftBtn.onclick = () => container.scrollBy({ left: -container.clientWidth * 0.8, behavior: 'smooth' });
         rightBtn.onclick = () => container.scrollBy({ left: container.clientWidth * 0.8, behavior: 'smooth' });
 
-        container.addEventListener('scroll', updateScrollButtons);
+        container.onscroll = updateScrollButtons;
         
         const observer = new ResizeObserver(updateScrollButtons);
         observer.observe(container);
@@ -172,7 +178,24 @@ document.addEventListener('DOMContentLoaded', () => {
     // RENDERIZADORES DE UI (ADMIN E USER)
     // ==========================================
 
-    const renderNewlyAdded = (media) => {
+    document.addEventListener('error', event => {
+        if (event.target.matches?.('img[data-stat-image]')) event.target.remove();
+    }, true);
+
+    const poster = url => `
+        <div class="relative grid place-items-center w-full h-full bg-gray-200 dark:bg-gray-700 text-sm rounded-lg overflow-hidden">
+            ${escapeHTML(i18n.noArt)}
+            ${url ? `<img data-stat-image loading="lazy" src="${escapeHTML(url)}" alt="" class="absolute inset-0 w-full h-full object-cover">` : ''}
+        </div>`;
+
+    const filters = document.getElementById('new-media-filters');
+    let recentMedia = [];
+    filters?.addEventListener('click', event => {
+        const filter = event.target.closest('button[data-kind]');
+        if (filter) renderNewlyAdded(recentMedia, filter.dataset.kind);
+    });
+
+    const renderNewlyAdded = (media, kind = 'all') => {
         if (!dom.newlyAddedSection || !dom.newlyAddedContainer) return;
 
         // O que se desenhou da vez anterior sai antes de ser substituído: sem
@@ -185,7 +208,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        dom.newlyAddedContainer.innerHTML = media.map(item => {
+        recentMedia = media;
+        const groups = {
+            all: media,
+            movie: media.filter(item => item.media_type === 'movie'),
+            series: media.filter(item => ['show', 'season', 'episode', 'series'].includes(item.media_type))
+        };
+        filters?.querySelectorAll('button').forEach(button => {
+            const count = groups[button.dataset.kind].length;
+            button.disabled = !count;
+            button.setAttribute('aria-pressed', String(button.dataset.kind === kind));
+            button.querySelector('span').textContent = count;
+        });
+        dom.newlyAddedContainer.scrollLeft = 0;
+        dom.newlyAddedContainer.innerHTML = groups[kind].map(item => {
             const addedAgo = formatTimeAgo(item.added_at);
             let title = item.title;
             let subtitle = item.year || '';
@@ -203,15 +239,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             return `
-                <div class="flex-shrink-0 w-36 group">
-                    <div class="relative group-hover:scale-105 group-hover:drop-shadow-[0_5px_15px_rgba(250,204,21,0.4)] transition-transform duration-300">
-                        <img src="${item.poster_url}" alt="Poster" class="w-36 h-52 object-cover rounded-lg" onerror="this.onerror=null;this.src='https://placehold.co/144x208/1F2937/E5E7EB?text=${i18n.noArt}'">
+                <div class="flex-shrink-0 w-36 group snap-start">
+                    <div class="relative h-52 group-hover:shadow-lg rounded-lg transition-shadow">
+                        ${poster(item.poster_url)}
                         <div class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent p-2 rounded-b-lg">
-                            <p class="text-white text-xs font-semibold truncate">${i18n.added} ${addedAgo}</p>
+                            <p class="text-white text-xs font-semibold truncate">${addedAgo ? escapeHTML(i18n.added + ' ' + addedAgo) : ''}</p>
                         </div>
                     </div>
-                    <p class="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-2 truncate" title="${title}">${title}</p>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 truncate">${subtitle}</p>
+                    <p class="text-sm font-semibold text-gray-800 dark:text-gray-200 mt-2 truncate" title="${escapeHTML(title)}">${escapeHTML(title)}</p>
+                    <p class="text-xs text-gray-500 dark:text-gray-400 truncate">${escapeHTML(subtitle)}</p>
                 </div>
             `;
         }).join('');
@@ -263,7 +299,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         return `
             <div class="animate-pulse bg-white dark:bg-gray-800/50 p-6 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 space-y-6" aria-hidden="true">
-                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">${cartao.repeat(4)}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">${cartao.repeat(4)}</div>
                 <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 pt-6 border-t border-gray-200 dark:border-gray-700">
                     <div class="lg:col-span-3 h-80 rounded-xl bg-gray-200 dark:bg-gray-700/60"></div>
                     <div class="lg:col-span-2 h-80 rounded-xl bg-gray-200 dark:bg-gray-700/60"></div>
@@ -338,11 +374,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const totalPlays = stats.reduce((sum, user) => sum + user.plays, 0);
         const activeUsers = new Set(stats.map(user => user.user_id)).size;
 
+        const champion = stats[0]?.username || '—';
         dom.adminSummaryCards.innerHTML = `
             ${createStatCard('<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>', i18n.totalTimeWatched, formatDuration(totalDuration), 'bg-blue-500 text-white')}
             ${createStatCard('<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>', i18n.totalPlays, totalPlays.toLocaleString(), 'bg-green-500 text-white')}
             ${createStatCard('<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" /></svg>', i18n.activeUsers, activeUsers, 'bg-purple-500 text-white')}
-            ${createStatCard('<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>', i18n.periodChampion, stats.length > 0 ? escapeHTML(stats[0].username) : 'N/A', 'bg-yellow-500 text-white')}
+            ${createStatCard('<svg class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>', i18n.periodChampion, champion, 'bg-yellow-500 text-white')}
+            ${createStatCard('⏱️', i18n.perPlay, totalPlays ? formatDuration(totalDuration / totalPlays) : '—', 'bg-indigo-100 text-indigo-900 dark:bg-indigo-900/50 dark:text-indigo-100')}
+            ${createStatCard('📊', i18n.perUser, activeUsers ? formatDuration(totalDuration / activeUsers) : '—', 'bg-teal-100 text-teal-900 dark:bg-teal-900/50 dark:text-teal-100')}
         `;
     };
 
@@ -366,7 +405,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const avatar = (user, classes) => `
         <span aria-hidden="true" class="relative shrink-0 place-items-center rounded-full overflow-hidden bg-gray-200 dark:bg-gray-700 font-bold ${classes}">
             ${escapeHTML(Array.from(user.username || '?')[0].toUpperCase())}
-            ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" class="absolute inset-0 w-full h-full object-cover" alt="" onerror="this.remove()">` : ''}
+            ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" class="absolute inset-0 w-full h-full object-cover" alt="" data-stat-image>` : ''}
         </span>`;
 
     const playsLabel = count => count === 1 ? i18n.onePlay : i18n.playCount.replace('{count}', count.toLocaleString());
@@ -487,6 +526,7 @@ document.addEventListener('DOMContentLoaded', () => {
         
         const colors = getChartColors();
         const top15Users = stats.slice(0, 15);
+        dom.mainBarChartCanvas.parentElement.style.height = `${Math.max(165, top15Users.length * 34 + 56)}px`;
         
         contexto.charts.mainBar = new Chart(dom.mainBarChartCanvas.getContext('2d'), {
             type: 'bar',
@@ -501,10 +541,22 @@ document.addEventListener('DOMContentLoaded', () => {
                     borderRadius: 4 
                 }] 
             },
-            options: { 
-                responsive: true, maintainAspectRatio: false, 
-                plugins: { legend: { display: false }, tooltip: { backgroundColor: colors.tooltipBg, titleColor: colors.textColor, bodyColor: colors.textColor, callbacks: { label: (c) => `${i18n.duration}: ${c.parsed.y.toFixed(2)} ${i18n.hours}` } } }, 
-                scales: { y: { beginAtZero: true, title: { display: true, text: i18n.hours, color: colors.textColor}, ticks: { color: colors.textColor }, grid: { color: colors.gridColor } }, x: { ticks: { color: colors.textColor }, grid: { display: false } } } 
+            options: {
+                indexAxis: 'y',
+                responsive: true, maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { callbacks: { label: c => formatDuration(top15Users[c.dataIndex].total_duration) } }
+                },
+                scales: {
+                    x: { beginAtZero: true, title: { display: true, text: i18n.hours, color: colors.textColor },
+                        ticks: { color: colors.textColor }, grid: { color: colors.gridColor } },
+                    y: { ticks: { color: colors.textColor, autoSkip: false, callback(value) {
+                        const name = this.getLabelForValue(value) || '';
+                        const limit = this.chart.width < 480 ? 11 : 30;
+                        return name.length > limit ? name.slice(0, limit) + '…' : name;
+                    } }, grid: { display: false } }
+                }
             }
         });
     };
@@ -564,22 +616,24 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const url = urls.userStatsUrl.replace('/0', `/${userId}`);
             const data = await fetchAPI(`${url}?days=${days}`);
+            if (!data.success || !data.details) throw new Error(data.message || i18n.loadingFailed);
             const details = data.details;
             
-            const isOwnerViewing = username === currentUser.username;
+            const isOwnerViewing = String(userId) === String(currentUser.id);
             const isAdminViewing = currentUser.role === 'admin';
             
             // Renderização de Histórico Recente
             let recentHtml = `<p class="text-gray-500 dark:text-gray-400 text-center w-full">${i18n.noRecentActivity}</p>`;
             if (details.recent && details.recent.length > 0) {
-                recentHtml = details.recent.map(item => `
-                    <div class="text-center flex-shrink-0 w-32 group" title="${item.type === 'movie' ? item.title : `${item.series} - ${item.title}`}\n${i18n.viewedOn} ${item.play_date}">
-                        <div class="relative group-hover:scale-105 group-hover:drop-shadow-[0_5px_15px_rgba(250,204,21,0.4)] transition-transform duration-300">
-                            <img src="${item.poster_url}" alt="Poster" class="w-32 h-48 object-cover rounded-lg" onerror="this.onerror=null;this.src='https://placehold.co/200x300/1F2937/E5E7EB?text=${i18n.noArt}'">
-                        </div>
-                        <p class="text-xs text-gray-600 dark:text-gray-300 mt-2 truncate">${item.type === 'movie' ? item.title : item.series}</p>
-                    </div>
-                `).join('');
+                recentHtml = details.recent.map(item => {
+                    const title = item.series || item.title;
+                    const info = [item.series && item.title, item.play_date].filter(Boolean).join(' · ');
+                    return `<div class="text-center flex-shrink-0 w-32 snap-start" title="${escapeHTML(title)} · ${escapeHTML(info)}">
+                        <div class="h-48">${poster(item.poster_url)}</div>
+                        <p class="text-sm font-semibold mt-2 truncate">${escapeHTML(title)}</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2">${escapeHTML(info)}</p>
+                    </div>`;
+                }).join('');
             }
             
             // Renderização de Conquistas
@@ -591,9 +645,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <h4 class="text-xl font-semibold mb-4 text-gray-900 dark:text-gray-100">${achievementsTitle}</h4>
                         <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4" role="list">
                             ${details.achievements.map(ach => `
-                                <div class="achievement-badge unlocked-${ach.level}" role="listitem" tabindex="0">
-                                    <span class="icon" aria-hidden="true">${ach.icon}</span><span class="title">${ach.title}</span>
-                                    <div class="tooltip" role="tooltip">${ach.description}</div>
+                                <div class="achievement-badge unlocked-${escapeHTML(ach.level)}" role="listitem" tabindex="0">
+                                    <span class="icon" aria-hidden="true">${escapeHTML(ach.icon)}</span><span class="title">${escapeHTML(ach.title)}</span>
+                                    <div class="tooltip" role="tooltip">${escapeHTML(ach.description)}</div>
                                 </div>
                             `).join('')}
                         </div>
@@ -608,7 +662,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const levelTitle = isOwnerViewing ? (i18n.myLevel || 'O Meu Nível') : (i18n.userLevel || 'Nível de {username}').replace('{username}', `<strong>${escapeHTML(username)}</strong>`);
                 const nextLevelText = lvl.is_max_level
                     ? (i18n.maxLevelReached || 'Nível máximo atingido! 🎉')
-                    : (i18n.xpToNextLevel || '{xp} XP para o próximo nível').replace('{xp}', lvl.xp_for_next_level.toLocaleString());
+                    : (i18n.xpToNextLevel || '{xp} XP para o próximo nível').replace('{xp}', Number(lvl.xp_for_next_level).toLocaleString());
 
                 levelHtmlForContainer = `
                     <div class="pt-6 border-t border-gray-200 dark:border-gray-700">
@@ -616,19 +670,19 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-900/20 dark:to-purple-900/20 rounded-2xl p-5 border border-indigo-100 dark:border-indigo-800/30">
                             <div class="flex items-center justify-between mb-3">
                                 <div class="flex items-center gap-3">
-                                    <span class="text-4xl">${lvl.level_icon}</span>
+                                    <span class="text-4xl">${escapeHTML(lvl.level_icon)}</span>
                                     <div>
-                                        <p class="text-xs font-semibold text-indigo-500 dark:text-indigo-400 uppercase tracking-wide">${i18n.level || 'Nível'} ${lvl.level_number}</p>
-                                        <p class="text-lg font-bold text-gray-900 dark:text-white leading-tight">${lvl.level_name}</p>
+                                        <p class="text-xs font-semibold text-indigo-500 dark:text-indigo-400 uppercase tracking-wide">${i18n.level || 'Nível'} ${escapeHTML(lvl.level_number)}</p>
+                                        <p class="text-lg font-bold text-gray-900 dark:text-white leading-tight">${escapeHTML(lvl.level_name)}</p>
                                     </div>
                                 </div>
                                 <div class="text-right">
-                                    <p class="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">${lvl.xp.toLocaleString()}</p>
+                                    <p class="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">${Number(lvl.xp).toLocaleString()}</p>
                                     <p class="text-xs text-gray-500 dark:text-gray-400">XP</p>
                                 </div>
                             </div>
                             <div class="w-full bg-white/60 dark:bg-black/20 rounded-full h-3 overflow-hidden">
-                                <div class="bg-gradient-to-r from-indigo-500 to-purple-500 h-3 rounded-full transition-all duration-700" style="width: ${lvl.progress_percent}%"></div>
+                                <div class="bg-gradient-to-r from-indigo-500 to-purple-500 h-3 rounded-full transition-all duration-700" style="width: ${Math.min(100, Math.max(0, Number(lvl.progress_percent) || 0))}%"></div>
                             </div>
                             <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 text-right">${nextLevelText}</p>
                         </div>
@@ -636,7 +690,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
             }
 
-            const totalDuration = (details.total_movie_duration || 0) + (details.total_episode_duration || 0);
+            const totalDuration = Number(details.total_duration) || Number(details.total_movie_duration || 0) + Number(details.total_episode_duration || 0);
+            const plays = Number(details.plays) || Number(details.movie_count || 0) + Number(details.episode_count || 0);
+            const week = (details.weekly_activity_js || []).map(Number);
+            const peak = Math.max(0, ...week);
+            const weekday = [i18n.sun, i18n.mon, i18n.tue, i18n.wed, i18n.thu, i18n.fri, i18n.sat][week.indexOf(peak)];
 
             // Container Base
             let chartsAndRecentHtml = '';
@@ -673,11 +731,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
             containerElement.innerHTML = `
                 <div class="bg-white dark:bg-gray-800/50 p-6 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 space-y-6">
-                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                         ${createStatCard('🎬', i18n.movies, (details.movie_count || 0).toLocaleString(), 'bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200')}
                         ${createStatCard('📺', i18n.episodes, (details.episode_count || 0).toLocaleString(), 'bg-purple-100 dark:bg-purple-900/30 text-purple-800 dark:text-purple-200')}
                         ${createStatCard('⏱️', i18n.totalTime, formatDuration(totalDuration), 'bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-200')}
                         ${createStatCard('🎭', i18n.favoriteGenre, details.favorite_genre || i18n.notAvailable, 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-200')}
+                        ${createStatCard('⏳', i18n.perPlay, plays ? formatDuration(totalDuration / plays) : '—', 'bg-indigo-100 dark:bg-indigo-900/30 text-indigo-800 dark:text-indigo-200')}
+                        ${isOwnerViewing || isAdminViewing
+                            ? createStatCard('📅', i18n.peakDay, peak ? `${weekday} · ${formatDuration(peak)}` : '—', 'bg-teal-100 dark:bg-teal-900/30 text-teal-800 dark:text-teal-200')
+                            : createStatCard('▶️', i18n.totalPlays, plays.toLocaleString(), 'bg-teal-100 dark:bg-teal-900/30 text-teal-800 dark:text-teal-200')}
                     </div>
                     ${chartsAndRecentHtml}
                     ${levelHtmlForContainer}
@@ -714,7 +776,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!dom.userDetailsModal) return;
         
         dom.userDetailsModal.innerHTML = `
-            <div class="modal-content !w-full !max-w-4xl transform transition-all">
+            <div class="w-full max-w-4xl mx-auto my-4 bg-white dark:bg-gray-800 rounded-xl">
+                <div class="flex gap-3 justify-between items-center pt-4 px-4 sm:px-6">
+                    <h3 class="text-xl font-bold break-all">${escapeHTML(i18n.analysisOf)} ${escapeHTML(username)}</h3>
+                    <button type="button" id="modalCloseBtn" aria-label="${escapeHTML(i18n.close)}" class="shrink-0 w-11 h-11 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-3xl">&times;</button>
+                </div>
                 <div id="modalBody" class="modal-body dark:bg-gray-800 bg-white p-4 sm:p-6 rounded-lg">
                     <div class="text-center py-20 flex flex-col items-center justify-center">
                         <svg class="animate-spin h-8 w-8 text-yellow-500 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -723,24 +789,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             </div>`;
         dom.userDetailsModal.classList.remove('hidden');
+        dom.userDetailsModal.querySelector('#modalCloseBtn').onclick = closeModal;
+        dom.userDetailsModal.showModal();
         
         const analysisContainer = document.createElement('div');
         // O modal anterior pode não ter chegado a ser fechado (clicar noutra
         // linha com ele aberto); o que ficou para trás sai agora.
         destruirContexto(state.contextos.modal);
         state.contextos.modal = novoContexto();
-        await renderUserAnalysis(userId, username, days, analysisContainer, state.contextos.modal);
-        
-        const modalBody = dom.userDetailsModal.querySelector('#modalBody');
-        if(modalBody) {
-            modalBody.innerHTML = `
-                <div class="relative">
-                    <button id="modalCloseBtn" class="absolute top-4 right-4 text-gray-400 hover:text-white text-4xl leading-none z-10">&times;</button>
-                    <h3 class="text-2xl font-bold text-yellow-400 mb-4">${i18n.analysisOf} ${escapeHTML(username)}</h3>
-                </div>`;
-            modalBody.appendChild(analysisContainer);
-            dom.userDetailsModal.querySelector('#modalCloseBtn').onclick = closeModal;
+        const contexto = state.contextos.modal;
+        await renderUserAnalysis(userId, username, days, analysisContainer, contexto);
+        if (contexto !== state.contextos.modal) {
+            destruirContexto(contexto);
+            return;
         }
+        dom.userDetailsModal.querySelector('#modalBody').replaceChildren(analysisContainer);
     };
 
     const closeModal = () => {
@@ -750,6 +813,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // os observadores de toda a página — ver `novoContexto`.
         destruirContexto(state.contextos.modal);
 
+        state.contextos.modal = novoContexto();
+        dom.userDetailsModal.close();
         dom.userDetailsModal.classList.add('hidden');
         dom.userDetailsModal.innerHTML = ''; 
     };
@@ -880,22 +945,22 @@ document.addEventListener('DOMContentLoaded', () => {
                         dom.leaderboardList.innerHTML = `<p class="text-center text-gray-500 dark:text-gray-400">${i18n.noOneWatched}</p>`;
                     } else {
                         dom.leaderboardList.innerHTML = state.allUsersData.map((user, index) => {
-                            const isCurrentUser = user.original_username === currentUser.username;
+                            const isCurrentUser = String(user.user_id) === String(currentUser.id);
                             const isPrivate = user.is_private && !isCurrentUser && !currentUser.is_admin;
                             
-                            const clickableAttrs = isPrivate ? '' : `data-username="${escapeHTML(user.original_username)}" data-plex-user-id="${escapeHTML(user.user_id)}"`;
+                            const clickableAttrs = isPrivate ? '' : `role="button" tabindex="0" data-username="${escapeHTML(user.original_username)}" data-plex-user-id="${escapeHTML(user.user_id)}"`;
                             const cursorClass = isPrivate ? 'cursor-default' : 'cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-700/50';
                             const highlightClass = isCurrentUser ? 'bg-yellow-100 dark:bg-yellow-500/20 ring-2 ring-yellow-500' : cursorClass;
                             const levelBadge = (user.level_info && !isPrivate)
-                                ? `<span class="text-sm" title="${user.level_info.level_name} (${i18n.level || 'Nível'} ${user.level_info.level_number})">${user.level_info.level_icon}</span>`
+                                ? `<span class="text-sm" title="${escapeHTML(user.level_info.level_name)} (${i18n.level || 'Nível'} ${escapeHTML(user.level_info.level_number)})">${escapeHTML(user.level_info.level_icon)}</span>`
                                 : '';
                             
                             return `
-                            <div class="flex items-center justify-between p-3 rounded-lg ${highlightClass}" ${clickableAttrs}>
-                                <div class="flex items-center gap-3">
-                                    <span class="font-bold w-8 text-gray-500 dark:text-gray-400 text-lg">${index + 1}</span>
-                                    <img src="${escapeHTML(user.thumb || 'https://placehold.co/40x40/1F2937/E5E7EB?text=?')}" onerror="this.onerror=null;this.src='https://placehold.co/40x40/1F2937/E5E7EB?text=U'" class="w-10 h-10 object-cover rounded-full" alt="Avatar">
-                                    <span class="font-semibold flex items-center gap-1.5">${levelBadge} ${escapeHTML(user.username)} ${isCurrentUser ? `(${i18n.you})` : ''}</span>
+                            <div class="flex items-center justify-between gap-2 p-2 sm:p-3 rounded-lg ${highlightClass}" ${clickableAttrs}>
+                                <div class="flex min-w-0 items-center gap-2">
+                                    <span class="font-bold w-5 text-gray-500 dark:text-gray-400 text-lg">${index + 1}</span>
+                                    ${avatar(user, 'grid w-10 h-10')}
+                                    <span class="font-semibold break-all">${levelBadge} ${escapeHTML(user.username)} ${isCurrentUser ? `(${i18n.you})` : ''}</span>
                                 </div>
                                 <span class="font-mono text-sm">${formatDuration(user.total_duration)}</span>
                             </div>`;
@@ -931,6 +996,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    dom.leaderboardList?.addEventListener('keydown', event => {
+        if (event.target.matches('[role="button"]') && ['Enter', ' '].includes(event.key)) {
+            event.preventDefault();
+            event.target.click();
+        }
+    });
+
     document.body.addEventListener('click', (e) => { 
         const clickable = e.target.closest('[data-plex-user-id]'); 
         if (clickable) {
@@ -938,6 +1010,11 @@ document.addEventListener('DOMContentLoaded', () => {
         } 
     });
     
+    dom.userDetailsModal?.addEventListener('cancel', event => {
+        event.preventDefault();
+        closeModal();
+    });
+
     dom.userDetailsModal?.addEventListener('click', e => { 
         if (e.target.id === 'userDetailsModal') closeModal(); 
     });
@@ -970,8 +1047,9 @@ document.addEventListener('DOMContentLoaded', () => {
                if(chart.options.scales && chart.options.scales.x) {
                    chart.options.scales.x.ticks.color = colors.textColor;
                    chart.options.scales.y.ticks.color = colors.textColor;
-                   chart.options.scales.y.grid.color = colors.gridColor;
-                   chart.options.scales.y.title.color = colors.textColor;
+                   const axis = chart.options.indexAxis === 'y' ? chart.options.scales.x : chart.options.scales.y;
+                   axis.grid.color = colors.gridColor;
+                   axis.title.color = colors.textColor;
                }
                if(chart.options.plugins && chart.options.plugins.tooltip) {
                    chart.options.plugins.tooltip.backgroundColor = colors.tooltipBg;

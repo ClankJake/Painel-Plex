@@ -273,12 +273,13 @@ class TestEnforceScreenLimits:
 
     def test_sessoes_ja_cortadas_nao_contam_de_novo(self, manager, cache_limpa):
         # Sem o anti-spam, a mesma sessão seria cortada em cada verificação.
-        cache_limpa.set("kill_spam_1", True, timeout=60)
         sessoes = [
             sessao(session_key="1", view_offset=100),
             sessao(session_key="2", view_offset=10),
         ]
 
+        manager._marcar_como_cortada(sessoes[0], 60)
+        assert not manager._acabou_de_ser_cortada(sessao(session_key="1", user_id=2))
         manager._enforce_screen_limits(1, "ana", sessoes, {"screen_limit": 1}, self._config())
 
         assert manager.sessions.terminadas == {}
@@ -583,6 +584,55 @@ class TestGuardaContraCorteRepetido:
     def test_sem_chave_de_reproducao_usa_a_da_sessao(self):
         # Um servidor que não distinga os dois continua a funcionar como antes.
         assert sessao(session_key="abc").playback_key == "abc"
+
+
+class TestConfirmacaoDoCorte:
+    def test_recusa_nao_gera_auditoria_nem_impede_nova_tentativa(self, manager, cache_limpa, monkeypatch):
+        registros, agendamentos = [], []
+        monkeypatch.setattr(manager, '_schedule_delayed_check', lambda: agendamentos.append(True))
+        monkeypatch.setattr(manager.data_manager, 'log_stream_termination', lambda **kw: registros.append(kw))
+        alvo = sessao('a', view_offset=10, terminavel=False)
+        telas = [alvo, sessao('b')]
+        for _ in range(4):
+            manager._enforce_screen_limits(1, 'ana', telas, {'screen_limit': 1}, {})
+        assert len(agendamentos) == 1
+        assert registros == []
+        assert manager.sessions.forcas_pedidas == []
+        assert not manager._acabou_de_ser_cortada(alvo)
+        alvo.raw['terminavel'] = True
+        manager._enforce_screen_limits(1, 'ana', telas, {'screen_limit': 1}, {})
+        assert manager._acabou_de_ser_cortada(alvo)
+        assert len(registros) == 1
+        assert registros[0]['reason'] == 'limit_exceeded'
+
+    def test_duas_telas_com_mesmo_titulo_e_modelo_invalido(self, manager, cache_limpa, monkeypatch):
+        registros = []
+        def registrar(**kw):
+            registros.append(kw)
+            return kw
+
+        monkeypatch.setattr(manager.data_manager, 'log_stream_termination', registrar)
+        monkeypatch.setattr('app.services.stream_manager.anunciar_corte', lambda registro: None)
+        telas = [sessao(str(n), titulo='Duna', view_offset=n) for n in range(3)]
+        manager._enforce_screen_limits(1, 'ana', telas, {'screen_limit': 1},
+                                       {'TERMINATION_MSG_SCREEN_LIMIT': '{inexistente}'})
+        assert set(manager.sessions.terminadas) == {'1', '2'}
+        assert all('limite de 1' in msg for msg in manager.sessions.terminadas.values())
+        assert len(registros) == 2
+
+    def test_evento_simultaneo_nao_duplica_a_ordem(self, manager, cache_limpa, monkeypatch):
+        telas = [sessao('1'), sessao('2')]
+        chamadas = []
+
+        def parar(session, reason):
+            chamadas.append(session.session_key)
+            if len(chamadas) == 1:
+                manager._enforce_screen_limits(1, 'ana', telas, {'screen_limit': 1}, {})
+            return True
+
+        monkeypatch.setattr(manager.sessions, 'terminate', parar)
+        manager._enforce_screen_limits(1, 'ana', telas, {'screen_limit': 1}, {})
+        assert chamadas == ['1']
 
 
 class TestClienteQueIgnoraAOrdemDeParar:

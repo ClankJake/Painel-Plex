@@ -115,7 +115,7 @@
 
     {% macro refresh_button(id, label) -%}
     <button type="button" id="{{ id }}" aria-label="{{ label }}" title="{{ label }}" class="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-200 hover:text-blue-600 disabled:opacity-60">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 7M3 5v7h7"/></svg>
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 13a9 9 0 0 1-15 5l-3-3m0 6v-6h6"/></svg>
     </button>
     {%- endmacro %}
     {% set filter_class = 'min-w-0 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-800 dark:text-gray-100 h-10 px-3 focus:ring-blue-500 focus:border-blue-500' %}
@@ -258,7 +258,7 @@
             <div class="flex items-center gap-3 flex-wrap">
                 <span id="healthUpdated" role="status" class="text-xs text-gray-600 dark:text-gray-300"></span>
                 <button id="healthRefresh" type="button" disabled class="inline-flex items-center gap-2 rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 hover:border-amber-500 px-3 py-2 text-sm font-semibold text-gray-700 dark:text-gray-100 disabled:opacity-60">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 3 7M3 5v7h7"/></svg>
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 13a9 9 0 0 1-15 5l-3-3m0 6v-6h6"/></svg>
                     {{ _('Atualizar') }}
                 </button>
             </div>
@@ -325,7 +325,6 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='dist/socket.io.min.js') }}"></script>
 <script src="{{ url_for('static', filename='dist/chart.umd.js') }}"></script>
 <script src="{{ url_for('static', filename='dist/chartjs-adapter-date-fns.bundle.min.js') }}"></script>
 

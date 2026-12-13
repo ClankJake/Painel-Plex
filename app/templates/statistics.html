@@ -283,7 +283,7 @@
     <div id="admin-view" class="space-y-8">
 
         <!-- Cartões de Destaque -->
-        <div id="admin-summary-cards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6"></div>
+        <div id="admin-summary-cards" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-6"></div>
 
         <section class="bg-white dark:bg-gray-800/60 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700/50" aria-labelledby="podium-heading">
             <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -375,6 +375,14 @@
                     </button>
                 </div>
             </div>
+            <div id="new-media-filters" class="flex flex-wrap gap-2" role="group" aria-label="{{ _('Filtrar novidades') }}">
+                {% for kind, label in [('all', _('Tudo')), ('movie', _('Filmes')), ('series', _('Séries'))] %}
+                <button type="button" data-kind="{{ kind }}" aria-controls="newly-added-container" aria-pressed="{{ 'true' if kind == 'all' else 'false' }}"
+                        class="rounded-full px-3 py-2 text-sm font-semibold bg-gray-100 dark:bg-gray-700 aria-pressed:bg-indigo-600 dark:aria-pressed:bg-indigo-500 aria-pressed:text-white disabled:opacity-50">
+                    {{ label }} <span class="tabular-nums"></span>
+                </button>
+                {% endfor %}
+            </div>
             <div class="relative -mx-2 px-2">
                 <div id="newly-added-container" class="flex space-x-4 overflow-x-auto py-4 horizontal-scroll scroll-smooth snap-x" tabindex="0" role="group" aria-label="{{ _('Novidades no Servidor') }}">
                     <!-- Posters injetados via JS -->
@@ -409,13 +417,9 @@
 </div>
 
 <!-- Modal para Detalhes do Utilizador -->
-<!-- Usar fixed inset-0 z-50 para garantir que o Modal cobre toda a janela independentemente da classe "modal-backdrop" no base.css -->
-<!-- O conteúdo é injetado pelo JS, por isso o título não existe no HTML: um
-     aria-labelledby a apontar para um id inexistente não anuncia nada, logo
-     usamos um aria-label próprio. -->
-<div id="userDetailsModal" class="hidden fixed inset-0 z-50 bg-gray-900/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto" aria-label="{{ _('Análise de Perfil:') }}" role="dialog" aria-modal="true">
-    <!-- O conteúdo do modal será injetado pelo JS, mas a classe principal acima garante que não foge do ecrã -->
-</div>
+<dialog id="userDetailsModal" aria-label="{{ _('Análise de Perfil') }}"
+        class="hidden fixed inset-0 w-full h-full max-w-none max-h-none m-0 bg-gray-900/75 backdrop-blur-sm text-gray-900 dark:text-gray-100 p-4 overflow-y-auto">
+</dialog>
 
 {% endblock %}
 
@@ -437,6 +441,10 @@
         data-user-stats-url="{{ url_for('stats_api.get_user_statistics', media_user_id=0) }}"
         data-recently-added-url="{{ url_for('stats_api.get_recently_added_route') }}"
         data-recommendations-url="{{ url_for('stats_api.get_recommendations_route') }}"
+        data-i18n-per-play="{{ _('Média por reprodução') }}"
+        data-i18n-per-user="{{ _('Tempo por usuário ativo') }}"
+        data-i18n-peak-day="{{ _('Dia com mais horas') }}"
+        data-i18n-close="{{ _('Fechar') }}"
         data-i18n-loading-failed="{{ _('Falha ao comunicar com o servidor.') }}"
         data-i18n-no-data="{{ _('Nenhum dado de visualização encontrado.') }}"
         data-i18n-user-analysis-error="{{ _('Não foi possível carregar a análise deste usuário:') }}"

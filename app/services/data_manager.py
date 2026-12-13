@@ -129,7 +129,11 @@ def db_transaction(f):
             return result
         except Exception as e:
             db.session.rollback()
-            logger.error(f"Erro na transação da base de dados em {f.__name__}: {e}", exc_info=True)
+            if 'push' in f.__name__:
+                # Os parâmetros SQL incluem o endereço e o segredo da inscrição.
+                logger.error("Falha na operação %s (%s)", f.__name__, type(e).__name__)
+            else:
+                logger.error(f"Erro na transação da base de dados em {f.__name__}: {e}", exc_info=True)
             raise
     return wrapper
 
@@ -448,16 +452,27 @@ class DataManager:
 
     @db_transaction
     def registar_push_subscription(self, media_user_id, endpoint, p256dh, auth,
-                                   device_label=None):
-        """Grava (ou atualiza) a subscrição de um aparelho.
+                                   device_label=None, *, sync=False, previous_endpoint=None):
+        """Renova o aparelho e aposenta o endereço anterior na mesma transação."""
+        from hmac import compare_digest
+        from .web_push import de_b64url
 
-        ⚠️ A chave é o ENDEREÇO, não a pessoa. O mesmo navegador devolve sempre
-        o mesmo endereço, e o que muda é de quem ele é agora — a sessão do
-        administrador e a de um usuário comum no mesmo computador partilham-no.
-        Sem esta atualização, as notificações continuavam a ir para o dono
-        anterior.
-        """
+        media_user_id = normalize_user_id(media_user_id)
         subscricao = PushSubscription.query.filter_by(endpoint=endpoint).first()
+        if subscricao is not None and subscricao.media_user_id != media_user_id:
+            # A troca explícita de conta no mesmo navegador exige as duas chaves.
+            if (sync or not compare_digest(de_b64url(subscricao.auth), de_b64url(auth))
+                    or not compare_digest(de_b64url(subscricao.p256dh), de_b64url(p256dh))):
+                return None
+        if previous_endpoint and previous_endpoint != endpoint:
+            anterior = PushSubscription.query.filter_by(endpoint=previous_endpoint).first()
+            if anterior is not None:
+                if anterior.media_user_id != media_user_id:
+                    return None
+                if not device_label:
+                    device_label = anterior.device_label
+                db.session.delete(anterior)
+
         if subscricao is None:
             subscricao = PushSubscription(endpoint=endpoint)
             db.session.add(subscricao)
@@ -471,9 +486,12 @@ class DataManager:
         return self._row_to_dict(subscricao)
 
     @db_transaction
-    def remover_push_subscription(self, endpoint):
-        """Apaga a subscrição de um aparelho. Devolve se alguma foi apagada."""
-        apagadas = PushSubscription.query.filter_by(endpoint=endpoint).delete(
+    def remover_push_subscription(self, endpoint, media_user_id, *, auth=None):
+        """Não apaga uma inscrição que já trocou de conta ou foi renovada."""
+        query = PushSubscription.query.filter_by(endpoint=endpoint, media_user_id=media_user_id)
+        if auth is not None:
+            query = query.filter_by(auth=auth)
+        apagadas = query.delete(
             synchronize_session=False)
         return apagadas > 0
 

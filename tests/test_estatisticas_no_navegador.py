@@ -133,7 +133,7 @@ _ESTATISTICAS = {"success": True, "stats": [
 # janela larga e transborde numa estreita. Com capas a mais, a seta da direita
 # fica ativa em qualquer largura e o teste passa sem provar nada.
 _NOVIDADES = {"success": True, "media": [
-    {"title": f"Novidade {i}", "year": 2026, "media_type": "movie",
+    {"title": f"Novidade {i}", "year": 2026, "media_type": "movie" if i else "show",
      "poster_url": "", "added_at": 1757000000} for i in range(3)]}
 
 _RECOMENDACOES = {"success": True, "reason": "ok", "sections": [
@@ -393,6 +393,25 @@ class TestOServidorDoTesteNaoSaiDaPasta:
         ]
 
         assert fora == []
+
+
+def test_novidades_por_tipo_e_modal_acessivel(pagina):
+    fila = pagina.locator('#newly-added-container')
+    filtros = pagina.locator('#new-media-filters')
+    filtros.locator('[data-kind="series"]').click()
+    assert fila.locator(':scope > div').count() == 1
+    assert 'Novidade 0' in fila.inner_text()
+    filtros.locator('[data-kind="movie"]').click()
+    assert fila.locator(':scope > div').count() == 2
+    filtros.locator('[data-kind="all"]').click()
+    assert fila.locator(':scope > div').count() == 3
+    assert 'Média por reprodução' in pagina.locator('#personal-analysis').inner_text()
+    perfil = pagina.locator('#leaderboard-list div[data-plex-user-id="9"]')
+    perfil.press('Enter')
+    pagina.wait_for_selector('#userDetailsModal[open]')
+    pagina.keyboard.press('Escape')
+    pagina.wait_for_selector('#userDetailsModal.hidden', state='attached')
+    assert perfil.evaluate('el => document.activeElement === el')
 
 
 def test_sem_erros_de_javascript(pagina):
