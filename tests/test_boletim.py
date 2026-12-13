@@ -116,7 +116,8 @@ def test_entregas_independentes_e_jid_preservado(monkeypatch, provedor, caplog):
     monkeypatch.setattr(boletim_envio.requests, 'post', post)
     assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', 'Legenda') == 4
     assert bot.send_photo.call_count == 2 and bot.send_photo.call_args.kwargs['photo'].read() == b'jpeg'
-    assert 'segredo' not in caplog.text
+    assert 'Telegram, destino 1 de 2 sem confirmação (tempo de resposta esgotado)' in caplog.text
+    assert 'segredo' not in caplog.text and '@canal' not in caplog.text
     whats, discord, webhook = [chamada.kwargs for chamada in post.call_args_list]
     assert all(not chamada.kwargs['allow_redirects'] for chamada in post.call_args_list)
     if provedor == 'gowa':
@@ -160,7 +161,8 @@ def test_configuracao_reagenda_previa_e_desligamento(client, config_file, db_ses
     assert previa.mimetype == 'image/jpeg' and previa.data == b'jpeg' and previa.cache_control.no_store
     enviar.assert_not_called()
     job['func']()
-    enviar.assert_called_once_with(extensions.notifier_manager, gerar.call_args.args[1], b'jpeg', 'Legenda')
+    enviar.assert_called_once_with(extensions.notifier_manager, gerar.call_args.args[1], b'jpeg', 'Legenda',
+                                   log=gerar.call_args.kwargs['log'])
     assert client.post(API, json={'WEEKLY_ENABLED': False}).status_code == 200
     agenda.remove_job.assert_called_once_with('weekly_digest_job')
 
@@ -232,18 +234,20 @@ def test_listar_grupos_sem_expor_membros(whatsapp_admin, config_file, monkeypatc
         assert opcoes['headers']['X-Device-Id'] == 'sessao'
 
 
-def test_canal_inativo_ou_api_indisponivel(whatsapp_admin, config_file, monkeypatch):
+def test_canal_inativo_ou_api_indisponivel(whatsapp_admin, config_file, monkeypatch, caplog):
     consulta = Mock(side_effect=TimeoutError('segredo'))
     monkeypatch.setattr('requests.get', consulta)
     retorno = whatsapp_admin.get(API + '/boletim/grupos')
     assert retorno.status_code == 502 and b'segredo' not in retorno.data
+    assert 'Falha ao listar grupos do WhatsApp' in caplog.text and 'segredo' not in caplog.text
     config_file(WHATSAPP_ENABLED=False)
     assert whatsapp_admin.get(API + '/boletim/grupos').status_code == 400
     assert whatsapp_admin.post(API + '/boletim/teste', json={'telefone': '11999999999'}).status_code == 400
     consulta.assert_called_once()
 
 
-def test_envio_teste_so_para_numero_informado(whatsapp_admin, monkeypatch):
+def test_envio_teste_so_para_numero_informado(whatsapp_admin, monkeypatch, caplog):
+    caplog.set_level('INFO')
     gerar = Mock(return_value=(b'jpeg', 'Resumo'))
     monkeypatch.setattr(boletim, 'gerar_boletim', gerar)
     post = Mock(return_value=Mock(status_code=201))
@@ -255,6 +259,7 @@ def test_envio_teste_so_para_numero_informado(whatsapp_admin, monkeypatch):
     post.assert_called_once()
     assert post.call_args.kwargs['json']['number'] == '5511999999999'
     assert post.call_args.kwargs['json']['caption'] == '[TESTE] Resumo'
+    assert 'Teste aceito pelo provedor de WhatsApp' in caplog.text and '11999999999' not in caplog.text
 
 
 def test_grupos_e_teste_restritos_ao_admin(client, config_file, db_session):
@@ -359,3 +364,105 @@ def test_legenda_exata_e_secao_unica():
     assert boletim_envio._ajustar_legenda(texto, 'Telegram') == texto
     assert boletim_envio._ajustar_legenda(texto + 'B', 'WhatsApp') == texto[:-1] + '…'
     assert boletim_envio._ajustar_legenda(texto + 'B', 'Discord') == texto + 'B'
+
+
+def test_admin_ve_execucao_agendada_e_falha_parcial_no_log(whatsapp_admin, config_file, monkeypatch):
+    import re
+    from time import time
+
+    config_file(WEEKLY_ENABLED=True, WEEKLY_WHATSAPP_GROUPS='123@g.us, 456@newsletter',
+                WEEKLY_DISCORD=True, DISCORD_ENABLED=False, BULK_SEND_INTERVAL_SECONDS=0)
+    monkeypatch.setattr(scheduler, '_app', whatsapp_admin.application)
+    stats = Mock()
+    stats.api_client.get_recently_added.return_value = {'recently_added': [
+        dict(media_type='movie', title='Filme privado', added_at=int(time()) - 60)
+    ]}
+    stats.data_manager.assinantes_do_boletim.return_value = {'2'}
+    stats.api_client.get_history.side_effect = TimeoutError('segredo')
+    monkeypatch.setattr(extensions, 'stats_manager', stats)
+    numeros = ['5511999999996', '5511999999997']
+    monkeypatch.setattr(extensions.data_manager, 'telefones_do_boletim', lambda config: numeros)
+    post = Mock(side_effect=[Mock(status_code=201), Mock(status_code=403),
+                             Mock(status_code=429), Mock(status_code=429)])
+    monkeypatch.setattr('requests.post', post)
+    scheduler.weekly_digest_job()
+    assert post.call_count == 4
+
+    linhas = whatsapp_admin.get('/api/system/logs').get_json()['logs'].splitlines()
+    prefixo = re.findall(r'Boletim semanal \[agendamento [a-f0-9]{8}\]', '\n'.join(linhas))[-1]
+    resumo = '\n'.join(linha for linha in linhas if prefixo in linha)
+    assert 'Iniciando a tarefa agendada' in resumo
+    assert 'histórico de reproduções (tempo de resposta esgotado)' in resumo
+    assert 'Mosaico gerado' in resumo
+    assert 'WhatsApp (grupos e canais), destino 2 de 2' in resumo and 'HTTP 403' in resumo
+    assert 'Discord ignorado' in resumo
+    assert 'WhatsApp (privado)' in resumo and '2 × HTTP 429' in resumo
+    assert 'Aceitos pelos provedores (1)' in resumo
+    assert 'Falhas ou envios sem confirmação (3)' in resumo and 'Lotes ignorados (1)' in resumo
+    assert 'WARNING' in resumo and 'ERROR' in resumo
+    for dado in [*numeros, 'segredo', '123@g.us', '456@newsletter', 'whatsapp.test', 'Filme privado']:
+        assert dado not in resumo
+
+
+def test_log_diferencia_ausencia_de_titulos_e_falha_de_consulta(caplog):
+    caplog.set_level('INFO')
+    stats = Mock()
+    stats.data_manager.assinantes_do_boletim.return_value = set()
+    stats.api_client.get_recently_added.return_value = {'recently_added': []}
+    assert boletim.gerar_boletim(stats, {}, AGORA) is None
+    assert 'Nenhum título elegível' in caplog.text
+    assert caplog.records[-1].levelname == 'INFO'
+
+    caplog.clear()
+    stats.api_client.get_recently_added.side_effect = TimeoutError('segredo')
+    assert boletim.gerar_boletim(stats, {}, AGORA) is None
+    assert 'Sem títulos após falha de consulta' in caplog.text and 'segredo' not in caplog.text
+    assert caplog.records[-1].levelname == 'ERROR'
+
+
+def test_log_de_teste_nao_expoe_numero_ou_resposta(whatsapp_admin, monkeypatch, caplog):
+    monkeypatch.setattr(boletim, 'gerar_boletim', Mock(return_value=(b'jpeg', 'Resumo')))
+    monkeypatch.setattr('requests.post', Mock(return_value=Mock(status_code=401, text='segredo')))
+    resposta = whatsapp_admin.post(API + '/boletim/teste', json={'telefone': '11999999999'},
+                                   environ_overrides={'REMOTE_ADDR': '192.0.2.64'})
+    assert resposta.status_code == 502
+    assert 'Boletim semanal [teste ' in caplog.text
+    assert 'HTTP 401' in caplog.text and 'credenciais' in caplog.text
+    assert '11999999999' not in caplog.text and 'segredo' not in caplog.text
+
+
+def test_log_de_geracao_nao_propaga_dados_ao_agendador(whatsapp_admin, config_file, monkeypatch, caplog):
+    config_file(WEEKLY_ENABLED=True)
+    monkeypatch.setattr(scheduler, '_app', whatsapp_admin.application)
+    monkeypatch.setattr(boletim, 'gerar_boletim', Mock(side_effect=ValueError('token-secreto')))
+    with pytest.raises(RuntimeError, match='Falha ao gerar o boletim'):
+        scheduler.weekly_digest_job()
+    assert whatsapp_admin.get(API + '/boletim.jpg').status_code == 500
+    assert 'Boletim semanal [prévia ' in caplog.text and 'Falha ao gerar a prévia' in caplog.text
+    assert 'token-secreto' not in caplog.text
+
+
+@pytest.mark.parametrize('falha', [False, True])
+def test_log_sem_envios_privados(whatsapp_admin, monkeypatch, caplog, falha):
+    from app.config import load_or_create_config
+
+    config = dict(load_or_create_config(), WEEKLY_WHATSAPP_GROUPS='')
+    consulta = Mock(side_effect=RuntimeError('segredo')) if falha else Mock(return_value=[])
+    monkeypatch.setattr(extensions.data_manager, 'telefones_do_boletim', consulta)
+    post = Mock()
+    monkeypatch.setattr('requests.post', post)
+    assert boletim_envio.enviar_boletim(NotifierManager(), config, b'jpeg', 'Resumo') == 0
+    post.assert_not_called()
+    assert ('Falha ao consultar destinatários' if falha else 'Nenhum assinante elegível') in caplog.text
+    assert 'segredo' not in caplog.text
+
+
+def test_agendamento_sem_canal_ativo_indica_o_que_corrigir(whatsapp_admin, config_file, monkeypatch, caplog):
+    config_file(WEEKLY_ENABLED=True, WHATSAPP_ENABLED=False)
+    monkeypatch.setattr(scheduler, '_app', whatsapp_admin.application)
+    gerar = Mock()
+    monkeypatch.setattr(boletim, 'gerar_boletim', gerar)
+    scheduler.weekly_digest_job()
+    gerar.assert_not_called()
+    assert 'Envio cancelado' in caplog.text and 'WhatsApp' in caplog.text
+    assert '123@g.us' not in caplog.text

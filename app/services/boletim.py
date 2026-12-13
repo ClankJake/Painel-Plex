@@ -1,5 +1,4 @@
 """Seleção semanal do catálogo e das reproduções públicas dos assinantes."""
-import logging
 from collections import Counter
 from dataclasses import dataclass
 from datetime import timedelta, timezone
@@ -10,10 +9,10 @@ import requests
 from PIL import Image, ImageOps
 
 from .boletim_card import TAMANHO_POSTER, renderizar
+from .boletim_log import LogBoletim, motivo
 from .media_server.jellyfin.identity import chave_de
 from ..utils.identity import normalize_user_id
 
-logger = logging.getLogger(__name__)
 TITULOS_POR_SECAO = 10
 POSTERES_POR_SECAO = 3
 
@@ -88,7 +87,7 @@ def _poster(api, caminho):
         return None
     with requests.get(url, params=params, stream=True, timeout=(3, 8), allow_redirects=False) as resposta:
         if resposta.status_code != 200:
-            return None
+            raise requests.HTTPError('Pôster indisponível', response=resposta)
         dados = BytesIO()
         for bloco in resposta.iter_content(65536):
             if dados.tell() + len(bloco) > 8 * 1024 * 1024:
@@ -100,32 +99,47 @@ def _poster(api, caminho):
         return ImageOps.fit(imagem.convert('RGB'), TAMANHO_POSTER, Image.Resampling.LANCZOS)
 
 
-def gerar_boletim(stats, config, agora):
+def gerar_boletim(stats, config, agora, *, log=None):
     """Devolve o JPEG e a legenda. Uma seção indisponível não impede a outra."""
+    log = log or LogBoletim('geração')
     api = stats.api_client
     if not api.is_configured:
+        log.error("Geração cancelada. Confira a configuração da fonte de estatísticas.")
         return None
     fim = agora.astimezone(timezone.utc)
     inicio = fim - timedelta(days=7)
     janela = int(inicio.timestamp()), int(fim.timestamp())
+    servidor = config.get('MEDIA_SERVER_TYPE', 'plex')
+    log.info("Consultando %s de %s a %s (UTC).", "Jellyfin" if servidor == "jellyfin" else "Plex",
+             inicio.strftime("%d/%m/%Y %H:%M"), fim.strftime("%d/%m/%Y %H:%M"))
     novidades, populares = [], []
+    falha = False
     try:
         recentes = api.get_recently_added(count=250)['recently_added']
         novidades = _selecionar(recentes, *janela)
-    except Exception:
-        logger.warning("Boletim sem novidades. Falha ao consultar o catálogo.")
+    except Exception as erro:
+        falha = True
+        log.warning("Falha ao consultar o catálogo (%s).", motivo(erro))
+    etapa = "assinantes"
     try:
-        servidor = config.get('MEDIA_SERVER_TYPE', 'plex')
         normalizar = chave_de if servidor == 'jellyfin' else normalize_user_id
         assinantes = {normalizar(uid) for uid in stats.data_manager.assinantes_do_boletim(servidor)}
         assinantes.discard(normalizar(config.get('ADMIN_USER_ID')))
-        if assinantes:
+        if not assinantes:
+            log.info("Ranking sem assinantes elegíveis.")
+        else:
+            etapa = "histórico de reproduções"
             # O Tautulli filtra por dia local. Incluímos uma margem e cortamos por segundo.
             historico = api.get_history(after=(inicio - timedelta(days=1)).date().isoformat())['data']
             populares = _selecionar(historico, *janela, assinantes, normalizar)
-    except Exception:
-        logger.warning("Boletim sem ranking. Falha ao consultar assinantes ou histórico.")
+    except Exception as erro:
+        falha = True
+        log.warning("Falha na consulta de %s (%s).", etapa, motivo(erro))
     if not novidades and not populares:
+        if falha:
+            log.error("Sem títulos após falha de consulta. Nenhum boletim gerado.")
+        else:
+            log.info("Nenhum título elegível nos últimos sete dias. Nenhum boletim gerado.")
         return None
 
     secoes = [('Novidades da Semana', novidades), ('Os mais assistidos pelos assinantes', populares)]
@@ -144,17 +158,22 @@ def gerar_boletim(stats, config, agora):
                 detalhes = api.get_metadata(obra.chave) or {}
                 obra.sinopse = detalhes.get('summary') or obra.sinopse
                 obra.capa = detalhes.get('thumb') or obra.capa
-            except Exception:
-                logger.warning("Não foi possível obter os detalhes de um título do boletim.")
+            except Exception as erro:
+                log.warning("Falha ao consultar os detalhes de um destaque (%s).", motivo(erro))
         if obra.capa:
             try:
                 obra.poster = _poster(api, obra.capa)
-            except Exception:
-                logger.warning("Não foi possível carregar um pôster do boletim.")
+            except Exception as erro:
+                log.warning("Falha ao carregar um pôster (%s).", motivo(erro))
         carregadas[chave] = obra.sinopse, obra.poster
 
     marca = ' '.join((config.get('APP_TITLE') or 'Painel Plex').split())
     legenda = [f'{marca[:80]} • {agora:%d/%m/%Y}']
     for titulo, obras in secoes:
         legenda.append(titulo + '\n' + '\n'.join(f'• {o.titulo}' for o in obras))
-    return renderizar(marca, agora, mosaico), '\n\n'.join(legenda)
+    imagem = renderizar(marca, agora, mosaico)
+    sem_capa = sum(poster is None for _, poster in carregadas.values())
+    sem_sinopse = sum(not sinopse for sinopse, _ in carregadas.values())
+    log.info("Mosaico gerado. Novidades na legenda (%d) · Mais assistidos na legenda (%d) · "
+             "Destaques sem pôster (%d) · Sem sinopse (%d).", len(novidades), len(populares), sem_capa, sem_sinopse)
+    return imagem, '\n\n'.join(legenda)

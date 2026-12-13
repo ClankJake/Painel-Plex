@@ -23,6 +23,17 @@ O envio privado é opcional e vem desligado. Ele usa os telefones válidos dos p
 
 O boletim não usa o chat administrativo do Telegram. Uma falha de envio é registrada por canal e os demais destinos continuam recebendo a edição.
 
+## Como conferir os envios
+
+Em **Configurações → Logs**, procure por **Boletim semanal**. Mantenha o nível **INFO** para acompanhar também as execuções bem-sucedidas. Cada agendamento, teste ou prévia recebe um código curto. Procure pelo mesmo código para reunir as etapas de uma execução.
+
+- O painel registra o período consultado, a quantidade de títulos em cada seção e os destaques sem pôster ou sinopse. Se faltar conteúdo, o log diferencia uma semana sem títulos de uma falha na consulta.
+- Cada canal mostra quantos envios o provedor aceitou. Quando há vários destinos no Telegram ou WhatsApp, a posição da falha segue a ordem dos IDs salvos, sem duplicatas. O WhatsApp privado agrupa as falhas por motivo. Os registros do boletim omitem telefones, IDs, URLs, credenciais e o texto das respostas dos serviços.
+- O resumo final informa a duração, os envios aceitos, as falhas ou envios sem confirmação e os lotes ignorados. Cada canal forma um lote. No WhatsApp, os grupos e canais formam um lote e os números privados formam outro.
+- Em caso de **HTTP 401**, confira as credenciais. Para **HTTP 403**, confira as permissões de publicação. **HTTP 429** indica que o serviço limitou as requisições. Se o tempo de resposta se esgotar, confira o destino antes de repetir o envio para evitar duplicatas.
+
+O aceite do provedor indica que ele recebeu a solicitação. A entrega ao aparelho e a leitura da mensagem dependem do canal.
+
 ## Como o painel escolhe os títulos
 
 - **Novidades da Semana** lista até 10 obras distintas entre as 250 adições mais recentes. Episódios novos contam como novidade da série.

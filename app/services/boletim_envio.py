@@ -3,15 +3,16 @@ import base64
 import json
 import logging
 import re
+from collections import Counter
 from io import BytesIO
 
 import requests
 from flask_babel import gettext as _
 
 from . import boletim_whatsapp
+from .boletim_log import LogBoletim, motivo
 from .notifier_manager import DISCORD_MAX_CONTENT_LEN, HTTP_TIMEOUT, TELEGRAM_MAX_CAPTION_LEN
 
-logger = logging.getLogger(__name__)
 ARQUIVO = 'boletim.jpg'
 # Margens conservadoras para as diferentes APIs de WhatsApp e para o receptor genérico.
 LIMITES = {
@@ -61,19 +62,29 @@ def _lista(valor):
     return list(dict.fromkeys(v for v in re.split(r'[,;\s]+', valor) if v))
 
 
+def _lotes(config):
+    """Inclui seleções inativas para explicar por que ficaram de fora do envio."""
+    chats = _lista(config.get('WEEKLY_TELEGRAM_CHATS', ''))
+    if chats:
+        ativo = config.get('TELEGRAM_ENABLED') is True and bool(config.get('TELEGRAM_BOT_TOKEN'))
+        yield 'Telegram', 'Telegram', chats, ativo
+    grupos = _lista(config.get('WEEKLY_WHATSAPP_GROUPS', ''))
+    if grupos:
+        yield 'WhatsApp', 'WhatsApp (grupos e canais)', grupos, boletim_whatsapp.disponivel(config)
+    for canal, chave, campo in [('Discord', 'DISCORD', 'DISCORD_WEBHOOK_URL'), ('Webhook', 'WEBHOOK', 'WEBHOOK_URL')]:
+        if config.get('WEEKLY_' + chave) is True:
+            url = config.get(campo)
+            yield canal, canal, [url], config.get(chave + '_ENABLED') is True and bool(url)
+    if config.get('WEEKLY_WHATSAPP_PRIVATE') is True:
+        # Consultar telefones só na hora do envio, nunca para validar a configuração.
+        yield 'WhatsApp', 'WhatsApp (privado)', None, boletim_whatsapp.disponivel(config)
+
+
 def destinos(config):
-    if config.get('TELEGRAM_ENABLED') is True and config.get('TELEGRAM_BOT_TOKEN'):
-        for chat in _lista(config.get('WEEKLY_TELEGRAM_CHATS', '')):
-            yield 'Telegram', chat
-    if boletim_whatsapp.disponivel(config):
-        for grupo in _lista(config.get('WEEKLY_WHATSAPP_GROUPS', '')):
-            yield 'WhatsApp', grupo
-    if (config.get('DISCORD_ENABLED') is True and config.get('WEEKLY_DISCORD') is True
-            and config.get('DISCORD_WEBHOOK_URL')):
-        yield 'Discord', config['DISCORD_WEBHOOK_URL']
-    if (config.get('WEBHOOK_ENABLED') is True and config.get('WEEKLY_WEBHOOK') is True
-            and config.get('WEBHOOK_URL')):
-        yield 'Webhook', config['WEBHOOK_URL']
+    for canal, _, lista, ativo in _lotes(config):
+        if ativo and lista:
+            for destino in lista:
+                yield canal, destino
 
 
 def validar(config):
@@ -90,6 +101,10 @@ def validar(config):
             return erro
     privados = config.get('WEEKLY_WHATSAPP_PRIVATE') is True and boletim_whatsapp.disponivel(config)
     if config.get('WEEKLY_ENABLED') and not privados and not any(destinos(config)):
+        inativos = [nome for _, nome, _, ativo in _lotes(config) if not ativo]
+        if inativos:
+            return _('Confira a ativação e as credenciais em Notificações para %(canais)s.',
+                     canais=', '.join(inativos))
         return _('Selecione pelo menos um destino com o canal ativo em Notificações.')
     return None
 
@@ -98,7 +113,7 @@ def _post(url, **kwargs):
     # Um timeout pode ocorrer depois da entrega. Não repetir o POST automaticamente.
     resposta = requests.post(url, timeout=HTTP_TIMEOUT, allow_redirects=False, **kwargs)
     if not 200 <= resposta.status_code < 300:
-        raise ValueError('Falha na entrega')
+        raise requests.HTTPError('Falha na entrega', response=resposta)
 
 
 def _enviar(notificador, config, canal, destino, imagem, legenda):
@@ -142,37 +157,68 @@ def enviar_teste(notificador, config, numero, imagem, legenda):
     _enviar(notificador, config, 'WhatsApp', numero, imagem, texto)
 
 
-def _entregas(notificador, config):
-    yield from destinos(config)
-    if config.get('WEEKLY_WHATSAPP_PRIVATE') is not True or not boletim_whatsapp.disponivel(config):
-        return
+def _enviar_lote(notificador, config, lote, imagem, legenda, log):
     from .. import extensions
-    try:
-        numeros = extensions.data_manager.telefones_do_boletim(config)
-    except Exception:
-        logger.warning('Falha ao consultar destinatários privados do boletim.')
-        return
-    try:
-        intervalo = max(0, float(config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
-    except (TypeError, ValueError):
-        intervalo = 0.2
-    for i, numero in enumerate(numeros):
-        if i and intervalo:
-            notificador._sleep(intervalo)
-        yield 'WhatsApp', numero
 
-
-def enviar_boletim(notificador, config, imagem, legenda):
-    entregues = 0
-    legendas = {}
-    for canal, destino in _entregas(notificador, config):
+    canal, nome, lista, ativo = lote
+    if not ativo:
+        log.warning("%s ignorado. Confira a ativação e as credenciais em Notificações.", nome)
+        return 0, 0
+    privado = lista is None
+    intervalo = 0
+    if privado:
         try:
-            if canal not in legendas:
-                legendas[canal] = _ajustar_legenda(legenda, canal)
-            _enviar(notificador, config, canal, destino, imagem, legendas[canal])
-            entregues += 1
+            lista = extensions.data_manager.telefones_do_boletim(config)
         except Exception as erro:
-            # URLs, credenciais e IDs podem estar na mensagem de erro do provedor.
-            logger.warning("Falha no envio do boletim via %s (%s).", canal, type(erro).__name__)
-    logger.info("Boletim semanal entregue a %d destino(s).", entregues)
-    return entregues
+            log.error("%s sem envio. Falha ao consultar destinatários (%s).", nome, motivo(erro))
+            return 0, 0
+        if not lista:
+            log.warning("%s sem envio. Nenhum assinante elegível com telefone válido.", nome)
+            return 0, 0
+        log.info("%s iniciando o envio para %d destinatários.", nome, len(lista))
+
+        try:
+            intervalo = max(0, float(config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
+        except (TypeError, ValueError):
+            intervalo = 0.2
+
+    texto = _ajustar_legenda(legenda, canal)
+    if texto != legenda:
+        log.info("%s com legenda abreviada para respeitar o limite de %d caracteres.", nome, LIMITES[canal])
+    falhas = Counter()
+    for posicao, destino in enumerate(lista, 1):
+        if posicao > 1 and intervalo:
+            notificador._sleep(intervalo)
+        try:
+            _enviar(notificador, config, canal, destino, imagem, texto)
+        except Exception as erro:
+            causa = motivo(erro)
+            falhas[causa] += 1
+            if not privado and len(lista) > 1:
+                log.warning("%s, destino %d de %d sem confirmação (%s).", nome, posicao, len(lista), causa)
+
+    erros = sum(falhas.values())
+    aceitos = len(lista) - erros
+    detalhes = ', '.join(f'{n} × {causa}' for causa, n in falhas.items())
+    nivel = logging.WARNING if erros else logging.INFO
+    log.log(nivel if aceitos else logging.ERROR, "%s — %d/%d aceitos pelo provedor%s.",
+            nome, aceitos, len(lista), f'. Falhas ou envios sem confirmação ({detalhes})' if detalhes else '')
+    return aceitos, erros
+
+
+def enviar_boletim(notificador, config, imagem, legenda, *, log=None):
+    log = log or LogBoletim('envio')
+    aceitos = falhas = ignorados = 0
+    for lote in _lotes(config):
+        ok, erros = _enviar_lote(notificador, config, lote, imagem, legenda, log)
+        aceitos += ok
+        falhas += erros
+        if not ok and not erros:
+            ignorados += 1
+
+    nivel = logging.INFO
+    if falhas or ignorados or not aceitos:
+        nivel = logging.ERROR if falhas and not aceitos else logging.WARNING
+    log.log(nivel, "Envio finalizado em %.1f s. Aceitos pelos provedores (%d) · "
+            "Falhas ou envios sem confirmação (%d) · Lotes ignorados (%d).", log.duracao(), aceitos, falhas, ignorados)
+    return aceitos

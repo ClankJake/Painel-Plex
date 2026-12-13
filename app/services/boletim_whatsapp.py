@@ -47,7 +47,7 @@ def _consultar(config):
 
     resposta = requests.get(url, params=params, headers=headers, timeout=(4, 15), allow_redirects=False)
     if resposta.status_code != 200:
-        raise ValueError('Falha ao listar grupos')
+        raise requests.HTTPError('Falha ao listar grupos', response=resposta)
     dados = resposta.json()
     if provedor == 'gowa':
         dados = dados['results']

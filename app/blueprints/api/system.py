@@ -26,6 +26,7 @@ from ...extensions import media_server, stats_manager, efi_manager, mercado_pago
 from ... import extensions as _ext
 from ...config import BOLETIM_PADRAO, desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
 from ...logging_config import LOG_LEVELS, apply_log_level
+from ...services.boletim_log import LogBoletim, motivo
 from ...models import User
 from ..auth import admin_required, login_required
 from ...services import audit, settings_validation, pendencias
@@ -282,8 +283,14 @@ def api_settings():
 def previa_boletim():
     from ...services.boletim import gerar_boletim
 
+    log = LogBoletim('prévia')
+    log.info("Gerando a prévia sem enviar mensagens.")
     agora = datetime.now(pytz.timezone(_get_safe_timezone()))
-    boletim = gerar_boletim(_ext.stats_manager, load_or_create_config(), agora)
+    try:
+        boletim = gerar_boletim(_ext.stats_manager, load_or_create_config(), agora, log=log)
+    except Exception as erro:
+        log.error("Falha ao gerar a prévia (%s).", motivo(erro))
+        return _('Falha ao gerar a prévia. Consulte os logs do sistema.'), 500
     if not boletim:
         return _('Nenhum título disponível para o boletim dos últimos sete dias.'), 404
     return current_app.response_class(boletim[0], mimetype='image/jpeg', headers={'Cache-Control': 'no-store'})
@@ -301,7 +308,8 @@ def grupos_boletim():
         return jsonify(success=False, message=_('Ative e configure o WhatsApp em Notificações.')), 400
     try:
         grupos = boletim_whatsapp.listar_grupos(config)
-    except Exception:
+    except Exception as erro:
+        LogBoletim('grupos').warning("Falha ao listar grupos do WhatsApp (%s).", motivo(erro))
         return jsonify(success=False, message=_(
             'Não foi possível listar os grupos. Confira a conexão do WhatsApp ou informe os IDs manualmente.')), 502
     return jsonify(success=True, grupos=grupos), 200, {'Cache-Control': 'no-store'}
@@ -316,21 +324,31 @@ def teste_boletim():
     from ...services.boletim import gerar_boletim
     from ...services.boletim_envio import enviar_teste
 
+    log = LogBoletim('teste')
     config = load_or_create_config()
     if not boletim_whatsapp.disponivel(config):
+        log.warning("Teste cancelado. Confira a configuração do WhatsApp em Notificações.")
         return jsonify(success=False, message=_('Ative e configure o WhatsApp em Notificações.')), 400
     dados = request.get_json(silent=True)
     numero = boletim_whatsapp.telefone(dados.get('telefone'), config) if isinstance(dados, dict) else None
     if not numero:
+        log.warning("Teste cancelado. Número de WhatsApp inválido.")
         return jsonify(success=False, message=_('Informe um número de WhatsApp válido com DDD.')), 400
+    log.info("Iniciando o teste individual de WhatsApp.")
     agora = datetime.now(pytz.timezone(_get_safe_timezone()))
-    boletim = gerar_boletim(_ext.stats_manager, config, agora)
+    try:
+        boletim = gerar_boletim(_ext.stats_manager, config, agora, log=log)
+    except Exception as erro:
+        log.error("Falha ao gerar o boletim de teste (%s).", motivo(erro))
+        return jsonify(success=False, message=_('Falha ao gerar o teste. Consulte os logs do sistema.')), 500
     if not boletim:
         return jsonify(success=False, message=_('Nenhum título disponível para o boletim dos últimos sete dias.')), 404
     try:
         enviar_teste(_ext.notifier_manager, config, numero, *boletim)
-    except Exception:
+    except Exception as erro:
+        log.error("Envio de teste pelo WhatsApp sem confirmação (%s).", motivo(erro))
         return jsonify(success=False, message=_('Falha ao enviar o teste. Confira o número e o provedor.')), 502
+    log.info("Teste aceito pelo provedor de WhatsApp em %.1f s.", log.duracao())
     return jsonify(success=True, message=_('Boletim de teste enviado somente ao número informado.'))
 
 

@@ -570,6 +570,7 @@ def agendar_boletim(agenda, config, fuso):
     if config.get('WEEKLY_ENABLED') is not True:
         if agenda.get_job('weekly_digest_job'):
             agenda.remove_job('weekly_digest_job')
+            logger.info('Boletim semanal desativado. Agendamento removido.')
         return
     hora, minuto = map(int, config.get('WEEKLY_TIME', '18:00').split(':'))
     agenda.add_job(
@@ -577,29 +578,42 @@ def agendar_boletim(agenda, config, fuso):
         trigger=CronTrigger(day_of_week='fri', hour=hora, minute=minuto, timezone=fuso),
         replace_existing=True, max_instances=1, coalesce=True, misfire_grace_time=3600
     )
+    logger.info('Boletim semanal agendado para sexta-feira às %02d:%02d (%s).', hora, minuto, fuso)
 
 
 @single_instance_job('weekly_digest_job')
 def weekly_digest_job():
-    if not _app:
-        return
     from . import extensions
     from .services.boletim import gerar_boletim
     from .services.boletim_envio import enviar_boletim, validar
+    from .services.boletim_log import LogBoletim, motivo
 
+    log = LogBoletim('agendamento')
+    if not _app:
+        log.error("Tarefa cancelada. Aplicação indisponível.")
+        return
     with _app.app_context():
-        config = load_or_create_config()
-        if config.get('WEEKLY_ENABLED') is not True:
-            return
-        if validar(config):
-            logger.warning("Boletim semanal sem destino válido. Confira os canais em Configurações.")
-            return
-        agora = datetime.now(pytz.timezone(get_app_timezone()))
-        boletim = gerar_boletim(extensions.stats_manager, config, agora)
-        if boletim:
-            enviar_boletim(extensions.notifier_manager, config, *boletim)
-        else:
-            logger.info("Nenhum título para o boletim desta semana.")
+        etapa = "carregar a configuração"
+        try:
+            config = load_or_create_config()
+            if config.get('WEEKLY_ENABLED') is not True:
+                log.info("Envio semanal desativado. Tarefa ignorada.")
+                return
+            log.info("Iniciando a tarefa agendada.")
+            erro = validar(config)
+            if erro:
+                log.error("Envio cancelado. %s", erro)
+                return
+            etapa = "gerar o boletim"
+            agora = datetime.now(pytz.timezone(get_app_timezone()))
+            boletim = gerar_boletim(extensions.stats_manager, config, agora, log=log)
+            if not boletim:
+                return
+            etapa = "enviar o boletim"
+            enviar_boletim(extensions.notifier_manager, config, *boletim, log=log)
+        except Exception as erro:
+            # O agendador registra a exceção. Não propagar mensagens com dados do provedor.
+            raise RuntimeError(f"{log.prefixo} Falha ao {etapa} ({motivo(erro)}).") from None
 
 
 @single_instance_job('backup_job')
