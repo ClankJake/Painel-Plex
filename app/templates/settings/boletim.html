@@ -29,11 +29,13 @@
         </div>
         <p id="boletim-estado" role="status" class="my-2 text-sm text-gray-600 dark:text-gray-400"></p>
         <div id="boletim-grupos" class="grid gap-2 md:grid-cols-2 max-h-64 overflow-y-auto"></div>
-        <details class="mt-3">
+        <details class="disclosure mt-3">
             <summary class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">{{ _('Editar IDs ou incluir um canal manualmente') }}</summary>
-            <label for="WEEKLY_WHATSAPP_GROUPS" class="block text-xs mt-2 mb-1 text-gray-600 dark:text-gray-400">{{ _('WhatsApp · IDs dos grupos e canais selecionados') }}</label>
-            <input type="text" id="WEEKLY_WHATSAPP_GROUPS" placeholder="120363123456789@g.us, 123456@newsletter"
-                   class="w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+            <div class="disclosure-body -mx-2 px-2">
+                <label for="WEEKLY_WHATSAPP_GROUPS" class="block text-xs mt-2 mb-1 text-gray-600 dark:text-gray-400">{{ _('WhatsApp · IDs dos grupos e canais selecionados') }}</label>
+                <input type="text" id="WEEKLY_WHATSAPP_GROUPS" placeholder="120363123456789@g.us, 123456@newsletter"
+                       class="mb-2 w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+            </div>
         </details>
         <label class="mt-4 flex items-start gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
             <input type="checkbox" id="WEEKLY_WHATSAPP_PRIVATE" class="mt-0.5 w-4 h-4 shrink-0 rounded">
