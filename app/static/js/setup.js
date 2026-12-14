@@ -10,7 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const ehJellyfin = () => setupData.media_server_type === 'jellyfin';
-    let pinCheckInterval = null;
+    let conexao;
     let currentStep = 0;
     
     // --- ELEMENTOS DO DOM ---
@@ -29,60 +29,42 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- LÓGICA DO WIZARD ---
 
-    // 🐛 CORREÇÃO: cada passo agenda um `setTimeout` de 500 ms para se esconder ou
-    // mostrar. Duas navegações seguidas (ex.: ir para a seleção de servidores e
-    // voltar atrás quando o pedido falha) deixavam timers antigos em voo, e o
-    // temporizador de "esconder" do primeiro salto apagava o passo que o segundo
-    // acabara de mostrar — o assistente ficava num cartão em branco, sem saída.
-    // Guardamos, no máximo, um temporizador por elemento e cancelamos o anterior.
-    const stepTimers = new Map();
-
-    function scheduleStepTransition(element, action) {
-        if (!element) return;
-        if (stepTimers.has(element)) clearTimeout(stepTimers.get(element));
-        stepTimers.set(element, setTimeout(() => {
-            stepTimers.delete(element);
-            action();
-        }, 500));
-    }
+    const themeButton = document.getElementById('setup-theme');
+    themeButton.setAttribute('aria-pressed', String(document.documentElement.classList.contains('dark')));
+    themeButton.addEventListener('click', () => {
+        const dark = document.documentElement.classList.toggle('dark');
+        themeButton.setAttribute('aria-pressed', String(dark));
+        try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch { /* Preferência temporária */ }
+    });
 
     function navigateToStep(targetStep) {
-        if (targetStep < 0) targetStep = 0;
-        if (targetStep === currentStep) return;
-
-        const currentStepEl = document.querySelector(`[data-step="${currentStep}"]`);
-        if (currentStepEl) {
-            currentStepEl.classList.add('opacity-0');
-            scheduleStepTransition(currentStepEl, () => currentStepEl.classList.add('hidden'));
-        }
-
-        const targetStepEl = document.querySelector(`[data-step="${targetStep}"]`);
-        if (targetStepEl) {
-            scheduleStepTransition(targetStepEl, () => {
-                targetStepEl.classList.remove('hidden');
-                void targetStepEl.offsetWidth; 
-                targetStepEl.classList.remove('opacity-0');
-            });
-        }
-        
-        const previousStep = currentStep;
+        const target = wizardSteps[targetStep];
+        if (!target || targetStep === currentStep) return;
+        if (targetStep < currentStep && targetStep <= 1) conexao?.abort();
+        if (targetStep === RESTORE_STEP) stepBeforeRestore = currentStep;
+        wizardSteps[currentStep].classList.add('hidden');
+        target.classList.remove('hidden');
         currentStep = targetStep;
-
-        // O passo 4 (restauro de backup) é um desvio fora do fluxo normal do
-        // assistente: não entra no cálculo de progresso, senão o wizard nunca
-        // chegaria aos 100% ao concluir a configuração normal.
-        if (currentStep === RESTORE_STEP) {
-            progressBar.style.width = '0%';
-            stepIndicator.textContent = i18n.step4Title || '';
-            stepBeforeRestore = previousStep;
-            return;
+        const restore = targetStep === RESTORE_STEP;
+        progressBar.parentElement.hidden = restore;
+        if (!restore) {
+            progressBar.parentElement.setAttribute('aria-valuenow', String(currentStep + 1));
+            progressBar.style.width = ((currentStep + 1) / stepTitles.length * 100) + '%';
         }
-
-        const progress = (currentStep / (stepTitles.length - 1)) * 100;
-        progressBar.style.width = `${progress}%`;
-        stepIndicator.textContent = stepTitles[currentStep];
+        stepIndicator.textContent = restore ? i18n.step4Title : stepTitles[currentStep];
+        const heading = target.querySelector('h2');
+        heading.tabIndex = -1;
+        heading.focus({ preventScroll: true });
+        if (wizardContainer.getBoundingClientRect().top < 0) wizardContainer.scrollIntoView();
     }
-    
+
+    // Voltar ou trocar de servidor invalida também as respostas ainda em trânsito.
+    function iniciarConexao() {
+        conexao?.abort();
+        conexao = new AbortController();
+        return conexao.signal;
+    }
+
     // 🐛 CORREÇÃO: ao repor o botão de login usava-se `textContent = 'Login com Plex'`
     // — uma cadeia fixa em português, que ignorava o idioma escolhido e ainda
     // deitava fora o ícone do Plex que vem no HTML. Guardamos o conteúdo original
@@ -97,16 +79,29 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function loginWithPlex() {
+        const signal = iniciarConexao();
         const loginButton = loginButtonEl;
         if (loginButton) {
             loginButton.disabled = true;
             loginButton.innerHTML = `<svg class="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" class="opacity-25"></circle><path d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" fill="currentColor" class="opacity-75"></path></svg> ${i18n.verifying}`;
         }
         
-        if (pinCheckInterval) clearInterval(pinCheckInterval);
+        // Abrir no próprio clique, antes que as consultas assíncronas percam a ativação do usuário.
+        const authWindow = window.open('about:blank', 'plexAuth', 'width=800,height=700');
+        if (!authWindow) {
+            showToast(i18n.popupBlocked, 'error');
+            resetLoginButton();
+            return;
+        }
+        let timer;
+        signal.addEventListener('abort', () => {
+            clearTimeout(timer);
+            if (!authWindow.closed) authWindow.close();
+            resetLoginButton();
+        }, { once: true });
 
         try {
-            const contextResponse = await fetch(urls.getPlexAuthContext);
+            const contextResponse = await fetch(urls.getPlexAuthContext, { signal });
             if (!contextResponse.ok) throw new Error(i18n.errorGeneric);
             const contextData = await contextResponse.json();
             if (!contextData.success) throw new Error(contextData.message);
@@ -120,7 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             const plexResponse = await fetch("https://plex.tv/api/v2/pins?strong=true", {
                 method: 'POST',
-                headers: plexHeaders
+                headers: plexHeaders, signal
             });
             if (!plexResponse.ok) throw new Error('Falha ao criar PIN de autenticação com o Plex.');
             const pinData = await plexResponse.json();
@@ -134,72 +129,52 @@ document.addEventListener('DOMContentLoaded', () => {
                 'context[device][platform]': 'Web',
             });
             const auth_url = `https://app.plex.tv/auth#?${authUrlParams.toString()}`;
-            const authWindow = window.open(auth_url, 'plexAuth', 'width=800,height=700');
-
-            // 🐛 CORREÇÃO: com um bloqueador de pop-ups ativo, `window.open` devolve
-            // null. Antes, a verificação seguinte cancelava o ciclo em silêncio e o
-            // botão voltava ao estado inicial — o instalador parecia simplesmente
-            // "não fazer nada", sem nada que explicasse porquê. Agora dizemos o que
-            // se passou e o utilizador pode autorizar os pop-ups e tentar de novo.
-            if (!authWindow) {
-                showToast(i18n.popupBlocked || 'Autorize as janelas pop-up deste site para entrar com o Plex.', 'error');
-                resetLoginButton();
-                return;
-            }
-
-            // Limite de vida do ciclo de verificação: o PIN do Plex expira ao fim de
-            // ~15 minutos, e sem isto o separador ficava a interrogar o servidor de
-            // 3 em 3 segundos para sempre.
+            if (signal.aborted) return;
+            if (authWindow.closed) throw new Error(i18n.loginEnded);
+            authWindow.location.replace(auth_url);
             const pollDeadline = Date.now() + 15 * 60 * 1000;
-            // Quando a janela é fechada, ainda fazemos algumas tentativas: é comum
-            // fechá-la manualmente logo após aprovar o acesso, e antes disso o
-            // assistente descartava uma autenticação que já tinha sido concedida.
             let checksAfterClose = 0;
+            const checkUrl = buildPinCheckUrl(urls.checkPlexPin, client_id, pin_id);
 
-            pinCheckInterval = setInterval(async () => {
-                const windowClosed = authWindow.closed;
-                if (windowClosed) checksAfterClose += 1;
-
+            // Uma consulta por vez. O login pode terminar pouco depois do fechamento da janela.
+            async function verificarPin() {
+                if (signal.aborted) return;
+                if (authWindow.closed) checksAfterClose++;
                 if (Date.now() > pollDeadline || checksAfterClose > 3) {
-                    clearInterval(pinCheckInterval);
-                    resetLoginButton();
+                    showToast(i18n.loginEnded, 'error');
+                    conexao.abort();
                     return;
                 }
-                
                 try {
-                    const checkUrl = buildPinCheckUrl(urls.checkPlexPin, client_id, pin_id);
-                    const checkResponse = await fetch(checkUrl);
-                    const checkData = await checkResponse.json();
-
-                    if (checkData.success) {
-                        clearInterval(pinCheckInterval);
-                        if (!authWindow.closed) {
-                            authWindow.close();
-                        }
-                        showToast(i18n.authenticated, "success");
-                        await initializeSetup(checkData);
-                    } else if (checkData.message === 'auth_denied') {
-                        clearInterval(pinCheckInterval);
-                        if (!authWindow.closed) {
-                            authWindow.close();
-                        }
-                        showToast(checkData.error, 'error');
+                    const response = await fetch(checkUrl, { signal });
+                    const data = await response.json();
+                    if (signal.aborted) return;
+                    if (data.success) {
+                        if (!authWindow.closed) authWindow.close();
                         resetLoginButton();
+                        showToast(i18n.authenticated, 'success');
+                        await initializeSetup(signal);
+                    } else if (!response.ok || data.message === 'auth_denied') {
+                        showToast(data.error || data.message || i18n.unknownError, 'error');
+                        conexao.abort();
+                    } else {
+                        timer = setTimeout(verificarPin, 3000);
                     }
-                } catch (e) {
-                    clearInterval(pinCheckInterval);
-                    showToast(`${i18n.verificationError} ${e.message}`, 'error');
-                    resetLoginButton();
+                } catch (error) {
+                    if (signal.aborted) return;
+                    showToast(`${i18n.verificationError} ${error.message}`, 'error');
+                    conexao.abort();
                 }
-            }, 3000);
-
+            }
+            timer = setTimeout(verificarPin, 3000);
         } catch (error) {
+            if (signal.aborted) return;
             showToast(error.message, 'error');
-            resetLoginButton();
+            conexao.abort();
         }
     }
     
-    async function initializeSetup(authData) {
+    async function initializeSetup(signal) {
         navigateToStep(2);
         const serverListDiv = document.getElementById('server-list');
         serverListDiv.innerHTML = `<p class="text-center p-8 text-gray-600 dark:text-gray-400">${i18n.fetchingServers}</p>`;
@@ -213,9 +188,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (nextButton) nextButton.disabled = true;
         
         try {
-            const response = await fetch(urls.getPlexServers);
+            const response = await fetch(urls.getPlexServers, { signal });
             const data = await response.json();
 
+            if (signal.aborted) return;
             if (response.ok && data.success && data.servers.length > 0) {
                 setupData.plex_token = data.token;
                 setupData.admin_user = data.username;
@@ -225,14 +201,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 data.servers.forEach((server, index) => {
                     serverHtml += `
                     <div class="p-4 bg-gray-100 dark:bg-gray-700/50 rounded-lg border-2 border-gray-300 dark:border-gray-600">
-                        <h3 class="font-bold text-lg text-gray-900 dark:text-white mb-2">${server.name}</h3>
+                        <h3 class="font-bold text-lg text-gray-900 dark:text-white break-words mb-2">${escapeHTML(server.name)}</h3>
                         <div class="space-y-2">
                             ${server.connections.map((conn, connIndex) => {
                                 const isSsl = conn.uri.startsWith('https://');
                                 return `
-                                <label for="server-${index}-${connIndex}" class="flex items-center p-2 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600 cursor-pointer transition-colors duration-200">
-                                    <input type="radio" id="server-${index}-${connIndex}" name="selected_server_uri" value="${conn.uri}" class="form-radio h-4 w-4 text-yellow-500 bg-gray-200 dark:bg-gray-900 border-gray-400 dark:border-gray-500 focus:ring-yellow-500 focus:ring-offset-gray-800">
-                                    <span class="ml-3 text-sm text-gray-700 dark:text-gray-300 break-all">${conn.uri}</span>
+                                <label for="server-${index}-${connIndex}" class="flex flex-wrap items-center gap-y-2 p-2 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600 cursor-pointer transition-colors duration-200">
+                                    <input type="radio" id="server-${index}-${connIndex}" name="selected_server_uri" value="${escapeHTML(conn.uri)}" class="form-radio h-4 w-4 text-yellow-500 bg-gray-200 dark:bg-gray-900 border-gray-400 dark:border-gray-500 focus:ring-yellow-500 focus:ring-offset-gray-800">
+                                    <span class="ml-3 min-w-0 flex-1 basis-32 text-sm text-gray-700 dark:text-gray-300 break-all">${escapeHTML(conn.uri)}</span>
                                     <span class="ml-auto flex items-center gap-2 flex-shrink-0">
                                         <span class="text-xs font-medium px-2 py-1 rounded-full ${isSsl ? 'bg-teal-200 text-teal-800 dark:bg-teal-900 dark:text-teal-200' : 'bg-orange-200 text-orange-800 dark:bg-orange-900 dark:text-orange-300'}">
                                             ${isSsl ? 'SSL' : 'HTTP'}
@@ -262,6 +238,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 serverListDiv.innerHTML = `<p class="text-center p-8 text-yellow-600 dark:text-yellow-400">${escapeHTML(data.message || i18n.noServersFound)}</p>`;
             }
         } catch (error) {
+            if (signal.aborted) return;
             navigateToStep(1);
             showToast(`${i18n.errorGeneric} ${error.message}`, 'error');
         }
@@ -277,6 +254,10 @@ document.addEventListener('DOMContentLoaded', () => {
         // (ver `initializeSetup`): quem experimentasse um servidor e mudasse de
         // ideias levava consigo o nome do administrador do primeiro.
         if (mudou) {
+            conexao?.abort();
+            document.getElementById('jellyfin-connect-result').textContent = '';
+            delete setupData.TAUTULLI_URL;
+            delete setupData.TAUTULLI_API_KEY;
             setupData.plex_url = null;
             setupData.plex_token = null;
             setupData.jellyfin_url = null;
@@ -289,6 +270,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         document.querySelectorAll('.server-type-option').forEach(botao => {
             const ativo = botao.dataset.serverType === tipo;
+            botao.setAttribute('aria-pressed', String(ativo));
+            botao.classList.toggle('dark:border-gray-600', !ativo);
+            botao.classList.toggle('dark:bg-yellow-900/30', ativo && tipo === 'plex');
+            botao.classList.toggle('dark:bg-purple-900/30', ativo && tipo === 'jellyfin');
             botao.classList.toggle('border-yellow-500', ativo && tipo === 'plex');
             botao.classList.toggle('bg-yellow-50', ativo && tipo === 'plex');
             botao.classList.toggle('border-purple-500', ativo && tipo === 'jellyfin');
@@ -328,18 +313,29 @@ document.addEventListener('DOMContentLoaded', () => {
     selecionarTipoDeServidor(setupData.media_server_type);
 
     // --- Jellyfin: ligar e escolher a conta de administrador ---
-    document.getElementById('connect-jellyfin')?.addEventListener('click', async () => {
+    const formularioJellyfin = document.getElementById('server-setup-jellyfin');
+    formularioJellyfin.addEventListener('input', () => {
+        if (ehJellyfin()) conexao?.abort();
+        document.getElementById('jellyfin-connect-result').textContent = '';
+    });
+    formularioJellyfin.addEventListener('submit', async (event) => {
+        event.preventDefault();
         const botao = document.getElementById('connect-jellyfin');
         const resultado = document.getElementById('jellyfin-connect-result');
         const url = document.getElementById('jellyfin_url').value.trim();
         const apiKey = document.getElementById('jellyfin_api_key').value.trim();
 
-        if (!url || !apiKey) {
-            resultado.textContent = i18n.missingSetupData || '';
-            resultado.className = 'text-sm mt-3 text-center text-red-500';
+        let endereco;
+        try { endereco = new URL(url); } catch { /* Orientar ao lado do campo. */ }
+        const urlValida = ['http:', 'https:'].includes(endereco?.protocol) && /^https?:\/\//i.test(url);
+        if (!urlValida || !apiKey) {
+            resultado.textContent = !url || !apiKey ? i18n.jellyfinRequired : i18n.jellyfinInvalid;
+            resultado.className = 'text-sm mt-3 text-center text-red-600 dark:text-red-400';
+            document.getElementById(urlValida ? 'jellyfin_api_key' : 'jellyfin_url').focus();
             return;
         }
 
+        const signal = iniciarConexao();
         botao.disabled = true;
         botao.textContent = i18n.jellyfinConnecting || 'Conectando...';
         resultado.textContent = '';
@@ -348,11 +344,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const resposta = await fetch(urls.jellyfinUsers, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url, api_key: apiKey }),
+                body: JSON.stringify({ url, api_key: apiKey }), signal,
             });
             const dados = await resposta.json();
 
-            if (!dados.success) throw new Error(dados.message || i18n.unknownError);
+            if (signal.aborted) return;
+            if (!resposta.ok || !dados.success) throw new Error(dados.message || i18n.unknownError);
             if (!dados.users.length) throw new Error(i18n.noAdminFound || 'Nenhuma conta encontrada.');
 
             setupData.jellyfin_url = url;
@@ -360,6 +357,7 @@ document.addEventListener('DOMContentLoaded', () => {
             mostrarContasJellyfin(dados.users);
             navigateToStep(2);
         } catch (erro) {
+            if (signal.aborted) return;
             resultado.textContent = erro.message;
             resultado.className = 'text-sm mt-3 text-center text-red-500';
         } finally {
@@ -383,7 +381,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lista.innerHTML = ordenadas.map((conta, indice) => `
             <label for="admin-${indice}" class="flex items-center p-3 bg-gray-100 dark:bg-gray-700/50 rounded-lg border-2 border-gray-300 dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 cursor-pointer transition-colors">
                 <input type="radio" id="admin-${indice}" name="jellyfin_admin" value="${escapeHTML(conta.id)}" data-name="${escapeHTML(conta.name)}" class="form-radio h-4 w-4 text-purple-500">
-                <span class="ml-3 text-sm text-gray-800 dark:text-gray-200">${escapeHTML(conta.name)}</span>
+                <span class="ml-3 min-w-0 break-words text-sm text-gray-800 dark:text-gray-200">${escapeHTML(conta.name)}</span>
                 ${conta.is_admin ? `<span class="ml-auto text-xs font-medium px-2 py-1 rounded-full bg-purple-200 text-purple-800 dark:bg-purple-900 dark:text-purple-200">admin</span>` : ''}
             </label>
         `).join('');
@@ -416,9 +414,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const restoreSubmit = document.getElementById('restore-submit');
     const restoreDropzone = document.getElementById('restore-dropzone');
 
+    const restorePlaceholder = restoreLabel.textContent;
     function setRestoreFile(file) {
+        if (wizardContainer.inert) return;
+        selectedRestoreFile = null;
+        restoreLabel.textContent = restorePlaceholder;
+        restoreSubmit.disabled = true;
+        restoreDropzone.classList.remove('border-yellow-500');
         if (!file) return;
-        if (!file.name.toLowerCase().endsWith('.zip')) {
+        if (!file.name.toLowerCase().endsWith('.zip') || !file.size) {
+            restoreInput.value = '';
             showToast(i18n.invalidFileType || 'Selecione um arquivo .zip válido.', 'error');
             return;
         }
@@ -456,6 +461,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // ⚠️ Ação destrutiva e irreversível: pede confirmação explícita.
         if (!confirm(i18n.confirmRestore || 'Isto vai substituir todos os dados desta instalação. Continuar?')) return;
 
+        wizardContainer.inert = true;
         const original = restoreSubmit.textContent;
         restoreSubmit.disabled = true;
         restoreSubmit.textContent = i18n.restoring || 'Restaurando...';
@@ -479,6 +485,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 aoVoltar: () => window.location.reload(),
             });
         } catch (error) {
+            wizardContainer.inert = false;
             showToast(`${i18n.restoreFailed || 'Falha ao restaurar'}: ${error.message}`, 'error');
             restoreSubmit.disabled = false;
             restoreSubmit.textContent = original || (i18n.restoreNow || 'Restaurar Agora');
@@ -501,6 +508,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        wizardContainer.inert = true;
         finishButton.disabled = true;
         finishButton.textContent = i18n.saving;
 
@@ -545,6 +553,7 @@ document.addEventListener('DOMContentLoaded', () => {
             } else { throw new Error(result.message || i18n.unknownError); }
         } catch (error) {
             showToast(`${i18n.errorGeneric} ${error.message}`, 'error');
+            wizardContainer.inert = false;
             finishButton.disabled = false;
             finishButton.textContent = i18n.finishSetup;
         }
@@ -608,6 +617,5 @@ document.addEventListener('DOMContentLoaded', () => {
     // Estado inicial. O passo 0 já vem visível do HTML, por isso basta pintar a
     // barra de progresso e o rótulo — chamar `navigateToStep(0)` aqui fazia o
     // cartão desvanecer e voltar a aparecer a cada carregamento da página.
-    progressBar.style.width = '0%';
     stepIndicator.textContent = stepTitles[0] || '';
 });

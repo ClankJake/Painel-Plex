@@ -76,3 +76,16 @@ class TestQuemVenceDaquiAUnsDias:
 
         assert bruno['days_left'] == 3
         assert '3' in bruno['days_left_text']
+
+
+def test_semanas_do_mes_preservam_intervalos_sem_pagamentos(app_context, db_session, data_manager):
+    from app.models import PixPayment
+
+    # Junho de 2026 começa na segunda-feira. A primeira venda foi na terceira semana.
+    db_session.add(PixPayment(txid='junho', media_user_id='1', username='Ana', value=25,
+                              status='CONCLUIDA', created_at='2026-06-17T12:00:00+00:00'))
+    db_session.commit()
+    resumo = data_manager.get_financial_summary(2026, 6)
+    assert resumo['weekly_revenue'] == {
+        'Semana 1': 0, 'Semana 2': 0, 'Semana 3': 25, 'Semana 4': 0, 'Semana 5': 0,
+    }

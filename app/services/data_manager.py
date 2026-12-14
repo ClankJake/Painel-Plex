@@ -610,12 +610,8 @@ class DataManager:
     def get_financial_summary(self, year, month, renewal_days=7):
         local_tz = get_app_timezone()
 
-        # 1. Delimitar o mês atual usando o fuso horário local
-        # 🐛 Era `_, last_day = ...`: o `_` do gettext ficava a valer um INTEIRO
-        # para o resto da função, e a linha que escreve "Hoje" (um vencimento
-        # que cai no próprio dia) rebentava com
-        # `TypeError: 'int' object is not callable`.
-        _dia_da_semana, last_day = calendar.monthrange(year, month)
+        # 1. Delimitar o mês consultado no fuso horário do painel.
+        first_weekday, last_day = calendar.monthrange(year, month)
         local_start = local_tz.localize(datetime(year, month, 1, 0, 0, 0))
         local_end = local_tz.localize(datetime(year, month, last_day, 23, 59, 59, 999999))
 
@@ -652,15 +648,16 @@ class DataManager:
                 dt_local = dt_utc.astimezone(local_tz)
                 
                 day = dt_local.day
-                week_num = int(dt_local.strftime('%W'))
+                week_num = (first_weekday + day - 1) // 7 + 1
                 
                 daily_revenue_map[day] += payment.value
                 weekly_revenue_map[week_num] += payment.value
             except (ValueError, TypeError):
                 continue
         
-        sorted_weeks = sorted(weekly_revenue_map.keys())
-        weekly_revenue_dict = {f"Semana {idx + 1}": weekly_revenue_map[w] for idx, w in enumerate(sorted_weeks)}
+        # Semanas de segunda a domingo. Preservar também os intervalos sem pagamentos.
+        last_week = (first_weekday + last_day - 1) // 7 + 1
+        weekly_revenue_dict = {f"Semana {w}": weekly_revenue_map[w] for w in range(1, last_week + 1)}
 
         # 3. Otimização de Utilizadores a Expirar
         today_local = datetime.now(local_tz).date()
