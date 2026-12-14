@@ -1,14 +1,21 @@
 """Destinos do boletim. O envio privado exige ativação explícita."""
 import base64
+import hmac
 import json
 import logging
 import re
 from collections import Counter
+from datetime import datetime
 from io import BytesIO
 
 import requests
+from flask import current_app
 from flask_babel import gettext as _
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from ..extensions import db
+from ..models import EntregaBoletim
 from . import boletim_whatsapp
 from .boletim_log import LogBoletim, motivo
 from .notifier_manager import DISCORD_MAX_CONTENT_LEN, HTTP_TIMEOUT, TELEGRAM_MAX_CAPTION_LEN
@@ -99,6 +106,14 @@ def validar(config):
         valor = config.get(campo, '')
         if not isinstance(valor, str) or any(not re.fullmatch(formato, v) for v in _lista(valor)):
             return erro
+    minimo = config.get('WEEKLY_MIN_VIEWERS', 3)
+    if type(minimo) is not int or minimo < 2:
+        return _('Informe pelo menos dois espectadores distintos para o ranking.')
+    bibliotecas = config.get('WEEKLY_LIBRARIES', '')
+    if not isinstance(bibliotecas, str) or any(not re.fullmatch('[a-f0-9]{64}', b) for b in bibliotecas.split()):
+        return _('Confira as bibliotecas do boletim.')
+    if config.get('WEEKLY_ENABLED') and not bibliotecas.strip():
+        return _('Selecione pelo menos uma biblioteca para o boletim.')
     privados = config.get('WEEKLY_WHATSAPP_PRIVATE') is True and boletim_whatsapp.disponivel(config)
     if config.get('WEEKLY_ENABLED') and not privados and not any(destinos(config)):
         inativos = [nome for _, nome, _, ativo in _lotes(config) if not ativo]
@@ -114,6 +129,7 @@ def _post(url, **kwargs):
     resposta = requests.post(url, timeout=HTTP_TIMEOUT, allow_redirects=False, **kwargs)
     if not 200 <= resposta.status_code < 300:
         raise requests.HTTPError('Falha na entrega', response=resposta)
+    return resposta
 
 
 def _enviar(notificador, config, canal, destino, imagem, legenda):
@@ -121,7 +137,9 @@ def _enviar(notificador, config, canal, destino, imagem, legenda):
     if canal == 'Telegram':
         foto = BytesIO(imagem)
         foto.name = ARQUIVO
-        notificador._get_bot(config).send_photo(chat_id=destino, photo=foto, caption=legenda, timeout=30)
+        mensagem = notificador._get_bot(config).send_photo(chat_id=destino, photo=foto, caption=legenda, timeout=30)
+        if not mensagem:
+            raise boletim_whatsapp.RespostaInconclusiva()
     elif canal == 'Discord':
         payload = {'content': legenda, 'allowed_mentions': {'parse': []}}
         _post(destino, data={'payload_json': json.dumps(payload)}, files={'files[0]': anexo})
@@ -139,7 +157,7 @@ def _enviar(notificador, config, canal, destino, imagem, legenda):
             if config.get('WHATSAPP_INSTANCE'):
                 headers['X-Device-Id'] = config['WHATSAPP_INSTANCE']
             telefone = destino if '@' in destino else payload['phone']
-            _post(url, headers=headers, data={'phone': telefone, 'caption': legenda}, files={'image': anexo})
+            resposta = _post(url, headers=headers, data={'phone': telefone, 'caption': legenda}, files={'image': anexo})
         else:
             dados = base64.b64encode(imagem).decode('ascii')
             if provedor == 'waha':
@@ -148,7 +166,8 @@ def _enviar(notificador, config, canal, destino, imagem, legenda):
                 payload['file'] = dict(data=dados, mimetype='image/jpeg', filename=ARQUIVO)
             else:
                 payload.update(media=dados, mimetype='image/jpeg', fileName=ARQUIVO)
-            _post(url, headers=headers, json=payload)
+            resposta = _post(url, headers=headers, json=payload)
+        boletim_whatsapp.confirmar_envio(provedor, resposta)
 
 
 def enviar_teste(notificador, config, numero, imagem, legenda):
@@ -157,7 +176,37 @@ def enviar_teste(notificador, config, numero, imagem, legenda):
     _enviar(notificador, config, 'WhatsApp', numero, imagem, texto)
 
 
-def _enviar_lote(notificador, config, lote, imagem, legenda, log):
+def _reservar(edicao, canal, destino):
+    # O commit precede a chamada externa. Uma queda em qualquer ponto a partir
+    # daqui deixa a entrega incerta e a chave única impede um segundo POST.
+    if canal == 'Telegram':
+        destino = destino.casefold()
+    chave = dict(edicao=edicao, canal=canal, destino=hmac.digest(
+        current_app.secret_key.encode(), f'{edicao}:{canal}:{destino}'.encode(), 'sha256').hex())
+    tabela = EntregaBoletim.__table__
+    try:
+        with db.engine.begin() as conn:
+            conn.execute(tabela.insert().values(**chave, estado='incerta'))
+    except IntegrityError:
+        with db.engine.connect() as conn:
+            anterior = conn.execute(select(tabela.c.estado).filter_by(**chave)).scalar_one()
+        return chave, anterior
+    return chave, None
+
+
+def _registrar(chave, estado):
+    tabela = EntregaBoletim.__table__
+    with db.engine.begin() as conn:
+        conn.execute(tabela.update().filter_by(**chave).values(estado=estado))
+
+
+def _recusa(erro):
+    codigo = getattr(erro, 'error_code', None) or getattr(getattr(erro, 'response', None), 'status_code', None)
+    return (isinstance(erro, boletim_whatsapp.RecusaDoProvedor)
+            or (type(codigo) is int and 400 <= codigo < 500 and codigo != 408))
+
+
+def _enviar_lote(notificador, config, lote, imagem, legenda, log, edicao):
     from .. import extensions
 
     canal, nome, lista, ativo = lote
@@ -186,31 +235,58 @@ def _enviar_lote(notificador, config, lote, imagem, legenda, log):
     if texto != legenda:
         log.info("%s com legenda abreviada para respeitar o limite de %d caracteres.", nome, LIMITES[canal])
     falhas = Counter()
+    anteriores = Counter()
+    aceitos = recusas = incertas = 0
     for posicao, destino in enumerate(lista, 1):
         if posicao > 1 and intervalo:
             notificador._sleep(intervalo)
+        chave, anterior = _reservar(edicao, canal, destino)
+        if anterior:
+            anteriores[anterior] += 1
+            continue
         try:
             _enviar(notificador, config, canal, destino, imagem, texto)
         except Exception as erro:
+            if _recusa(erro):
+                _registrar(chave, 'falha')
+                recusas += 1
+            else:
+                incertas += 1
             causa = motivo(erro)
             falhas[causa] += 1
             if not privado and len(lista) > 1:
                 log.warning("%s, destino %d de %d sem confirmação (%s).", nome, posicao, len(lista), causa)
+        else:
+            _registrar(chave, 'aceita')
+            aceitos += 1
 
-    erros = sum(falhas.values())
-    aceitos = len(lista) - erros
+    if anteriores:
+        log.log(logging.WARNING if anteriores['incerta'] else logging.INFO,
+                "%s, edição %s. Sem reenvio de entregas aceitas (%d), falhas (%d) ou incertas (%d).",
+                nome, edicao, anteriores['aceita'], anteriores['falha'], anteriores['incerta'])
+    erros = recusas + incertas
+    if erros:
+        log.warning("%s — Falhas definitivas (%d) · Entregas incertas (%d).", nome, recusas, incertas)
+    if not aceitos and not erros:
+        return 0, 0
     detalhes = ', '.join(f'{n} × {causa}' for causa, n in falhas.items())
     nivel = logging.WARNING if erros else logging.INFO
     log.log(nivel if aceitos else logging.ERROR, "%s — %d/%d aceitos pelo provedor%s.",
-            nome, aceitos, len(lista), f'. Falhas ou envios sem confirmação ({detalhes})' if detalhes else '')
+            nome, aceitos, aceitos + erros, f'. Falhas ou envios sem confirmação ({detalhes})' if detalhes else '')
     return aceitos, erros
 
 
-def enviar_boletim(notificador, config, imagem, legenda, *, log=None):
+def enviar_boletim(notificador, config, imagem, legenda, *, log=None, agora=None):
+    from .data_manager import get_app_timezone
+
     log = log or LogBoletim('envio')
+    fuso = get_app_timezone()
+    ano, semana, _dia = (agora or datetime.now(fuso)).astimezone(fuso).isocalendar()
+    edicao = f'{ano:04}-W{semana:02}'
+    log.info("Registrando entregas da edição %s.", edicao)
     aceitos = falhas = ignorados = 0
     for lote in _lotes(config):
-        ok, erros = _enviar_lote(notificador, config, lote, imagem, legenda, log)
+        ok, erros = _enviar_lote(notificador, config, lote, imagem, legenda, log, edicao)
         aceitos += ok
         falhas += erros
         if not ok and not erros:

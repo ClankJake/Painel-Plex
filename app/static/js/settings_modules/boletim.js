@@ -1,6 +1,41 @@
 import { channelChanged } from './changes.js';
 import { fetchAPI, showToast, setButtonLoading, restoreButton } from '../utils.js';
 
+async function carregarBibliotecas() {
+    const campo = document.getElementById('WEEKLY_LIBRARIES');
+    const lista = document.getElementById('boletim-bibliotecas');
+    const estado = document.getElementById('boletim-bibliotecas-estado');
+    const repetir = document.getElementById('boletim-recarregar');
+    repetir.hidden = true;
+    estado.textContent = 'Carregando bibliotecas…';
+    try {
+        const { bibliotecas } = await fetchAPI(lista.dataset.url);
+        const salvas = new Set(campo.value.split(/\s+/).filter(Boolean));
+        lista.replaceChildren();
+        for (const { id, nome } of bibliotecas) {
+            const label = document.createElement('label');
+            label.className = 'flex gap-2 items-center p-2 rounded-lg text-sm bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 cursor-pointer break-all';
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.className = 'w-4 h-4 shrink-0 rounded';
+            check.checked = salvas.delete(id);
+            check.value = id;
+            label.append(check, nome);
+            lista.append(label);
+        }
+        lista.onchange = () => {
+            campo.value = Array.from(lista.querySelectorAll('input:checked'), el => el.value).join('\n');
+            campo.dispatchEvent(new Event('input', { bubbles: true }));
+            estado.textContent = '';
+        };
+        estado.textContent = salvas.size ? 'Há bibliotecas removidas ou alteradas. Confira a seleção.' : '';
+    } catch {
+        estado.textContent = 'Não foi possível consultar as bibliotecas. A seleção salva foi preservada.';
+        repetir.hidden = false;
+        repetir.onclick = carregarBibliotecas;
+    }
+}
+
 export function iniciarBoletim() {
     const campo = document.getElementById('WEEKLY_WHATSAPP_GROUPS');
     if (!campo) return;
@@ -86,12 +121,16 @@ export function iniciarBoletim() {
     const observador = new IntersectionObserver(([item]) => {
         if (!item.isIntersecting) return;
         observador.disconnect();
+        carregarBibliotecas();
         carregar();
     });
     observador.observe(document.getElementById('tab-tarefas'));
 
     teste.addEventListener('click', async () => {
         if (channelChanged('WHATSAPP_')) return showToast('Salve as configurações do WhatsApp antes de testar.', 'info');
+        if (channelChanged('WEEKLY_LIBRARIES') || channelChanged('WEEKLY_MIN_VIEWERS')) {
+            return showToast('Salve a seleção de conteúdo antes de testar.', 'info');
+        }
         const numero = telefone.value.trim();
         if (!numero) {
             telefone.focus();

@@ -77,3 +77,51 @@ def listar_grupos(config):
         grupos[jid] = (nome.strip() if isinstance(nome, str) else '') or jid
     return sorted((dict(id=jid, nome=nome) for jid, nome in grupos.items()),
                   key=lambda grupo: grupo['nome'].casefold())
+
+
+class RecusaDoProvedor(Exception):
+    """O provedor declarou que o envio falhou."""
+
+
+class RespostaInconclusiva(Exception):
+    """A resposta não comprova nem descarta o aceite."""
+
+
+def confirmar_envio(provedor, resposta):
+    try:
+        dados = resposta.json()
+    except ValueError:
+        raise RespostaInconclusiva() from None
+    if not isinstance(dados, dict):
+        raise RespostaInconclusiva()
+
+    status = str(dados.get('status', '')).strip().upper()
+    falhas = ('ERROR', 'FAILED', 'FAILURE', 'FAIL', 'REJECTED')
+    codigo = str(dados.get('statusCode', ''))
+    if (dados.get('success') is False or dados.get('error') or dados.get('errors')
+            or status in falhas or dados.get('ok') is False
+            or any(re.fullmatch('[45][0-9]{2}', valor) for valor in (status, codigo))):
+        raise RecusaDoProvedor()
+
+    identificador = None
+    if provedor == 'evolution':
+        chave = dados.get('key')
+        if isinstance(chave, dict) and status in ('', 'PENDING', 'SERVER_ACK', 'DELIVERY_ACK', 'READ', 'PLAYED'):
+            identificador = chave.get('id')
+    elif provedor == 'gowa':
+        if dados.get('code') and dados['code'] != 'SUCCESS':
+            raise RecusaDoProvedor()
+        resultado = dados.get('results')
+        if dados.get('code') == 'SUCCESS' and isinstance(resultado, dict):
+            if (resultado.get('error') or resultado.get('success') is False
+                    or str(resultado.get('status', '')).strip().upper() in falhas):
+                raise RecusaDoProvedor()
+            identificador = resultado.get('message_id')
+    elif provedor == 'waha':
+        if str(dados.get('ack')) == '-1' or dados.get('ackName') in ('ERROR', 'ACK_ERROR'):
+            raise RecusaDoProvedor()
+        identificador = dados.get('id')
+        if isinstance(identificador, dict):
+            identificador = identificador.get('_serialized') or identificador.get('id')
+    if not isinstance(identificador, str) or not identificador.strip():
+        raise RespostaInconclusiva()

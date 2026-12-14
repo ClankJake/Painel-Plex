@@ -52,6 +52,8 @@ def test_precos_e_credenciais_apos_salvar(admin):
 @pytest.fixture()
 def tela(admin, navegador, monkeypatch):
     monkeypatch.setattr('app.estatisticas_disponiveis', lambda: True)
+    # As páginas simuladas têm um cliente próprio, sem consumir a cota das rotas de outros testes.
+    admin.environ_base['REMOTE_ADDR'] = '192.0.2.104'
     html = admin.get('/settings').get_data(as_text=True)
     config = admin.get(API).get_json()
     arquivos = _ficheiros_servidos(None)
@@ -357,11 +359,18 @@ def test_busca_boletim_abre_tarefa_e_foca_o_campo_sem_alterar_opcoes(tela, largu
 
 def test_boletim_semanal_na_aba_de_tarefas(tela):
     p, abrir, posts = tela
+    opcoes = [dict(id='a' * 64, nome='Filmes'), dict(id='b' * 64, nome='Restrita <i>2</i>')]
+    p.route('**/boletim/bibliotecas', lambda r: r.fulfill(json=dict(bibliotecas=opcoes)))
     abrir()
     p.select_option('#main-tabs-select', 'tarefas')
     assert not p.is_checked('#WEEKLY_ENABLED')
     assert p.input_value('#WEEKLY_TIME') == '18:00'
     assert p.locator('a[href="/api/system/settings/boletim.jpg"]').is_visible()
+    p.wait_for_selector('#boletim-bibliotecas input')
+    assert not p.locator('#boletim-bibliotecas input:checked, #boletim-bibliotecas i').count()
+    p.locator('#boletim-bibliotecas input').first.check()
+    assert p.input_value('#WEEKLY_MIN_VIEWERS') == '3'
+    p.fill('#WEEKLY_MIN_VIEWERS', '5')
     p.check('#WEEKLY_ENABLED')
     p.check('#WEEKLY_DISCORD')
     p.fill('#WEEKLY_TIME', '17:45')
@@ -369,7 +378,7 @@ def test_boletim_semanal_na_aba_de_tarefas(tela):
     p.click('#saveButton')
     p.wait_for_selector('#review-changes', state='hidden')
     assert posts == [dict(WEEKLY_ENABLED=True, WEEKLY_DISCORD=True, WEEKLY_TIME='17:45',
-                          WEEKLY_TELEGRAM_CHATS='@canal')]
+                          WEEKLY_LIBRARIES='a' * 64, WEEKLY_MIN_VIEWERS=5, WEEKLY_TELEGRAM_CHATS='@canal')]
 
 
 def test_destinos_whatsapp_do_boletim(tela, admin):

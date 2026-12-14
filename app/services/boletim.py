@@ -1,7 +1,8 @@
 """Seleção semanal do catálogo e das reproduções públicas dos assinantes."""
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import timedelta, timezone
+from hashlib import sha256
 from io import BytesIO
 from itertools import chain
 
@@ -15,6 +16,51 @@ from ..utils.identity import normalize_user_id
 
 TITULOS_POR_SECAO = 10
 POSTERES_POR_SECAO = 3
+TAMANHO_PAGINA = 250
+MAX_PAGINAS = 8
+
+
+def bibliotecas_disponiveis(config):
+    """A autorização é específica do servidor, da seção e do nome exibido ao administrador."""
+    from .. import extensions
+
+    servidor = config.get('MEDIA_SERVER_TYPE', 'plex')
+    origem = config.get('JELLYFIN_URL' if servidor == 'jellyfin' else 'PLEX_URL', '')
+    fonte = config.get('TAUTULLI_URL', '') if servidor == 'plex' else ''
+    identificador = extensions.media_server.get_server_identifier() or ''
+    resultado = {}
+    for pasta in extensions.media_server.get_libraries() or []:
+        nome = pasta.get('title')
+        chave = str(pasta.get('key') or '').strip()
+        if not nome or not chave:
+            continue
+        identidade = '\0'.join((servidor, identificador, origem or '', fonte or '', chave, nome))
+        token = sha256(identidade.encode()).hexdigest()
+        resultado[token] = (chave, nome)
+    return resultado
+
+
+def _biblioteca(item):
+    return str(item.get('section_id') or item.get('library_section_id') or '').strip()
+
+
+def _novidades(api, servidor, permitidas, janela):
+    # No Jellyfin o ParentId delimita a consulta. Plex e Tautulli identificam a seção na linha.
+    linhas = []
+    for pasta in sorted(permitidas) if servidor == 'jellyfin' else [None]:
+        inicio_pasta = len(linhas)
+        for pagina in range(MAX_PAGINAS):
+            params = dict(count=TAMANHO_PAGINA, start=pagina * TAMANHO_PAGINA)
+            if pasta:
+                params['parent_id'] = pasta
+            resposta = api.get_recently_added(**params)
+            lote = resposta['recently_added']
+            linhas.extend(item for item in lote if _biblioteca(item) in permitidas)
+            if resposta.get('page_size', len(lote)) < TAMANHO_PAGINA:
+                break
+            if len(_selecionar(linhas[inicio_pasta:], *janela)) >= TITULOS_POR_SECAO:
+                break
+    return _selecionar(linhas, *janela)
 
 
 @dataclass
@@ -44,9 +90,11 @@ def _obra(item):
     )
 
 
-def _selecionar(linhas, inicio, fim, assinantes=None, normalizar=normalize_user_id):
+def _selecionar(linhas, inicio, fim, assinantes=None, normalizar=normalize_user_id, *,
+                minimo=3, autorizada=None):
     ranking = assinantes is not None
     obras, datas, contagem = {}, {}, Counter()
+    espectadores = defaultdict(set)
     for item in linhas:
         try:
             data = int(item.get('date' if ranking else 'added_at') or 0)
@@ -54,18 +102,26 @@ def _selecionar(linhas, inicio, fim, assinantes=None, normalizar=normalize_user_
             continue
         if not inicio <= data < fim:
             continue
-        if ranking and normalizar(item.get('user_id')) not in assinantes:
+        uid = normalizar(item.get('user_id')) if ranking else None
+        if ranking and (not uid or uid not in assinantes):
             continue
         obra = _obra(item)
-        if obra is None:
+        if obra is None or (autorizada is not None and autorizada(item) is not True):
             continue
-        chave = (obra.tipo, obra.chave or obra.titulo.casefold())
+        # Edições duplicadas do mesmo título ocupam uma vaga nas novidades.
+        # No ranking, manter obras homônimas separadas para não somar espectadores.
+        if ranking:
+            chave = (obra.tipo, obra.chave or (_biblioteca(item), obra.titulo.casefold()))
+        else:
+            chave = (obra.tipo, obra.titulo.casefold())
         if data > datas.get(chave, 0):
             obras[chave], datas[chave] = obra, data
         if ranking:
             contagem[chave] += 1
+            espectadores[chave].add(uid)
 
-    ordem = sorted(obras, key=lambda k: (contagem[k], datas[k]), reverse=True)
+    elegiveis = (k for k in obras if not ranking or len(espectadores[k]) >= minimo)
+    ordem = sorted(elegiveis, key=lambda k: (len(espectadores[k]), datas[k]), reverse=True)
     resultado = []
     for chave in ordem[:TITULOS_POR_SECAO]:
         obras[chave].reproducoes = contagem[chave]
@@ -106,6 +162,20 @@ def gerar_boletim(stats, config, agora, *, log=None):
     if not api.is_configured:
         log.error("Geração cancelada. Confira a configuração da fonte de estatísticas.")
         return None
+    minimo = config.get('WEEKLY_MIN_VIEWERS', 3)
+    if type(minimo) is not int or minimo < 2:
+        log.error("Mínimo de espectadores inválido. Confira as configurações do boletim.")
+        return None
+    selecao = set(config.get('WEEKLY_LIBRARIES', '').split())
+    if not selecao:
+        log.warning("Nenhuma biblioteca autorizada. Selecione as bibliotecas do boletim.")
+        return None
+    disponiveis = bibliotecas_disponiveis(config)
+    permitidas = {disponiveis[token][0] for token in selecao if token in disponiveis}
+    if len(permitidas) != len(selecao):
+        log.warning("Biblioteca indisponível ou alterada. Confira a seleção do boletim.")
+    if not permitidas:
+        return None
     fim = agora.astimezone(timezone.utc)
     inicio = fim - timedelta(days=7)
     janela = int(inicio.timestamp()), int(fim.timestamp())
@@ -115,15 +185,15 @@ def gerar_boletim(stats, config, agora, *, log=None):
     novidades, populares = [], []
     falha = False
     try:
-        recentes = api.get_recently_added(count=250)['recently_added']
-        novidades = _selecionar(recentes, *janela)
+        novidades = _novidades(api, servidor, permitidas, janela)
     except Exception as erro:
         falha = True
         log.warning("Falha ao consultar o catálogo (%s).", motivo(erro))
     etapa = "assinantes"
     try:
         normalizar = chave_de if servidor == 'jellyfin' else normalize_user_id
-        assinantes = {normalizar(uid) for uid in stats.data_manager.assinantes_do_boletim(servidor)}
+        perfis = stats.data_manager.assinantes_do_boletim(servidor, config=config, agora=agora)
+        assinantes = {normalizar(uid) for uid in perfis if uid}
         assinantes.discard(normalizar(config.get('ADMIN_USER_ID')))
         if not assinantes:
             log.info("Ranking sem assinantes elegíveis.")
@@ -131,7 +201,14 @@ def gerar_boletim(stats, config, agora, *, log=None):
             etapa = "histórico de reproduções"
             # O Tautulli filtra por dia local. Incluímos uma margem e cortamos por segundo.
             historico = api.get_history(after=(inicio - timedelta(days=1)).date().isoformat())['data']
-            populares = _selecionar(historico, *janela, assinantes, normalizar)
+            if servidor == 'jellyfin':
+                ids = {item.get('rating_key') for item in historico if normalizar(item.get('user_id')) in assinantes}
+                autorizada = api.filtro_bibliotecas_boletim(permitidas, ids)
+            else:
+                def autorizada(item):
+                    return _biblioteca(item) in permitidas
+            populares = _selecionar(historico, *janela, assinantes, normalizar,
+                                    minimo=minimo, autorizada=autorizada)
     except Exception as erro:
         falha = True
         log.warning("Falha na consulta de %s (%s).", etapa, motivo(erro))

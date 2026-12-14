@@ -1078,28 +1078,56 @@ class DataManager:
         affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
         return affected
 
-    def _perfis_do_boletim(self, servidor):
-        """Um vencimento de assinatura substitui o teste."""
-        return db.session.query(UserProfile).filter(
-            UserProfile.status == 'active',
-            ~UserProfile.media_user_id.in_(select(BlockedUser.media_user_id)),
-            or_(UserProfile.media_server_type.is_(None), UserProfile.media_server_type == servidor),
-            or_(func.coalesce(UserProfile.trial_end_date, '') == '',
-                func.coalesce(UserProfile.expiration_date, '') != ''),
-        )
+    def _perfis_do_boletim(self, servidor, *, config=None, agora=None, privado=False):
+        """Perfis ativos com acesso vigente, mesmo se a tarefa de bloqueio ainda não rodou."""
+        from ..config import load_or_create_config
+        from .media_server.jellyfin.identity import chave_de
 
-    def assinantes_do_boletim(self, servidor):
-        perfis = self._perfis_do_boletim(servidor).filter(UserProfile.hide_from_leaderboard.is_(False))
-        return {uid for (uid,) in perfis.with_entities(UserProfile.media_user_id) if uid}
+        if config is None:
+            config = load_or_create_config()
+        normalizar = chave_de if servidor == 'jellyfin' else normalize_user_id
+        admin = normalizar(config.get('ADMIN_USER_ID'))
+        nome_admin = (config.get('ADMIN_USER') or '').strip().casefold()
+        fuso = get_app_timezone()
+        agora = (agora or datetime.now(fuso)).astimezone(fuso)
+        bloqueados = {normalizar(uid) for uid, in db.session.query(BlockedUser.media_user_id)}
+        campos = [UserProfile.media_user_id, UserProfile.username, UserProfile.email,
+                  UserProfile.expiration_date, UserProfile.trial_end_date, UserProfile.hide_from_leaderboard]
+        if privado:
+            campos.append(UserProfile.phone_number)
+        perfis = db.session.query(*campos).filter(
+            UserProfile.status == 'active',
+            or_(UserProfile.media_server_type.is_(None), UserProfile.media_server_type == servidor),
+        )
+        for perfil in perfis:
+            uid = normalizar(perfil.media_user_id)
+            if not uid or uid == admin or uid in bloqueados:
+                continue
+            if nome_admin and nome_admin in {perfil.username.strip().casefold(), (perfil.email or '').strip().casefold()}:
+                continue
+            if perfil.expiration_date:
+                try:
+                    fim = datetime.fromisoformat(perfil.expiration_date)
+                    # O banco antigo guarda instantes UTC sem sufixo.
+                    if fim.tzinfo is None:
+                        fim = fim.replace(tzinfo=timezone.utc)
+                    if fim.astimezone(fuso) <= agora:
+                        continue
+                except (ValueError, TypeError, OverflowError):
+                    continue
+            elif perfil.trial_end_date:
+                # Sem vencimento e sem teste é vitalício. A assinatura paga substitui o teste.
+                continue
+            yield perfil
+
+    def assinantes_do_boletim(self, servidor, *, config=None, agora=None):
+        perfis = self._perfis_do_boletim(servidor, config=config, agora=agora)
+        return {p.media_user_id for p in perfis if p.hide_from_leaderboard is False}
 
     def telefones_do_boletim(self, config):
         from .boletim_whatsapp import telefone
-        perfis = self._perfis_do_boletim(config.get('MEDIA_SERVER_TYPE', 'plex')).filter(
-            UserProfile.phone_number.isnot(None),
-            UserProfile.media_user_id != str(config.get('ADMIN_USER_ID') or ''),
-        )
-        return sorted({numero for (valor,) in perfis.with_entities(UserProfile.phone_number)
-                       if (numero := telefone(valor, config))})
+        perfis = self._perfis_do_boletim(config.get('MEDIA_SERVER_TYPE', 'plex'), config=config, privado=True)
+        return sorted({numero for p in perfis if (numero := telefone(p.phone_number, config))})
 
     def get_private_user_ids(self):
         """Lê só os IDs privados. Uma falha de consulta não equivale a uma lista vazia."""

@@ -20,6 +20,23 @@ AGORA = datetime(2026, 9, 4, 18, tzinfo=timezone.utc)
 FIM = int(AGORA.timestamp())
 INICIO = FIM - 7 * 86400
 API = '/api/system/settings'
+TOKEN = 'a' * 64
+SELECAO = dict(WEEKLY_LIBRARIES=TOKEN, WEEKLY_MIN_VIEWERS=2)
+
+
+@pytest.fixture()
+def biblioteca(monkeypatch):
+    monkeypatch.setattr(boletim, 'bibliotecas_disponiveis', lambda config: {TOKEN: ('9', 'Filmes')})
+
+
+def aceite(provedor='evolution'):
+    resultado = Mock(status_code=200)
+    resultado.json.return_value = {
+        'evolution': {'key': {'id': 'abc'}, 'status': 'PENDING'},
+        'waha': {'id': 'true_abc', 'ack': 1},
+        'gowa': {'code': 'SUCCESS', 'results': {'message_id': 'abc'}},
+    }[provedor]
+    return resultado
 
 
 def test_janela_ordenacao_e_agrupamento():
@@ -42,8 +59,8 @@ def test_janela_ordenacao_e_agrupamento():
         dict(episodio, date=INICIO, user_id='1', rating_key='21'),
         dict(episodio, date=INICIO+1, user_id=1, rating_key='22'),
     ]
-    ranking = boletim._selecionar(historico, INICIO, FIM, {'1'})
-    assert [(o.titulo, o.reproducoes) for o in ranking] == [('Série', 2), ('Filme', 1)]
+    ranking = boletim._selecionar(historico, INICIO, FIM, {'1', '2'}, minimo=2)
+    assert [(o.titulo, o.reproducoes) for o in ranking] == [('Filme', 2)]
 
 
 def test_privacidade_e_assinantes(data_manager, db_session):
@@ -54,13 +71,13 @@ def test_privacidade_e_assinantes(data_manager, db_session):
     db_session.flush()
     db_session.add(BlockedUser(media_user_id='7', username='conta7'))
     db_session.commit()
-    assert data_manager.assinantes_do_boletim('plex') == {'1', '6'}
+    assert data_manager.assinantes_do_boletim('plex', config={}, agora=AGORA) == {'1', '6'}
 
 
 @pytest.mark.parametrize('servidor', ['plex', 'jellyfin'])
-def test_fontes_e_mosaico(servidor, app_context, monkeypatch):
+def test_fontes_e_mosaico(servidor, app_context, monkeypatch, biblioteca):
     if servidor == 'plex':
-        fonte, _ = plex(recentes=[dict(type='episode', grandparentTitle='Marés', ratingKey='11',
+        fonte, _ = plex(recentes=[dict(type='episode', librarySectionID='9', grandparentTitle='Marés', ratingKey='11',
                                        grandparentRatingKey='10', addedAt=INICIO+5)],
                         itens={'10': dict(summary='O oceano.', thumb='/library/metadata/10/thumb/1')})
     else:
@@ -78,7 +95,7 @@ def test_fontes_e_mosaico(servidor, app_context, monkeypatch):
     obter.return_value.__enter__.return_value = resposta
     monkeypatch.setattr('app.blueprints.image.build_final_url', lambda *args: ('https://midia.test', {}))
     monkeypatch.setattr(boletim.requests, 'get', obter)
-    jpg, legenda = boletim.gerar_boletim(estatisticas, {'MEDIA_SERVER_TYPE': servidor}, AGORA)
+    jpg, legenda = boletim.gerar_boletim(estatisticas, dict(SELECAO, MEDIA_SERVER_TYPE=servidor), AGORA)
     assert 'Marés' in legenda and 'assinantes' not in legenda
     with Image.open(BytesIO(jpg)) as card:
         assert card.format == 'JPEG' and card.width == 1080
@@ -86,22 +103,23 @@ def test_fontes_e_mosaico(servidor, app_context, monkeypatch):
     assert obter.call_args.kwargs['allow_redirects'] is False
 
 
-def test_falha_parcial_sem_capa_e_sem_identificar_assinante():
+def test_falha_parcial_sem_capa_e_sem_identificar_assinante(biblioteca):
     stats = Mock()
     stats.api_client.get_recently_added.side_effect = TimeoutError
-    stats.data_manager.assinantes_do_boletim.return_value = {'AB-CD'}
+    stats.data_manager.assinantes_do_boletim.return_value = {'AB-CD', 'efgh'}
+    stats.api_client.filtro_bibliotecas_boletim.return_value = lambda item: True
     stats.api_client.get_history.return_value = dict(data=[
-        dict(user_id='abcd', user='Nome privado', title='Coração', media_type='movie',
-             date=INICIO, thumb='https://externo.test/capa'),
+        dict(user_id=uid, user='Nome privado', title='Coração', media_type='movie',
+             date=INICIO, thumb='https://externo.test/capa') for uid in ('abcd', 'EF-GH')
     ])
-    jpg, legenda = boletim.gerar_boletim(stats, {'MEDIA_SERVER_TYPE': 'jellyfin'}, AGORA)
+    jpg, legenda = boletim.gerar_boletim(stats, dict(SELECAO, MEDIA_SERVER_TYPE='jellyfin'), AGORA)
     assert jpg.startswith(b'\xff\xd8') and 'Coração' in legenda and 'Nome privado' not in legenda
     stats.api_client.get_history.return_value = {'data': []}
-    assert boletim.gerar_boletim(stats, {}, AGORA) is None
+    assert boletim.gerar_boletim(stats, SELECAO, AGORA) is None
 
 
 @pytest.mark.parametrize('provedor', ['waha', 'gowa', 'evolution'])
-def test_entregas_independentes_e_jid_preservado(monkeypatch, provedor, caplog):
+def test_entregas_independentes_e_jid_preservado(monkeypatch, provedor, caplog, db_session):
     config = dict(TELEGRAM_ENABLED=True, TELEGRAM_BOT_TOKEN='segredo', WEEKLY_TELEGRAM_CHATS='-100, @canal, -100',
                   WEEKLY_DISCORD=True, DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test',
                   WEEKLY_WEBHOOK=True, WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test',
@@ -112,7 +130,7 @@ def test_entregas_independentes_e_jid_preservado(monkeypatch, provedor, caplog):
     bot = Mock()
     bot.send_photo.side_effect = [TimeoutError('segredo'), True]
     monkeypatch.setattr(notificador, '_get_bot', lambda config: bot)
-    post = Mock(return_value=Mock(status_code=204))
+    post = Mock(side_effect=[aceite(provedor), Mock(status_code=204), Mock(status_code=204)])
     monkeypatch.setattr(boletim_envio.requests, 'post', post)
     assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', 'Legenda') == 4
     assert bot.send_photo.call_count == 2 and bot.send_photo.call_args.kwargs['photo'].read() == b'jpeg'
@@ -135,7 +153,7 @@ def test_entregas_independentes_e_jid_preservado(monkeypatch, provedor, caplog):
     assert base64.b64decode(webhook['json']['image_base64']) == b'jpeg'
 
 
-def test_configuracao_reagenda_previa_e_desligamento(client, config_file, db_session, monkeypatch):
+def test_configuracao_reagenda_previa_e_desligamento(client, config_file, db_session, monkeypatch, biblioteca):
     from app.blueprints.api import system
     config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1', WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test')
     agenda = Mock()
@@ -151,7 +169,7 @@ def test_configuracao_reagenda_previa_e_desligamento(client, config_file, db_ses
     for invalido in [dict(WEEKLY_TIME='24:00'), dict(WEEKLY_ENABLED='false'), dict(WEEKLY_ENABLED=True),
                      dict(WEEKLY_WHATSAPP_GROUPS='123'), dict(WEEKLY_TELEGRAM_CHATS='123')]:
         assert client.post(API, json=invalido).status_code == 400
-    dados = dict(WEEKLY_ENABLED=True, WEEKLY_WEBHOOK=True, WEEKLY_TIME='19:20')
+    dados = dict(SELECAO, WEEKLY_ENABLED=True, WEEKLY_WEBHOOK=True, WEEKLY_TIME='19:20')
     assert client.post(API, json=dados).status_code == 200
     job = agenda.add_job.call_args.kwargs
     assert job['id'] == 'weekly_digest_job'
@@ -162,7 +180,7 @@ def test_configuracao_reagenda_previa_e_desligamento(client, config_file, db_ses
     enviar.assert_not_called()
     job['func']()
     enviar.assert_called_once_with(extensions.notifier_manager, gerar.call_args.args[1], b'jpeg', 'Legenda',
-                                   log=gerar.call_args.kwargs['log'])
+                                   log=gerar.call_args.kwargs['log'], agora=gerar.call_args.args[2])
     assert client.post(API, json={'WEEKLY_ENABLED': False}).status_code == 200
     agenda.remove_job.assert_called_once_with('weekly_digest_job')
 
@@ -204,7 +222,7 @@ def whatsapp_admin(client, config_file, db_session):
     config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1', WHATSAPP_ENABLED=True,
                 WHATSAPP_API_URL='https://whatsapp.test', WHATSAPP_INSTANCE='sessao',
                 WHATSAPP_API_KEY='segredo', WHATSAPP_PROVIDER='evolution',
-                WEEKLY_WHATSAPP_GROUPS='123@g.us', WEEKLY_WHATSAPP_PRIVATE=True)
+                WEEKLY_LIBRARIES=TOKEN, WEEKLY_WHATSAPP_GROUPS='123@g.us', WEEKLY_WHATSAPP_PRIVATE=True)
     _autenticar(client, 1, 'admin')
     return client
 
@@ -250,7 +268,7 @@ def test_envio_teste_so_para_numero_informado(whatsapp_admin, monkeypatch, caplo
     caplog.set_level('INFO')
     gerar = Mock(return_value=(b'jpeg', 'Resumo'))
     monkeypatch.setattr(boletim, 'gerar_boletim', gerar)
-    post = Mock(return_value=Mock(status_code=201))
+    post = Mock(return_value=aceite())
     monkeypatch.setattr('requests.post', post)
     rota = API + '/boletim/teste'
     assert whatsapp_admin.post(rota, json={'telefone': '1234567890@g.us'}).status_code == 400
@@ -280,12 +298,12 @@ def test_privado_opcional_sem_duplicar_telefones(db_session, monkeypatch, proved
     db_session.add(BlockedUser(media_user_id='5', username='conta5'))
     db_session.commit()
     config = dict(ADMIN_USER_ID='1', WHATSAPP_ENABLED=True, WHATSAPP_API_URL='https://whatsapp.test',
-                  WHATSAPP_PROVIDER=provedor, WHATSAPP_INSTANCE='conta', WEEKLY_ENABLED=True,
+                  WHATSAPP_PROVIDER=provedor, WHATSAPP_INSTANCE='conta', WEEKLY_ENABLED=True, WEEKLY_LIBRARIES=TOKEN,
                   WEEKLY_WHATSAPP_GROUPS='123@g.us', BULK_SEND_INTERVAL_SECONDS=0.4)
     notificador = NotifierManager()
     pausa = Mock()
     monkeypatch.setattr(notificador, '_sleep', pausa)
-    post = Mock(return_value=Mock(status_code=200))
+    post = Mock(return_value=aceite(provedor))
     monkeypatch.setattr('requests.post', post)
     assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', 'Resumo') == 1
     post.reset_mock()
@@ -298,24 +316,24 @@ def test_privado_opcional_sem_duplicar_telefones(db_session, monkeypatch, proved
     assert destinos == ['5511999999996' + sufixo, '5511999999997' + sufixo]
 
 
-def test_dez_titulos_por_secao_e_apenas_tres_posters(monkeypatch):
+def test_dez_titulos_por_secao_e_apenas_tres_posters(monkeypatch, biblioteca):
     stats = Mock()
-    stats.data_manager.assinantes_do_boletim.return_value = {'1'}
+    stats.data_manager.assinantes_do_boletim.return_value = {'1', '2'}
     stats.api_client.get_recently_added.return_value = {'recently_added': [
-        dict(media_type='movie', title=f'Novo {i}', rating_key=str(i), added_at=FIM-i)
+        dict(section_id=9, media_type='movie', title=f'Novo {i}', rating_key=str(i), added_at=FIM-i)
         for i in range(12, 0, -1)
     ]}
     stats.api_client.get_history.return_value = {'data': [
         dict(media_type='episode', grandparent_title=f'Série {i}', grandparent_rating_key=str(100+i),
-             user_id=1, date=INICIO+i)
-        for i in range(1, 13) for _ in range(13-i)
+             section_id=9, user_id=uid, date=FIM-i)
+        for i in range(1, 13) for uid in (1, 2)
     ]}
     stats.api_client.get_metadata.return_value = dict(summary='Sinopse', thumb='/library/metadata/1/thumb')
     poster = Mock()
     renderizar = Mock(return_value=b'jpeg')
     monkeypatch.setattr(boletim, '_poster', poster)
     monkeypatch.setattr(boletim, 'renderizar', renderizar)
-    _, legenda = boletim.gerar_boletim(stats, {}, AGORA)
+    _, legenda = boletim.gerar_boletim(stats, SELECAO, AGORA)
     _, novidades, populares = legenda.split('\n\n')
     assert novidades.splitlines() == ['Novidades da Semana'] + [f'• Novo {i}' for i in range(1, 11)]
     assert populares.splitlines() == ['Os mais assistidos pelos assinantes'] + [f'• Série {i}' for i in range(1, 11)]
@@ -324,7 +342,7 @@ def test_dez_titulos_por_secao_e_apenas_tres_posters(monkeypatch):
     assert stats.api_client.get_metadata.call_count == poster.call_count == 6
 
 
-def test_legendas_por_canal_preservam_as_duas_listas_e_o_teste(monkeypatch):
+def test_legendas_por_canal_preservam_as_duas_listas_e_o_teste(monkeypatch, db_session):
     config = dict(TELEGRAM_ENABLED=True, TELEGRAM_BOT_TOKEN='token', WEEKLY_TELEGRAM_CHATS='-100',
                   WEEKLY_DISCORD=True, DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test',
                   WEEKLY_WEBHOOK=True, WEBHOOK_ENABLED=True, WEBHOOK_URL='https://webhook.test',
@@ -336,7 +354,7 @@ def test_legendas_por_canal_preservam_as_duas_listas_e_o_teste(monkeypatch):
     notificador = NotifierManager()
     bot = Mock()
     monkeypatch.setattr(notificador, '_get_bot', lambda config: bot)
-    post = Mock(return_value=Mock(status_code=200))
+    post = Mock(return_value=aceite())
     monkeypatch.setattr('requests.post', post)
     assert boletim_envio.enviar_boletim(notificador, config, b'jpeg', legenda) == 4
     boletim_envio.enviar_teste(notificador, config, '5511999999999', b'jpeg', legenda)
@@ -366,7 +384,7 @@ def test_legenda_exata_e_secao_unica():
     assert boletim_envio._ajustar_legenda(texto + 'B', 'Discord') == texto + 'B'
 
 
-def test_admin_ve_execucao_agendada_e_falha_parcial_no_log(whatsapp_admin, config_file, monkeypatch):
+def test_admin_ve_execucao_agendada_e_falha_parcial_no_log(whatsapp_admin, config_file, monkeypatch, biblioteca):
     import re
     from time import time
 
@@ -375,14 +393,14 @@ def test_admin_ve_execucao_agendada_e_falha_parcial_no_log(whatsapp_admin, confi
     monkeypatch.setattr(scheduler, '_app', whatsapp_admin.application)
     stats = Mock()
     stats.api_client.get_recently_added.return_value = {'recently_added': [
-        dict(media_type='movie', title='Filme privado', added_at=int(time()) - 60)
+        dict(section_id='9', media_type='movie', title='Filme privado', added_at=int(time()) - 60)
     ]}
     stats.data_manager.assinantes_do_boletim.return_value = {'2'}
     stats.api_client.get_history.side_effect = TimeoutError('segredo')
     monkeypatch.setattr(extensions, 'stats_manager', stats)
     numeros = ['5511999999996', '5511999999997']
     monkeypatch.setattr(extensions.data_manager, 'telefones_do_boletim', lambda config: numeros)
-    post = Mock(side_effect=[Mock(status_code=201), Mock(status_code=403),
+    post = Mock(side_effect=[aceite(), Mock(status_code=403),
                              Mock(status_code=429), Mock(status_code=429)])
     monkeypatch.setattr('requests.post', post)
     scheduler.weekly_digest_job()
@@ -404,18 +422,18 @@ def test_admin_ve_execucao_agendada_e_falha_parcial_no_log(whatsapp_admin, confi
         assert dado not in resumo
 
 
-def test_log_diferencia_ausencia_de_titulos_e_falha_de_consulta(caplog):
+def test_log_diferencia_ausencia_de_titulos_e_falha_de_consulta(caplog, biblioteca):
     caplog.set_level('INFO')
     stats = Mock()
     stats.data_manager.assinantes_do_boletim.return_value = set()
     stats.api_client.get_recently_added.return_value = {'recently_added': []}
-    assert boletim.gerar_boletim(stats, {}, AGORA) is None
+    assert boletim.gerar_boletim(stats, SELECAO, AGORA) is None
     assert 'Nenhum título elegível' in caplog.text
     assert caplog.records[-1].levelname == 'INFO'
 
     caplog.clear()
     stats.api_client.get_recently_added.side_effect = TimeoutError('segredo')
-    assert boletim.gerar_boletim(stats, {}, AGORA) is None
+    assert boletim.gerar_boletim(stats, SELECAO, AGORA) is None
     assert 'Sem títulos após falha de consulta' in caplog.text and 'segredo' not in caplog.text
     assert caplog.records[-1].levelname == 'ERROR'
 

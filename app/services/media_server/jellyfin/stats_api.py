@@ -440,7 +440,25 @@ class JellyfinStatsApi:
     # OUTRAS PERGUNTAS DA AGREGAÇÃO
     # =========================================================================
 
-    def get_recently_added(self, count: int = 50, **_ignorado) -> Dict[str, Any]:
+    def filtro_bibliotecas_boletim(self, bibliotecas, ids):
+        """Confirmar os filmes e episódios do histórico dentro de cada pasta autorizada."""
+        pendentes = {chave_de(i) for i in ids if chave_de(i).isalnum()}
+        confirmados = set()
+        for pasta in sorted(bibliotecas):
+            chaves = sorted(pendentes)
+            for inicio in range(0, len(chaves), 100):
+                bloco = chaves[inicio:inicio + 100]
+                resposta = self._conn.api.get('/Items', params={
+                    'ParentId': pasta, 'Recursive': 'true', 'Ids': ','.join(bloco),
+                    'IncludeItemTypes': ','.join(TIPOS), 'Limit': len(bloco),
+                    'EnableImages': 'false', 'EnableUserData': 'false',
+                }) or {}
+                encontrados = {chave_de(item.get('Id')) for item in resposta.get('Items') or []}
+                confirmados.update(encontrados.intersection(bloco))
+            pendentes.difference_update(confirmados)
+        return lambda item: chave_de(item.get('rating_key')) in confirmados
+
+    def get_recently_added(self, count: int = 50, start: int = 0, parent_id=None, **_ignorado) -> Dict[str, Any]:
         """O que entrou na biblioteca há pouco tempo."""
         if not self.is_configured:
             return {"recently_added": []}
@@ -450,6 +468,8 @@ class JellyfinStatsApi:
                 'Recursive': 'true',
                 'IncludeItemTypes': ','.join(TIPOS),
                 'SortBy': 'DateCreated',
+                'StartIndex': max(0, int(start)),
+                **({'ParentId': parent_id} if parent_id else {}),
                 'SortOrder': 'Descending',
                 'Limit': max(1, int(count or 50)),
                 'Fields': CAMPOS,
@@ -462,6 +482,7 @@ class JellyfinStatsApi:
         for item in (resposta.get('Items') or []):
             episodio = item.get('Type') == 'Episode'
             recentes.append({
+                'section_id': parent_id,
                 'grandparent_rating_key': str(item.get('SeriesId') or ''),
                 'title': item.get('Name'),
                 'year': item.get('ProductionYear'),

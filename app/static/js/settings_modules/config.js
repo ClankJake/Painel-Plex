@@ -213,6 +213,8 @@ export const fieldMap = {
     'FORCE_STREAM_TERMINATION': { type: 'checkbox', default: false },
     'WEEKLY_ENABLED': { type: 'checkbox', default: false },
     'WEEKLY_TIME': { type: 'text', default: '18:00' },
+    'WEEKLY_LIBRARIES': { type: 'text', default: '' },
+    'WEEKLY_MIN_VIEWERS': { type: 'number', default: 3 },
     'WEEKLY_TELEGRAM_CHATS': { type: 'text', default: '' },
     'WEEKLY_WHATSAPP_GROUPS': { type: 'text', default: '' },
     'WEEKLY_WHATSAPP_PRIVATE': { type: 'checkbox', default: false },

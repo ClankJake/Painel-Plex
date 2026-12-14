@@ -610,7 +610,7 @@ def weekly_digest_job():
             if not boletim:
                 return
             etapa = "enviar o boletim"
-            enviar_boletim(extensions.notifier_manager, config, *boletim, log=log)
+            enviar_boletim(extensions.notifier_manager, config, *boletim, log=log, agora=agora)
         except Exception as erro:
             # O agendador registra a exceção. Não propagar mensagens com dados do provedor.
             raise RuntimeError(f"{log.prefixo} Falha ao {etapa} ({motivo(erro)}).") from None

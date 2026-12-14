@@ -220,6 +220,7 @@ class PlexStatsApi:
             aparelho = aparelhos.get(str(atributos.get('deviceID') or ''), {})
 
             linhas.append({
+                'section_id': atributos.get('librarySectionID') or item.get('section_id'),
                 'date': _inteiro(atributos.get('viewedAt')),
                 # ⚠️ Segundos do ITEM, não da reprodução: o Plex só regista o
                 # que foi dado por visto e não guarda quanto tempo lá esteve.
@@ -327,6 +328,7 @@ class PlexStatsApi:
                 detalhes[chave] = {
                     # O Plex conta em milissegundos; a agregação conta em
                     # segundos, como o Tautulli devolve.
+                    'section_id': elemento.get('librarySectionID'),
                     'duracao': _inteiro(elemento.attrib.get('duration')) // 1000,
                     'ano': _inteiro(elemento.attrib.get('year')),
                     'summary': elemento.get('summary'),
@@ -345,7 +347,7 @@ class PlexStatsApi:
     # OUTRAS PERGUNTAS DA AGREGAÇÃO
     # =========================================================================
 
-    def get_recently_added(self, count: int = 50, **_ignorado) -> Dict[str, Any]:
+    def get_recently_added(self, count: int = 50, start: int = 0, **_ignorado) -> Dict[str, Any]:
         """O que entrou na biblioteca há pouco tempo."""
         if not self.is_configured:
             return {"recently_added": []}
@@ -353,7 +355,7 @@ class PlexStatsApi:
         try:
             dados = self._plex.query(
                 '/library/recentlyAdded',
-                headers={'X-Plex-Container-Start': '0',
+                headers={'X-Plex-Container-Start': str(max(0, _inteiro(start))),
                          'X-Plex-Container-Size': str(max(1, _inteiro(count, 50)))},
             )
         except Exception as e:
@@ -366,6 +368,7 @@ class PlexStatsApi:
             if atributos.get('type') not in ('movie', 'episode', 'show', 'season'):
                 continue
             recentes.append({
+                'section_id': atributos.get('librarySectionID'),
                 'grandparent_rating_key': str(atributos.get('grandparentRatingKey') or ''),
                 'parent_rating_key': str(atributos.get('parentRatingKey') or ''),
                 'summary': atributos.get('summary') or '',
@@ -381,7 +384,7 @@ class PlexStatsApi:
                 'parent_media_index': _inteiro(atributos.get('parentIndex')),
                 'rating_key': str(atributos.get('ratingKey') or ''),
             })
-        return {"recently_added": recentes}
+        return {"recently_added": recentes, "page_size": len(dados) if dados is not None else 0}
 
     def get_metadata(self, rating_key: Any) -> Dict[str, Any]:
         """Os géneros de um item, que é o que a agregação vem cá buscar.

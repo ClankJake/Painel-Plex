@@ -5,7 +5,7 @@
            class="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline">{{ _('Ver prévia sem enviar') }}</a>
     </div>
     <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
-        {{ _('Toda sexta-feira, envie as novidades e os títulos mais assistidos pelos assinantes nos últimos sete dias. Cada seção traz até 10 títulos na legenda e 3 no mosaico. A seleção inclui todas as bibliotecas do servidor.') }}
+        {{ _('Toda sexta-feira, envie as novidades e os títulos mais assistidos pelos assinantes nos últimos sete dias. Cada seção traz até 10 títulos na legenda e 3 no mosaico.') }}
     </p>
     <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
         {{ _('Em Configurações → Logs, procure por “Boletim semanal” para conferir o resultado dos testes e dos envios por canal.') }}
@@ -18,6 +18,19 @@
         <label for="WEEKLY_TIME" class="text-sm text-gray-700 dark:text-gray-300">{{ _('Horário do painel') }}</label>
         <input type="time" id="WEEKLY_TIME" class="px-3 py-2 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
     </div>
+    <fieldset class="min-w-0 mb-5" tabindex="-1">
+        <legend class="font-semibold text-gray-800 dark:text-gray-200">{{ _('Bibliotecas autorizadas') }}</legend>
+        <p class="text-sm text-gray-600 dark:text-gray-400 my-2">{{ _('Somente as bibliotecas selecionadas entram nas novidades e no ranking. Sem seleção, nenhum boletim é gerado. Salve antes de conferir a prévia ou testar.') }}</p>
+        <input type="hidden" id="WEEKLY_LIBRARIES">
+        <div id="boletim-bibliotecas" class="grid gap-2 md:grid-cols-2 max-h-64 overflow-y-auto"
+             data-url="{{ url_for('system_api.bibliotecas_boletim') }}"></div>
+        <p id="boletim-bibliotecas-estado" role="status" class="text-sm text-gray-600 dark:text-gray-400"></p>
+        <button id="boletim-recarregar" type="button" hidden class="text-sm font-semibold text-blue-600 dark:text-blue-400">{{ _('Tentar novamente') }}</button>
+        <label class="flex flex-wrap items-center gap-3 mt-3 text-sm text-gray-700 dark:text-gray-300">
+            {{ _('Mínimo de espectadores distintos por título no ranking') }}
+            <input type="number" id="WEEKLY_MIN_VIEWERS" min="2" step="1" required class="w-24 px-3 py-2 rounded-xl border border-gray-300 bg-white dark:bg-gray-900 dark:border-gray-600">
+        </label>
+    </fieldset>
     <fieldset class="min-w-0 border-y border-gray-200 dark:border-gray-700 py-4 mb-5">
         <legend class="px-1 font-semibold text-gray-800 dark:text-gray-200">{{ _('Destinos do WhatsApp') }}</legend>
         <div class="flex flex-wrap items-center justify-between gap-2">

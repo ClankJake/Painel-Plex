@@ -20,6 +20,8 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, 'config.json')
 BOLETIM_PADRAO = {
     "WEEKLY_ENABLED": False,
     "WEEKLY_TIME": "18:00",
+    "WEEKLY_LIBRARIES": "",
+    "WEEKLY_MIN_VIEWERS": 3,
     "WEEKLY_TELEGRAM_CHATS": "",
     "WEEKLY_WHATSAPP_GROUPS": "",
     "WEEKLY_WHATSAPP_PRIVATE": False,

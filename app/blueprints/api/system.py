@@ -296,6 +296,25 @@ def previa_boletim():
     return current_app.response_class(boletim[0], mimetype='image/jpeg', headers={'Cache-Control': 'no-store'})
 
 
+@system_api_bp.get('/settings/boletim/bibliotecas')
+@login_required
+@admin_required
+@limiter.limit('10 per minute', override_defaults=False)
+def bibliotecas_boletim():
+    from ...services.boletim import bibliotecas_disponiveis
+
+    try:
+        opcoes = bibliotecas_disponiveis(load_or_create_config())
+    except Exception as erro:
+        LogBoletim('bibliotecas').warning("Falha ao listar bibliotecas (%s).", motivo(erro))
+        opcoes = {}
+    if not opcoes:
+        return jsonify(success=False, message=_('Nenhuma biblioteca disponível.')), 503
+    return jsonify(success=True, bibliotecas=[
+        dict(id=token, nome=f'{nome} ({chave})') for token, (chave, nome) in opcoes.items()
+    ])
+
+
 @system_api_bp.route('/settings/boletim/grupos')
 @login_required
 @admin_required
@@ -611,6 +630,15 @@ def _handle_settings():
             erro = validar_boletim(config_to_update)
             if erro:
                 return jsonify(success=False, message=erro), 400
+            if new_data.get('WEEKLY_LIBRARIES'):
+                from ...services.boletim import bibliotecas_disponiveis
+                try:
+                    opcoes = bibliotecas_disponiveis(config_to_update)
+                except Exception as erro:
+                    LogBoletim('bibliotecas').warning("Falha ao validar bibliotecas (%s).", motivo(erro))
+                    return jsonify(success=False, message=_('Falha ao validar as bibliotecas.')), 503
+                if not set(config_to_update['WEEKLY_LIBRARIES'].split()).issubset(opcoes):
+                    return jsonify(success=False, message=_('Atualize a seleção de bibliotecas do boletim.')), 400
         if not save_app_config(config_to_update):
             return jsonify(success=False, message=_("Não foi possível salvar as configurações.")), 500
         
