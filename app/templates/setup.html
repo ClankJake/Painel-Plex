@@ -9,70 +9,61 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     {% include 'partials/initial_theme.html' %}
-    <style>
-        /* 🐛 CORREÇÃO: o CSS do toast estava duplicado — existia uma classe .toast
-           aqui E um elemento com classes Tailwind equivalentes no corpo, competindo
-           entre si. Agora o showToast() de utils.js (o mesmo do resto da aplicação)
-           é a única fonte de verdade, tal como nas restantes páginas. */
-        .progress-bar-fill-glow { box-shadow: 0 0 10px #f59e0b, 0 0 5px #fde047; }
-    </style>
 </head>
-<body class="bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-200 transition-colors duration-300" style="font-family: 'Inter', sans-serif;">
+<body class="bg-gray-50 dark:bg-[#0b1120] text-gray-900 dark:text-gray-200 antialiased transition-colors duration-300" style="font-family: 'Inter', sans-serif;">
 
     <!-- Container de toasts: mesma estrutura usada em base.html, para que o
          showToast() partilhado funcione de forma idêntica em todo o sistema. -->
     <div id="toast" class="toast fixed top-6 right-4 z-[9999] flex flex-col gap-2 pointer-events-none"></div>
 
-    <div class="container mx-auto max-w-3xl px-4 py-8 md:py-16">
-
-        <!-- Cabeçalho -->
-        <div class="text-center mb-8">
-            <div class="inline-flex p-3 bg-yellow-100 dark:bg-yellow-900/30 rounded-2xl text-yellow-500 mb-4">
-                {{ logo.simbolo('w-10 h-10') }}
+    <main class="mx-auto max-w-3xl px-4 py-6 sm:py-12">
+        <header class="flex items-center gap-3 mb-6">
+            <div class="shrink-0 rounded-xl bg-yellow-100 p-2.5 text-yellow-600 dark:bg-yellow-900/30 dark:text-yellow-400">
+                {{ logo.simbolo('h-7 w-7 sm:h-9 sm:w-9') }}
             </div>
-            <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-gray-900 dark:text-white">{{ _('Configuração Inicial') }}</h1>
-            <p class="mt-3 text-gray-500 dark:text-gray-400">{{ _('Vamos deixar tudo pronto em poucos passos.') }}</p>
-        </div>
-
-        <!-- Barra de progresso -->
-        <div class="mb-8 px-2">
-            <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                <div id="progressBar" class="bg-gradient-to-r from-yellow-300 to-amber-500 h-2 rounded-full transition-all duration-500 ease-in-out progress-bar-fill-glow" style="width: 0%"></div>
+            <h1 class="text-xl sm:text-3xl font-bold tracking-tight dark:text-white">{{ _('Configuração inicial') }}</h1>
+            <button type="button" id="setup-theme" aria-label="{{ _('Alternar tema claro/escuro') }}" class="ml-auto shrink-0 rounded-full p-3 text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800">
+                <svg aria-hidden="true" class="h-5 w-5 dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z"/></svg>
+                <svg aria-hidden="true" class="hidden h-5 w-5 dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>
+            </button>
+        </header>
+        <div id="wizardContainer" class="bg-white dark:bg-gray-800/60 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60">
+            <div class="border-b border-gray-200 bg-gray-50/60 px-4 py-4 rounded-t-2xl dark:border-gray-700 dark:bg-gray-800/40 sm:px-8">
+                <div id="step-indicator" role="status" class="text-sm text-gray-600 dark:text-gray-300 font-semibold"></div>
+                <div class="mt-3 h-1.5 rounded-full bg-gray-200 dark:bg-gray-700" role="progressbar" aria-labelledby="step-indicator" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1">
+                    <div id="progressBar" class="h-full rounded-full bg-yellow-500 motion-safe:transition-[width] duration-300 w-1/4"></div>
+                </div>
             </div>
-            <div id="step-indicator" class="text-center text-sm text-gray-500 dark:text-gray-400 mt-3 font-semibold"></div>
-        </div>
-
-        <!-- Cartão principal: mesmos tokens visuais do resto do painel
-             (rounded-2xl, border cinza, dark:bg-[#1e293b]) -->
-        <div id="wizardContainer" class="bg-white dark:bg-[#1e293b] p-6 sm:p-8 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 min-h-[420px] flex flex-col justify-center">
-
+            <div class="p-4 sm:p-8">
             <!-- PASSO 0: Boas-vindas -->
-            <div data-step="0" class="wizard-step transition-opacity duration-500 ease-in-out text-center">
-                <div class="text-6xl mb-4">👋</div>
+            <div data-step="0" class="wizard-step animate-fade-in text-center">
+                <div class="mx-auto mb-5 mt-2 grid h-16 w-16 place-items-center rounded-2xl bg-yellow-50 text-yellow-600 dark:bg-yellow-900/30 dark:text-yellow-400">
+                    <svg aria-hidden="true" class="h-9 w-9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3M10 8l5 3-5 3z"/></svg>
+                </div>
                 {# ⚠️ Aqui a marca não pode ser escrita à mão: este é o ecrã ANTES
                    de a pessoa escolher o servidor, e metade das instalações são
                    de Jellyfin. #}
-                <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">{{ _('Bem-vindo ao seu painel de gestão!') }}</h2>
-                <p class="text-gray-500 dark:text-gray-400 mt-4 max-w-lg mx-auto">{{ _('Esta ferramenta simplifica a gestão do seu servidor de mídia: convide usuários, controle acessos e telas simultâneas, e acompanhe estatísticas detalhadas de uso.') }}</p>
+                <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">{{ _('Vamos configurar seu painel') }}</h2>
+                <p class="text-gray-500 dark:text-gray-400 mt-4 max-w-lg mx-auto">{{ _('Conecte o servidor de mídia, escolha quem vai administrar o painel e ajuste as integrações.') }}</p>
                 <div class="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
-                    <button type="button" id="start-setup" class="btn bg-green-600 hover:bg-green-500 text-white px-6 py-3 font-semibold shadow-lg shadow-green-500/20">{{ _('Vamos Começar') }} &rarr;</button>
+                    <button type="button" id="start-setup" class="btn bg-yellow-500 hover:bg-yellow-400 text-gray-900 px-6 py-3 font-semibold">{{ _('Começar configuração') }} &rarr;</button>
                     <button type="button" id="go-to-restore" class="btn bg-transparent border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 px-6 py-3 font-semibold">
-                        ♻️ {{ _('Restaurar um Backup') }}
+                        {{ _('Restaurar backup') }}
                     </button>
                 </div>
-                <p class="text-xs text-gray-400 dark:text-gray-500 mt-4">{{ _('Já usou este painel antes? Restaure o seu backup e recupere tudo de uma vez.') }}</p>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mt-4">{{ _('Já usou este painel antes? Restaure o seu backup e recupere tudo de uma vez.') }}</p>
             </div>
 
             <!-- PASSO 1: Autenticação -->
-            <div data-step="1" class="wizard-step hidden opacity-0 transition-opacity duration-500 ease-in-out text-center">
-                <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-2">{{ _('O seu servidor de média') }}</h2>
+            <div data-step="1" class="wizard-step hidden animate-fade-in text-center">
+                <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-2">{{ _('Servidor de mídia') }}</h2>
                 <p class="text-gray-500 dark:text-gray-400 mb-6 max-w-md mx-auto text-sm">{{ _('Escolha o servidor que este painel vai administrar.') }}</p>
 
-                <div class="flex gap-3 justify-center mb-8">
-                    <button type="button" data-server-type="plex" class="server-type-option btn border-2 border-yellow-500 bg-yellow-50 dark:bg-yellow-900/20 text-gray-900 dark:text-white px-6 py-3 font-bold">
+                <div class="mx-auto grid max-w-md grid-cols-2 gap-3 mb-6">
+                    <button type="button" data-server-type="plex" aria-controls="server-setup-plex" class="server-type-option btn motion-reduce:transition-none rounded-xl border-2 border-gray-300 text-gray-700 dark:border-gray-600 dark:text-gray-200 font-bold">
                         {{ _('Plex') }}
                     </button>
-                    <button type="button" data-server-type="jellyfin" class="server-type-option btn border-2 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 px-6 py-3 font-bold">
+                    <button type="button" data-server-type="jellyfin" aria-controls="server-setup-jellyfin" class="server-type-option btn motion-reduce:transition-none rounded-xl border-2 border-gray-300 text-gray-700 dark:border-gray-600 dark:text-gray-200 font-bold">
                         {{ _('Jellyfin') }}
                     </button>
                 </div>
@@ -80,28 +71,28 @@
                 <!-- Plex: autenticação delegada ao plex.tv -->
                 <div id="server-setup-plex" class="server-setup-pane">
                     <p class="text-gray-500 dark:text-gray-400 mb-6 max-w-md mx-auto text-sm">{{ _('Faça login com sua conta principal do Plex. Esta conta será usada para administrar a aplicação.') }}</p>
-                <button type="button" id="login-with-plex" class="btn bg-[#e5a00d] hover:bg-[#c98c0b] text-white px-6 py-3 font-bold shadow-lg shadow-[#e5a00d]/30 inline-flex items-center gap-3">
+                <button type="button" id="login-with-plex" class="btn bg-[#e5a00d] hover:bg-yellow-400 text-gray-900 px-6 py-3 font-bold shadow-lg shadow-[#e5a00d]/30 inline-flex items-center gap-3">
                     <svg class="w-5 h-5" xmlns="http://www.w3.org/2000/svg" fill="currentColor" viewBox="0 0 24 24"><path d="M11.64,12.02L9.36,7.66L9.35,7.63L11.64,12L9.35,16.38L9.36,16.35L11.64,12.02M12,2C6.48,2,2,6.48,2,12C2,17.52,6.48,22,12,22C17.52,22,22,17.52,22,12C22,6.48,17.52,2,12,2M14.65,16.37H12.44L12.44,12.03L14.65,7.64H17L13.8,12.01L17,16.37H14.65Z" /></svg>
                     {{ _('Login com Plex') }}
                 </button>
                 </div>
 
                 <!-- Jellyfin: contas locais, ligação por chave de API -->
-                <div id="server-setup-jellyfin" class="server-setup-pane hidden text-left max-w-md mx-auto">
+                <form id="server-setup-jellyfin" novalidate class="server-setup-pane hidden text-left max-w-md mx-auto">
                     <div class="mb-4">
                         <label for="jellyfin_url" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('URL do Jellyfin') }}</label>
-                        <input type="text" id="jellyfin_url" class="block w-full p-2.5 text-sm rounded-lg border bg-white border-gray-300 text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white" placeholder="http://192.168.1.10:8096">
+                        <input type="url" id="jellyfin_url" autocapitalize="none" spellcheck="false" class="block w-full p-2.5 text-sm rounded-lg border bg-white border-gray-300 text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white" placeholder="http://192.168.1.10:8096">
                     </div>
                     <div class="mb-4">
                         <label for="jellyfin_api_key" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('Chave da API') }}</label>
-                        <input type="password" id="jellyfin_api_key" class="block w-full p-2.5 text-sm rounded-lg border bg-white border-gray-300 text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white" placeholder="••••••••">
+                        <input type="password" id="jellyfin_api_key" autocomplete="off" class="block w-full p-2.5 text-sm rounded-lg border bg-white border-gray-300 text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white" placeholder="••••••••">
                         <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _('Gere uma no Jellyfin, em Painel de Controle → Chaves de API.') }}</p>
                     </div>
-                    <button type="button" id="connect-jellyfin" class="btn w-full bg-purple-600 hover:bg-purple-500 text-white px-6 py-3 font-bold">
+                    <button type="submit" id="connect-jellyfin" class="btn w-full bg-purple-600 hover:bg-purple-500 text-white px-6 py-3 font-bold">
                         {{ _('Conectar ao Jellyfin') }}
                     </button>
-                    <p id="jellyfin-connect-result" class="text-sm mt-3 text-center"></p>
-                </div>
+                    <p id="jellyfin-connect-result" role="alert" class="text-sm mt-3 text-center"></p>
+                </form>
 
                 <div class="mt-8">
                     <button class="btn-prev btn bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 px-4 py-2 text-sm">&larr; {{ _('Anterior') }}</button>
@@ -109,7 +100,7 @@
             </div>
 
             <!-- PASSO 2: Seleção do servidor -->
-            <div data-step="2" class="wizard-step hidden opacity-0 transition-opacity duration-500 ease-in-out">
+            <div data-step="2" class="wizard-step hidden animate-fade-in">
                 {# O título e o subtítulo mudam com o servidor escolhido: no Plex
                    escolhe-se um SERVIDOR, no Jellyfin uma CONTA de
                    administrador (ver `selecionarTipoDeServidor`). #}
@@ -118,14 +109,14 @@
                 <div id="server-list" class="space-y-3 max-h-72 overflow-y-auto pr-1 text-left">
                     <p class="text-center p-8 text-gray-400 dark:text-gray-500 text-sm">{{ _('Aguardando autenticação...') }}</p>
                 </div>
-                <div class="mt-8 flex justify-between items-center">
+                <div class="mt-8 flex flex-wrap justify-between items-center gap-3">
                     <button class="btn-prev btn bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 px-4 py-2 text-sm">&larr; {{ _('Anterior') }}</button>
                     <button id="next-2" class="btn bg-green-600 hover:bg-green-500 text-white px-5 py-2.5 font-semibold disabled:opacity-40 disabled:cursor-not-allowed" disabled>{{ _('Próximo') }} &rarr;</button>
                 </div>
             </div>
 
             <!-- PASSO 3: Configurações finais -->
-            <div data-step="3" class="wizard-step hidden opacity-0 transition-opacity duration-500 ease-in-out">
+            <div data-step="3" class="wizard-step hidden animate-fade-in">
                 <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-1">{{ _('Configurações Finais') }}</h2>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">{{ _('Estas integrações são opcionais e podem ser configuradas mais tarde.') }}</p>
 
@@ -133,9 +124,10 @@
 
                     <!-- Geral -->
                     <div class="bg-gray-50/50 dark:bg-gray-800/30 p-4 rounded-xl border border-gray-200 dark:border-gray-700/50">
-                        <h4 class="font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
-                            <span>⚙️</span>{{ _('Geral') }}
-                        </h4>
+                        <h3 class="font-bold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+                            <svg aria-hidden="true" class="w-5 h-5 shrink-0 text-yellow-600 dark:text-yellow-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 7h7m4 0h5M4 17h3m4 0h9M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0M11 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0"/></svg>
+                            {{ _('Geral') }}
+                        </h3>
                         <label for="APP_TITLE" class="block mb-1.5 text-xs font-semibold text-gray-600 dark:text-gray-400">{{ _('Título da Aplicação') }}</label>
                         <input type="text" id="APP_TITLE" class="block w-full p-2.5 text-sm rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-2 focus:ring-yellow-500/50 focus:border-yellow-500 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white" value="{{ config.APP_TITLE or 'Painel Plex' }}">
                     </div>
@@ -150,11 +142,12 @@
                          `estatisticas_externas`: aqui ainda não há backend
                          construído a quem perguntar. -->
                     <div id="setup-card-tautulli" class="bg-gray-50/50 dark:bg-gray-800/30 p-4 rounded-xl border border-gray-200 dark:border-gray-700/50">
-                        <h4 class="font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                            <span>📊</span>{{ _('Tautulli') }}
+                        <h3 class="font-bold text-gray-900 dark:text-white flex flex-wrap items-center gap-2">
+                            <svg aria-hidden="true" class="w-5 h-5 shrink-0 text-green-600 dark:text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M4 4v16h16M8 16v-4m5 4V6m5 10V9"/></svg>
+                            {{ _('Tautulli') }}
                             <span class="text-[10px] font-medium uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400">{{ _('Opcional') }}</span>
-                        </h4>
-                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-3">{{ _('Necessário para o ranking de estatísticas e a gamificação (XP, níveis e conquistas).') }}</p>
+                        </h3>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-3">{{ _('Use o histórico do Tautulli para as estatísticas. Sem ele, o painel consulta o próprio Plex.') }}</p>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                             <div>
                                 <label for="tautulli_url" class="block mb-1.5 text-xs font-semibold text-gray-600 dark:text-gray-400">{{ _('URL do Tautulli') }}</label>
@@ -176,15 +169,16 @@
                     <div class="bg-gray-50/50 dark:bg-gray-800/30 p-4 rounded-xl border border-gray-200 dark:border-gray-700/50">
                         <div class="flex items-start justify-between gap-3">
                             <div>
-                                <h4 class="font-bold text-gray-900 dark:text-white flex items-center gap-2">
-                                    <span>🎞️</span>{{ _('Seerr (Overseerr / Jellyseerr)') }}
+                                <h3 class="font-bold text-gray-900 dark:text-white flex flex-wrap items-center gap-2">
+                                    <svg aria-hidden="true" class="w-5 h-5 shrink-0 text-blue-600 dark:text-blue-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 4h18v16H3zM7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4M7 12h10"/></svg>
+                                    {{ _('Seerr (Overseerr / Jellyseerr)') }}
                                     <span class="text-[10px] font-medium uppercase tracking-wide px-2 py-0.5 rounded-full bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400">{{ _('Opcional') }}</span>
-                                </h4>
+                                </h3>
                                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">{{ _('Permite que os usuários façam pedidos de conteúdo pelo painel.') }}</p>
                             </div>
                             <label class="relative inline-flex items-center cursor-pointer flex-shrink-0 mt-1">
-                                <input id="overseerr_enabled" type="checkbox" class="sr-only peer" {% if config.OVERSEERR_ENABLED %}checked{% endif %}>
-                                <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-yellow-500"></div>
+                                <input id="overseerr_enabled" aria-label="{{ _('Ativar Seerr') }}" type="checkbox" class="sr-only peer" {% if config.OVERSEERR_ENABLED %}checked{% endif %}>
+                                <div class="w-11 h-6 bg-gray-200 rounded-full peer peer-focus-visible:ring-2 peer-focus-visible:ring-yellow-500 dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-yellow-500"></div>
                             </label>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
@@ -205,14 +199,14 @@
                     </div>
                 </div>
 
-                <div class="mt-6 pt-5 border-t border-gray-200 dark:border-gray-700/50 flex justify-between items-center">
+                <div class="mt-6 pt-5 border-t border-gray-200 dark:border-gray-700/50 flex flex-wrap justify-between items-center gap-3">
                     <button class="btn-prev btn bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 px-4 py-2 text-sm">&larr; {{ _('Anterior') }}</button>
                     <button id="finish-setup" class="btn bg-green-600 hover:bg-green-500 text-white px-5 py-2.5 font-semibold shadow-lg shadow-green-500/20">{{ _('Finalizar e Salvar') }}</button>
                 </div>
             </div>
 
             <!-- PASSO 4: Restaurar backup (acessível a partir do ecrã inicial) -->
-            <div data-step="4" class="wizard-step hidden opacity-0 transition-opacity duration-500 ease-in-out">
+            <div data-step="4" class="wizard-step hidden animate-fade-in">
                 <h2 class="text-xl font-bold text-gray-900 dark:text-white mb-1">{{ _('Restaurar a partir de um Backup') }}</h2>
                 <p class="text-sm text-gray-500 dark:text-gray-400 mb-6">{{ _('Selecione o arquivo .zip gerado pelo painel. As configurações, usuários, pagamentos e todo o histórico serão restaurados.') }}</p>
 
@@ -223,21 +217,22 @@
                     </p>
                 </div>
 
-                <label for="restore-file-input" id="restore-dropzone" class="block border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl p-8 text-center cursor-pointer hover:border-yellow-500 dark:hover:border-yellow-500 transition-colors">
+                <label for="restore-file-input" id="restore-dropzone" class="block focus-within:ring-2 focus-within:ring-yellow-500 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl p-8 text-center cursor-pointer hover:border-yellow-500 dark:hover:border-yellow-500 transition-colors">
                     <svg class="w-10 h-10 mx-auto text-gray-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
-                    <p id="restore-file-label" class="text-sm font-semibold text-gray-700 dark:text-gray-300">{{ _('Clique para selecionar o arquivo de backup') }}</p>
+                    <p id="restore-file-label" role="status" class="[overflow-wrap:anywhere] text-sm font-semibold text-gray-700 dark:text-gray-300">{{ _('Clique para selecionar o arquivo de backup') }}</p>
                     <p class="text-xs text-gray-400 dark:text-gray-500 mt-1">{{ _('Apenas arquivos .zip') }}</p>
+                    <input type="file" id="restore-file-input" accept=".zip" class="sr-only">
                 </label>
-                <input type="file" id="restore-file-input" accept=".zip" class="hidden">
 
-                <div class="mt-8 flex justify-between items-center">
+                <div class="mt-8 flex flex-wrap justify-between items-center gap-3">
                     <button class="btn-prev btn bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 px-4 py-2 text-sm">&larr; {{ _('Anterior') }}</button>
                     <button id="restore-submit" class="btn bg-red-600/90 hover:bg-red-600 text-white px-5 py-2.5 font-semibold disabled:opacity-40 disabled:cursor-not-allowed" disabled>{{ _('Restaurar Agora') }}</button>
                 </div>
             </div>
 
+            </div>
         </div>
-    </div>
+    </main>
 
 <script id="setup-script"
     type="module"
@@ -249,6 +244,8 @@
     data-urls-get-plex-servers="{{ url_for('system_api.get_plex_servers') }}"
     data-urls-test-jellyfin="{{ url_for('system_api.test_jellyfin_connection') }}"
     data-urls-jellyfin-users="{{ url_for('system_api.get_jellyfin_users_for_setup') }}"
+    data-i18n-jellyfin-required="{{ _('Informe a URL e a chave da API do Jellyfin.') }}"
+    data-i18n-jellyfin-invalid="{{ _('Use uma URL do Jellyfin que comece com http:// ou https://.') }}"
     data-i18n-jellyfin-connecting="{{ _('Conectando...') }}"
     data-i18n-jellyfin-connect="{{ _('Conectar ao Jellyfin') }}"
     data-i18n-select-admin="{{ _('Escolha a conta que vai administrar o painel.') }}"
@@ -261,6 +258,7 @@
     data-urls-test-overseerr="{{ url_for('system_api.test_overseerr_connection') }}"
     data-urls-restore-backup="{{ url_for('system_api.setup_restore_backup') }}"
     data-i18n-error="{{ _('Erro') }}"
+    data-i18n-login-ended="{{ _('A autenticação do Plex terminou sem confirmação. Tente entrar novamente.') }}"
     data-i18n-verifying="{{ _('Verificando... Por favor, conclua a autenticação na nova janela.') }}"
     data-i18n-authenticated="{{ _('Autenticado com sucesso!') }}"
     data-i18n-verification-error="{{ _('Erro de verificação:') }}"
@@ -273,10 +271,10 @@
     data-i18n-testing="{{ _('Testando...') }}"
     data-i18n-test-connection="{{ _('Testar Conexão') }}"
     data-i18n-invalid-response-from-server="{{ _('Resposta inválida do servidor. Verifique os logs da aplicação para mais detalhes.') }}"
-    data-i18n-step0-title="{{ _('Passo 1 de 4: Boas-vindas') }}"
-    data-i18n-step1-title="{{ _('Passo 2 de 4: Autenticação') }}"
-    data-i18n-step2-title="{{ _('Passo 3 de 4: Seleção do Servidor') }}"
-    data-i18n-step3-title="{{ _('Passo 4 de 4: Configurações Finais') }}"
+    data-i18n-step0-title="{{ _('Passo 1 de 4 · Boas-vindas') }}"
+    data-i18n-step1-title="{{ _('Passo 2 de 4 · Conexão') }}"
+    data-i18n-step2-title="{{ _('Passo 3 de 4 · Seleção') }}"
+    data-i18n-step3-title="{{ _('Passo 4 de 4 · Configurações finais') }}"
     data-i18n-step4-title="{{ _('Restaurar Backup') }}"
     data-i18n-local="{{ _('Local') }}"
     data-i18n-remote="{{ _('Remoto') }}"

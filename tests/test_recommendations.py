@@ -716,7 +716,7 @@ class TestDescoberta:
         from time import time
 
         configurar(RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0, RECOMMENDATIONS_MIN_CO_OCCURRENCE=3,
-                   RECOMMENDATIONS_ITEMS_PER_SECTION=1)
+                   RECOMMENDATIONS_TRENDING_LIMIT=1)
         historico = [dict(filme(uid, key, key), date=int(time()))
                      for key, total in [('A', 4), ('B', 3), ('C', 2)] for uid in range(total)]
         handler = RecommendationsHandler(FakeApiClient(historico), FakeDataManager())

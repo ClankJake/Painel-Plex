@@ -218,6 +218,7 @@ class TestDestinoPermitido:
     @pytest.mark.parametrize("endereco", [
         "https://fcm.googleapis.com/wp/abc",
         "https://fcm.googleapis.com/fcm/send/abc",
+        "https://jmt17.google.com:443/fcm/send/abc:teste_1-2",
         "https://updates.push.services.mozilla.com/wpush/v2/abc",
         "https://web.push.apple.com/abc",
         "https://db5p.notify.windows.com/w/?token=abc",
@@ -226,6 +227,14 @@ class TestDestinoPermitido:
         assert web_push.endpoint_permitido(endereco) is True
 
     @pytest.mark.parametrize("endereco", [
+        "https://jmt17.google.com/fcm/send/",
+        "https://jmt17.google.com/fcm/send/a/b",
+        "https://jmt17.google.com/fcm/send/abc?param=1",
+        "https://jmt17.google.com/outro/abc",
+        "https://jmt17.google.com:8443/fcm/send/abc",
+        "https://sub.jmt17.google.com/fcm/send/abc",
+        "https://jmt17.google.com.exemplo.test/fcm/send/abc",
+        "https://outro.google.com/fcm/send/abc",
         "https://nome@fcm.googleapis.com/wp/abc",
         "https://fcm.googleapis.com:8443/wp/abc",
         "https://fcm.googleapis.com:invalida/wp/abc",

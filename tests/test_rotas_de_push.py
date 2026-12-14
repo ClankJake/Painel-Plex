@@ -176,6 +176,28 @@ class TestDestinoDaSubscricao:
     alguém sem ser administrador escolhe para onde o painel vai fazer um pedido.
     """
 
+    def test_sincroniza_e_envia_teste_ao_servico_do_supermium(self, client, push_ligado, monkeypatch):
+        import json
+        from unittest.mock import Mock
+
+        _autenticar(client, "1", "admin")
+        sessao = Mock()
+        sessao.post.return_value.status_code = 201
+        monkeypatch.setattr(web_push, '_sessao', lambda: sessao)
+        endpoint = 'https://jmt17.google.com/fcm/send/inscricao:APA91b-teste_123'
+        dados = dict(_corpo(), endpoint=endpoint, sync=True)
+        resposta = client.post('/api/notifications/push/subscribe', json=dados)
+        assert resposta.status_code == 200, resposta.get_json()
+
+        teste = client.post('/api/notifications/push/test', json={'endpoint': endpoint})
+        assert teste.get_json()['sent'] == 1
+        sessao.post.assert_called_once()
+        assert sessao.post.call_args.args == (endpoint,)
+        opcoes = sessao.post.call_args.kwargs
+        assert opcoes['allow_redirects'] is False
+        jwt = opcoes['headers']['Authorization'].split('.')[1]
+        assert json.loads(web_push.de_b64url(jwt))['aud'] == 'https://jmt17.google.com'
+
     @pytest.mark.parametrize("endereco", [
         "https://127.0.0.1/push",
         "https://10.0.0.5:8443/api",

@@ -24,6 +24,8 @@ def admin(client, config_file, db_session):
     {'SCREEN_PRICES': {'1': '19,909'}}, {'SCREEN_PRICES': {'duas': '25'}}, {'SCREEN_PRICES': []},
     {'RENEWAL_PRICE': 'dez'}, {'BACKUP_TIME': '25:00'}, {'CLEANUP_TIME': ''},
     {'STREAM_CHECK_INTERVAL_SECONDS': 4}, {'SHORT_LINK_MAX_AGE_DAYS': 1.5},
+    {'RECOMMENDATIONS_TRENDING_LIMIT': 0}, {'RECOMMENDATIONS_TRENDING_LIMIT': 21},
+    {'RECOMMENDATIONS_TRENDING_LIMIT': 1.5},
     {'RECOMMENDATIONS_MIN_PERCENT_WATCHED': 101}, {'XP_PER_MINUTE_WATCHED': 'NaN'},
 ])
 def test_rejeita_alteracao_inteira_sem_gravar_parte(admin, dados):
@@ -50,6 +52,8 @@ def test_precos_e_credenciais_apos_salvar(admin):
 @pytest.fixture()
 def tela(admin, navegador, monkeypatch):
     monkeypatch.setattr('app.estatisticas_disponiveis', lambda: True)
+    # As páginas simuladas têm um cliente próprio, sem consumir a cota das rotas de outros testes.
+    admin.environ_base['REMOTE_ADDR'] = '192.0.2.104'
     html = admin.get('/settings').get_data(as_text=True)
     config = admin.get(API).get_json()
     arquivos = _ficheiros_servidos(None)
@@ -107,6 +111,17 @@ def test_falha_inicial_e_gravacao_parcial(tela):
     assert set(posts[0]) == {'APP_TITLE', 'SCREEN_PRICES'}
     assert posts[0]['SCREEN_PRICES']['2'] == '31.50'
     assert p.locator('#saveButton svg').count() == 1
+
+
+def test_altera_so_o_limite_de_titulos_em_alta(tela):
+    p, abrir, posts = tela
+    abrir()
+    p.fill('#settings-search', 'recomendacoes em alta')
+    p.press('#settings-search', 'Enter')
+    p.fill('#RECOMMENDATIONS_TRENDING_LIMIT', '10')
+    p.click('#saveButton')
+    p.wait_for_selector('#review-changes', state='hidden')
+    assert posts == [dict(RECOMMENDATIONS_TRENDING_LIMIT=10)]
 
 
 def test_busca_subaba_e_preserva_edicao_durante_gravacao(tela):
@@ -319,3 +334,85 @@ def test_busca_abre_mensagem_no_fim_do_autoatendimento(tela):
     campo = p.locator('#whatsapp-msg-falha')
     assert campo.evaluate('el => el === document.activeElement && el.closest("details").open')
     assert campo.evaluate('el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight')
+
+
+@pytest.mark.parametrize('largura', [390, 1440])
+def test_busca_boletim_abre_tarefa_e_foca_o_campo_sem_alterar_opcoes(tela, largura):
+    p, abrir, posts = tela
+    p.set_viewport_size(dict(width=largura, height=820))
+    abrir()
+    for busca, campo in [
+        ('boletim', 'WEEKLY_ENABLED'),
+        ('Boletim semanal horario', 'WEEKLY_TIME'),
+        ('boletim grupos whatsapp', 'WEEKLY_WHATSAPP_GROUPS'),
+        ('boletim teste', 'boletim-telefone'),
+        ('boletim telegram', 'WEEKLY_TELEGRAM_CHATS'),
+    ]:
+        p.fill('#settings-search', busca)
+        assert 'Tarefas Agendadas › Boletim semanal' in p.inner_text('#settings-results')
+        p.press('#settings-search', 'Enter')
+        assert p.is_visible('#tab-tarefas')
+        assert p.locator('#' + campo).evaluate('el => el === document.activeElement')
+    assert not p.is_checked('#WEEKLY_ENABLED')
+    assert p.is_disabled('#saveButton') and not posts
+
+
+def test_boletim_semanal_na_aba_de_tarefas(tela):
+    p, abrir, posts = tela
+    opcoes = [dict(id='a' * 64, nome='Filmes'), dict(id='b' * 64, nome='Restrita <i>2</i>')]
+    p.route('**/boletim/bibliotecas', lambda r: r.fulfill(json=dict(bibliotecas=opcoes)))
+    abrir()
+    p.select_option('#main-tabs-select', 'tarefas')
+    assert not p.is_checked('#WEEKLY_ENABLED')
+    assert p.input_value('#WEEKLY_TIME') == '18:00'
+    assert p.locator('a[href="/api/system/settings/boletim.jpg"]').is_visible()
+    p.wait_for_selector('#boletim-bibliotecas input')
+    assert not p.locator('#boletim-bibliotecas input:checked, #boletim-bibliotecas i').count()
+    p.locator('#boletim-bibliotecas input').first.check()
+    assert p.input_value('#WEEKLY_MIN_VIEWERS') == '3'
+    p.fill('#WEEKLY_MIN_VIEWERS', '5')
+    p.check('#WEEKLY_ENABLED')
+    p.check('#WEEKLY_DISCORD')
+    p.fill('#WEEKLY_TIME', '17:45')
+    p.fill('#WEEKLY_TELEGRAM_CHATS', '@canal')
+    p.click('#saveButton')
+    p.wait_for_selector('#review-changes', state='hidden')
+    assert posts == [dict(WEEKLY_ENABLED=True, WEEKLY_DISCORD=True, WEEKLY_TIME='17:45',
+                          WEEKLY_LIBRARIES='a' * 64, WEEKLY_MIN_VIEWERS=5, WEEKLY_TELEGRAM_CHATS='@canal')]
+
+
+def test_destinos_whatsapp_do_boletim(tela, admin):
+    p, abrir, posts = tela
+    config = admin.get(API).get_json()
+    config.update(WHATSAPP_ENABLED=True, WEEKLY_WHATSAPP_GROUPS='123@g.us, 654@newsletter')
+    p.route('**' + API, lambda route: route.fulfill(json=config), times=1)
+    grupos = [dict(id='123@g.us', nome='Assinantes'), dict(id='456@g.us', nome='VIP <b>2</b>')]
+    p.route('**' + API + '/boletim/grupos', lambda route: route.fulfill(json=dict(grupos=grupos)))
+    testes = []
+
+    def testar(route):
+        testes.append(route.request.post_data_json)
+        route.fulfill(json=dict(success=True, message='Teste entregue'))
+
+    p.route('**' + API + '/boletim/teste', testar)
+    abrir()
+    p.select_option('#main-tabs-select', 'tarefas')
+    p.wait_for_selector('#boletim-grupos input[value="456@g.us"]')
+    assert p.is_checked('#boletim-grupos input[value="123@g.us"]')
+    assert not p.is_checked('#WEEKLY_WHATSAPP_PRIVATE')
+    assert not p.locator('#boletim-grupos b').count()
+    assert 'VIP <b>2</b>' in p.inner_text('#boletim-grupos')
+    p.uncheck('#boletim-grupos input[value="123@g.us"]')
+    p.check('#boletim-grupos input[value="456@g.us"]')
+    p.check('#WEEKLY_WHATSAPP_PRIVATE')
+    p.fill('#boletim-telefone', '11999999999')
+    p.click('#boletim-teste')
+    p.wait_for_selector('#boletim-teste:enabled')
+    assert testes == [dict(telefone='11999999999')] and not posts
+    p.route('**' + API + '/boletim/grupos', lambda route: route.fulfill(status=502, json=dict(message='Sem conexão')))
+    p.click('#boletim-atualizar')
+    p.wait_for_selector('#boletim-estado:text("Sem conexão")')
+    assert p.is_checked('#boletim-grupos input[value="456@g.us"]')
+    p.click('#saveButton')
+    p.wait_for_selector('#review-changes', state='hidden')
+    assert posts == [dict(WEEKLY_WHATSAPP_GROUPS='654@newsletter, 456@g.us', WEEKLY_WHATSAPP_PRIVATE=True)]

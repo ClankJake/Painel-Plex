@@ -685,3 +685,13 @@ class ExclusaoDePerfil(db.Model):
     media_user_id = db.Column(UserId(), primary_key=True)
     username = db.Column(db.String, index=True)
     excluido_em = db.Column(db.DateTime, nullable=False)
+
+
+class EntregaBoletim(db.Model):
+    """Uma tentativa por edição e destino. Não guardar telefone, URL ou corpo do provedor."""
+    __tablename__ = 'entregas_boletim'
+    edicao = db.Column(db.String(8), primary_key=True)
+    canal = db.Column(db.String(16), primary_key=True)
+    destino = db.Column(db.String(64), primary_key=True)
+    estado = db.Column(db.String(12), nullable=False)
+    criado_em = db.Column(db.DateTime, nullable=False, default=agora_utc)

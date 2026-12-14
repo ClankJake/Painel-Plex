@@ -610,12 +610,8 @@ class DataManager:
     def get_financial_summary(self, year, month, renewal_days=7):
         local_tz = get_app_timezone()
 
-        # 1. Delimitar o mês atual usando o fuso horário local
-        # 🐛 Era `_, last_day = ...`: o `_` do gettext ficava a valer um INTEIRO
-        # para o resto da função, e a linha que escreve "Hoje" (um vencimento
-        # que cai no próprio dia) rebentava com
-        # `TypeError: 'int' object is not callable`.
-        _dia_da_semana, last_day = calendar.monthrange(year, month)
+        # 1. Delimitar o mês consultado no fuso horário do painel.
+        first_weekday, last_day = calendar.monthrange(year, month)
         local_start = local_tz.localize(datetime(year, month, 1, 0, 0, 0))
         local_end = local_tz.localize(datetime(year, month, last_day, 23, 59, 59, 999999))
 
@@ -652,15 +648,16 @@ class DataManager:
                 dt_local = dt_utc.astimezone(local_tz)
                 
                 day = dt_local.day
-                week_num = int(dt_local.strftime('%W'))
+                week_num = (first_weekday + day - 1) // 7 + 1
                 
                 daily_revenue_map[day] += payment.value
                 weekly_revenue_map[week_num] += payment.value
             except (ValueError, TypeError):
                 continue
         
-        sorted_weeks = sorted(weekly_revenue_map.keys())
-        weekly_revenue_dict = {f"Semana {idx + 1}": weekly_revenue_map[w] for idx, w in enumerate(sorted_weeks)}
+        # Semanas de segunda a domingo. Preservar também os intervalos sem pagamentos.
+        last_week = (first_weekday + last_day - 1) // 7 + 1
+        weekly_revenue_dict = {f"Semana {w}": weekly_revenue_map[w] for w in range(1, last_week + 1)}
 
         # 3. Otimização de Utilizadores a Expirar
         today_local = datetime.now(local_tz).date()
@@ -1080,6 +1077,57 @@ class DataManager:
         """
         affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
         return affected
+
+    def _perfis_do_boletim(self, servidor, *, config=None, agora=None, privado=False):
+        """Perfis ativos com acesso vigente, mesmo se a tarefa de bloqueio ainda não rodou."""
+        from ..config import load_or_create_config
+        from .media_server.jellyfin.identity import chave_de
+
+        if config is None:
+            config = load_or_create_config()
+        normalizar = chave_de if servidor == 'jellyfin' else normalize_user_id
+        admin = normalizar(config.get('ADMIN_USER_ID'))
+        nome_admin = (config.get('ADMIN_USER') or '').strip().casefold()
+        fuso = get_app_timezone()
+        agora = (agora or datetime.now(fuso)).astimezone(fuso)
+        bloqueados = {normalizar(uid) for uid, in db.session.query(BlockedUser.media_user_id)}
+        campos = [UserProfile.media_user_id, UserProfile.username, UserProfile.email,
+                  UserProfile.expiration_date, UserProfile.trial_end_date, UserProfile.hide_from_leaderboard]
+        if privado:
+            campos.append(UserProfile.phone_number)
+        perfis = db.session.query(*campos).filter(
+            UserProfile.status == 'active',
+            or_(UserProfile.media_server_type.is_(None), UserProfile.media_server_type == servidor),
+        )
+        for perfil in perfis:
+            uid = normalizar(perfil.media_user_id)
+            if not uid or uid == admin or uid in bloqueados:
+                continue
+            if nome_admin and nome_admin in {perfil.username.strip().casefold(), (perfil.email or '').strip().casefold()}:
+                continue
+            if perfil.expiration_date:
+                try:
+                    fim = datetime.fromisoformat(perfil.expiration_date)
+                    # O banco antigo guarda instantes UTC sem sufixo.
+                    if fim.tzinfo is None:
+                        fim = fim.replace(tzinfo=timezone.utc)
+                    if fim.astimezone(fuso) <= agora:
+                        continue
+                except (ValueError, TypeError, OverflowError):
+                    continue
+            elif perfil.trial_end_date:
+                # Sem vencimento e sem teste é vitalício. A assinatura paga substitui o teste.
+                continue
+            yield perfil
+
+    def assinantes_do_boletim(self, servidor, *, config=None, agora=None):
+        perfis = self._perfis_do_boletim(servidor, config=config, agora=agora)
+        return {p.media_user_id for p in perfis if p.hide_from_leaderboard is False}
+
+    def telefones_do_boletim(self, config):
+        from .boletim_whatsapp import telefone
+        perfis = self._perfis_do_boletim(config.get('MEDIA_SERVER_TYPE', 'plex'), config=config, privado=True)
+        return sorted({numero for p in perfis if (numero := telefone(p.phone_number, config))})
 
     def get_private_user_ids(self):
         """Lê só os IDs privados. Uma falha de consulta não equivale a uma lista vazia."""

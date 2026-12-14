@@ -465,7 +465,8 @@ class TestBibliotecaDasRecomendacoes:
         import time
         from app.services.tautulli.recommendations_handler import RecommendationsHandler
 
-        config_file(RECOMMENDATIONS_ITEMS_PER_SECTION=1, RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0,
+        config_file(RECOMMENDATIONS_ITEMS_PER_SECTION=1, RECOMMENDATIONS_TRENDING_LIMIT=1,
+                    RECOMMENDATIONS_GENRE_LOOKUP_LIMIT=0,
                     RECOMMENDATIONS_MIN_CO_OCCURRENCE=2)
         agora = int(time.time()) - 60
         entradas = [_filme(accountID=uid, viewedAt=agora) for uid in ('77', '88', '99')]

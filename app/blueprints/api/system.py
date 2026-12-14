@@ -24,8 +24,9 @@ from ...extensions import media_server, stats_manager, efi_manager, mercado_pago
 # "'NoneType' object has no attribute ...". Importamos o MÓDULO e acedemos ao
 # atributo em tempo de execução, quando já está preenchido.
 from ... import extensions as _ext
-from ...config import desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
+from ...config import BOLETIM_PADRAO, desativar_autoatendimento_sem_agente, load_or_create_config, save_app_config, is_configured
 from ...logging_config import LOG_LEVELS, apply_log_level
+from ...services.boletim_log import LogBoletim, motivo
 from ...models import User
 from ..auth import admin_required, login_required
 from ...services import audit, settings_validation, pendencias
@@ -275,6 +276,101 @@ def api_settings():
         return _handle_settings()
 
 
+@system_api_bp.route('/settings/boletim.jpg')
+@login_required
+@admin_required
+@limiter.limit('5 per minute', override_defaults=False)
+def previa_boletim():
+    from ...services.boletim import gerar_boletim
+
+    log = LogBoletim('prévia')
+    log.info("Gerando a prévia sem enviar mensagens.")
+    agora = datetime.now(pytz.timezone(_get_safe_timezone()))
+    try:
+        boletim = gerar_boletim(_ext.stats_manager, load_or_create_config(), agora, log=log)
+    except Exception as erro:
+        log.error("Falha ao gerar a prévia (%s).", motivo(erro))
+        return _('Falha ao gerar a prévia. Consulte os logs do sistema.'), 500
+    if not boletim:
+        return _('Nenhum título disponível para o boletim dos últimos sete dias.'), 404
+    return current_app.response_class(boletim[0], mimetype='image/jpeg', headers={'Cache-Control': 'no-store'})
+
+
+@system_api_bp.get('/settings/boletim/bibliotecas')
+@login_required
+@admin_required
+@limiter.limit('10 per minute', override_defaults=False)
+def bibliotecas_boletim():
+    from ...services.boletim import bibliotecas_disponiveis
+
+    try:
+        opcoes = bibliotecas_disponiveis(load_or_create_config())
+    except Exception as erro:
+        LogBoletim('bibliotecas').warning("Falha ao listar bibliotecas (%s).", motivo(erro))
+        opcoes = {}
+    if not opcoes:
+        return jsonify(success=False, message=_('Nenhuma biblioteca disponível.')), 503
+    return jsonify(success=True, bibliotecas=[
+        dict(id=token, nome=f'{nome} ({chave})') for token, (chave, nome) in opcoes.items()
+    ])
+
+
+@system_api_bp.route('/settings/boletim/grupos')
+@login_required
+@admin_required
+@limiter.limit('10 per minute', override_defaults=False)
+def grupos_boletim():
+    from ...services import boletim_whatsapp
+
+    config = load_or_create_config()
+    if not boletim_whatsapp.disponivel(config):
+        return jsonify(success=False, message=_('Ative e configure o WhatsApp em Notificações.')), 400
+    try:
+        grupos = boletim_whatsapp.listar_grupos(config)
+    except Exception as erro:
+        LogBoletim('grupos').warning("Falha ao listar grupos do WhatsApp (%s).", motivo(erro))
+        return jsonify(success=False, message=_(
+            'Não foi possível listar os grupos. Confira a conexão do WhatsApp ou informe os IDs manualmente.')), 502
+    return jsonify(success=True, grupos=grupos), 200, {'Cache-Control': 'no-store'}
+
+
+@system_api_bp.route('/settings/boletim/teste', methods=['POST'])
+@login_required
+@admin_required
+@limiter.limit('3 per minute', override_defaults=False)
+def teste_boletim():
+    from ...services import boletim_whatsapp
+    from ...services.boletim import gerar_boletim
+    from ...services.boletim_envio import enviar_teste
+
+    log = LogBoletim('teste')
+    config = load_or_create_config()
+    if not boletim_whatsapp.disponivel(config):
+        log.warning("Teste cancelado. Confira a configuração do WhatsApp em Notificações.")
+        return jsonify(success=False, message=_('Ative e configure o WhatsApp em Notificações.')), 400
+    dados = request.get_json(silent=True)
+    numero = boletim_whatsapp.telefone(dados.get('telefone'), config) if isinstance(dados, dict) else None
+    if not numero:
+        log.warning("Teste cancelado. Número de WhatsApp inválido.")
+        return jsonify(success=False, message=_('Informe um número de WhatsApp válido com DDD.')), 400
+    log.info("Iniciando o teste individual de WhatsApp.")
+    agora = datetime.now(pytz.timezone(_get_safe_timezone()))
+    try:
+        boletim = gerar_boletim(_ext.stats_manager, config, agora, log=log)
+    except Exception as erro:
+        log.error("Falha ao gerar o boletim de teste (%s).", motivo(erro))
+        return jsonify(success=False, message=_('Falha ao gerar o teste. Consulte os logs do sistema.')), 500
+    if not boletim:
+        return jsonify(success=False, message=_('Nenhum título disponível para o boletim dos últimos sete dias.')), 404
+    try:
+        enviar_teste(_ext.notifier_manager, config, numero, *boletim)
+    except Exception as erro:
+        log.error("Envio de teste pelo WhatsApp sem confirmação (%s).", motivo(erro))
+        return jsonify(success=False, message=_('Falha ao enviar o teste. Confira o número e o provedor.')), 502
+    log.info("Teste aceito pelo provedor de WhatsApp em %.1f s.", log.duracao())
+    return jsonify(success=True, message=_('Boletim de teste enviado somente ao número informado.'))
+
+
 def reaplicar_horarios():
     with _settings_lock, trava_por_chave('config', 'tarefas'):
         config = load_or_create_config()
@@ -282,7 +378,7 @@ def reaplicar_horarios():
 
 
 def _aplicar_horarios(config, anterior):
-    from ...scheduler import backup_job, cleanup_image_cache_job
+    from ...scheduler import agendar_boletim, backup_job, cleanup_image_cache_job
     pendentes = set(pendencias.pendentes('horario'))
     falhas = []
     for job, chave, opcional, func in (
@@ -291,13 +387,16 @@ def _aplicar_horarios(config, anterior):
         ('cleanup_job', 'CLEANUP_TIME', None, None),
         ('stream_check_job', 'STREAM_CHECK_INTERVAL_SECONDS', None, None),
         ('backup_job', 'BACKUP_TIME', 'BACKUP_ENABLED', backup_job),
+        ('weekly_digest_job', 'WEEKLY_TIME', 'WEEKLY_ENABLED', None),
         ('cleanup_image_cache_job', 'IMAGE_CACHE_CLEANUP_TIME', 'IMAGE_CACHE_CLEANUP_ENABLED', cleanup_image_cache_job),
     ):
         if job not in pendentes and config.get(chave) == anterior.get(chave) and (
                 not opcional or config.get(opcional) == anterior.get(opcional)):
             continue
         try:
-            if opcional and not config.get(opcional):
+            if job == 'weekly_digest_job':
+                agendar_boletim(scheduler, config, _get_safe_timezone())
+            elif opcional and not config.get(opcional):
                 if scheduler.get_job(job):
                     scheduler.remove_job(job)
             elif job == 'stream_check_job':
@@ -336,6 +435,7 @@ def _handle_settings():
             return jsonify(success=False, message=_("Nível de log inválido.")), 400
         
         fields_to_update = [
+            *BOLETIM_PADRAO,
             'APP_TITLE', 'LOG_LEVEL', 'DAYS_TO_REMOVE_BLOCKED_USER',
             'EXPIRATION_NOTIFICATION_TIME', 'BLOCK_REMOVAL_TIME', 'WEBHOOK_URL', 'WEBHOOK_ENABLED',
             'WEBHOOK_AUTHORIZATION_HEADER', 'WEBHOOK_EXPIRATION_MESSAGE_TEMPLATE', 'WEBHOOK_RENEWAL_MESSAGE_TEMPLATE', 'WEBHOOK_REACTIVATION_MESSAGE_TEMPLATE',
@@ -382,7 +482,7 @@ def _handle_settings():
             'XP_LEVEL_TABLE', 'XP_RESET_ENABLED', 'XP_RESET_MONTHS',
             'RECOMMENDATIONS_ENABLED', 'RECOMMENDATIONS_HISTORY_DAYS', 'RECOMMENDATIONS_MIN_PERCENT_WATCHED',
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
-            'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
+            'RECOMMENDATIONS_TRENDING_LIMIT', 'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
             'BULK_SEND_INTERVAL_SECONDS',
             'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_AUTO_MESSAGES', 'WHATSAPP_WEBHOOK_SECRET', 'WHATSAPP_GOWA_BUTTONS',
             'WHATSAPP_AUTO_TRIAL', 'WHATSAPP_AUTO_LIBRARIES', 'WHATSAPP_AUTO_DURATION',
@@ -451,7 +551,8 @@ def _handle_settings():
             'ACHIEVEMENT_PIONEER_BRONZE', 'ACHIEVEMENT_PIONEER_SILVER', 'ACHIEVEMENT_PIONEER_GOLD', 'ACHIEVEMENT_PIONEER_WINDOW_HOURS',
             'STREAM_CHECK_INTERVAL_SECONDS', 'BACKUP_MAX_COUNT', 'XP_BONUS_PER_COMPLETED_ITEM', 'XP_COMPLETION_THRESHOLD_PERCENT', 'REFERRAL_REWARD_DAYS', 'REFERRAL_MAX_REWARDS_PER_USER', 'PRORATION_MIN_DAYS',
             'RECOMMENDATIONS_HISTORY_DAYS', 'RECOMMENDATIONS_MIN_PERCENT_WATCHED', 'RECOMMENDATIONS_MIN_CO_OCCURRENCE',
-            'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT'
+            'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
+            'RECOMMENDATIONS_TRENDING_LIMIT', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT'
         ]
 
         # 🐛 CORREÇÃO: XP_PER_MINUTE_WATCHED precisa de aceitar valores decimais
@@ -524,6 +625,20 @@ def _handle_settings():
         erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400
+        if BOLETIM_PADRAO.keys() & new_data.keys():
+            from ...services.boletim_envio import validar as validar_boletim
+            erro = validar_boletim(config_to_update)
+            if erro:
+                return jsonify(success=False, message=erro), 400
+            if new_data.get('WEEKLY_LIBRARIES'):
+                from ...services.boletim import bibliotecas_disponiveis
+                try:
+                    opcoes = bibliotecas_disponiveis(config_to_update)
+                except Exception as erro:
+                    LogBoletim('bibliotecas').warning("Falha ao validar bibliotecas (%s).", motivo(erro))
+                    return jsonify(success=False, message=_('Falha ao validar as bibliotecas.')), 503
+                if not set(config_to_update['WEEKLY_LIBRARIES'].split()).issubset(opcoes):
+                    return jsonify(success=False, message=_('Atualize a seleção de bibliotecas do boletim.')), 400
         if not save_app_config(config_to_update):
             return jsonify(success=False, message=_("Não foi possível salvar as configurações.")), 500
         
@@ -575,7 +690,7 @@ def _handle_settings():
         elif _changed(
             'RECOMMENDATIONS_ENABLED', 'RECOMMENDATIONS_HISTORY_DAYS', 'RECOMMENDATIONS_MIN_PERCENT_WATCHED',
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
-            'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT'
+            'RECOMMENDATIONS_TRENDING_LIMIT', 'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT'
         ):
             # Afinar o motor de recomendações tem de dar efeito imediato; caso
             # contrário o administrador testa e não vê nada mudar durante 30 min.

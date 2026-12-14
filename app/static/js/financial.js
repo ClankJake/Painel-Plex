@@ -7,10 +7,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const { urls, i18n } = lerConfiguracaoDoScript('financial-script');
 
     let revenueChart = null;
-    let currentDate = new Date();
+    const currentDate = new Date();
+    // O dia 31 não existe em todos os meses e faria setMonth avançar para o seguinte.
+    currentDate.setDate(1);
     let activeChartView = 'daily';
     let financialDataCache = null;
-    let isFetchingData = false;
+    let summaryRequest = 0;
 
     // Cache de Elementos DOM Reutilizáveis
     const dom = {
@@ -82,49 +84,40 @@ document.addEventListener('DOMContentLoaded', () => {
     // 3. GESTÃO DE ABAS (TABS)
     // ==========================================
     
-    if (dom.tabs) {
-        dom.tabs.addEventListener('click', (e) => {
-            const button = e.target.closest('button[data-tab]');
-            if (!button) return;
-            
-            const tabId = button.dataset.tab;
-            
-            // Alterna estilos ativos nos botões
-            dom.tabs.querySelectorAll('button.tab-button').forEach(btn => btn.classList.remove('active'));
-            button.classList.add('active');
+    const inicioCSV = document.getElementById('startDate');
+    const fimCSV = document.getElementById('endDate');
+    let periodoPersonalizado = false;
 
-            // Alterna conteúdos
-            document.querySelectorAll('.tab-content').forEach(content => {
-                content.classList.add('hidden');
-                content.classList.remove('active');
-            });
-            
-            const targetPanel = document.getElementById(`tab-${tabId}`);
-            if (targetPanel) {
-                targetPanel.classList.remove('hidden');
-                // Pequeno delay para animação de fade (caso use CSS transitions)
-                setTimeout(() => targetPanel.classList.add('active'), 10);
-            }
-
-            // Ações Específicas da Aba
-            if (tabId === 'coupons') {
-                loadCoupons();
-            } else if (tabId === 'reports') {
-                const today = new Date();
-                const y = today.getFullYear();
-                const m = String(today.getMonth() + 1).padStart(2, '0');
-                const lastDate = new Date(y, today.getMonth() + 1, 0).getDate();
-                
-                const startInput = document.getElementById('startDate');
-                const endInput = document.getElementById('endDate');
-                if(startInput && !startInput.value) startInput.value = `${y}-${m}-01`;
-                if(endInput && !endInput.value) endInput.value = `${y}-${m}-${lastDate}`;
-            } else if (tabId === 'summary') {
-                // Força o redesenho se a tela tiver mudado de tamanho
-                if (financialDataCache) setTimeout(renderRevenueChart, 50); 
-            }
-        });
+    function usarMesDoResumo() {
+        const ano = currentDate.getFullYear();
+        const mes = currentDate.getMonth() + 1;
+        const prefixo = ano + '-' + String(mes).padStart(2, '0');
+        inicioCSV.value = prefixo + '-01';
+        fimCSV.value = prefixo + '-' + new Date(ano, mes, 0).getDate();
+        periodoPersonalizado = false;
     }
+    for (const campo of [inicioCSV, fimCSV]) {
+        campo.addEventListener('input', () => { periodoPersonalizado = true; });
+    }
+    document.getElementById('reportMonth').addEventListener('click', usarMesDoResumo);
+
+    dom.tabs.addEventListener('click', (e) => {
+        const button = e.target.closest('button[data-tab]');
+        if (!button || button.classList.contains('active')) return;
+        const tabId = button.dataset.tab;
+        for (const tab of dom.tabs.querySelectorAll('button[data-tab]')) {
+            const selected = tab === button;
+            tab.classList.toggle('active', selected);
+            tab.setAttribute('aria-pressed', String(selected));
+            const panel = document.getElementById(tab.getAttribute('aria-controls'));
+            panel.classList.toggle('hidden', !selected);
+            panel.classList.toggle('active', selected);
+        }
+        document.getElementById('monthPicker').classList.toggle('hidden', tabId !== 'summary');
+        if (tabId === 'coupons') loadCoupons();
+        if (tabId === 'reports' && !periodoPersonalizado) usarMesDoResumo();
+        if (tabId === 'summary') renderRevenueChart();
+    });
 
     // ==========================================
     // 4. LÓGICA DO DASHBOARD (GRÁFICOS E TABELAS)
@@ -138,6 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const now = new Date();
         const isCurrentMonth = currentDate.getFullYear() === now.getFullYear() && currentDate.getMonth() === now.getMonth();
+        document.getElementById('currentMonthBtn').hidden = isCurrentMonth;
         dom.nextMonthBtn.disabled = isCurrentMonth;
         dom.nextMonthBtn.classList.toggle('opacity-50', isCurrentMonth);
         dom.nextMonthBtn.classList.toggle('cursor-not-allowed', isCurrentMonth);
@@ -149,12 +143,12 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('upcomingRenewals').textContent = (summary.upcoming_expirations?.length || 0).toLocaleString();
         
         if (dom.upcomingRenewalsLabel && dom.renewalsFilter) {
-            dom.upcomingRenewalsLabel.textContent = `Renovações Próximas (${dom.renewalsFilter.value}d)`;
+            dom.upcomingRenewalsLabel.textContent = `Vencimentos em ${dom.renewalsFilter.value} dias`;
         }
     }
 
     function renderRevenueChart() {
-        if (!financialDataCache) return;
+        if (!financialDataCache || !dom.dashboard.getClientRects().length) return;
 
         const canvas = document.getElementById('revenueChart');
         if (!canvas) return;
@@ -166,7 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (activeChartView === 'weekly') {
             const weeklyData = financialDataCache.summary.weekly_revenue || {};
-            labels = Object.keys(weeklyData).map(k => `Semana ${k}`);
+            labels = Object.keys(weeklyData);
             data = Object.values(weeklyData);
         } else { 
             const dailyData = financialDataCache.summary.daily_revenue || {};
@@ -175,7 +169,18 @@ document.addEventListener('DOMContentLoaded', () => {
             data = labels.map(day => dailyData[day] || 0);
         }
 
-        if (revenueChart) revenueChart.destroy();
+        revenueChart?.destroy();
+        revenueChart = null;
+        const notice = document.getElementById('chartNotice');
+        const vazio = !financialDataCache.summary.sales_count;
+        const ocultar = vazio || !window.Chart;
+        canvas.hidden = ocultar;
+        notice.classList.toggle('hidden', !ocultar);
+        notice.classList.toggle('flex', ocultar);
+        if (ocultar) {
+            notice.textContent = vazio ? 'Nenhum pagamento concluído neste mês.' : 'Gráfico indisponível. Consulte os valores no resumo.';
+            return;
+        }
 
         revenueChart = new Chart(canvas.getContext('2d'), {
             type: 'bar',
@@ -192,6 +197,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }]
             },
             options: {
+                animation: !matchMedia('(prefers-reduced-motion: reduce)').matches,
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
@@ -276,7 +282,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                         <div class="flex items-center justify-between gap-3">
                             <div class="font-mono text-green-600 dark:text-green-400 font-black text-lg">${formatCurrency(tx.value)}</div>
-                            <button data-action="delete-tx" data-txid="${tx.txid}" title="Apagar Transação" class="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors">
+                            <button data-action="delete-tx" data-txid="${sanitizeHTML(tx.txid)}" title="Apagar Transação" class="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors">
                                 <svg class="w-5 h-5 pointer-events-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
                             </button>
                         </div>
@@ -297,17 +303,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 dom.renewalsList.innerHTML = summary.upcoming_expirations.map(user => {
                     const safeUsername = sanitizeHTML(user.username);
                     
-                    let daysLeft = parseInt(user.days_left, 10);
-                    if (user.expiration_date) {
-                        const parts = user.expiration_date.split('/'); 
-                        if (parts.length === 3) {
-                            const expDate = new Date(parts[2], parts[1] - 1, parts[0]);
-                            const today = new Date();
-                            today.setHours(0, 0, 0, 0);
-                            daysLeft = Math.ceil((expDate.getTime() - today.getTime()) / (1000 * 3600 * 24));
-                        }
-                    }
-
+                    // O servidor já calculou o vencimento no fuso horário do painel.
+                    const daysLeft = Number(user.days_left);
                     let daysText = daysLeft > 1 ? `${daysLeft} dias restantes` : (daysLeft === 1 ? '1 dia restante' : 'Hoje');
                     if (daysLeft < 0) daysText = 'Expirado';
 
@@ -355,8 +352,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================
 
     async function loadFinancialData() {
-        if (isFetchingData) return;
-        isFetchingData = true;
+        const request = ++summaryRequest;
+        financialDataCache = null;
+        dom.dashboard.setAttribute('aria-busy', 'true');
 
         if (dom.loadingIndicator) dom.loadingIndicator.style.display = 'flex';
         if (dom.dashboard) dom.dashboard.classList.add('hidden');
@@ -368,21 +366,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
         try {
             const data = await fetchAPI(`${urls.financialSummaryUrl}?year=${year}&month=${month}&renewal_days=${renewalDays}`);
+            if (request !== summaryRequest) return;
             if (data.success) {
                 financialDataCache = data;
                 renderSummaryCards(data.summary);
-                renderRevenueChart();
                 renderTables(data.summary);
-                if (dom.dashboard) dom.dashboard.classList.remove('hidden');
+                dom.dashboard.classList.remove('hidden');
+                renderRevenueChart();
             } else {
                 throw new Error(data.message);
             }
         } catch (error) {
+            if (request !== summaryRequest) return;
+            dom.dashboard.classList.add('hidden');
             if (dom.errorMessage) dom.errorMessage.textContent = error.message;
             if (dom.errorContainer) dom.errorContainer.classList.remove('hidden');
         } finally {
-            if (dom.loadingIndicator) dom.loadingIndicator.style.display = 'none';
-            isFetchingData = false;
+            if (request === summaryRequest) {
+                dom.loadingIndicator.style.display = 'none';
+                dom.dashboard.setAttribute('aria-busy', 'false');
+            }
         }
     }
 
@@ -400,7 +403,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 confirmClass: 'bg-red-600 hover:bg-red-500 text-white',
                 onConfirm: async () => {
                     try {
-                        const url = urls.deleteTransactionBaseUrl.replace('__TXID__', txid);
+                        const url = urls.deleteTransactionBaseUrl.replace('__TXID__', encodeURIComponent(txid));
                         const result = await fetchAPI(url, 'POST');
                         showToast(result.message, result.success ? 'success' : 'error');
                         if (result.success) loadFinancialData(); 
@@ -474,10 +477,10 @@ document.addEventListener('DOMContentLoaded', () => {
                             
                             return `
                             <tr class="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                                <td class="px-5 py-3 whitespace-nowrap text-sm font-bold font-mono text-gray-900 dark:text-white">${safeCode}</td>
-                                <td class="px-5 py-3 whitespace-nowrap text-sm font-medium text-green-600 dark:text-green-400 bg-green-50 dark:bg-transparent">${discountDisplay}</td>
-                                <td class="px-5 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${c.use_count} / ${c.max_uses > 0 ? c.max_uses : '∞'}</td>
-                                <td class="px-5 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${expireDate}</td>
+                                <td data-label="Código" class="px-5 py-3 whitespace-nowrap text-sm font-bold font-mono text-gray-900 dark:text-white">${safeCode}</td>
+                                <td data-label="Desconto" class="px-5 py-3 whitespace-nowrap text-sm font-medium text-green-600 dark:text-green-400 bg-green-50 dark:bg-transparent">${discountDisplay}</td>
+                                <td data-label="Usos" class="px-5 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${c.use_count} / ${c.max_uses > 0 ? c.max_uses : '∞'}</td>
+                                <td data-label="Validade" class="px-5 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-300">${expireDate}</td>
                                 <td class="px-5 py-3 whitespace-nowrap text-sm flex items-center justify-end gap-2 ${c.deleted_at ? 'flex-col items-stretch sm:flex-row' : ''}">
                                     ${c.deleted_at ? `
                                       <button type="button" data-action="restore-coupon" data-id="${c.id}" class="btn min-h-11 sm:min-h-9 gap-2 rounded-xl px-3 py-2 text-sm shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200 dark:hover:bg-emerald-900 focus-visible:outline-emerald-500">
@@ -494,8 +497,8 @@ document.addEventListener('DOMContentLoaded', () => {
                                         Editar
                                     </button>
                                     <label class="relative inline-flex items-center cursor-pointer" title="Ativar/Desativar">
-                                      <input type="checkbox" data-action="toggle-coupon" data-id="${c.id}" class="sr-only peer" ${c.is_active ? 'checked' : ''}>
-                                      <div class="w-9 h-5 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-gray-600 peer-checked:bg-green-500 shadow-inner"></div>
+                                      <input type="checkbox" aria-label="Ativar cupom ${safeCode}" data-action="toggle-coupon" data-id="${c.id}" class="sr-only peer" ${c.is_active ? 'checked' : ''}>
+                                      <div class="w-9 h-5 bg-gray-200 rounded-full peer peer-focus-visible:ring-2 peer-focus-visible:ring-yellow-500 peer-disabled:opacity-50 dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-gray-600 peer-checked:bg-green-500 shadow-inner"></div>
                                     </label>
                                     <button data-action="delete-coupon" data-id="${c.id}" data-code="${safeCode}" title="Apagar Cupom" class="text-gray-400 hover:text-red-500 transition-colors p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20">
                                         <svg class="w-5 h-5 pointer-events-none" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
@@ -516,13 +519,18 @@ document.addEventListener('DOMContentLoaded', () => {
         dom.couponsListContainer.textContent = 'Carregando cupons…';
         try {
             const data = await fetchAPI(url.toString());
-            if (request === couponRequest && data.success) {
-                listedCoupons = data.coupons;
-                renderCouponsTable(listedCoupons);
-            }
+            if (request !== couponRequest) return;
+            if (!data.success) throw new Error(data.message);
+            listedCoupons = data.coupons;
+            renderCouponsTable(listedCoupons);
         } catch (error) {
             if (request !== couponRequest) return;
-            dom.couponsListContainer.textContent = 'Falha ao carregar cupons.';
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.className = 'btn text-sm bg-gray-100 dark:bg-gray-700';
+            retry.textContent = 'Tentar novamente';
+            retry.onclick = loadCoupons;
+            dom.couponsListContainer.replaceChildren('Falha ao carregar cupons. ', retry);
             showToast(error.message, 'error');
         }
     }
@@ -577,12 +585,16 @@ document.addEventListener('DOMContentLoaded', () => {
         dom.couponsListContainer.addEventListener('change', async (e) => {
             const toggleInput = e.target.closest('input[data-action="toggle-coupon"]');
             if (toggleInput) {
+                toggleInput.disabled = true;
                 try {
-                    const result = await fetchAPI(urls.couponsToggleBaseUrl.replace('0', toggleInput.dataset.id), 'POST');
-                    showToast(result.message, result.success ? 'success' : 'error');
+                    const result = await fetchAPI(urls.couponsToggleBaseUrl.replace(/0$/, toggleInput.dataset.id), 'POST');
+                    if (!result.success) throw new Error(result.message);
+                    showToast(result.message, 'success');
                 } catch (error) {
                     showToast(error.message, 'error');
-                    loadCoupons(); // Reverte o switch caso dê erro
+                    toggleInput.checked = !toggleInput.checked;
+                } finally {
+                    toggleInput.disabled = false;
                 }
             }
         });
@@ -633,6 +645,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // 6. EVENTOS ESTÁTICOS DE NAVEGAÇÃO
     // ==========================================
 
+    document.getElementById('retryFinancial').addEventListener('click', loadFinancialData);
+    document.getElementById('currentMonthBtn').addEventListener('click', () => {
+        const now = new Date();
+        currentDate.setFullYear(now.getFullYear(), now.getMonth(), 1);
+        updateMonthLabel();
+        loadFinancialData();
+    });
+
     if (dom.prevMonthBtn) {
         dom.prevMonthBtn.addEventListener('click', () => {
             currentDate.setMonth(currentDate.getMonth() - 1);
@@ -653,7 +673,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (dom.chartViewButtons) {
         dom.chartViewButtons.forEach(button => {
             button.addEventListener('click', () => {
-                dom.chartViewButtons.forEach(btn => btn.classList.remove('active', 'bg-white', 'dark:bg-gray-700', 'shadow-sm'));
+                dom.chartViewButtons.forEach(btn => {
+                    btn.setAttribute('aria-pressed', String(btn === button));
+                    btn.classList.remove('active', 'bg-white', 'dark:bg-gray-700', 'shadow-sm');
+                });
                 button.classList.add('active', 'bg-white', 'dark:bg-gray-700', 'shadow-sm');
                 activeChartView = button.dataset.chartView;
                 renderRevenueChart();
@@ -692,8 +715,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
-            // A exportação abre numa aba nova: sem estas verificações, um período
-            // inválido só se manifestava como um JSON de erro em ecrã inteiro.
+            // Validar antes de iniciar o download do relatório.
             const inicio = new Date(`${startDate}T00:00:00`);
             const fim = new Date(`${endDate}T00:00:00`);
             if (fim < inicio) {
@@ -707,7 +729,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const exportUrl = `${urls.exportCsvUrl}?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}`;
-            window.open(exportUrl, '_blank');
+            window.open(exportUrl, '_blank', 'noopener');
         });
     }
     

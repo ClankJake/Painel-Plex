@@ -57,6 +57,9 @@ async function enviar(url, dados) {
         });
         const json = await resposta.json();
         if (resposta.status === 409 && json.code === 'account_changed') return json;
+        if (resposta.status === 400 && dados.keys && json.errors) {
+            return { code: 'invalid_subscription', errors: json.errors };
+        }
         if (!resposta.ok || !json.success) throw new Error('push');
         return json;
     } finally {
@@ -126,7 +129,8 @@ function iniciar() {
     const desligado = mensagem => mostrar(cfg.i18nOff, cfg.i18nAtivar, ativar, mensagem);
     const ligado = mensagem => mostrar(cfg.i18nOn, cfg.i18nDesativar, desativar, mensagem || cfg.i18nAtivadas);
     const bloqueado = () => mostrar(cfg.i18nBlocked, '', null, cfg.i18nBloqueadas);
-    const pendente = () => mostrar(cfg.i18nPending, cfg.i18nResync, () => sincronizar(true), cfg.i18nFailedSync);
+    const pendente = (mensagem = cfg.i18nFailedSync) =>
+        mostrar(cfg.i18nPending, cfg.i18nResync, () => sincronizar(true), mensagem);
 
     async function executar(tarefa) {
         if (ocupado || !tarefa) return;
@@ -163,6 +167,12 @@ function iniciar() {
         const id = await identificador(cfg.conta, dados);
         if (automatica && sincronizada(id)) return ligado();
         const resultado = await enviar(cfg.urlSubscribe, { ...dados, sync: automatica });
+        if (resultado.code === 'invalid_subscription') {
+            // Mostrar apenas orientações locais, sem reproduzir chaves ou o endereço de entrega.
+            if (resultado.errors.endpoint) return pendente(cfg.i18nEndpoint);
+            if (resultado.errors.keys) return pendente(cfg.i18nKeys);
+            return pendente();
+        }
         if (resultado.code === 'account_changed') {
             await desconectar();
             desligado(cfg.i18nChanged);
