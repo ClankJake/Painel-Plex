@@ -334,6 +334,27 @@ def test_busca_abre_mensagem_no_fim_do_autoatendimento(tela):
     assert campo.evaluate('el => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight')
 
 
+@pytest.mark.parametrize('largura', [390, 1440])
+def test_busca_boletim_abre_tarefa_e_foca_o_campo_sem_alterar_opcoes(tela, largura):
+    p, abrir, posts = tela
+    p.set_viewport_size(dict(width=largura, height=820))
+    abrir()
+    for busca, campo in [
+        ('boletim', 'WEEKLY_ENABLED'),
+        ('Boletim semanal horario', 'WEEKLY_TIME'),
+        ('boletim grupos whatsapp', 'WEEKLY_WHATSAPP_GROUPS'),
+        ('boletim teste', 'boletim-telefone'),
+        ('boletim telegram', 'WEEKLY_TELEGRAM_CHATS'),
+    ]:
+        p.fill('#settings-search', busca)
+        assert 'Tarefas Agendadas › Boletim semanal' in p.inner_text('#settings-results')
+        p.press('#settings-search', 'Enter')
+        assert p.is_visible('#tab-tarefas')
+        assert p.locator('#' + campo).evaluate('el => el === document.activeElement')
+    assert not p.is_checked('#WEEKLY_ENABLED')
+    assert p.is_disabled('#saveButton') and not posts
+
+
 def test_boletim_semanal_na_aba_de_tarefas(tela):
     p, abrir, posts = tela
     abrir()

@@ -50,7 +50,10 @@ function entry(el) {
     const labelNode = el.labels?.[0];
     const label = el.getAttribute('aria-label') || text(labelNode?.querySelector('span.font-semibold')) ||
         text(labelNode) || text(el.closest('fieldset')?.querySelector('legend')) || el.id.replaceAll('_', ' ');
-    const section = path(el).map(text).join(' › ');
+    const headingId = el.closest('section[aria-labelledby]')?.getAttribute('aria-labelledby');
+    const headings = path(el).map(text);
+    if (headingId) headings.push(text(document.getElementById(headingId)));
+    const section = headings.filter(Boolean).join(' › ');
     return { label, section, key: norm([label, section, el.id].join(' ')), el };
 }
 
@@ -87,8 +90,9 @@ function show(matches) {
 export function initSearch() {
     const sections = tabButtons.map(el => ({ el, label: text(el), section: 'Seção', key: norm(text(el)) }));
     const fields = Object.keys(fieldMap).map(id => document.getElementById(id)).filter(Boolean).map(entry);
-    const messages = [...form.querySelectorAll('[data-mensagem-bot], [data-mensagem-whatsapp]')].map(entry);
-    const index = [...sections, ...fields, ...messages];
+    // Campos auxiliares, como o telefone de teste do boletim, não são salvos pelo fieldMap.
+    const extras = form.querySelectorAll('[data-mensagem-bot], [data-mensagem-whatsapp], [data-search-field]');
+    const index = [...sections, ...fields, ...Array.from(extras, entry)];
     function filter() {
         const terms = norm(search.value.trim()).split(/\s+/);
         if (!terms[0]) results.hidden = true;
