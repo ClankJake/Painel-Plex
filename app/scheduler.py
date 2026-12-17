@@ -726,18 +726,30 @@ def sync_xp_job():
             logger.debug("[XP] Sem estatísticas disponíveis: nada a sincronizar.")
             return
 
-        profiles = extensions.data_manager.get_all_user_profiles()
-        for profile in profiles:
-            media_user_id = profile.get('media_user_id')
-            username = profile.get('username')
-            if not media_user_id or not username:
-                continue
-            # 🛡️ ISOLAMENTO DE FALHA: um utilizador com histórico problemático no
-            # Tautulli não pode impedir a sincronização dos demais.
-            _execute_with_retry(
-                action=lambda pid=media_user_id, u=username: extensions.stats_manager.stats.sync_user_xp(pid, u),
-                description=f"sincronizar XP para '{username}'"
-            )
+        import json
+        from .models import agora_utc
+        if not load_or_create_config().get('XP_ENABLED', True):
+            return
+        manager = extensions.data_manager
+        profiles = manager.get_all_user_profiles()
+        task = manager.create_task('xp_batch', {})
+        job = extensions.scheduler.get_job('sync_xp_job') if extensions.scheduler else None
+        upcoming = getattr(job, 'next_run_time', None)
+        info = dict(failed=0, next=upcoming.isoformat() if upcoming else None)
+        manager.update_task(task['id'], dict(status='running', started_at=agora_utc(),
+            progress_total=len(profiles), result=json.dumps(info)))
+        for i, profile in enumerate(profiles, 1):
+            uid, name = profile.get('media_user_id'), profile.get('username')
+            try:
+                if not uid or not name or extensions.stats_manager.stats.sync_user_xp(uid, name) is None:
+                    info['failed'] += 1
+            except Exception as error:
+                logger.warning('Falha individual no lote de XP (%s).', type(error).__name__)
+                info['failed'] += 1
+            if i % 5 == 0:
+                manager.update_task(task['id'], dict(progress_current=i, result=json.dumps(info)))
+        manager.update_task(task['id'], dict(progress_current=len(profiles), completed_at=agora_utc(),
+            status='failed' if info['failed'] else 'completed', result=json.dumps(info)))
 
         try:
             result = extensions.stats_manager.reset_season_if_due()

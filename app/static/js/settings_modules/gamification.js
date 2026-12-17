@@ -5,6 +5,7 @@
 // e a grade de seleção dos meses de reset periódico.
 
 import { i18n } from './config.js';
+import {setupMonitor} from './xp_monitor.js';
 import { setButtonLoading, restoreButton, fetchAPI, showToast, formatarDataHora } from '../utils.js';
 
 const MONTH_NAMES_PT = [
@@ -310,6 +311,7 @@ export function setupXP(config, fields) {
         fields[el.id] = {type: el.type, default: el.type === 'checkbox' ? false : ''};
     }
     setupLibraries();
+    setupMonitor();
     document.getElementById('saveButton').addEventListener('click', event => {
         for (const el of document.querySelectorAll('[data-xp-field][max]')) {
             if (!el.checkValidity() || el.value === '') {
@@ -461,6 +463,7 @@ export function setupXP(config, fields) {
                     amount:Number(amount.value), reason:reason.value, token});
                 token = null;
                 if (action === 'adjust') amount.value = reason.value = '';
+                document.getElementById("xp-monitor").dispatchEvent(new Event("xp:update"));
                 showToast(result.message, 'success');
                 await refresh();
             } catch (error) { showToast(error.message, 'error'); }

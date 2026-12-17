@@ -31,3 +31,26 @@ def test_diagnostico_e_retomada(setup,error,code):
     assert row.state == 'warnings' and row.failures == 0
     assert row.counters['pending'] == row.counters['new'] == row.counters['duplicates'] == 1
     assert row.counters['scanned'] == 3
+
+
+def test_autorizacao(setup,client):
+    sync(setup,[play()])
+    _autenticar(client,2,'user')
+    for path in ('monitor','deliveries'):
+        assert client.get('/api/xp/'+path).status_code == 403
+    assert client.post('/api/xp/deliveries',json={}).status_code == 403
+
+
+def test_monitor_paginado_e_cache(setup,client):
+    _autenticar(client,1,'admin')
+    for uid in range(2,30):
+        sync(setup,[play()],uid=str(uid))
+    path = '/api/xp/monitor?state=synced'
+    body = client.get(path).json
+    assert body['more'] and len(body['rows']) == 25
+    assert body['stats']['day'] == 28
+    assert len(client.get(path+'&page=2').json['rows']) == 3
+    sync(setup,[play(),play(2)])
+    body = client.get(path+'&q=ana2&sort=xp').json
+    assert body['stats']['day'] == 29
+    assert body['rows'][0]['xp'] == 2 and body['stats']['duplicates'] == 1

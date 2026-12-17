@@ -12,6 +12,7 @@
     ('FLAG', _('Sinalizar atividades anormais'), 'checkbox')]) }}
 <p class="mt-3 text-sm">{{ _('A tolerância reduz alertas na troca de aparelho. Com o desconto ativo, cada segundo conta uma só vez, mesmo dentro da tolerância.') }}</p>
 </section>
+{% include "settings/xp_monitor.html" %}
 <section class="rounded-xl p-4 space-y-3 border dark:border-gray-700 text-sm" id="xp-admin"
     data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"
     data-pending="{{ _('Na fila') }}" data-running="{{ _('Em andamento') }}" data-completed="{{ _('Concluída') }}"

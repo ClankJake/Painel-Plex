@@ -451,3 +451,16 @@ def review_delivery():
     audit.registar('xp.'+action, 'delivery', d.id, dict(channel=d.channel))
     extensions.cache.delete(notices.CACHE)
     return jsonify(success=True)
+
+
+@xp_bp.get('/monitor')
+@login_required
+@admin_required
+def monitor():
+    from ...services.xp.monitor import overview
+    c = load_or_create_config()
+    result = overview(c, request.args, page(), agora_utc(), table(c), table(c, True))
+    for row in result['rows']:
+        if row['counters']:
+            row['counters']['xp'] = exact(row['counters'].pop('units', 0))
+    return jsonify(result)

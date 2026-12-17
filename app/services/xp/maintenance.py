@@ -85,7 +85,7 @@ def run_task():
         task.progress_total = 1 if uid or action in ('close', 'finalize') else s.scalar(select(func.count()).select_from(P))
     manager = extensions.data_manager
     failed = changed = done = 0
-    result = {}
+    result = dict(general=action == 'sync' and not uid)
     try:
         if task.name == 'xp_view':
             if extensions.stats_manager.stats.sync_user_xp(uid, payload['username']) is None:
@@ -121,8 +121,8 @@ def run_task():
                     except Exception:
                         failed += 1
                     done += 1
-                    if done % 10 == 0:
-                        manager.update_task(task.id, dict(progress_current=done, started_at=agora_utc()))
+                    if done % 5 == 0:
+                        manager.update_task(task.id, dict(progress_current=done, result=json.dumps(dict(result, failed=failed))))
                 if uid:
                     break
     except Exception:
