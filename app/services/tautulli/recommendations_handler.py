@@ -65,6 +65,7 @@ DEFAULTS: Dict[str, Any] = {
     "RECOMMENDATIONS_MIN_CO_OCCURRENCE": 2,
     "RECOMMENDATIONS_MAX_SECTIONS": 4,
     "RECOMMENDATIONS_ITEMS_PER_SECTION": 8,
+    "RECOMMENDATIONS_TRENDING_LIMIT": 3,
     "RECOMMENDATIONS_RESPECT_PRIVACY": True,
     "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
 }
@@ -474,6 +475,7 @@ class RecommendationsHandler:
                 removed: Set[str]) -> Dict[str, Any]:
         max_sections = _config_int(config, "RECOMMENDATIONS_MAX_SECTIONS", minimum=1)
         per_section = _config_int(config, "RECOMMENDATIONS_ITEMS_PER_SECTION", minimum=1)
+        trending_limit = min(20, _config_int(config, "RECOMMENDATIONS_TRENDING_LIMIT", minimum=1))
         min_co = _config_int(config, "RECOMMENDATIONS_MIN_CO_OCCURRENCE", minimum=1)
 
         catalog = index.get("catalog") or {}
@@ -484,7 +486,7 @@ class RecommendationsHandler:
         # títulos ainda não vistos e as capas dependem de quem está na página.
         trending = []
         for key, viewers in index.get("weekly", ()):
-            if viewers < max(2, min_co) or len(trending) >= per_section:
+            if viewers < max(2, min_co) or len(trending) >= trending_limit:
                 break
             if key in watched or key not in catalog:
                 continue

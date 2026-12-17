@@ -37,7 +37,7 @@ const dispositivo = {
     getKey: nome => new Uint8Array(nome === 'auth' ? 16 : 65).buffer,
     unsubscribe: async () => { cancelamentos++; inscricao = null; return true; }
 };
-if (cenario === 'troca') inscricao = dispositivo;
+if (['troca', 'endpoint', 'keys'].includes(cenario)) inscricao = dispositivo;
 const manager = {
     getSubscription: async () => inscricao,
     subscribe: async options => {
@@ -54,7 +54,7 @@ const serviceWorker = Object.assign(new EventTarget(), {
 Object.defineProperty(navigator, 'serviceWorker', {value:serviceWorker});
 Object.defineProperty(window, 'PushManager', {value:undefined});
 Object.defineProperty(window, 'Notification', {value:{
-    permission: cenario === 'bloqueio' ? 'denied' : cenario === 'troca' ? 'granted' : 'default',
+    permission: cenario === 'bloqueio' ? 'denied' : inscricao ? 'granted' : 'default',
     requestPermission: function(callback) {
         pedidos++;
         this.permission = cenario === 'adiar' ? 'default' : 'granted';
@@ -88,6 +88,8 @@ def abrir(client, push_ligado, browser_push, monkeypatch):
                 chamadas.append((caminho.split('/')[-1], route.request.post_data_json))
                 if cenario == 'troca':
                     return route.fulfill(status=409, json={'success': False, 'code': 'account_changed'})
+                if cenario in ('endpoint', 'keys') and len(chamadas) == 1:
+                    return route.fulfill(status=400, json={'success': False, 'errors': {cenario: 'dado sensível'}})
                 if cenario == 'falha' and len(chamadas) == 1:
                     return route.fulfill(status=503, json={'success': False})
                 return route.fulfill(json={'success': True, 'message': 'Teste aceito'})
@@ -144,6 +146,22 @@ def test_orientacao_sem_pedido_automatico(abrir, cenario, texto):
         assert chamadas[0][1]['sync'] is True
     else:
         assert not chamadas
+
+
+@pytest.mark.parametrize(('campo', 'orientacao'), [
+    ('endpoint', 'endereço do serviço de push'), ('keys', 'chaves de notificação'),
+])
+def test_inscricao_recusada_orienta_e_permite_sincronizar_sem_cancelar(abrir, campo, orientacao):
+    pagina, chamadas = abrir(campo)
+    pagina.locator('#push-hint').filter(has_text=orientacao).wait_for()
+    assert 'dado sensível' not in pagina.locator('#push-hint').inner_text()
+    assert pagina.locator('#push-status').inner_text() == 'Pendente'
+    assert pagina.evaluate("localStorage.getItem('push:ultima-sincronia')") is None
+    pagina.get_by_text('Sincronizar aparelho', exact=True).click()
+    pagina.get_by_text('Ativas', exact=True).wait_for()
+    assert [rota for rota, _ in chamadas] == ['subscribe', 'subscribe']
+    assert all(dados['sync'] for _, dados in chamadas)
+    assert pagina.evaluate('cancelamentos') == 0
 
 
 def test_worker_renova_exibe_e_abre_destino_seguro(browser_push):

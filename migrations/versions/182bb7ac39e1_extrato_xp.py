@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from datetime import datetime, timezone
 
 revision = '182bb7ac39e1'
-down_revision = '71a4c92bc058'
+down_revision = '82bc175fde24'
 branch_labels = depends_on = None
 
 

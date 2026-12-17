@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 # backup. Uma auditoria que guarda segredos é mais uma cópia dos segredos.
 PEDACOS_SENSIVEIS = (
     'TOKEN', 'KEY', 'SECRET', 'PASSWORD', 'SENHA', 'PASS',
-    'AUTHORIZATION',
+    'AUTHORIZATION', 'WEEKLY_TELEGRAM_CHATS', 'WEEKLY_WHATSAPP_GROUPS',
     # Apanha o `WEBHOOK_URL` e o `DISCORD_WEBHOOK_URL` sem apanhar os
     # `WEBHOOK_*_MESSAGE_TEMPLATE`, que são formatos e não segredos — e que
     # interessa mesmo poder auditar.

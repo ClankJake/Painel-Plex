@@ -15,6 +15,7 @@ import { initApiKeys } from './api_keys.js';
 import { showToast, fetchAPI, setButtonLoading, restoreButton as restoreButtonState, escapeHTML, copyToClipboard } from '../utils.js';
 import { aguardarReinicio } from '../reinicio.js';
 
+import { iniciarBoletim } from './boletim.js';
 import { bindPlexPopup } from '../plex_popup.js';
 
 async function handleTestGates2b() {
@@ -348,6 +349,7 @@ async function handleTestConnection(button, endpoint, payloadBuilder) {
 
 export function initializeEventListeners() {
     watchChanges();
+    iniciarBoletim();
     const conectarBot = document.getElementById('conectar-auto-bot');
     conectarBot?.addEventListener('click', (event) => {
         connectChannel(event, conectarBot, 'telegram');

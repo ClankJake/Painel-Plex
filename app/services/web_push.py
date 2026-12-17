@@ -33,6 +33,7 @@ import base64
 import json
 import logging
 import os
+import re
 import struct
 import time
 from hashlib import sha256
@@ -126,6 +127,12 @@ def endpoint_permitido(endpoint) -> bool:
         port = partes.port
         if partes.netloc.endswith(':') or port == 0:
             return False
+        # O Supermium pode usar o serviço alternativo do Chromium fora do canal estável.
+        # https://github.com/win32ss/supermium/blob/v144/components/push_messaging/push_messaging_constants.cc
+        # Limitar ao host e à rota de entrega exatos, sem aceitar outros serviços Google.
+        if partes.hostname == 'jmt17.google.com':
+            return (port in (None, 443) and not partes.query
+                    and re.fullmatch(r'/fcm/send/[A-Za-z0-9_:-]+', partes.path) is not None)
         if match_domain(partes.hostname, SERVICOS_DE_PUSH):
             return port in (None, 443)
         return match_domain(partes.hostname, hosts_de_push()) is not None

@@ -1,0 +1,89 @@
+<section aria-labelledby="boletim-titulo" class="bg-gray-50/50 dark:bg-gray-800/30 p-5 sm:p-6 rounded-2xl border border-gray-200 dark:border-gray-700/50">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
+        <h3 id="boletim-titulo" class="text-lg font-bold text-gray-800 dark:text-gray-200">{{ _('Boletim semanal') }}</h3>
+        <a href="{{ url_for('system_api.previa_boletim') }}" target="_blank" rel="noopener"
+           class="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline">{{ _('Ver prévia sem enviar') }}</a>
+    </div>
+    <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+        {{ _('Toda sexta-feira, envie as novidades e os títulos mais assistidos pelos assinantes nos últimos sete dias. Cada seção traz até 10 títulos na legenda e 3 no mosaico.') }}
+    </p>
+    <p class="text-sm text-gray-600 dark:text-gray-400 mb-4">
+        {{ _('Em Configurações → Logs, procure por “Boletim semanal” para conferir o resultado dos testes e dos envios por canal.') }}
+    </p>
+    <div class="flex flex-wrap items-center gap-4 mb-5">
+        <label class="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="WEEKLY_ENABLED" class="w-4 h-4 rounded">
+            {{ _('Ativar envio semanal') }}
+        </label>
+        <label for="WEEKLY_TIME" class="text-sm text-gray-700 dark:text-gray-300">{{ _('Horário do painel') }}</label>
+        <input type="time" id="WEEKLY_TIME" class="px-3 py-2 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+    </div>
+    <fieldset class="min-w-0 mb-5" tabindex="-1">
+        <legend class="font-semibold text-gray-800 dark:text-gray-200">{{ _('Bibliotecas autorizadas') }}</legend>
+        <p class="text-sm text-gray-600 dark:text-gray-400 my-2">{{ _('Somente as bibliotecas selecionadas entram nas novidades e no ranking. Sem seleção, nenhum boletim é gerado. Salve antes de conferir a prévia ou testar.') }}</p>
+        <input type="hidden" id="WEEKLY_LIBRARIES">
+        <div id="boletim-bibliotecas" class="grid gap-2 md:grid-cols-2 max-h-64 overflow-y-auto"
+             data-url="{{ url_for('system_api.bibliotecas_boletim') }}"></div>
+        <p id="boletim-bibliotecas-estado" role="status" class="text-sm text-gray-600 dark:text-gray-400"></p>
+        <button id="boletim-recarregar" type="button" hidden class="text-sm font-semibold text-blue-600 dark:text-blue-400">{{ _('Tentar novamente') }}</button>
+        <label class="flex flex-wrap items-center gap-3 mt-3 text-sm text-gray-700 dark:text-gray-300">
+            {{ _('Mínimo de espectadores distintos por título no ranking') }}
+            <input type="number" id="WEEKLY_MIN_VIEWERS" min="2" step="1" required class="w-24 px-3 py-2 rounded-xl border border-gray-300 bg-white dark:bg-gray-900 dark:border-gray-600">
+        </label>
+    </fieldset>
+    <fieldset class="min-w-0 border-y border-gray-200 dark:border-gray-700 py-4 mb-5">
+        <legend class="px-1 font-semibold text-gray-800 dark:text-gray-200">{{ _('Destinos do WhatsApp') }}</legend>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <span id="boletim-selecao" class="text-sm text-gray-700 dark:text-gray-300" aria-live="polite"></span>
+            <button id="boletim-atualizar" type="button" data-url="{{ url_for('system_api.grupos_boletim') }}"
+                    class="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50">
+                {{ _('Atualizar grupos') }}
+            </button>
+        </div>
+        <p id="boletim-estado" role="status" class="my-2 text-sm text-gray-600 dark:text-gray-400"></p>
+        <div id="boletim-grupos" class="grid gap-2 md:grid-cols-2 max-h-64 overflow-y-auto"></div>
+        <details class="disclosure mt-3">
+            <summary class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">{{ _('Editar IDs ou incluir um canal manualmente') }}</summary>
+            <div class="disclosure-body -mx-2 px-2">
+                <label for="WEEKLY_WHATSAPP_GROUPS" class="block text-xs mt-2 mb-1 text-gray-600 dark:text-gray-400">{{ _('WhatsApp · IDs dos grupos e canais selecionados') }}</label>
+                <input type="text" id="WEEKLY_WHATSAPP_GROUPS" placeholder="120363123456789@g.us, 123456@newsletter"
+                       class="mb-2 w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+            </div>
+        </details>
+        <label class="mt-4 flex items-start gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="WEEKLY_WHATSAPP_PRIVATE" class="mt-0.5 w-4 h-4 shrink-0 rounded">
+            {{ _('Enviar no privado de cada assinante ativo com WhatsApp cadastrado') }}
+        </label>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ _('Para enviar só aos grupos e canais, deixe essa opção desmarcada. Se marcar as duas formas, um assinante poderá receber nos dois lugares.') }}</p>
+        <div class="mt-4 p-3 rounded-xl bg-gray-100 dark:bg-gray-900/60">
+            <label for="boletim-telefone" class="block text-sm font-medium text-gray-700 dark:text-gray-300">{{ _('Seu WhatsApp para teste') }}</label>
+            <div class="flex flex-wrap items-center gap-2 mt-2">
+                <input type="tel" id="boletim-telefone" data-search-field autocomplete="off" placeholder="+55 11 99999-9999"
+                       class="min-w-0 w-full sm:w-auto sm:flex-1 px-3 py-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+                <button id="boletim-teste" type="button" data-url="{{ url_for('system_api.teste_boletim') }}"
+                        class="w-full sm:w-auto rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white text-sm hover:bg-blue-700 disabled:opacity-50">
+                    {{ _('Enviar boletim de teste') }}
+                </button>
+            </div>
+            <p class="mt-2 text-xs text-gray-600 dark:text-gray-400">{{ _('O teste vai somente para esse número. Ele não será salvo nem incluído nos envios semanais.') }}</p>
+        </div>
+    </fieldset>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="md:col-span-2">
+            <label for="WEEKLY_TELEGRAM_CHATS" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('Telegram · Grupos e canais') }}</label>
+            <input type="text" id="WEEKLY_TELEGRAM_CHATS" placeholder="-100123456789, @canal"
+                   class="w-full px-3 py-2.5 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-white">
+        </div>
+        <label class="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="WEEKLY_DISCORD" class="w-4 h-4 rounded">
+            {{ _('Enviar ao canal do Discord') }}
+        </label>
+        <label class="flex items-center gap-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+            <input type="checkbox" id="WEEKLY_WEBHOOK" class="w-4 h-4 rounded">
+            {{ _('Enviar ao webhook') }}
+        </label>
+    </div>
+    <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+        {{ _('Separe os IDs por vírgulas. O envio usa apenas os canais ativos e as credenciais de Notificações, incluindo as URLs do Discord e do webhook. No WhatsApp, use Evolution, GOWA ou WAHA com suporte ao destino.') }}
+    </p>
+</section>

@@ -18,6 +18,19 @@ CONFIG_DIR = os.environ.get('PAINEL_PLEX_CONFIG_DIR') or os.path.join(
 )
 CONFIG_FILE = os.path.join(CONFIG_DIR, 'config.json')
 
+BOLETIM_PADRAO = {
+    "WEEKLY_ENABLED": False,
+    "WEEKLY_TIME": "18:00",
+    "WEEKLY_LIBRARIES": "",
+    "WEEKLY_MIN_VIEWERS": 3,
+    "WEEKLY_TELEGRAM_CHATS": "",
+    "WEEKLY_WHATSAPP_GROUPS": "",
+    "WEEKLY_WHATSAPP_PRIVATE": False,
+    "WEEKLY_DISCORD": False,
+    "WEEKLY_WEBHOOK": False,
+}
+
+
 def desativar_autoatendimento_sem_agente(config):
     """Desliga os atendimentos cujos canais estão desativados, inclusive em configurações antigas."""
     alterado = False
@@ -219,6 +232,7 @@ def load_or_create_config():
             "RECOMMENDATIONS_MIN_CO_OCCURRENCE": 2,
             "RECOMMENDATIONS_MAX_SECTIONS": 4,
             "RECOMMENDATIONS_ITEMS_PER_SECTION": 8,
+            "RECOMMENDATIONS_TRENDING_LIMIT": 3,
             "RECOMMENDATIONS_RESPECT_PRIVACY": True,
             "RECOMMENDATIONS_GENRE_LOOKUP_LIMIT": 40,
             "WHATSAPP_ENABLED": False,
@@ -270,6 +284,7 @@ def load_or_create_config():
             # Os que foram resgatados ficam para sempre: são eles que respondem
             # ao "membro desde" de quem entrou por eles. 0 desliga a limpeza.
             "INVITE_CLEANUP_DAYS": 90,
+            **BOLETIM_PADRAO,
             "BACKUP_ENABLED": False,
             "BACKUP_TIME": "05:00",
             "BACKUP_MAX_COUNT": 7
@@ -447,6 +462,11 @@ def load_or_create_config():
             _set_default("RECOMMENDATIONS_MIN_PERCENT_WATCHED", 25)
             _set_default("RECOMMENDATIONS_MIN_CO_OCCURRENCE", 2)
             _set_default("RECOMMENDATIONS_MAX_SECTIONS", 4)
+            # Até aqui, a aba Em alta usava o mesmo limite das faixas de Para você.
+            limite_anterior = config.get("RECOMMENDATIONS_ITEMS_PER_SECTION")
+            if type(limite_anterior) is not int or not 1 <= limite_anterior <= 20:
+                limite_anterior = 3
+            _set_default("RECOMMENDATIONS_TRENDING_LIMIT", limite_anterior)
             _set_default("RECOMMENDATIONS_ITEMS_PER_SECTION", 8)
             _set_default("RECOMMENDATIONS_RESPECT_PRIVACY", True)
             _set_default("RECOMMENDATIONS_GENRE_LOOKUP_LIMIT", 40)
@@ -488,6 +508,8 @@ def load_or_create_config():
             _set_default("SHORT_LINK_CLEANUP_ENABLED", True)
             _set_default("SHORT_LINK_MAX_AGE_DAYS", 30)
             _set_default("INVITE_CLEANUP_DAYS", 90)
+            for campo, valor in BOLETIM_PADRAO.items():
+                _set_default(campo, valor)
             _set_default("BACKUP_ENABLED", False)
             _set_default("BACKUP_TIME", "05:00")
             _set_default("BACKUP_MAX_COUNT", 7)

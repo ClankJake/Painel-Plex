@@ -200,7 +200,13 @@ você quer testar. Depois de trocar de conta, pode ser necessário ativar de nov
    painel percebe sozinho na próxima tentativa e apaga o registro — basta
    reativar.
 
-**Serviço de push não autorizado**
+**O painel recusou o endereço do serviço de push**
+
+Algumas versões do Supermium usam o endereço alternativo do Chromium
+`https://jmt17.google.com/fcm/send/…`. Se a inscrição ficou pendente em uma
+versão anterior do painel, recarregue a página após a atualização, abra o sino
+e clique em **Sincronizar aparelho** se a opção ainda aparecer. Use
+**Testar neste aparelho** para conferir o recebimento.
 
 O servidor só aceita provedores conhecidos. Se você administra um serviço
 próprio, configure o domínio em `PUSH_ALLOWED_HOSTS`. Ao relatar uma falha,
@@ -230,6 +236,7 @@ reativar.
   **sem dependência externa** — a `pywebpush` arrasta a `http-ece`, que não
   compila mais com as versões atuais do setuptools.
 - **Serviços de entrega:** `fcm.googleapis.com` (Chrome, Edge, Android),
+  `jmt17.google.com/fcm/send/` (algumas versões do Supermium),
   `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari)
   e subdomínios de `notify.windows.com` (Windows).
   Nenhum cobra nem exige cadastro para Web Push com VAPID.
