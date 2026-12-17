@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ... import extensions
 from ...models import XPAccount, XPEvent, UserProfile, ExclusaoDePerfil, agora_utc
 from ..data_manager import tipo_de_servidor_configurado
-from . import UNIT, seasons
+from . import UNIT, seasons, closing
 from ...models import XPSeason
 from .history import history, digest
 
@@ -71,7 +71,7 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
     uid = profile.media_user_id
     active, _closed = seasons.reconcile(session, config, max(now, state.synced_at or now))
     custom = config.get('XP_RESET_ENABLED') and config.get('XP_SEASON_MODE') in ('manual', 'custom')
-    past = session.scalars(select(XPSeason).where(XPSeason.status == 'closed')).all() if active or config.get('XP_RESET_ENABLED') else []
+    past = session.scalars(select(XPSeason).where(XPSeason.status.in_(['closing', 'closed']))).all()
     last = profile.xp_last_sync_at or 0
     if state.source and state.source != source:
         previous = state.synced_at.replace(tzinfo=timezone.utc).timestamp() if state.synced_at else 0
@@ -103,10 +103,8 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
                 details['missions'] = True
                 touched.add(seasons.local(at).date())
             total = base + bonus
-            season = active
-            if not active or at < active.start_date:
-                season = next((x for x in past if x.start_date <= at < x.end_date), None)
-            current = season is active if active else not custom
+            season = seasons.season_at(at, active, past)
+            current = season is active and (active is not None or not custom)
             credit(profile, state, total, total if current else 0)
             events.append(dict(media_user_id=uid, event_id=key, source=source,
                                event_type='ignored' if reason else 'play', reason=reason, details=details,
@@ -116,13 +114,13 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
                                media_type=str(item.get('media_type') or '')[:24],
                                estimated=bool(item.get('estimated')), completed=completed,
                                watch_seconds=seconds, base_units=base, bonus_units=bonus,
-                               total_units=total, season_units=total if current or season else 0,
+                               total_units=total, season_units=total if current or (season and season.status == "closing") else 0,
                                season_id=season.id if season else None, rule_version=version))
         if events:
             session.execute(insert(XPEvent.__table__), events)
     if touched:
         from .missions import award
-        award(session, profile, state, config, now, active, touched, version)
+        award(session, profile, state, config, now, active, touched, version, past)
     if state.synced_at or profile.xp_last_sync_at:
         from .notices import levels
         levels(session, config, profile, before, active)
@@ -146,8 +144,11 @@ def sync(api, manager, uid, username, config):
             # um ajuste feito antes de a pessoa assistir pela primeira vez.
             existing = read.get(XPAccount, uid)
             last = existing.cutoff if existing else now.replace(tzinfo=timezone.utc).timestamp()
+        checks = closing.due(read, uid, now)
         existed = bool(profile)
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
+    if checks:
+        since = min(since, min(start.replace(tzinfo=timezone.utc).timestamp() for _, start, _ in checks))
     with history(api, uid, since, config) as (source, cursor, manifests, pending), transaction() as session:
         profile = session.get(UserProfile, uid)
         if not profile:
@@ -162,6 +163,7 @@ def sync(api, manager, uid, username, config):
             return profile.xp
         previous = profile.xp, profile.lifetime_xp
         apply(session, profile, state, source, cursor, config, now, manifests)
+        closing.confirm(session, uid, checks, pending)
         if pending and state.synced_at == now:
             profile.xp_last_sync_at = min(profile.xp_last_sync_at, pending)
     if not existed or previous != (profile.xp, profile.lifetime_xp):

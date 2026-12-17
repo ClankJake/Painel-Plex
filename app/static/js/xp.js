@@ -138,7 +138,8 @@ async function render(mode, offset = 1, past = '') {
                     node('p', parts.filter(Boolean).join(' · ')));
             } else if (view === 'archive') {
                 option(r);
-                const button = node('button', [r.name, formatarDataHora(r.end), r.participants+' '+i.participants,'→'].join(' · '), 'text-left font-semibold');
+                const button = node('button', [r.name, formatarDataHora(r.end), r.participants+' '+i.participants,
+                    r.forced_pending != null && i.forced+' '+r.forced_pending,'→'].filter(Boolean).join(' · '), 'text-left font-semibold');
                 button.type = 'button';
                 button.onclick = () => render('ranking',1,r.id);
                 line.append(button);

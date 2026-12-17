@@ -14,7 +14,7 @@ from sqlalchemy import select
 from app import extensions
 from app.models import UserProfile, XPAccount, XPEvent, XPSeason, XPResult, Task, Notification
 from app.services.tautulli.stats_handler import StatsHandler, get_level_info, extended_levels
-from app.services.xp import ledger, seasons, maintenance, notices, UNIT
+from app.services.xp import ledger, seasons, maintenance, notices, closing, UNIT
 from app.services.xp.rules import score
 from app.xp_settings import validate
 from tests.test_users_api_authorization import _autenticar
@@ -182,8 +182,11 @@ def test_recupera_viradas_e_atraso_sem_apagar_vitalicio(setup, monkeypatch):
     monkeypatch.setattr(ledger,'agora_utc',lambda: NOW)
     assert sync(setup, [play(at=old), play(2,at=old+60),play(3,120)], c) == 2
     assert profile().lifetime_xp == 4
+    assert XPSeason.query.filter_by(status='closing').count() == 2
+    assert XPResult.query.count() == 0
+    closing.process(c, lambda uid, name: sync(setup, [play(at=old), play(2,at=old+60)], c, uid))
     assert XPSeason.query.filter_by(status='closed').count() == 2
-    assert XPResult.query.one().units == UNIT
+    assert XPResult.query.one().units == 2*UNIT
     assert not seasons.reset(c)['reset']
     assert maintenance.recalculate('2')['season'] == 2
     assert seasons.reset(c, True, seasons.current().id)['reset']
@@ -328,7 +331,7 @@ def test_configuracoes_persistem(setup, client):
     _autenticar(client,1,'admin')
     custom = [dict(threshold=0,name='Nível A',icon='⭐')]
     data = dict(XP_SEASON_LEVEL_TABLE=custom, XP_BALANCED=True, XP_MISSIONS=True,
-                XP_MINUTES=8, XP_SOURCE='plex', XP_NOTIFY_MISSION_PUSH=True,
+                XP_MINUTES=8, XP_SEASON_CLOSING_GRACE_HOURS=36, XP_SOURCE='plex', XP_NOTIFY_MISSION_PUSH=True,
                 XP_GOAL_W_MOVIE=4, XP_PER_MINUTE_WATCHED=0.125)
     assert client.post('/api/system/settings',json=data).status_code == 200
     saved = client.get('/api/system/settings').json
@@ -366,7 +369,7 @@ def test_serie_exige_catalogo_completo(setup,monkeypatch):
 
 
 def test_historia_encerrada_e_desempate(setup, client):
-    c = dict(XP_RESET_ENABLED=True,XP_RESET_MONTHS=[1,7])
+    c = dict(XP_RESET_ENABLED=True, XP_RESET_MONTHS=[1,7], XP_SEASON_CLOSING_GRACE_HOURS=0)
     for uid in ['3','2']:
         sync(setup,[play()],c,uid=uid)
     season_id = seasons.current().id
@@ -374,6 +377,8 @@ def test_historia_encerrada_e_desempate(setup, client):
     with pytest.raises(ValueError):
         seasons.reset(c,True,season_id)
     _autenticar(client,2,'user')
+    assert client.get('/api/xp/seasons').json['rows'] == []
+    closing.process(c, lambda uid, name: sync(setup,[play()],c,uid))
     assert client.get('/api/xp/seasons').json['rows'][0]['participants'] == 2
     assert client.get('/api/xp/ranking?season='+str(season_id)).json['rows'][0]['mine']
 

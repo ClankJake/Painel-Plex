@@ -14,18 +14,18 @@ def enabled(c, kind):
     return [ch for ch in CHANNELS if c.get('XP_NOTIFY_'+kind+'_'+ch, DEFAULTS['XP_NOTIFY_'+kind+'_'+ch])]
 
 
-def queue(s, c, profile, kind, season=None, previous=0, **values):
+def queue(s, c, profile, kind, season=None, previous=0, final_level=None, **values):
     from ..tautulli.stats_handler import get_level_info, normalize_level_table
     channels = enabled(c, kind)
     if not channels:
         return
     seasonal = kind == 'SEASON_LEVEL'
     table = normalize_level_table((c.get('XP_SEASON_LEVEL_TABLE') if seasonal else None) or c.get('XP_LEVEL_TABLE'))
-    lvl = get_level_info(profile.xp if seasonal else profile.lifetime_xp, table)
+    lvl = final_level or get_level_info(profile.xp if seasonal else profile.lifetime_xp, table)
     variables = dict.fromkeys(VARIABLES, '')
     variables.update(username=profile.username, level=lvl['level_number'], level_name=lvl['level_name'],
         level_icon=lvl['level_icon'], previous_level=previous, total_xp=lvl['xp'],
-        lifetime_xp=profile.lifetime_xp, season_xp=profile.xp, next_level=(lvl['next_level'] or {}).get('name',''),
+        lifetime_xp=profile.lifetime_xp, season_xp=final_level['xp'] if final_level else profile.xp, next_level=(lvl['next_level'] or {}).get('name',''),
         xp_remaining=lvl['xp_for_next_level'], season_name=season.name if season else '', **values)
     key = 'XP_TEMPLATE_'+kind
     text = c.get(key, DEFAULTS[key]).format_map(variables)

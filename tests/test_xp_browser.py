@@ -13,6 +13,11 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     page.route('**/api/xp/events*',lambda r:r.fulfill(json=dict(rows=[dict(
         date='2026-02-03T12:00:00Z',type='play',seconds=300,base=5,bonus=0,total=5,
         title='<img src=x onerror=alert(1)>')],more=False)))
+    page.route('**/api/xp/maintenance*', lambda r:r.fulfill(json=dict(success=True, users=[], closing=[
+        dict(id=7, name='Outubro', end='2026-11-01T00:00:00Z', due='2026-11-02T00:00:00Z',
+             pending=1, failed=1)])))
+    page.route('**/api/xp/closing/7*', lambda r:r.fulfill(json=dict(success=True, more=False,
+        rows=[dict(name='Ana', attempts=3, failure='active', retry='2026-11-03T00:00:00Z')])))
     open_settings()
     page.select_option('#main-tabs-select','gamificacao')
     page.click('[data-subtab="xp"]')
@@ -20,6 +25,10 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     page.click('#season-level-add')
     page.locator('#season-level-editor-rows [data-role="name"]').last.fill('Top')
     page.locator('#season-level-editor-rows [data-role="threshold"]').last.fill('1e5')
+    page.fill('#XP_SEASON_CLOSING_GRACE_HOURS', '36')
+    page.locator('#xp-closing button').first.click()
+    assert 'Ana' in page.inner_text('#xp-closing li')
+    assert 'Outubro' in page.inner_text('#xp-closing')
     page.check('#XP_PROTECT')
     page.locator('details:has(#XP_MISSIONS) > summary').last.click()
     page.check('#XP_MISSIONS')
@@ -28,6 +37,7 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     page.wait_for_selector('#save-bar',state='hidden')
     assert posts[0]['XP_SEASON_LEVEL_TABLE'][-1]['name'] == 'Top'
     assert posts[0]['XP_SEASON_LEVEL_TABLE'][-1]['threshold'] == 100000
+    assert posts[0]['XP_SEASON_CLOSING_GRACE_HOURS'] == 36
     assert posts[0]['XP_PROTECT'] and posts[0]['XP_MISSIONS']
     assert posts[0]['XP_REWARD_D_MOVIE'] == 50
     page.click('#xp-panel summary')

@@ -10,7 +10,7 @@ from ..auth import admin_required
 from ... import extensions
 from ...extensions import db
 from ...config import load_or_create_config
-from ...models import Task, UserProfile as P, XPAccount, XPSeason, XPEvent as E, XPResult, agora_utc
+from ...models import Task, UserProfile as P, XPAccount, XPSeason, XPClosingSync as Pending, XPEvent as E, XPResult, agora_utc
 from ...services import audit
 from ...services.xp import UNIT, maintenance, missions, seasons
 from ...services.tautulli.stats_handler import get_level_info, normalize_level_table
@@ -57,11 +57,29 @@ def status():
     active = seasons.current()
     rows = db.session.execute(select(P, XPAccount).outerjoin(XPAccount)
                               .order_by(P.username).offset(page()).limit(26)).all()
-    return jsonify(success=True, users=[dict(id=p.media_user_id, username=p.username,
+    pending = select(Pending.season_id, func.count().label('amount'),
+                     func.count(Pending.failure).label('errors')).group_by(Pending.season_id).subquery()
+    checks = db.session.execute(select(XPSeason, pending.c.amount, pending.c.errors)
+        .outerjoin(pending, pending.c.season_id == XPSeason.id)
+        .where(XPSeason.status == 'closing').order_by(XPSeason.end_date))
+    closing = [dict(id=x.id, name=x.name, end=iso(x.end_date), due=iso(x.final_sync_at),
+                    pending=n or 0, failed=errors or 0) for x, n, errors in checks]
+    return jsonify(success=True, closing=closing, users=[dict(id=p.media_user_id, username=p.username,
         synced=iso(a.synced_at) if a else None, failure=a.failure if a else None,
         xp=p.lifetime_xp) for p,a in rows[:25]], more=len(rows)>25,
         active=active.id if active else 0, task=dict(status=task.status, done=task.progress_current,
         total=task.progress_total, result=json.loads(task.result or '{}')) if task else None)
+
+
+@xp_bp.get('/closing/<int:sid>')
+@login_required
+@admin_required
+def pending_sync(sid):
+    rows = db.session.execute(select(Pending, P.username).join(P).where(Pending.season_id == sid)
+                              .order_by(Pending.next_attempt, P.media_user_id).offset(page()).limit(26)).all()
+    return jsonify(success=True, more=len(rows) > 25, rows=[
+        dict(name=name, attempts=x.attempts, retry=iso(x.next_attempt), failure=x.failure)
+        for x, name in rows[:25]])
 
 
 @xp_bp.post('/impact')
@@ -108,6 +126,18 @@ def maintain():
             if maintenance.adjust(uid, amount, reason, token, load_or_create_config()):
                 audit.registar('xp.adjust', 'user', uid, {'amount': amount, 'event': token})
             return jsonify(success=True, message=_('Ajuste registrado.'))
+        if action == 'finalize':
+            sid, count = data.get('season'), data.get('pending')
+            if (type(sid) is not int or sid < 1 or sid > 2**63-1 or type(count) is not int
+                    or count < 0 or data.get('force') is not True):
+                raise ValueError
+            season = db.session.get(XPSeason, sid)
+            if (not season or season.status != 'closing' or count != db.session.scalar(
+                    select(func.count()).select_from(Pending).where(Pending.season_id == sid))):
+                return jsonify(success=False, message=_('Atualize as pendências e confirme novamente.')), 409
+            task = extensions.data_manager.create_task('xp', dict(action=action, season=sid, pending=count))
+            audit.registar('xp.finalize', 'season', sid, {'pending': count, 'task': task['id']})
+            return jsonify(success=True, task=task['id'], message=_('Tarefa agendada.')), 202
         if action in ('sync', 'preview', 'recalculate', 'close'):
             expected = data.get('expected') if action == 'close' else None
             if action == 'close' and (type(expected) is not int or expected < 0):
@@ -214,7 +244,7 @@ def archive():
                               .order_by(XPSeason.end_date.desc()).offset(page()).limit(26)).all()
     return jsonify(success=True, more=len(rows)>25, rows=[
         dict(id=x.id, name=x.name, start=iso(x.start_date), end=iso(x.end_date),
-             closed=iso(x.closed_at), participants=x.participants) for x in rows[:25]])
+             closed=iso(x.closed_at), participants=x.participants, forced_pending=x.forced_pending) for x in rows[:25]])
 
 
 def statement(uid):

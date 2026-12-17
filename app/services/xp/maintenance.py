@@ -81,13 +81,18 @@ def run_task():
         task.status, task.started_at = 'running', now
         payload = json.loads(task.payload)
         action, uid = payload['action'], payload.get('user')
-        task.progress_total = 1 if uid or action == 'close' else s.scalar(select(func.count()).select_from(P))
+        task.progress_total = 1 if uid or action in ('close', 'finalize') else s.scalar(select(func.count()).select_from(P))
     manager = extensions.data_manager
     failed = changed = done = 0
     result = {}
     try:
         if task.name == 'xp_view':
             if extensions.stats_manager.stats.sync_user_xp(uid, payload['username']) is None:
+                failed = 1
+            done = 1
+        elif action == 'finalize':
+            from .closing import finalize
+            if not finalize(payload['season'], load_or_create_config(), force=True, expected=payload['pending']):
                 failed = 1
             done = 1
         elif action == 'close':

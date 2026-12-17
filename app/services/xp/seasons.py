@@ -5,8 +5,8 @@ from sqlalchemy import select, update, func
 from flask_babel import gettext as _
 
 from ...extensions import db
-from ...models import XPAccount, XPEvent, XPSeason, XPResult, UserProfile, agora_utc
-from . import UNIT, notices
+from ...models import XPEvent, XPSeason, UserProfile, agora_utc
+from . import notices
 
 
 def zone():
@@ -68,26 +68,10 @@ def info(c, season=None, now=None):
                 last_reset_at=c.get('XP_LAST_RESET_AT') or None)
 
 
-def close(s, season, end, now, c):
-    from ..tautulli.stats_handler import get_level_info, normalize_level_table
-    levels = normalize_level_table(c.get('XP_SEASON_LEVEL_TABLE') or c.get('XP_LEVEL_TABLE'))
-    remainder = func.coalesce(XPAccount.remainder, 0)
-    rows = s.execute(select(UserProfile, remainder)
-                     .outerjoin(XPAccount).where((UserProfile.xp > 0) | (remainder > 0))
-                     .order_by(UserProfile.xp.desc(), remainder.desc(), UserProfile.media_user_id))
-    for i, (profile, fraction) in enumerate(rows, 1):
-        uid, xp = profile.media_user_id, profile.xp
-        if now - end < timedelta(days=1):
-            notices.queue(s, c, profile, 'END', season)
-            notices.queue(s, c, profile, 'RANK', season, ranking_position=i)
-        s.add(XPResult(season_id=season.id, media_user_id=uid, units=xp*UNIT+fraction,
-                       position=i, level=get_level_info(xp, levels), rewards=[]))
-        season.participants = i
-    season.active, season.status, season.closed_at, season.end_date = None, 'closed', now, end
-    season.rewards_processed = True
-    s.execute(update(UserProfile).values(xp=0))
-    s.execute(update(XPAccount).values(remainder=0))
-    s.flush()
+def season_at(at, active, past):
+    if active and at >= active.start_date and (not active.end_date or at < active.end_date):
+        return active
+    return next((x for x in past if x.start_date <= at < x.end_date), None)
 
 
 def reconcile(s, c, now, force=False, expected=None):
@@ -102,7 +86,7 @@ def reconcile(s, c, now, force=False, expected=None):
     opening = not active
     if not active:
         start, end = interval or (datetime(1970, 1, 1), None)
-        last_end = s.scalar(select(func.max(XPSeason.end_date)).where(XPSeason.status == 'closed'))
+        last_end = s.scalar(select(func.max(XPSeason.end_date)).where(XPSeason.status.in_(['closing', 'closed'])))
         start = max(start, last_end) if last_end else start
         if force and start >= now:
             start = now - timedelta(microseconds=1)
@@ -125,7 +109,8 @@ def reconcile(s, c, now, force=False, expected=None):
         end = min(now, active.end_date or now) if force else active.end_date
         if end <= active.start_date:
             raise ValueError('Intervalo inválido')
-        close(s, active, end, now, c)
+        from .closing import begin
+        begin(s, active, end, c)
         closed.append(active)
         following = bounds(c, end)
         if not following and c.get('XP_SEASON_MODE') == 'custom':
@@ -160,7 +145,7 @@ def reset(c, force=False, expected=None):
     else:
         db.session.expire_all()
     return dict(success=True, reset=bool(closed), affected_users=sum(x.participants for x in closed),
-                message=_('Temporada encerrada.') if closed else _('Temporada em dia.'))
+                message=_('Temporada em conferência.') if closed else _('Temporada em dia.'))
 
 
 def current():

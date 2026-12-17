@@ -9,7 +9,7 @@ from ...xp_settings import MISSIONS
 from . import UNIT, notices
 from .history import digest
 from .rules import cap
-from .seasons import local, midnight, periods
+from .seasons import local, midnight, periods, season_at
 
 
 def labels():
@@ -20,22 +20,41 @@ def labels():
                 STREAK_SHORT=_('Sequência curta'), STREAK_LONG=_('Sequência longa'))
 
 
-def activity(s, uid, start, end, c):
+def activity(s, uid, start, end, c, moments=None):
     counts = defaultdict(Counter)
+    running = defaultdict(Counter)
     rows = s.execute(select(E.occurred_at, E.watch_seconds, E.media_type, E.completed, E.details)
         .where(E.media_user_id == uid, E.event_type == 'play', E.occurred_at >= midnight(start),
-               E.occurred_at < midnight(end)).execution_options(yield_per=500))
+               E.occurred_at < midnight(end)).order_by(E.occurred_at, E.id).execution_options(yield_per=500))
     for at, seconds, media, complete, details in rows:
         if not (details or {}).get('missions'):
             continue
-        day = counts[local(at).date()]
-        day['seconds'] += seconds
+        date = local(at).date()
+        day = counts[date]
+        delta = Counter(seconds=seconds)
         if complete:
-            day[media] += 1
+            delta[media] += 1
         if details.get('season'):
-            day['season'] += 1
-    for day in counts.values():
-        day['days'] = int(day['seconds'] >= c.get('XP_ACTIVE_MINUTES', 5)*60)
+            delta['season'] += 1
+        if not day['days'] and day['seconds'] + seconds >= c.get('XP_ACTIVE_MINUTES', 5)*60:
+            delta['days'] = 1
+        day.update(delta)
+        if moments is not None:
+            # Uma virada manual pode dividir o dia. Atribua cada missão ao
+            # instante em que o último requisito foi atingido.
+            week, month = date.isocalendar()[:2], (date.year, date.month)
+            totals = {'day': day, 'week': running['week', week], 'month': running['month', month]}
+            totals['week'].update(delta)
+            totals['month'].update(delta)
+            for key, (period, metric, default, _) in MISSIONS.items():
+                if period == 'streak':
+                    reached = day['days']
+                else:
+                    bucket = totals[period]
+                    value = bucket['seconds']//60 if metric == 'minutes' else bucket[metric]
+                    reached = value >= c.get('XP_GOAL_'+key, default)
+                if reached:
+                    moments.setdefault((date, key), at)
     return counts
 
 
@@ -73,12 +92,16 @@ def current(s, uid, c, now):
             for m in progress(c, counts, day)]
 
 
-def award(s, p, state, c, now, season, touched, version):
+def award(s, p, state, c, now, season, touched, version, past):
     from .ledger import credit
     uid, today = p.media_user_id, local(now).date()
     # Uma importação não concede anos de missões retroativas.
     start = max(min(touched), today - timedelta(hours=c.get('XP_LOOKBACK_HOURS', 48)+23))
-    counts = activity(s, uid, start-timedelta(days=366), today+timedelta(days=1), c)
+    for old in past:
+        if old.status == 'closing':
+            start = min(start, max(min(touched), local(old.start_date).date()))
+    moments = {}
+    counts = activity(s, uid, start-timedelta(days=366), today+timedelta(days=1), c, moments)
     streaks = {}
     for date, details in s.execute(select(E.occurred_at, E.details).where(
             E.media_user_id == uid, E.event_type == 'streak', E.occurred_at >= midnight(start-timedelta(days=366)))
@@ -88,7 +111,7 @@ def award(s, p, state, c, now, season, touched, version):
         day = start + timedelta(days=i)
         if not counts[day]['seconds']:
             continue
-        at = min(now, midnight(day+timedelta(days=1))-timedelta(microseconds=1))
+        at = midnight(day)
         due = [m for m in progress(c, counts, day) if m['done']]
         if not due:
             continue
@@ -113,12 +136,15 @@ def award(s, p, state, c, now, season, touched, version):
                 units = cap(cap(units, c.get('XP_DAILY', 600), used), c.get('XP_DAILY_BONUS'), bonuses)
             used += units
             bonuses += units
-            active = (season and at >= season.start_date) or (not season and not c.get('XP_RESET_ENABLED'))
+            at = moments.get((day, m['code']), midnight(day))
+            target = season_at(at, season, past)
+            active = target is season and (season is not None or not c.get('XP_RESET_ENABLED'))
+            competitive = active or (target and target.status == 'closing')
             credit(p, state, units, units if active else 0)
             s.add(E(media_user_id=uid, source='xp', event_id=m['key'], event_type=m['event_type'],
-                    occurred_at=at, bonus_units=units, total_units=units, season_units=units if active else 0,
-                    season_id=season.id if active and season else None, rule_version=version, reason=m['name'],
+                    occurred_at=at, bonus_units=units, total_units=units, season_units=units if competitive else 0,
+                    season_id=target.id if target else None, rule_version=version, reason=m['name'],
                     details={'code': m['code'], 'goal': m['goal']}))
             if state.synced_at and day == today and units:
-                notices.queue(s, c, p, m['event_type'].upper(), season, mission_name=m['name'], xp_reward=units//UNIT)
+                notices.queue(s, c, p, m['event_type'].upper(), target, mission_name=m['name'], xp_reward=units//UNIT)
         s.flush()

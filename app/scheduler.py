@@ -687,6 +687,14 @@ def xp_tasks():
         run_task()
 
 
+@single_instance_job('xp_closing')
+def xp_closing():
+    from . import extensions
+    from .services.xp.closing import process
+    with _app.app_context():
+        process(load_or_create_config(), extensions.stats_manager.stats.sync_user_xp)
+
+
 @single_instance_job('xp_calendar')
 def xp_calendar():
     with _app.app_context():
@@ -844,6 +852,8 @@ def setup_scheduler(app):
                                  seconds=15, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',
                                  seconds=10, replace_existing=True, coalesce=True)
+    extensions.scheduler.add_job(id='xp_closing', func=xp_closing, trigger='interval',
+                                 seconds=30, replace_existing=True, coalesce=True, misfire_grace_time=300)
     extensions.scheduler.add_job(id='xp_calendar', func=xp_calendar, trigger='interval',
                                  minutes=15, misfire_grace_time=900, max_instances=1,
                                  replace_existing=True, coalesce=True)

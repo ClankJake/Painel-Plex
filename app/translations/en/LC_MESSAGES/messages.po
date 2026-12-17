@@ -563,3 +563,48 @@ msgstr "Last sync"
 
 msgid "Conteúdo removido do Plex"
 msgstr "Content removed from Plex"
+
+msgid "Fechamento forçado da temporada"
+msgstr "Forced season closure"
+
+msgid "Tolerância antes da conferência final em horas (0 a 720)"
+msgstr "Grace period before final sync in hours (0 to 720)"
+
+msgid "A nova temporada começa na virada. A classificação anterior aguarda a tolerância e a sincronização final de cada perfil."
+msgstr "The new season starts immediately. The previous standings await the end of the grace period and a final sync for each profile."
+
+msgid "Temporada em conferência"
+msgstr "Season awaiting final checks"
+
+msgid "Conferência a partir de"
+msgstr "Final checks from"
+
+msgid "Ver pendências"
+msgstr "View pending checks"
+
+msgid "Forçar fechamento"
+msgstr "Force closure"
+
+msgid "Congelar a classificação agora? As pendências abaixo podem mudar o resultado e não serão processadas para esta classificação."
+msgstr "Freeze the standings now? Pending checks could change the results and will be excluded from these standings."
+
+msgid "Sessão em andamento"
+msgstr "Active session"
+
+msgid "Próxima tentativa"
+msgstr "Next attempt"
+
+msgid "Tentativas"
+msgstr "Attempts"
+
+msgid "Carregar mais"
+msgstr "Load more"
+
+msgid "Fechamento forçado. Pendências"
+msgstr "Forced closure. Pending checks"
+
+msgid "Temporada em conferência."
+msgstr "Season awaiting final checks."
+
+msgid "Atualize as pendências e confirme novamente."
+msgstr "Refresh pending checks and confirm again."

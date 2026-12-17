@@ -743,8 +743,23 @@ class XPSeason(db.Model):
     active = db.Column(db.Integer, unique=True)
     created_at = db.Column(db.DateTime, default=agora_utc, nullable=False)
     closed_at = db.Column(db.DateTime)
+    final_sync_at = db.Column(db.DateTime)
+    forced_pending = db.Column(db.Integer)
+    closing_levels = db.Column(db.JSON)
     participants = db.Column(db.Integer, default=0, nullable=False)
     rewards_processed = db.Column(db.Boolean, default=False, nullable=False)
+
+
+class XPClosingSync(db.Model):
+    """Uma linha por perfil ainda não conferido. A reserva expira após uma interrupção."""
+    __tablename__ = 'xp_closing_sync'
+    season_id = db.Column(db.Integer, db.ForeignKey('xp_seasons.id'), primary_key=True)
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id',
+                              onupdate='CASCADE', ondelete='CASCADE'), primary_key=True)
+    next_attempt = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    failure = db.Column(db.String(80))
+    __table_args__ = (db.Index('ix_xp_closing_due', 'next_attempt', 'season_id'),)
 
 
 class XPResult(db.Model):

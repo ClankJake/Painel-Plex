@@ -291,9 +291,65 @@ export function setupXP(config, fields) {
     }
     const user = panel.querySelector('select');
     let page = 1;
+    function renderClosing(items) {
+        const root = document.getElementById('xp-closing');
+        const labels = root.dataset;
+        root.replaceChildren();
+        for (const item of items) {
+            const box = document.createElement('section');
+            box.className = 'rounded-lg border p-3 space-y-2';
+            const title = document.createElement('p');
+            title.textContent = [labels.title, item.name, formatarDataHora(item.end),
+                labels.due+' '+formatarDataHora(item.due), labels.list+' ('+item.pending+')',
+                panel.dataset.errors+' '+item.failed].join(' · ');
+            const list = document.createElement('ul');
+            const more = document.createElement('button');
+            const force = document.createElement('button');
+            more.type = force.type = 'button';
+            more.className = 'btn';
+            more.textContent = labels.list;
+            more.hidden = !item.pending;
+            let current = 1;
+            more.onclick = async () => {
+                more.disabled = true;
+                try {
+                    const url = labels.url.replace(/0$/, String(item.id));
+                    const data = await fetchAPI(url+'?page='+current);
+                    for (const row of data.rows) {
+                        const li = document.createElement('li');
+                        li.textContent = [row.name, labels.attempts+' '+row.attempts,
+                            row.failure === 'active' ? labels.active : row.failure && panel.dataset.failed,
+                            labels.retry+' '+formatarDataHora(row.retry)].filter(Boolean).join(' · ');
+                        list.append(li);
+                    }
+                    current++;
+                    more.hidden = !data.more;
+                    more.textContent = labels.more;
+                } catch (error) { showToast(error.message, 'error'); }
+                finally { more.disabled = false; }
+            };
+            force.className = 'btn bg-red-700 text-white ml-2';
+            force.textContent = labels.force;
+            force.onclick = async () => {
+                if (!confirm(labels.warning+'\n'+title.textContent)) return;
+                force.disabled = true;
+                try {
+                    const result = await fetchAPI(panel.dataset.url, 'POST', {
+                        action:'finalize', season:item.id, pending:item.pending, force:true, confirm:true
+                    });
+                    showToast(result.message, 'success');
+                    await refresh();
+                } catch (error) { showToast(error.message, 'error'); }
+                finally { force.disabled = false; }
+            };
+            box.append(title, more, force, list);
+            root.append(box);
+        }
+    }
     async function refresh() {
         try {
             const data = await fetchAPI(panel.dataset.url+'?page='+page);
+            renderClosing(data.closing || []);
             const selected = user.value;
             user.replaceChildren(user.firstElementChild);
             for (const row of data.users || []) {

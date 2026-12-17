@@ -30,6 +30,13 @@
     <input type="text" maxlength="300" id="xp-reason" class="min-w-0 flex-1 rounded-lg dark:bg-gray-900" placeholder="{{ _('Justificativa obrigatória') }}">
     <button type="button" class="btn" data-job="adjust">{{ _('Registrar ajuste') }}</button>
 </div>
+<div id="xp-closing" class="space-y-3" aria-live="polite"
+    data-url="{{ url_for('xp.pending_sync', sid=0) }}"
+    data-title="{{ _('Temporada em conferência') }}" data-due="{{ _('Conferência a partir de') }}"
+    data-list="{{ _('Ver pendências') }}" data-force="{{ _('Forçar fechamento') }}"
+    data-warning="{{ _('Congelar a classificação agora? As pendências abaixo podem mudar o resultado e não serão processadas para esta classificação.') }}"
+    data-active="{{ _('Sessão em andamento') }}" data-retry="{{ _('Próxima tentativa') }}"
+    data-attempts="{{ _('Tentativas') }}" data-more="{{ _('Carregar mais') }}"></div>
 <output class="block" aria-live="polite" id="xp-task"></output>
 <button type="button" class="btn" data-refresh>{{ _('Atualizar tarefas e falhas') }}</button>
 {% include 'partials/xp.html' %}
