@@ -140,28 +140,22 @@ class StatsHandler:
         self.data_manager = data_manager
 
     def sync_user_xp(self, media_user_id: str, username: str) -> Optional[int]:
-        """
-        Sincroniza o XP de um utilizador com o histórico do Tautulli desde a
-        última sincronização (ou desde sempre, na primeira vez — o histórico
-        já assistido antes de este sistema existir também conta para o nível).
+        """Sincroniza com o extrato persistente ou com um adaptador de perfis."""
+        from ..data_manager import DataManager
+        from ..xp.ledger import sync, score, UNIT
 
-        Só soma XP por histórico NOVO (após 'xp_last_sync_at'), nunca reprocessa
-        o mesmo período duas vezes — evita duplicar XP a cada visita à página
-        de estatísticas.
-
-        Devolve o novo total de XP, ou None se não foi possível sincronizar
-        (ex: Tautulli indisponível) — falha de forma segura, sem quebrar o
-        resto da página de estatísticas.
-        """
-        if not self.data_manager:
+        config = load_or_create_config()
+        if not self.data_manager or not config.get('XP_ENABLED', True):
             return None
+        if isinstance(self.data_manager, DataManager):
+            try:
+                return sync(self.api, self.data_manager, media_user_id, username, config)
+            except Exception as exc:
+                logger.warning("Sincronização de XP interrompida (%s).", type(exc).__name__)
+                return None
 
+        # Adaptadores externos sem sessão SQLAlchemy mantêm o contrato original.
         try:
-            config = load_or_create_config()
-            xp_per_minute = config.get("XP_PER_MINUTE_WATCHED", 1)
-            xp_bonus_completed = config.get("XP_BONUS_PER_COMPLETED_ITEM", 20)
-            completion_threshold = config.get("XP_COMPLETION_THRESHOLD_PERCENT", 90)
-
             profile = self.data_manager.get_user_profile(media_user_id) or {}
             last_sync_ts = profile.get('xp_last_sync_at')
             current_xp = profile.get('xp', 0) or 0
@@ -209,22 +203,16 @@ class StatsHandler:
                 if last_sync_ts and item_ts <= last_sync_ts:
                     continue
 
-                duration_minutes = (item.get('duration', 0) or 0) / 60
-                xp_gained += duration_minutes * xp_per_minute
-
-                percent_complete = _safe_int_float(item.get('percent_complete'), default=0)
-                if percent_complete >= completion_threshold:
-                    xp_gained += xp_bonus_completed
-
+                seconds, completed, base, bonus = score(item, config)
+                xp_gained += base + bonus
                 newest_ts = max(newest_ts, item_ts)
 
-            new_total_xp = int(current_xp + xp_gained)
-            current_lifetime = profile.get('lifetime_xp') or 0
-            new_lifetime_xp = int(current_lifetime + xp_gained)
-
+            gained, remainder = divmod(xp_gained + profile.get('xp_remainder', 0), UNIT)
+            new_total_xp = current_xp + gained
+            new_lifetime_xp = (profile.get('lifetime_xp') or 0) + gained
             self.data_manager.set_user_profile(media_user_id, {
                 **ao_criar,
-                'xp': new_total_xp,
+                'xp': new_total_xp, 'xp_remainder': remainder,
                 'lifetime_xp': new_lifetime_xp,
                 'xp_last_sync_at': newest_ts or datetime.now(timezone.utc).timestamp(),
             })

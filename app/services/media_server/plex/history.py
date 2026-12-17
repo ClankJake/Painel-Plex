@@ -128,7 +128,7 @@ class PlexHistoryManager:
             "pagination": self._paginacao(pagina, len(encontradas), tamanho),
         }
 
-    def entradas(self, conta: Optional[str], inicio: int, quantos: int) -> Tuple[List[Any], int]:
+    def entradas(self, conta: Optional[str], inicio: int, quantos: int, *, strict=False) -> Tuple[List[Any], int]:
         """Uma página do histórico do servidor, e o total que ele diz existir.
 
         A paginação vai nos cabeçalhos, que é como o Plex a recebe — é também o
@@ -150,6 +150,8 @@ class PlexHistoryManager:
             'X-Plex-Container-Size': str(quantos),
         })
         if dados is None:
+            if strict:
+                raise ValueError("Resposta do Plex ausente")
             return [], 0
 
         total = int(dados.attrib.get('totalSize') or dados.attrib.get('size') or 0)

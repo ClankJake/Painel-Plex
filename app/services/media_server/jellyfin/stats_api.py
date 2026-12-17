@@ -146,6 +146,31 @@ class JellyfinStatsApi:
     # HISTÓRICO
     # =========================================================================
 
+    def xp_source(self):
+        if not self.is_configured:
+            raise ValueError("Jellyfin indisponível")
+        return 'reporting' if self.plugin and self.plugin.esta_disponivel() else 'jellyfin'
+
+    def xp_page(self, source, user_id, start, length, after=None):
+        if source == 'reporting':
+            plays = self._do_plugin(self._para_data(after), user_id, page=(start, length))
+            if plays is None:
+                raise ValueError("Playback Reporting indisponível")
+            return {'data': self._traduzir(plays)}
+        data = self._conn.api.get('/Items', params={
+            'userId': user_id, 'Recursive': 'true', 'IncludeItemTypes': ','.join(TIPOS),
+            'Filters': 'IsPlayed', 'SortBy': 'DatePlayed,SortName', 'SortOrder': 'Descending',
+            'Fields': CAMPOS, 'Limit': length, 'StartIndex': start})
+        rows = []
+        for item in data['Items']:
+            when = self._data_iso(item['UserData']['LastPlayedDate'])
+            if after and when < self._para_data(after):
+                break
+            rows.append(dict(date=_epoch(when), duration=int(item['RunTimeTicks']) // 10_000_000,
+                             media_type=item['Type'].lower(), title=item.get('Name'), rating_key=item['Id'],
+                             percent_complete=100, estimated=True))
+        return {'data': rows}
+
     def get_history(self, after: Optional[str] = None, user_id: Optional[Any] = None,
                     start: Optional[int] = None, length: Optional[int] = None,
                     search: str = "", **_ignorado) -> Dict[str, Any]:
@@ -199,7 +224,7 @@ class JellyfinStatsApi:
 
     # --- Fonte 1: o plugin -----------------------------------------------
 
-    def _do_plugin(self, desde: Optional[datetime], user_id: Optional[Any]) -> Optional[List[Dict[str, Any]]]:
+    def _do_plugin(self, desde: Optional[datetime], user_id: Optional[Any], page=None) -> Optional[List[Dict[str, Any]]]:
         """Uma linha por reprodução, com os segundos que foram mesmo vistos."""
         condicoes = [f"ItemType IN ({TIPOS_EM_SQL})"]
 
@@ -215,10 +240,13 @@ class JellyfinStatsApi:
                 return []
             condicoes.append(condicao)
 
+        ordem = f"DateCreated DESC LIMIT {LIMITE_DE_LINHAS}"
+        if page:
+            ordem = f"DateCreated ASC, rowid ASC LIMIT {int(page[1])} OFFSET {int(page[0])}"
         linhas = self.plugin._consultar(
             "SELECT DateCreated, UserId, ItemId, ItemType, ItemName, ClientName, DeviceName, PlayDuration "
             f"FROM PlaybackActivity WHERE {' AND '.join(condicoes)} "
-            f"ORDER BY DateCreated DESC LIMIT {LIMITE_DE_LINHAS}"
+            f"ORDER BY {ordem}"
         )
         if linhas is None:
             return None
@@ -227,6 +255,8 @@ class JellyfinStatsApi:
         for linha in linhas:
             (data, dono, item_id, tipo, nome, cliente, aparelho, segundos) = (list(linha) + [None] * 8)[:8]
             quando = _data_do_plugin(data)
+            if page and (not quando or not item_id or chave_de(dono) != chave_de(user_id) or segundos is None):
+                raise ValueError("Reprodução incompleta")
             if quando is None:
                 continue
             reproducoes.append({
@@ -335,6 +365,8 @@ class JellyfinStatsApi:
             linhas.append({
                 'date': _epoch(reproducao['quando']),
                 'duration': reproducao['segundos'],
+                'runtime': duracao_item,
+                'started': reproducao['quando'].isoformat(),
                 'media_type': 'episode' if episodio else 'movie',
                 'title': item.get('Name') or self._titulo_gravado(reproducao),
                 'grandparent_title': item.get('SeriesName') or '',

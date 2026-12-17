@@ -685,3 +685,48 @@ class ExclusaoDePerfil(db.Model):
     media_user_id = db.Column(UserId(), primary_key=True)
     username = db.Column(db.String, index=True)
     excluido_em = db.Column(db.DateTime, nullable=False)
+
+
+class XPAccount(db.Model):
+    """Estado incremental. Os saldos inteiros continuam no perfil."""
+    __tablename__ = 'xp_accounts'
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    remainder = db.Column(db.BigInteger, nullable=False, default=0)
+    lifetime_remainder = db.Column(db.BigInteger, nullable=False, default=0)
+    source = db.Column(db.String(32))
+    cutoff = db.Column(db.Float)
+    synced_at = db.Column(db.DateTime)
+    failure = db.Column(db.String(80))
+
+
+class XPEvent(db.Model):
+    """Valores em unidades inteiras de 1/60.000.000 XP."""
+    __tablename__ = 'xp_events'
+    id = db.Column(db.Integer, primary_key=True)
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), nullable=False)
+    source = db.Column(db.String(32), nullable=False)
+    event_id = db.Column(db.String(96), nullable=False)
+    event_type = db.Column(db.String(24), nullable=False)
+    rating_key = db.Column(db.String(128))
+    title = db.Column(db.String(240))
+    media_type = db.Column(db.String(24))
+    watch_seconds = db.Column(db.Integer, nullable=False, default=0)
+    completed = db.Column(db.Boolean, nullable=False, default=False)
+    estimated = db.Column(db.Boolean, nullable=False, default=False)
+    base_units = db.Column(db.BigInteger, nullable=False, default=0)
+    bonus_units = db.Column(db.BigInteger, nullable=False, default=0)
+    total_units = db.Column(db.BigInteger, nullable=False)
+    season_units = db.Column(db.BigInteger, nullable=False)
+    season_id = db.Column(db.Integer)
+    occurred_at = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
+    rule_version = db.Column(db.String(64), nullable=False)
+    reason = db.Column(db.String(300))
+    details = db.Column(db.JSON)
+    __table_args__ = (
+        db.UniqueConstraint('media_user_id', 'event_id', name='uq_xp_event'),
+        db.Index('ix_xp_user_date', 'media_user_id', 'occurred_at'),
+        db.Index('ix_xp_user_item', 'media_user_id', 'rating_key', 'occurred_at'),
+        db.Index('ix_xp_season_date', 'season_id', 'occurred_at'),
+        db.Index('ix_xp_date', 'occurred_at'),
+    )

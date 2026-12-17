@@ -130,6 +130,25 @@ class PlexStatsApi:
     # HISTÓRICO
     # =========================================================================
 
+    def xp_source(self):
+        return 'plex'
+
+    def xp_page(self, source, user_id, start, length, after=None):
+        conta = self._conta_do_servidor(user_id)
+        if not self.is_configured or not conta:
+            raise ValueError("Conta Plex indisponível")
+        entradas, total = self._history.entradas(conta, start, length, strict=True)
+        linhas = self._traduzir(entradas)
+        for linha, entrada in zip(linhas, entradas):
+            linha.update(estimated=True, history_id=entrada.attrib.get('historyKey'),
+                         library=entrada.attrib.get('librarySectionID'))
+            if not linha['duration']:
+                raise ValueError("Duração do Plex indisponível")
+        if after and linhas and linhas[-1]['date'] < self._para_instante(after):
+            # A página seguinte já é anterior à janela. O total é global.
+            linhas = [l for l in linhas if l['date'] >= self._para_instante(after)]
+        return {'data': linhas}
+
     def get_history(self, after: Optional[str] = None, user_id: Optional[Any] = None,
                     start: Optional[int] = None, length: Optional[int] = None,
                     search: str = "", **_ignorado) -> Dict[str, Any]:

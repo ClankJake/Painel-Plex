@@ -1215,6 +1215,9 @@ class DataManager:
             profile.payment_token_expires_at = _validade_do_payment_token()
         
         for key, value in profile_data.items():
+            # Uma cópia antiga do perfil não pode desfazer uma sincronização.
+            if not novo and key in ('xp', 'lifetime_xp', 'xp_last_sync_at') and 'media_user_id' in profile_data:
+                continue
             if not novo and key == 'overseerr_access' and {'media_user_id', 'payment_token'} <= profile_data.keys():
                 # Uma cópia completa pode preceder a última decisão de acesso.
                 continue
@@ -1232,6 +1235,8 @@ class DataManager:
     # entrar aqui, ou uma migração de identidade deixa-a a apontar para um
     # perfil que já não existe.
     _TABELAS_COM_IDENTIDADE = (
+        ('xp_accounts', 'media_user_id'),
+        ('xp_events', 'media_user_id'),
         ('coupon_usages', 'media_user_id'),
         ('blocked_users', 'media_user_id'),
         ('pix_payments', 'media_user_id'),

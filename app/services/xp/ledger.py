@@ -1,0 +1,149 @@
+"""Escrita serializada. Chamadas externas ficam fora da transação."""
+import json
+import logging
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from decimal import Decimal
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
+
+from ... import extensions
+from ...models import XPAccount, XPEvent, UserProfile, ExclusaoDePerfil, agora_utc
+from ..data_manager import tipo_de_servidor_configurado
+from . import UNIT
+from .history import history, digest
+
+log = logging.getLogger(__name__)
+
+
+@contextmanager
+def transaction():
+    with Session(extensions.db.engine, expire_on_commit=False) as session, session.begin():
+        # SQLite não implementa SELECT FOR UPDATE. Reserve a escrita ANTES
+        # de ler o saldo, inclusive em outro processo do Gunicorn.
+        if session.bind.dialect.name == 'sqlite':
+            session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+        else:
+            session.execute(select(UserProfile.media_user_id).order_by(
+                UserProfile.media_user_id).limit(1).with_for_update())
+        yield session
+
+
+def account(session, profile, now):
+    uid = profile.media_user_id
+    state = session.get(XPAccount, uid)
+    if state is None:
+        state = XPAccount(media_user_id=uid, remainder=0, lifetime_remainder=0,
+                          cutoff=profile.xp_last_sync_at)
+        session.add(state)
+        if profile.xp or profile.lifetime_xp:
+            state.cutoff = state.cutoff or now.replace(tzinfo=timezone.utc).timestamp()
+            session.add(XPEvent(media_user_id=uid, source='migration', event_id='opening',
+                                event_type='opening', total_units=profile.lifetime_xp * UNIT,
+                                season_units=profile.xp * UNIT, occurred_at=now, rule_version='legacy'))
+        session.flush()
+    return state
+
+
+def credit(profile, state, total, seasonal):
+    lifetime = profile.lifetime_xp * UNIT + state.lifetime_remainder + total
+    current = profile.xp * UNIT + state.remainder + seasonal
+    if min(current, lifetime) < 0 or max(current, lifetime) >= 2**63:
+        raise ValueError('Saldo fora do intervalo')
+    profile.lifetime_xp, state.lifetime_remainder = divmod(lifetime, UNIT)
+    profile.xp, state.remainder = divmod(current, UNIT)
+
+
+def score(item, config):
+    rate = Decimal(str(config.get('XP_PER_MINUTE_WATCHED', 1)))
+    if not rate.is_finite() or not 0 <= rate <= 100000:
+        raise ValueError('Taxa inválida')
+    seconds = int(item['duration'])
+    percent = Decimal(str(item.get('percent_complete') or 0))
+    completed = percent >= config.get('XP_COMPLETION_THRESHOLD_PERCENT', 90)
+    base = int(rate * 1000000 * seconds)
+    bonus = config.get('XP_BONUS_PER_COMPLETED_ITEM', 20) if completed else 0
+    return seconds, completed, base, bonus * UNIT
+
+
+def invalidate():
+    extensions.db.session.expire_all()
+    try:
+        if extensions.stats_manager:
+            cache = extensions.cache
+            cache.delete_memoized(extensions.stats_manager.get_user_watch_details)
+            cache.delete_memoized(extensions.stats_manager.get_watch_stats)
+    except Exception:
+        log.warning('Não foi possível invalidar o cache de XP.')
+
+
+def apply(session, profile, state, source, cursor, config, now):
+    uid = profile.media_user_id
+    last = profile.xp_last_sync_at or 0
+    if state.source and state.source != source:
+        state.cutoff = max(last, state.cutoff or 0)
+    state.source = source
+    version = digest({k: v for k, v in config.items() if k.startswith('XP_')})
+    while batch := cursor.fetchmany(400):
+        known = set(session.scalars(select(XPEvent.event_id).where(
+            XPEvent.media_user_id == uid, XPEvent.event_id.in_([r[1] for r in batch]))))
+        events = []
+        for ts, key, payload in batch:
+            item = json.loads(payload)
+            if ts > now.replace(tzinfo=timezone.utc).timestamp() + 300:
+                raise ValueError('Data futura')
+            if item.get('state') in ('playing', 'paused', 'buffering'):
+                continue
+            last = max(last, ts)
+            if key in known or ts <= (state.cutoff or 0):
+                continue
+            at = datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
+            seconds, completed, base, bonus = score(item, config)
+            total = base + bonus
+            credit(profile, state, total, total)
+            events.append(dict(media_user_id=uid, event_id=key, source=source,
+                               event_type='play', occurred_at=at, created_at=now,
+                               rating_key=str(item.get('rating_key') or '')[:128],
+                               title=str(item.get('title') or '')[:240],
+                               media_type=str(item.get('media_type') or '')[:24],
+                               estimated=bool(item.get('estimated')), completed=completed,
+                               watch_seconds=seconds, base_units=base, bonus_units=bonus,
+                               total_units=total, season_units=total, rule_version=version))
+        if events:
+            session.execute(insert(XPEvent.__table__), events)
+    state.synced_at, state.failure = now, None
+    profile.xp_last_sync_at = max(last, now.replace(tzinfo=timezone.utc).timestamp())
+
+
+def sync(api, manager, uid, username, config):
+    uid = str(uid)
+    now = agora_utc()
+    with Session(extensions.db.engine) as read:
+        profile = read.get(UserProfile, uid)
+        if not profile and (not username or read.get(ExclusaoDePerfil, uid)):
+            return None
+        last = profile.xp_last_sync_at if profile else None
+        existed = bool(profile)
+    since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
+    with history(api, uid, since, config) as (source, cursor), transaction() as session:
+        profile = session.get(UserProfile, uid)
+        if not profile:
+            if existed or session.get(ExclusaoDePerfil, uid):
+                return None
+            profile = UserProfile(media_user_id=uid, username=username,
+                                  media_server_type=tipo_de_servidor_configurado())
+            session.add(profile)
+            session.flush()
+        state = account(session, profile, now)
+        if state.synced_at and state.synced_at >= now:
+            return profile.xp
+        before = profile.lifetime_xp
+        apply(session, profile, state, source, cursor, config, now)
+    invalidate()
+    from ..tautulli.stats_handler import get_level_info, normalize_level_table
+    table = normalize_level_table(config.get('XP_LEVEL_TABLE'))
+    level = get_level_info(profile.lifetime_xp, table)
+    if level['level_number'] > get_level_info(before, table)['level_number']:
+        manager.create_notification(message=f"Você subiu de nível! {level['level_icon']} {level['level_name']}",
+                                    category='success', link='/statistics', media_user_id=uid)
+    return profile.xp
