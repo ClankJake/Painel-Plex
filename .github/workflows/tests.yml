@@ -109,7 +109,7 @@ jobs:
 
   xp-browser:
     name: XP em Chromium
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PAINEL_EXIGE_NAVEGADOR: "1"
