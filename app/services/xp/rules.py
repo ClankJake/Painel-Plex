@@ -1,11 +1,12 @@
 """Regras só para eventos inéditos. As decisões fazem parte do extrato."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from sqlalchemy import select, func
 
 from ...models import XPEvent as E
 from . import UNIT
 from .seasons import periods
+from .intervals import epoch, window, Timeline
 
 
 def score(item, config):
@@ -75,7 +76,7 @@ class Rules:
             return 'empty'
 
     def prepare(self, batch):
-        self.items, self.intervals = {}, []
+        self.items, self.intervals = {}, Timeline()
         if not self.enabled:
             return
         keys = {str(item.get('rating_key')) for _, _, item in batch if item.get('rating_key')}
@@ -86,18 +87,58 @@ class Rules:
                 parts = (details or {}).get('components', {})
                 self.items.setdefault(key, []).append((at, parts.get('completion_bonus', 0)))
         if self.c.get('XP_OVERLAP', True) or self.c.get('XP_FLAG', True):
-            start, end = batch[0][0], batch[-1][0]
-            for t, seconds in self.s.execute(select(E.occurred_at, E.watch_seconds).where(
-                    self.owner, E.event_type == 'play', E.estimated.is_(False),
-                    E.occurred_at >= start - timedelta(days=2), E.occurred_at < end + timedelta(days=2))):
-                self.intervals.append((t, t + timedelta(seconds=seconds)))
+            spans = [window(item, at, score(item, self.c)[0]) for at, _, item in batch
+                     if not item.get('estimated') and not item.get('removed')]
+            if not spans:
+                return
+            start, end = min(a for a, _ in spans), max(b for _, b in spans)
+            # Também lê sessões legadas sem os intervalos no JSON.
+            def utc(ts):
+                return datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
+            rows = self.s.execute(select(E.occurred_at, E.watch_seconds, E.details).where(
+                self.owner, E.event_type == 'play', E.estimated.is_(False),
+                E.occurred_at >= utc(start) - timedelta(days=366),
+                E.occurred_at < utc(end) + timedelta(days=366),
+                func.coalesce(E.details['watch_end'].as_integer(), start+1) > start,
+                func.coalesce(E.details['watch_start'].as_integer(), end-1) < end)
+                .order_by(E.occurred_at).execution_options(yield_per=500))
+            for at, seconds, details in rows:
+                for a, b in (details or {}).get('spans', [(epoch(at), epoch(at)+seconds)]):
+                    if a < end and b > start:
+                        self.intervals.add(a, b)
+
+    def measure(self, item, at, seconds, details):
+        if item.get('estimated'):
+            return seconds
+        start, end = window(item, at, seconds)
+        seconds = min(seconds, end-start)
+        details.update(watch_start=start, watch_end=end, eligible_seconds=seconds)
+        # A fonte informa a soma das pausas, sem os seus instantes.
+        # Fixar a duração líquida no início independe da ordem de chegada.
+        free = list(self.intervals.free(start, start + seconds, seconds))
+        overlap = seconds - sum(b-a for a, b in free)
+        details['overlap_seconds'] = overlap
+        if self.enabled and self.c.get('XP_FLAG', True):
+            if overlap:
+                details['flag'] = 'overlap'
+            elif seconds > 43200:
+                details['flag'] = 'duration'
+        if self.enabled and self.c.get('XP_OVERLAP', True):
+            seconds -= overlap
+        else:
+            free = [(start, start+seconds)]
+        details['spans'] = free
+        for a, b in free:
+            self.intervals.add(a, b)
+        return seconds
 
     def evaluate(self, item, at):
         if item.get('removed'):
             return 0, False, 0, 0, 'removed', {}
         seconds, complete, base, bonus = score(item, self.c)
         reason = self.exclude(item, seconds)
-        details = {}
+        details = dict(original_seconds=int(item['duration']), eligible_seconds=seconds,
+                       overlap_seconds=0, scored_seconds=0)
         c = self.c
         key = str(item.get('rating_key') or '')
         if self.watch and (not self.day or at >= self.day[1]):
@@ -110,17 +151,18 @@ class Rules:
             if bonus and any(b and (not c.get('XP_REPEAT_BONUS', True) or abs(t-at) < cooldown) for t, b in previous):
                 bonus = 0
                 details['repeat'] = True
-            if not item.get('estimated'):
-                end = at + timedelta(seconds=seconds)
-                if any(a < end and b > at for a, b in self.intervals):
-                    if c.get('XP_OVERLAP', True):
-                        reason = 'overlap'
-                    if c.get('XP_FLAG', True):
-                        details['flag'] = 'overlap'
-                if seconds > 43200 and c.get('XP_FLAG', True):
-                    details['flag'] = 'duration'
-                if not reason:
-                    self.intervals.append((at, end))
+        if not reason:
+            measured = self.measure(item, at, seconds, details)
+            if not measured:
+                reason = 'overlap' if details['overlap_seconds'] else 'empty'
+            elif measured < seconds:
+                # Uma conclusão só vale se o percentual proporcional ainda
+                # alcançar o limite. O tempo restante sempre rende XP base.
+                base = base * measured // seconds
+                if Decimal(str(item.get('percent_complete') or 0)) * measured < (
+                        c.get('XP_COMPLETION_THRESHOLD_PERCENT', 90) * seconds):
+                    complete, bonus = False, 0
+            seconds = measured
         if reason:
             return 0, False, 0, 0, reason, details
         if complete and item.get('media_type') == 'episode' and not item.get('estimated'):
@@ -138,6 +180,8 @@ class Rules:
         original = base + sum(requested.values())
         if self.enabled:
             base = cap(base, c.get('XP_DAILY', 600), self.used)
+        rate = int(Decimal(str(c.get('XP_PER_MINUTE_WATCHED', 1))) * 1000000)
+        details['scored_seconds'] = base // rate if rate else 0
         parts = details['components'] = {'base_xp': base}
         bonus = 0
         for kind, value in requested.items():

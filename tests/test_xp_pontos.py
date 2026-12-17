@@ -60,3 +60,63 @@ def test_bonus_legado_sem_composicao(setup, client):
     assert e.details == {'first': True}
     _autenticar(client, 2, 'user')
     assert 'sem detalhamento' in client.get('/api/xp/events').json['rows'][-1]['composition']
+
+
+@pytest.mark.parametrize('order', ['together', 'later', 'earlier'])
+def test_uniao_de_intervalos_em_varios_dispositivos(setup, order):
+    rows = [play(1,3600,TS-7200,player='A'), play(2,3600,TS-3660,player='B')]
+    if order != 'together':
+        sync(setup, [rows[int(order == 'earlier')]], BALANCED)
+    assert sync(setup, rows, BALANCED) == sync(setup, rows, BALANCED) == 119+10
+    first, second = E.query.order_by(E.id).all()
+    assert second.watch_seconds == 3540 and second.details['overlap_seconds'] == 60
+    assert second.details['original_seconds'] == second.details['eligible_seconds'] == 3600
+    assert second.details['scored_seconds'] == 3540
+
+
+def test_varios_buracos_e_cobertura_total(setup):
+    c = dict(BALANCED, XP_FIRST=0)
+    sync(setup, [play(1,60,TS-500), play(2,60,TS-300), play(3,60,TS-100)], c)
+    assert sync(setup, [play(4,600,TS-600,percent_complete=100)], c) == 10
+    fourth = E.query.filter_by(event_type='play', completed=False).order_by(E.id.desc()).first()
+    assert fourth.watch_seconds == 420 and len(fourth.details['spans']) == 4
+    assert sync(setup, [play(5,600,TS-600,percent_complete=100)], c) == 10
+    assert E.query.filter_by(reason='overlap').one().total_units == 0
+
+
+@pytest.mark.parametrize('mode', ['estimated','disabled','no_overlap'])
+def test_so_deduz_quando_medido_e_protegido(setup, mode):
+    c = dict(BALANCED, XP_FIRST=0, XP_PROTECT=mode!='disabled', XP_OVERLAP=mode!='no_overlap')
+    assert sync(setup, [play(),play(2,estimated=mode=='estimated')], c) == 2
+
+
+def test_intervalos_com_pausa_e_fracao(setup):
+    c = dict(BALANCED, XP_FIRST=0)
+    rows = [play(1,30,TS-30), play(2,60,TS-90,started=TS-90,stopped=TS,paused_counter=30)]
+    assert sync(setup, rows, c) == 1
+    assert sum(e.watch_seconds for e in E.query.all()) == 90
+    assert maintenance.recalculate('2')['after'] == 1
+    assert sync(setup, [play(3,30,TS-60)], c) == 1
+    assert E.query.filter_by(reason='overlap').one().details['overlap_seconds'] == 30
+
+
+def test_sobreposicao_em_paginas_e_lotes(setup):
+    c = dict(BALANCED, XP_FIRST=0, XP_DAILY=0)
+    rows = [play(i,60,TS-36000+60*i) for i in range(1,501)] + [play(501,90,TS-36000+60*500+30)]
+    assert sync(setup, rows, c) == 501
+    assert E.query.order_by(E.id.desc()).first().details['overlap_seconds'] == 30
+
+
+def test_sobreposicao_entre_dias_e_temporadas(setup, monkeypatch):
+    from datetime import datetime, timezone
+    from tests.test_xp_closing import MONTHLY, clock
+    from app.services.xp import seasons
+    monkeypatch.setenv('TZ', 'UTC')
+    end = datetime(2026,11,1)
+    t = int(end.replace(tzinfo=timezone.utc).timestamp())
+    c = dict(BALANCED, **MONTHLY, XP_FIRST=0)
+    clock(monkeypatch, end-timedelta(seconds=1))
+    seasons.reset(c)
+    clock(monkeypatch, end+timedelta(hours=1))
+    assert sync(setup, [play(1,120,t-60), play(2,120,t)], c) == 1
+    assert profile().lifetime_xp == 3
