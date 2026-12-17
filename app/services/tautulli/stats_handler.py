@@ -428,6 +428,9 @@ class StatsHandler:
             # desbloqueada na base de dados), se um admin (ou qualquer outra pessoa)
             # visse a página antes do próprio dono, a notificação era perdida para sempre.
             for ach in newly_unlocked:
+                # A notificação consolidada de nível já cobre esta conquista.
+                if ach['id'].startswith('permanent_'):
+                    continue
                 self.data_manager.create_notification(
                     message=_("Nova conquista desbloqueada: %(title)s (%(level)s)!", title=ach['title'], level=ach['level']), 
                     category='success', link="/statistics", media_user_id=media_user_id
@@ -478,7 +481,7 @@ class StatsHandler:
             # 🎮 Nível/XP: busca em lote (1 única query) os perfis de todos os utilizadores
             # que aparecem no leaderboard, para anexar o ícone/nome do nível ao lado do nome.
             xp_by_user = {}
-            if self.data_manager and user_stats:
+            if self.data_manager and user_stats and load_or_create_config().get('XP_ENABLED', True):
                 level_table = normalize_level_table(load_or_create_config().get("XP_LEVEL_TABLE"))
                 profiles_by_id = self.data_manager.get_user_profiles_by_id(list(user_stats.keys()))
                 for uid, profile in profiles_by_id.items():

@@ -24,9 +24,9 @@
         #main-tab-content { overflow-wrap: anywhere; }
         #main-tab-content .p-6 { padding: 1rem; }
         #main-tab-content :is(.grid, .flex) > :not(.shrink-0, .flex-shrink-0) { min-width: 0; }
-        #main-tab-content .xp-level-row { display: grid; grid-template-columns: auto auto 1fr auto; }
-        #main-tab-content .xp-level-row > div { grid-area: 2 / 2 / 3 / 5; }
-        #main-tab-content .xp-level-row input[data-role="threshold"] { width: 100%; }
+        #main-tab-content :is(.xp-level-row, .season-level-row) { display: grid; grid-template-columns: auto auto 1fr auto; }
+        #main-tab-content :is(.xp-level-row, .season-level-row) > div { grid-area: 2 / 2 / 3 / 5; }
+        #main-tab-content :is(.xp-level-row, .season-level-row) input[data-role="threshold"] { width: 100%; }
         #main-tab-content :is(input, select, textarea) { max-width: 100%; }
     }
 </style>
@@ -261,6 +261,12 @@
     data-i18n-sobre-fuso-do-sistema="{{ _('Detectado do sistema (a variável TZ não está definida).') }}"
     data-i18n-sobre-fusos-diferentes="{{ _('O painel e este navegador estão em fusos diferentes') }}"
     data-i18n-sobre-fusos-diferentes-detalhe="{{ _('As tarefas automáticas e a hora universal de expiração seguem o fuso do painel. Se quiser que os dois coincidam, defina a variável TZ no docker-compose.') }}"
+    data-i18n-acao-xp-adjust="{{ _('Ajuste de XP') }}"
+    data-i18n-acao-xp-export="{{ _('Exportação de XP') }}"
+    data-i18n-acao-xp-preview="{{ _('Simulação de XP') }}"
+    data-i18n-acao-xp-recalculate="{{ _('Recálculo de XP') }}"
+    data-i18n-acao-xp-sync="{{ _('Sincronização de XP') }}"
+    data-i18n-acao-xp-close="{{ _('Encerramento da temporada') }}"
     data-i18n-audit-falha="{{ _('Não foi possível carregar a auditoria.') }}"
     data-i18n-audit-vazio-lista="{{ _('Nenhuma ação registrada ainda.') }}"
     data-i18n-audit-ver-detalhes="{{ _('Ver detalhes') }}"

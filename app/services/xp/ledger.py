@@ -66,7 +66,7 @@ def invalidate():
         log.warning('Não foi possível invalidar o cache de XP.')
 
 
-def apply(session, profile, state, source, cursor, config, now):
+def apply(session, profile, state, source, cursor, config, now, manifests):
     uid = profile.media_user_id
     active, closed = seasons.reconcile(session, config, now)
     past = session.scalars(select(XPSeason).where(XPSeason.status == 'closed')).all() if active or config.get('XP_RESET_ENABLED') else []
@@ -75,7 +75,10 @@ def apply(session, profile, state, source, cursor, config, now):
         state.cutoff = max(last, state.cutoff or 0)
     state.source = source
     version = digest({k: v for k, v in config.items() if k.startswith('XP_')})
+    from .collections import Collections
     rules = Rules(session, profile, config)
+    before = (profile.lifetime_xp, profile.xp)
+    touched = set()
     while batch := cursor.fetchmany(400):
         known = set(session.scalars(select(XPEvent.event_id).where(
             XPEvent.media_user_id == uid, XPEvent.event_id.in_([r[1] for r in batch]))))
@@ -85,6 +88,7 @@ def apply(session, profile, state, source, cursor, config, now):
         if not batch:
             continue
         rules.prepare(batch)
+        rules.collections = Collections(session, uid, manifests)
         for at, key, item in batch:
             ts = float(item['date'])
             if ts > now.replace(tzinfo=timezone.utc).timestamp() + 300:
@@ -93,6 +97,9 @@ def apply(session, profile, state, source, cursor, config, now):
                 continue
             last = max(last, ts)
             seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
+            if config.get('XP_MISSIONS') and not reason and not item.get('estimated'):
+                details['missions'] = True
+                touched.add(seasons.local(at).date())
             total = base + bonus
             season = active
             if not active or at < active.start_date:
@@ -111,6 +118,12 @@ def apply(session, profile, state, source, cursor, config, now):
                                season_id=season.id if season else None, rule_version=version))
         if events:
             session.execute(insert(XPEvent.__table__), events)
+    if touched:
+        from .missions import award
+        award(session, profile, state, config, now, active, touched, version)
+    if state.synced_at or profile.xp_last_sync_at:
+        from .notices import levels
+        levels(session, config, profile, before, active)
     state.synced_at, state.failure = now, None
     profile.xp_last_sync_at = max(last, now.replace(tzinfo=timezone.utc).timestamp())
 
@@ -125,7 +138,7 @@ def sync(api, manager, uid, username, config):
         last = profile.xp_last_sync_at if profile else None
         existed = bool(profile)
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
-    with history(api, uid, since, config) as (source, cursor), transaction() as session:
+    with history(api, uid, since, config) as (source, cursor, manifests), transaction() as session:
         profile = session.get(UserProfile, uid)
         if not profile:
             if existed or session.get(ExclusaoDePerfil, uid):
@@ -137,15 +150,8 @@ def sync(api, manager, uid, username, config):
         state = account(session, profile, now)
         if state.synced_at and state.synced_at >= now:
             return profile.xp
-        before = profile.lifetime_xp
-        apply(session, profile, state, source, cursor, config, now)
+        apply(session, profile, state, source, cursor, config, now, manifests)
     invalidate()
-    from ..tautulli.stats_handler import get_level_info, normalize_level_table
-    table = normalize_level_table(config.get('XP_LEVEL_TABLE'))
-    level = get_level_info(profile.lifetime_xp, table)
-    if level['level_number'] > get_level_info(before, table)['level_number']:
-        manager.create_notification(message=f"Você subiu de nível! {level['level_icon']} {level['level_name']}",
-                                    category='success', link='/statistics', media_user_id=uid)
     return profile.xp
 
 

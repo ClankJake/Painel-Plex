@@ -12,7 +12,7 @@ from ...extensions import db
 from ...config import load_or_create_config
 from ...models import Task, UserProfile as P, XPAccount, XPSeason, XPEvent as E, XPResult, agora_utc
 from ...services import audit
-from ...services.xp import UNIT, maintenance, seasons
+from ...services.xp import UNIT, maintenance, missions, seasons
 from ...services.tautulli.stats_handler import get_level_info, normalize_level_table
 from ...xp_settings import levels, clean
 
@@ -105,7 +105,7 @@ def maintain():
             if action == 'close' and type(expected) is not int:
                 raise ValueError
             task = extensions.data_manager.create_task('xp', dict(action=action, user=uid, expected=expected))
-            audit.registar('xp.' + action, 'task', task['id'], {'user': uid})
+            audit.registar(f'xp.{action}', 'task', task['id'], {'user': uid})
             return jsonify(success=True, task=task['id'], message=_('Tarefa agendada.')), 202
     except (ValueError, TypeError):
         pass
@@ -170,6 +170,7 @@ def progress():
         active.update(level=get_level_info(profile.xp, table(c, True)), levels=table(c, True),
                       position=db.session.scalar(select(b.c.position).where(b.c.media_user_id == uid)))
     return jsonify(success=True, enabled=True, level=get_level_info(profile.lifetime_xp, table(c)),
+                   missions=missions.current(db.session, uid, c, agora_utc()),
                    levels=table(c), season=active, summary=summary(uid),
                    synced=iso(state.synced_at) if state else None,
                    estimated=bool(state and state.source in ('plex', 'jellyfin')))

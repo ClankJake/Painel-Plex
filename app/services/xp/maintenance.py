@@ -24,6 +24,8 @@ def adjust(uid, amount, reason, token, c):
         units = amount * UNIT
         seasonal = max(units, -profile.xp * UNIT - state.remainder)
         credit(profile, state, units, seasonal)
+        from .notices import queue
+        queue(s, c, profile, 'ADJUST', active, xp_reward=amount)
         s.add(E(media_user_id=uid, event_id=key, source='admin', event_type='adjustment',
                 occurred_at=now, season_id=active.id if active else None, total_units=units,
                 season_units=seasonal, reason=reason, rule_version='manual'))

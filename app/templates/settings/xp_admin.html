@@ -33,3 +33,31 @@
 {% include 'partials/xp.html' %}
 <div id="xp-admin-history"></div>
 </section>
+<details class="p-4 rounded-xl border dark:border-gray-700">
+<summary class="cursor-pointer font-bold">{{ _('Missões e sequência de atividade') }}</summary>
+{{ xp.fields([('MISSIONS', _('Ativar missões'), 'checkbox'),
+    ('ACTIVE_MINUTES', _('Minutos por dia ativo'), 'number'),
+    ('MISSIONS_CAPPED', _('Incluir prêmios nos limites diários'), 'checkbox')]) }}
+{% for key, label in xp_missions.items() %}
+<div class="mt-3 grid grid-cols-2 sm:grid-cols-3 items-end gap-2 text-sm">
+    <span class="col-span-2 sm:col-span-1">{{ label }}</span>
+    <label>{{ _('Meta') }}<input data-xp-field id="XP_GOAL_{{ key }}" type="number" min="0" class="block w-full rounded-lg dark:bg-gray-900"></label>
+    <label>{{ _('XP de prêmio') }}<input data-xp-field id="XP_REWARD_{{ key }}" type="number" min="0" class="block w-full rounded-lg dark:bg-gray-900"></label>
+</div>
+{% endfor %}
+</details>
+<details class="p-4 rounded-xl border dark:border-gray-700">
+<summary class="cursor-pointer font-bold">{{ _('Notificações de XP') }}</summary>
+<p class="text-xs my-3">{{ _('Variáveis disponíveis') }} · {% for v in xp_variables %}{{ '{' ~ v ~ '}' }} {% endfor %}</p>
+{% for key,label in [('LEVEL',_('Nível permanente')),('SEASON_LEVEL',_('Nível da temporada')),('MISSION',_('Missão concluída')),
+('STREAK',_('Sequência alcançada')),('START',_('Início da temporada')),('END',_('Fim da temporada')),
+('RANK',_('Classificação final')),('ADJUST',_('Ajuste de XP'))] %}
+<fieldset class="text-sm py-3">
+    <legend class="font-semibold">{{ label }}</legend>
+    {% for channel,name in [('INTERNAL',_('Interna')),('TELEGRAM','Telegram'),('WHATSAPP','WhatsApp'),('PUSH','Web Push')] %}
+    <label class="inline-flex items-center gap-2 mr-3 mb-2"><input data-xp-field type="checkbox" id="XP_NOTIFY_{{ key }}_{{ channel }}">{{ name }}</label>
+    {% endfor %}
+    <input data-xp-field aria-label="{{ label }}" id="XP_TEMPLATE_{{ key }}" type="text" maxlength="1000" class="w-full text-sm rounded-lg dark:bg-gray-900">
+</fieldset>
+{% endfor %}
+</details>

@@ -213,7 +213,9 @@ def settings_page():
         caminho = f'js/settings_modules/{modulo}.js'
         versao = sha256(Path(current_app.static_folder, caminho).read_bytes()).hexdigest()[:16]
         importacoes[url_for('static', filename=caminho)] = url_for('static', filename=caminho, v=versao)
-    return render_template('settings.html', mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
+    from ..services.xp.missions import labels
+    from ..xp_settings import VARIABLES
+    return render_template('settings.html', xp_missions=labels(), xp_variables=VARIABLES, mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
                            variaveis_bot=VARIAVEL.findall, importacoes=importacoes)
 
 @main_bp.route('/account')

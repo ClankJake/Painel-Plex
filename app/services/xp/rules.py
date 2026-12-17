@@ -115,7 +115,13 @@ class Rules:
                     self.intervals.append((at, end))
         if reason:
             return 0, False, 0, 0, reason, details
+        if complete and item.get('media_type') == 'episode' and not item.get('estimated'):
+            details.update(self.collections.completed(item))
         if c.get('XP_BALANCED'):
+            if details.get('season'):
+                bonus += c.get('XP_SEASON_BONUS', 100) * UNIT
+            if details.get('series'):
+                bonus += c.get('XP_SERIES', 300) * UNIT
             if not self.count:
                 bonus += c.get('XP_FIRST', 10) * UNIT
                 details['first'] = True

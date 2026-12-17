@@ -6,7 +6,7 @@ from flask_babel import gettext as _
 
 from ...extensions import db
 from ...models import XPAccount, XPEvent, XPSeason, XPResult, UserProfile, agora_utc
-from . import UNIT
+from . import UNIT, notices
 
 
 def zone():
@@ -72,10 +72,14 @@ def close(s, season, end, now, c):
     from ..tautulli.stats_handler import get_level_info, normalize_level_table
     levels = normalize_level_table(c.get('XP_SEASON_LEVEL_TABLE') or c.get('XP_LEVEL_TABLE'))
     remainder = func.coalesce(XPAccount.remainder, 0)
-    rows = s.execute(select(UserProfile.media_user_id, UserProfile.xp, remainder)
+    rows = s.execute(select(UserProfile, remainder)
                      .outerjoin(XPAccount).where((UserProfile.xp > 0) | (remainder > 0))
                      .order_by(UserProfile.xp.desc(), remainder.desc(), UserProfile.media_user_id))
-    for i, (uid, xp, fraction) in enumerate(rows, 1):
+    for i, (profile, fraction) in enumerate(rows, 1):
+        uid, xp = profile.media_user_id, profile.xp
+        if now - end < timedelta(days=1):
+            notices.queue(s, c, profile, 'END', season)
+            notices.queue(s, c, profile, 'RANK', season, ranking_position=i)
         s.add(XPResult(season_id=season.id, media_user_id=uid, units=xp*UNIT+fraction,
                        position=i, level=get_level_info(xp, levels), rewards=[]))
         season.participants = i
@@ -97,10 +101,12 @@ def reconcile(s, c, now, force=False, expected=None):
         start, end = interval or (datetime(1970, 1, 1), None)
         last_end = s.scalar(select(func.max(XPSeason.end_date)).where(XPSeason.status == 'closed'))
         start = max(start, last_end) if last_end else start
+        if force and start >= now:
+            start = now - timedelta(microseconds=1)
         active = new(s, c, start, end)
         # Abertura sem data histórica verificável pertence ao primeiro ciclo.
         s.execute(update(XPEvent).where(XPEvent.season_id.is_(None),
-                  (XPEvent.event_type == 'opening') | (XPEvent.occurred_at >= start)).values(season_id=active.id))
+                  XPEvent.season_units != 0).values(season_id=active.id))
     closed = []
     if not c.get('XP_RESET_ENABLED') and not force:
         active.end_date = None
@@ -118,6 +124,9 @@ def reconcile(s, c, now, force=False, expected=None):
             return None, closed
         active = new(s, c, end, following[1] if following else None)
         force = False
+    if closed and interval and notices.enabled(c, 'START'):
+        for profile in s.scalars(select(UserProfile).where(UserProfile.status == 'active')):
+            notices.queue(s, c, profile, 'START', active)
     if interval:
         active.end_date = interval[1]
         if c.get('XP_SEASON_NAME'):

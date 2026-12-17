@@ -622,6 +622,13 @@ def recommendations_warmup_job():
         )
 
 
+@single_instance_job('xp_notices')
+def xp_notices():
+    with _app.test_request_context('/'):
+        from .services.xp.notices import deliver
+        deliver()
+
+
 @single_instance_job('xp_tasks')
 def xp_tasks():
     with _app.app_context():
@@ -776,6 +783,8 @@ def setup_scheduler(app):
         replace_existing=True, misfire_grace_time=3600
     )
 
+    extensions.scheduler.add_job(id='xp_notices', func=xp_notices, trigger='interval',
+                                 seconds=15, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',
                                  seconds=10, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_calendar', func=xp_calendar, trigger='interval',

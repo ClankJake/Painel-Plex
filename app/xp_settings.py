@@ -80,6 +80,11 @@ def validate(data, old):
             value = float(rate)
         else:
             value = clean(value, 100 if key == 'XP_SEASON_NAME' else 1000)
+            if key.startswith('XP_TEMPLATE_'):
+                from string import Formatter
+                if not value or any(name is not None and (name not in VARIABLES or spec or conv)
+                                    for _, name, spec, conv in Formatter().parse(value)):
+                    raise ValueError
             if key in ('XP_START', 'XP_END') and value:
                 datetime.strptime(value, '%Y-%m-%dT%H:%M')
         updated[key] = value
@@ -87,3 +92,39 @@ def validate(data, old):
     if updated and c.get('XP_SEASON_MODE') == 'custom' and not (c.get('XP_START') and c['XP_START'] < c.get('XP_END', '')):
         raise ValueError
     return updated
+
+
+# Período, métrica, meta e prêmio. Zero desativa uma missão.
+MISSIONS = {
+    'D_TIME': ('day', 'minutes', 30, 15), 'D_EPISODE': ('day', 'episode', 1, 10),
+    'D_MOVIE': ('day', 'movie', 1, 25), 'W_TIME': ('week', 'minutes', 90, 100),
+    'W_MOVIE': ('week', 'movie', 3, 150), 'W_EPISODE': ('week', 'episode', 10, 100),
+    'W_DAYS': ('week', 'days', 5, 150), 'M_SEASON': ('month', 'season', 1, 250),
+    'M_MOVIE': ('month', 'movie', 15, 300), 'M_DAYS': ('month', 'days', 20, 400),
+    'STREAK_SHORT': ('streak', 'days', 7, 150), 'STREAK_LONG': ('streak', 'days', 30, 500),
+}
+DEFAULTS.update(XP_MISSIONS=False, XP_ACTIVE_MINUTES=5, XP_MISSIONS_CAPPED=True)
+for key, (period, metric, goal, reward) in MISSIONS.items():
+    DEFAULTS['XP_GOAL_'+key] = goal
+    DEFAULTS['XP_REWARD_'+key] = reward
+    RANGES['XP_GOAL_'+key] = (0, 365 if period == 'streak' else 100000)
+RANGES['XP_ACTIVE_MINUTES'] = (1, 1440)
+
+NOTICES = {
+    'LEVEL': 'Você chegou ao nível {level}! {level_icon} {level_name}',
+    'SEASON_LEVEL': '{season_name} · Nível {level} {level_icon} {level_name}',
+    'MISSION': 'Missão concluída! {mission_name} · +{xp_reward} XP',
+    'STREAK': 'Sequência alcançada! {mission_name} · +{xp_reward} XP',
+    'START': 'Começou a temporada {season_name}.',
+    'END': 'A temporada {season_name} terminou.',
+    'RANK': '{season_name} · Classificação final #{ranking_position}',
+    'ADJUST': 'Ajuste de {xp_reward} XP. Saldo vitalício de {lifetime_xp} XP.',
+}
+CHANNELS = ('INTERNAL', 'TELEGRAM', 'WHATSAPP', 'PUSH')
+VARIABLES = ('username', 'level', 'level_name', 'level_icon', 'previous_level', 'total_xp',
+             'lifetime_xp', 'season_xp', 'next_level', 'xp_remaining', 'season_name',
+             'ranking_position', 'mission_name', 'xp_reward')
+for key, message in NOTICES.items():
+    DEFAULTS['XP_TEMPLATE_'+key] = message
+    for channel in CHANNELS:
+        DEFAULTS[f'XP_NOTIFY_{key}_{channel}'] = key == 'LEVEL' and channel == 'INTERNAL'

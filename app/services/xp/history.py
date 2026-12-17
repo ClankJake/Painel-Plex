@@ -55,10 +55,15 @@ def pages(api, uid, after, source):
 def history(api, uid, since, config):
     # Congela a escolha durante a paginação, inclusive se o administrador
     # trocar a fonte no meio da leitura.
+    plex = None
     if hasattr(api, 'externa_ativa'):
+        plex = getattr(api.servidor, '_plex', None)
         choice = config.get('XP_SOURCE', 'auto')
         api = {'plex': api.servidor, 'tautulli': api.externa}.get(choice, api._fonte)
     source = api.xp_source() if hasattr(api, 'xp_source') else 'tautulli'
+    from .collections import catalog
+    manifests = {}
+    fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
     after = None
     if since:
         # "after" pode ser exclusivo e usar o fuso da máquina remota.
@@ -77,6 +82,11 @@ def history(api, uid, since, config):
                 if source == 'tautulli' and item.get('user_id') is not None and str(item['user_id']) != str(uid):
                     raise ValueError('Usuário incorreto')
                 key = event_key(source, item)
+                if ((config.get('XP_BALANCED') or config.get('XP_MISSIONS')) and
+                        item.get('media_type') == 'episode' and not item.get('estimated')):
+                    series = str(item.get('grandparent_rating_key') or '')
+                    if series and series not in manifests:
+                        manifests[series] = fetch(series)
                 try:
                     stage.execute('INSERT INTO plays VALUES (?,?,?)', (float(ts), key, json.dumps(item, allow_nan=False)))
                 except sqlite3.IntegrityError:
@@ -85,4 +95,4 @@ def history(api, uid, since, config):
                         raise ValueError('Página repetida ou sobreposta') from None
                     raise
         cursor = stage.execute('SELECT ts,key,payload FROM plays ORDER BY ts,key')
-        yield source, cursor
+        yield source, cursor, manifests

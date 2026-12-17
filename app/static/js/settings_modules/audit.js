@@ -34,6 +34,12 @@ const estado = {
  * auditoria com buracos é pior do que uma auditoria feia.
  */
 const ROTULOS = {
+    'xp.adjust': 'acaoXpAdjust',
+    'xp.export': 'acaoXpExport',
+    'xp.preview': 'acaoXpPreview',
+    'xp.recalculate': 'acaoXpRecalculate',
+    'xp.sync': 'acaoXpSync',
+    'xp.close': 'acaoXpClose',
     'definicoes.gravar': 'acaoDefinicoesGravar',
     'log.limpar': 'acaoLogLimpar',
     'backup.restaurar': 'acaoBackupRestaurar',
