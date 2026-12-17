@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from flask_babel import gettext as _
 
 from . import UNIT
-from .history import event_key, pages
+from .history import Activity, event_key, pages
 from .rules import score
 from .seasons import local, months
 
@@ -20,7 +20,8 @@ def sync(api, manager, uid, username, c):
     start = max(cutoff, previous-window)
     after = datetime.fromtimestamp(start, timezone.utc).date().isoformat() if start else None
     newest, gained = previous, 0
-    for batch in pages(api, uid, after, 'tautulli'):
+    activity = Activity()
+    for batch in pages(api, uid, after, 'tautulli', activity):
         for item in batch:
             ts = float(item['date'])
             key = event_key('adapter', item)
@@ -30,6 +31,8 @@ def sync(api, manager, uid, username, c):
             gained += base+bonus
             newest, ids[key] = max(newest,ts), ts
     newest = newest or datetime.now(timezone.utc).timestamp()
+    if activity.earliest:
+        newest = min(newest, activity.earliest)
     whole, fraction = divmod(gained + p.get('xp_remainder',0), UNIT)
     xp = (p.get('xp') or 0)+whole
     old = p.get('lifetime_xp') or 0

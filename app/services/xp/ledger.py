@@ -74,7 +74,8 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
     past = session.scalars(select(XPSeason).where(XPSeason.status == 'closed')).all() if active or config.get('XP_RESET_ENABLED') else []
     last = profile.xp_last_sync_at or 0
     if state.source and state.source != source:
-        state.cutoff = max(last, state.cutoff or 0)
+        previous = state.synced_at.replace(tzinfo=timezone.utc).timestamp() if state.synced_at else 0
+        state.cutoff = max(last, previous, state.cutoff or 0)
     state.source = source
     version = digest({k: v for k, v in config.items() if k.startswith('XP_')})
     from .collections import Collections
@@ -95,8 +96,6 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
             ts = float(item['date'])
             if ts > now.replace(tzinfo=timezone.utc).timestamp():
                 raise ValueError('Data futura')
-            if item.get('state') in ('playing', 'paused', 'buffering'):
-                raise ValueError('Sessão ainda em andamento')
             last = max(last, ts)
             seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
             if (config.get('XP_MISSIONS') and not reason and not item.get('estimated')
@@ -149,7 +148,7 @@ def sync(api, manager, uid, username, config):
             last = existing.cutoff if existing else now.replace(tzinfo=timezone.utc).timestamp()
         existed = bool(profile)
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
-    with history(api, uid, since, config) as (source, cursor, manifests), transaction() as session:
+    with history(api, uid, since, config) as (source, cursor, manifests, pending), transaction() as session:
         profile = session.get(UserProfile, uid)
         if not profile:
             if existed or session.get(ExclusaoDePerfil, uid):
@@ -163,6 +162,8 @@ def sync(api, manager, uid, username, config):
             return profile.xp
         previous = profile.xp, profile.lifetime_xp
         apply(session, profile, state, source, cursor, config, now, manifests)
+        if pending and state.synced_at == now:
+            profile.xp_last_sync_at = min(profile.xp_last_sync_at, pending)
     if not existed or previous != (profile.xp, profile.lifetime_xp):
         invalidate()
     else:

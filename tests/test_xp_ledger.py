@@ -454,3 +454,45 @@ def test_avisos_externos_uma_vez_apos_commit(setup, monkeypatch):
     assert notifier._send_telegram_notification.call_count == notifier._send_whatsapp_notification.call_count == 1
     assert push.enviar.call_count == 1 and push.enviar.call_args.args == ('2', 'XP', 'ana 5 5')
     assert Notification.query.count() == 0
+
+
+@pytest.mark.parametrize('state', ['playing', 'paused', 'buffering'])
+def test_tautulli_mistura_concluida_e_ativa(setup, state):
+    api = History([play(duration=3600), dict(row_id=2, started=TS-10, state=state)])
+    assert sync(setup, api) == 60
+    assert api.calls[0]['include_activity'] == 0
+    assert XPEvent.query.one().event_type == 'play'
+    api.rows[1] = play(2)
+    assert sync(setup, api) == sync(setup, api) == 61
+    assert XPEvent.query.count() == 2
+
+
+def test_tautulli_pagina_so_ativas_e_paginacao_bruta(setup):
+    rows = [play(i, state='playing') for i in range(1, 501)]
+    assert sync(setup, rows) == 0
+    assert XPEvent.query.count() == 0
+    api = History(rows + [play(501)])
+    assert sync(setup, api) == 1
+    assert [p['start'] for p in api.calls] == [0, 500]
+    assert XPEvent.query.count() == 1
+    with pytest.raises(ValueError):
+        sync(setup, [play(502), dict(state='playing')])
+    assert XPEvent.query.count() == 1
+
+
+def test_tautulli_sessao_oculta_mais_longa_que_janela(setup, monkeypatch):
+    class Source(History):
+        def xp_activity(self):
+            return {'sessions': self.active}
+
+    api = Source()
+    api.active = [dict(user_id=2, started=str(TS-60)), dict(user_id=3, started=1)]
+    assert sync(setup, api) == 0
+    assert profile().xp_last_sync_at == TS-60
+    monkeypatch.setattr(ledger, 'agora_utc', lambda: NOW + timedelta(days=7))
+    api.active = []
+    api.rows = [play(duration=3600)]
+    assert sync(setup, api) == 60
+    assert api.calls[-1]['after'] == '2026-10-04'
+    assert sync(setup, api) == 60
+    assert XPEvent.query.count() == 1

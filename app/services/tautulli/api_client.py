@@ -104,6 +104,9 @@ class TautulliApiClient:
     def set_notifier_config(self, notifier_id: int, config_data: Any) -> Any:
         return self._make_request(params={"cmd": "set_notifier_config", "notifier_id": notifier_id}, method='POST', data=config_data)
 
+    def xp_activity(self):
+        return self._make_request({"cmd": "get_activity"}, timeout=20)
+
     def get_history(self, **kwargs) -> Any:
         params = {"cmd": "get_history", "length": 10000}
         params.update(kwargs)

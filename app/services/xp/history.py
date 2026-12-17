@@ -20,15 +20,37 @@ def event_key(source, item):
     return digest([source, str(identity) if native else identity])
 
 
-def pages(api, uid, after, source):
+class Activity:
+    """Limita o avanço da janela enquanto há uma sessão sem registro final."""
+    earliest = None
+
+    def observe(self, item):
+        start = float(item.get('started') or item.get('date') or 0)
+        if not 0 < start < 253402300800:
+            raise ValueError('Início de sessão inválido')
+        self.earliest = min(self.earliest or start, start)
+
+    def completed(self, rows, uid):
+        for item in rows:
+            if item.get('user_id') is not None and str(item['user_id']) != str(uid):
+                raise ValueError('Usuário incorreto')
+            if str(item.get('state')).lower() in ('playing', 'paused', 'buffering'):
+                self.observe(item)
+                continue
+            yield item
+
+
+def pages(api, uid, after, source, activity=None):
+    activity = activity or Activity()
     start = 0
     total = None
+    previous = None
     for _ in range(100000):
         params = dict(user_id=uid, start=start, length=SIZE)
         if after:
             params['after'] = after
         if source == 'tautulli':
-            data = api.get_history(**params, grouping=0, order_column='date', order_dir='asc')
+            data = api.get_history(**params, grouping=0, include_activity=0, order_column='date', order_dir='asc')
         else:
             data = api.xp_page(source, **params)
         if not isinstance(data, dict) or not isinstance(data.get('data'), list):
@@ -45,7 +67,16 @@ def pages(api, uid, after, source):
         if len(rows) > SIZE or (total is not None and (
                 start > total or (start < total and len(rows) < SIZE))):
             raise ValueError('Página incompleta')
-        yield rows
+        # O deslocamento e recordsFiltered incluem as linhas ativas que uma
+        # versão antiga do servidor pode devolver mesmo com include_activity=0.
+        if source == 'tautulli':
+            fingerprint = digest(rows)
+            if fingerprint == previous:
+                raise ValueError('Página repetida')
+            previous = fingerprint
+            yield list(activity.completed(rows, uid))
+        else:
+            yield rows
         if start == total or (total is None and len(rows) < SIZE):
             return
     raise ValueError('Excesso de páginas')
@@ -64,6 +95,16 @@ def history(api, uid, since, config):
     source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'
     from .collections import catalog, Manifests
     fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
+    activity = Activity()
+    if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
+        # Consultar antes do histórico evita perder uma sessão que termine
+        # entre os dois pedidos. O histórico normal exclui sessões ativas.
+        snapshot = api.xp_activity()
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get('sessions'), list):
+            raise ValueError('Atividade do Tautulli inválida')
+        for item in snapshot['sessions']:
+            if str(item['user_id']) == uid:
+                activity.observe(item)
     after = None
     if since:
         # "after" pode ser exclusivo e usar o fuso da máquina remota.
@@ -74,7 +115,7 @@ def history(api, uid, since, config):
         manifests = Manifests(stage)
         stage.execute('CREATE TABLE plays (ts REAL, key TEXT PRIMARY KEY, payload TEXT)')
         stage.execute('CREATE INDEX chronology ON plays(ts,key)')
-        for rows in pages(api, uid, after, source):
+        for rows in pages(api, uid, after, source, activity):
             if source == 'tautulli' and plex and (config.get('XP_BALANCED') or config.get('XP_PROTECT')):
                 # O histórico informa os segundos vistos, não o tamanho do item.
                 keys = [str(r.get('rating_key')) for r in rows if r.get('media_type') == 'episode'
@@ -91,8 +132,6 @@ def history(api, uid, since, config):
                 seconds = Decimal(str(item['duration']))
                 if seconds != int(seconds) or not (0 < ts < 253402300800 and 0 <= seconds <= 31_536_000):
                     raise ValueError('Reprodução inválida')
-                if source == 'tautulli' and item.get('user_id') is not None and str(item['user_id']) != str(uid):
-                    raise ValueError('Usuário incorreto')
                 key = event_key(source, item)
                 if ((config.get('XP_BALANCED') or config.get('XP_MISSIONS')) and
                         item.get('media_type') == 'episode' and not item.get('estimated')):
@@ -105,4 +144,4 @@ def history(api, uid, since, config):
                     # Um deslocamento que repete uma linha pode ter pulado outra.
                     raise ValueError('Página repetida ou sobreposta') from None
         cursor = stage.execute('SELECT ts,key,payload FROM plays ORDER BY ts,key')
-        yield source, cursor, manifests
+        yield source, cursor, manifests, activity.earliest
