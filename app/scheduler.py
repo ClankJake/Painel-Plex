@@ -622,6 +622,13 @@ def recommendations_warmup_job():
         )
 
 
+@single_instance_job('xp_calendar')
+def xp_calendar():
+    with _app.app_context():
+        from .services.xp.seasons import reset
+        reset(load_or_create_config())
+
+
 @single_instance_job('sync_xp_job')
 def sync_xp_job():
     """
@@ -755,6 +762,10 @@ def setup_scheduler(app):
         trigger=CronTrigger(hour=int(cleanup_time_parts[0]), minute=int(cleanup_time_parts[1]), timezone=tz_str),
         replace_existing=True, misfire_grace_time=3600
     )
+
+    extensions.scheduler.add_job(id='xp_calendar', func=xp_calendar, trigger='interval',
+                                 minutes=15, next_run_time=datetime.now(timezone.utc),
+                                 replace_existing=True, coalesce=True)
 
     # Sincronização de XP/Nível: roda todos os dias de madrugada, atualizando o
     # progresso de todos os utilizadores (mesmo os que não visitam a página de

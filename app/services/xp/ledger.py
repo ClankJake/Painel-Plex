@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from ... import extensions
 from ...models import XPAccount, XPEvent, UserProfile, ExclusaoDePerfil, agora_utc
 from ..data_manager import tipo_de_servidor_configurado
-from . import UNIT
+from . import UNIT, seasons
+from ...models import XPSeason
 from .history import history, digest
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,8 @@ def invalidate():
 
 def apply(session, profile, state, source, cursor, config, now):
     uid = profile.media_user_id
+    active, closed = seasons.reconcile(session, config, now)
+    past = session.scalars(select(XPSeason).where(XPSeason.status == 'closed')).all() if active or config.get('XP_RESET_ENABLED') else []
     last = profile.xp_last_sync_at or 0
     if state.source and state.source != source:
         state.cutoff = max(last, state.cutoff or 0)
@@ -100,7 +103,11 @@ def apply(session, profile, state, source, cursor, config, now):
             at = datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
             seconds, completed, base, bonus = score(item, config)
             total = base + bonus
-            credit(profile, state, total, total)
+            season = active
+            if not active or at < active.start_date:
+                season = next((x for x in past if x.start_date <= at < x.end_date), None)
+            current = season is active if active else not config.get('XP_RESET_ENABLED')
+            credit(profile, state, total, total if current else 0)
             events.append(dict(media_user_id=uid, event_id=key, source=source,
                                event_type='play', occurred_at=at, created_at=now,
                                rating_key=str(item.get('rating_key') or '')[:128],
@@ -108,7 +115,8 @@ def apply(session, profile, state, source, cursor, config, now):
                                media_type=str(item.get('media_type') or '')[:24],
                                estimated=bool(item.get('estimated')), completed=completed,
                                watch_seconds=seconds, base_units=base, bonus_units=bonus,
-                               total_units=total, season_units=total, rule_version=version))
+                               total_units=total, season_units=total if current or season else 0,
+                               season_id=season.id if season else None, rule_version=version))
         if events:
             session.execute(insert(XPEvent.__table__), events)
     state.synced_at, state.failure = now, None

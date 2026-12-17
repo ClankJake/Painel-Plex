@@ -730,3 +730,29 @@ class XPEvent(db.Model):
         db.Index('ix_xp_season_date', 'season_id', 'occurred_at'),
         db.Index('ix_xp_date', 'occurred_at'),
     )
+
+
+class XPSeason(db.Model):
+    __tablename__ = 'xp_seasons'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    start_date = db.Column(db.DateTime, nullable=False, unique=True)
+    end_date = db.Column(db.DateTime)
+    status = db.Column(db.String(16), nullable=False)
+    # Nulo nas encerradas. UNIQUE impede duas temporadas abertas.
+    active = db.Column(db.Integer, unique=True)
+    created_at = db.Column(db.DateTime, default=agora_utc, nullable=False)
+    closed_at = db.Column(db.DateTime)
+    participants = db.Column(db.Integer, default=0, nullable=False)
+    rewards_processed = db.Column(db.Boolean, default=False, nullable=False)
+
+
+class XPResult(db.Model):
+    __tablename__ = 'xp_results'
+    season_id = db.Column(db.Integer, db.ForeignKey('xp_seasons.id'), primary_key=True)
+    media_user_id = db.Column(UserId(), primary_key=True)
+    position = db.Column(db.Integer, nullable=False)
+    units = db.Column(db.BigInteger, nullable=False)
+    level = db.Column(db.JSON, nullable=False)
+    rewards = db.Column(db.JSON)
+    __table_args__ = (db.UniqueConstraint('season_id', 'position', name='uq_xp_position'),)

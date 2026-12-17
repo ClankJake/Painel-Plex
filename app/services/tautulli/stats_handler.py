@@ -237,42 +237,11 @@ class StatsHandler:
             return None
 
     def get_season_info(self) -> Optional[Dict[str, Any]]:
-        """
-        Devolve informação sobre o ciclo de reset de XP ("temporada"), ou None se
-        estiver desativado. Não altera nada — é só leitura, seguro de chamar em
-        qualquer sítio.
-
-        O administrador escolhe MESES ESPECÍFICOS (ex: Janeiro e Julho, para um
-        ciclo de 6 em 6 meses). O reset acontece no dia 1 desses meses. Este
-        modelo é mais previsível do que um intervalo corrido, porque as temporadas
-        caem sempre em datas redondas e não "derivam" com o tempo.
-        """
+        from ..data_manager import DataManager
+        from ..xp import seasons
         config = load_or_create_config()
-        if not config.get("XP_RESET_ENABLED", False):
-            return None
-
-        months = config.get("XP_RESET_MONTHS") or []
-        months = sorted({int(m) for m in months if str(m).isdigit() and 1 <= int(m) <= 12})
-        if not months:
-            return None
-
-        now = datetime.now(timezone.utc)
-
-        # Procura o próximo mês de reset (este ano ou no início do próximo).
-        next_month = next((m for m in months if m > now.month), None)
-        if next_month:
-            next_reset = datetime(now.year, next_month, 1, tzinfo=timezone.utc)
-        else:
-            next_reset = datetime(now.year + 1, months[0], 1, tzinfo=timezone.utc)
-
-        return {
-            "enabled": True,
-            "months": months,
-            "next_reset_at": next_reset.isoformat(),
-            "next_reset_display": next_reset.strftime('%d/%m/%Y'),
-            "days_remaining": max(0, (next_reset - now).days),
-            "last_reset_at": config.get("XP_LAST_RESET_AT") or None,
-        }
+        active = seasons.current() if isinstance(self.data_manager, DataManager) and config.get('XP_RESET_ENABLED') else None
+        return seasons.info(config, active)
 
     def reset_season_if_due(self, force: bool = False) -> Dict[str, Any]:
         """
@@ -288,6 +257,10 @@ class StatsHandler:
         from ...config import save_app_config
 
         config = load_or_create_config()
+        from ..data_manager import DataManager
+        if isinstance(self.data_manager, DataManager):
+            from ..xp.seasons import reset
+            return reset(config, force)
         now = datetime.now(timezone.utc)
 
         if not force:

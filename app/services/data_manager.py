@@ -1235,6 +1235,7 @@ class DataManager:
     # entrar aqui, ou uma migração de identidade deixa-a a apontar para um
     # perfil que já não existe.
     _TABELAS_COM_IDENTIDADE = (
+        ('xp_results', 'media_user_id'),
         ('xp_accounts', 'media_user_id'),
         ('xp_events', 'media_user_id'),
         ('coupon_usages', 'media_user_id'),
