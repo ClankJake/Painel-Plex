@@ -20,3 +20,4 @@ htmlcov/
 # Frontend
 node_modules/
 app/static/dist/
+xp-browser-failures/

@@ -106,3 +106,40 @@ jobs:
           python -m pip install --upgrade pip
           pip install pytest
           pytest tests/test_assets_frontend.py -q
+
+  xp-browser:
+    name: XP em Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PAINEL_EXIGE_NAVEGADOR: "1"
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/browsers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: pip install -r requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: npm ci && npm run build
+      - name: Testar telas de XP sem permitir casos ignorados
+        run: |
+          python -m pytest tests/test_xp_browser.py -q --junitxml=xp.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          cases = ET.parse('xp.xml').findall('.//testcase')
+          if not cases or any(t.find('skipped') is not None for t in cases):
+              raise SystemExit('A suíte de navegador não foi executada por completo.')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xp-chromium
+          path: xp-browser-failures/
+          retention-days: 3
+          if-no-files-found: ignore

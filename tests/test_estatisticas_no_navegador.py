@@ -96,7 +96,7 @@ def _chromium():
     """O executável do Chromium, ou None se não houver nenhum."""
     pasta = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if pasta:
-        for caminho in sorted(Path(pasta).glob("chromium-*/chrome-linux/chrome")):
+        for caminho in sorted(Path(pasta).glob("chromium-*/chrome-linux*/chrome")):
             return str(caminho)
     return None
 
