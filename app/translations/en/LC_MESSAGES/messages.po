@@ -1,0 +1,563 @@
+# English translations for Painel Plex.
+# Copyright (C) 2026 Painel Plex
+# This file is distributed under the same license as the Painel Plex
+# project.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Painel Plex 23\n"
+"POT-Creation-Date: 2026-12-17 12:13-0300\n"
+"Last-Translator: Painel Plex\n"
+"Language: en\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+msgid "Abaixo do mínimo"
+msgstr "Below minimum"
+
+msgid "Aceita casas decimais, ex: 0.1"
+msgstr "Decimals allowed, e.g. 0.1"
+
+msgid "Adicionar Nível"
+msgstr "Add level"
+
+msgid "Adicionar nível"
+msgstr "Add level"
+
+msgid "Ainda não há atividades neste período."
+msgstr "No activity for this period yet."
+
+msgid "Ajuste"
+msgstr "Adjustment"
+
+msgid "Ajuste de XP"
+msgstr "XP adjustment"
+
+msgid "Ajuste registrado."
+msgstr "Adjustment recorded."
+
+msgid "Alterações"
+msgstr "Changes"
+
+msgid "Anterior"
+msgstr "Previous"
+
+msgid "Anual"
+msgstr "Yearly"
+
+msgid ""
+"As visitas às estatísticas também agendam uma atualização. As novas "
+"regras valem para reproduções ainda sem lançamento."
+msgstr ""
+"Opening statistics also schedules an update. New rules apply to "
+"previously unrecorded plays."
+
+msgid "Ativar XP"
+msgstr "Enable XP"
+
+msgid "Ativar missões"
+msgstr "Enable missions"
+
+msgid "Ativar proteções"
+msgstr "Enable protection"
+
+msgid "Atividade"
+msgstr "Activity"
+
+msgid "Atual"
+msgstr "Current"
+
+msgid "Atualizar tarefas e falhas"
+msgstr "Refresh tasks and errors"
+
+msgid "Até"
+msgstr "To"
+
+msgid "Automática"
+msgstr "Automatic"
+
+msgid "Biblioteca excluída"
+msgstr "Excluded library"
+
+msgid "Bibliotecas participantes"
+msgstr "Participating libraries"
+
+msgid "Bloqueado"
+msgstr "Locked"
+
+msgid "Bônus"
+msgstr "Bonus"
+
+msgid "Bônus por item concluído"
+msgstr "Bonus per completed item"
+
+msgid "Cinéfilo"
+msgstr "Movie Buff"
+
+msgid "Cinéfilo Diamante"
+msgstr "Diamond Movie Buff"
+
+msgid "Classificação final"
+msgstr "Final standings"
+
+msgid "Colecionador de Histórias"
+msgstr "Story Collector"
+
+msgid "Concluída"
+msgstr "Completed"
+
+msgid "Confira o usuário, o saldo e a justificativa."
+msgstr "Check the user, balance and reason."
+
+msgid "Confira os níveis e o XP."
+msgstr "Check the levels and XP."
+
+msgid "Confira os níveis, períodos e valores de XP."
+msgstr "Check levels, periods and XP values."
+
+msgid "Confirma esta operação de XP?"
+msgstr "Confirm this XP operation?"
+
+msgid "Confirme a operação."
+msgstr "Confirm the operation."
+
+msgid "Conquistado"
+msgstr "Unlocked"
+
+msgid "Conta de teste"
+msgstr "Trial account"
+
+msgid "Crítico Amador"
+msgstr "Amateur Critic"
+
+msgid "Crítico de Cinema"
+msgstr "Film Critic"
+
+msgid "De"
+msgstr "From"
+
+msgid "Descontar pausas"
+msgstr "Exclude paused time"
+
+msgid "Dias ativos na semana"
+msgstr "Active days this week"
+
+msgid "Dias ativos no mês"
+msgstr "Active days this month"
+
+msgid "Em andamento"
+msgstr "Running"
+
+msgid "Encerrar temporada agora"
+msgstr "Close season now"
+
+msgid "Episódio"
+msgstr "Episode"
+
+msgid "Episódio com menos de 15 minutos"
+msgstr "Episode under 15 minutes"
+
+msgid "Episódios por dia"
+msgstr "Episodes per day"
+
+msgid "Episódios por semana"
+msgstr "Episodes per week"
+
+msgid "Espectador Casual"
+msgstr "Casual Viewer"
+
+msgid "Esta semana"
+msgstr "This week"
+
+msgid "Este mês"
+msgstr "This month"
+
+msgid "Estimativa"
+msgstr "Estimate"
+
+msgid "Estrela de Hollywood"
+msgstr "Hollywood Star"
+
+msgid "Excluir administrador"
+msgstr "Exclude administrator"
+
+msgid "Excluir bibliotecas por nome ou código"
+msgstr "Exclude libraries by name or code"
+
+msgid "Excluir contas em teste"
+msgstr "Exclude trials"
+
+msgid "Exportar CSV"
+msgstr "Export CSV"
+
+msgid "Extrato de XP"
+msgstr "XP history"
+
+msgid "Falhas"
+msgstr "Failures"
+
+msgid "Falhou"
+msgstr "Failed"
+
+msgid "Filme"
+msgstr "Movie"
+
+msgid "Filmes por dia"
+msgstr "Movies per day"
+
+msgid "Filmes por mês"
+msgstr "Movies per month"
+
+msgid "Filmes por semana"
+msgstr "Movies per week"
+
+msgid "Fim da temporada"
+msgstr "Season end"
+
+msgid "Fim no fuso do painel"
+msgstr "End in dashboard time"
+
+msgid "Fonte para XP no Plex"
+msgstr "Plex XP source"
+
+msgid "Fã Dedicado"
+msgstr "Dedicated Fan"
+
+msgid "Geral"
+msgstr "General"
+
+msgid "Hoje"
+msgstr "Today"
+
+msgid "Ignorada"
+msgstr "Ignored"
+
+msgid "Ignorar sessões sobrepostas"
+msgstr "Ignore overlapping sessions"
+
+msgid "Imortal do Cinema"
+msgstr "Cinema Immortal"
+
+msgid "Imperador do Streaming"
+msgstr "Streaming Emperor"
+
+msgid "Incluir prêmios nos limites diários"
+msgstr "Include rewards in daily caps"
+
+msgid "Interna"
+msgstr "In-app"
+
+msgid "Intervalo em horas"
+msgstr "Interval in hours"
+
+msgid "Intervalo entre bônus em dias"
+msgstr "Days between bonuses"
+
+msgid "Início da temporada"
+msgstr "Season start"
+
+msgid "Início no fuso do painel"
+msgstr "Start in dashboard time"
+
+msgid "Justificativa obrigatória"
+msgstr "Reason required"
+
+msgid "Lenda do Streaming"
+msgstr "Streaming Legend"
+
+msgid "Limite diário de XP"
+msgstr "Daily XP cap"
+
+msgid "Limite diário de bônus"
+msgstr "Daily bonus cap"
+
+msgid "Manutenção"
+msgstr "Maintenance"
+
+msgid "Maratonista"
+msgstr "Binge Watcher"
+
+msgid "Maratonista Lendário"
+msgstr "Legendary Binge Watcher"
+
+msgid "Mensal"
+msgstr "Monthly"
+
+msgid "Meses selecionados"
+msgstr "Selected months"
+
+msgid "Mestre das Maratonas"
+msgstr "Binge Master"
+
+msgid "Mestre do Sofá"
+msgstr "Couch Master"
+
+msgid "Meta"
+msgstr "Goal"
+
+msgid "Minutos mínimos"
+msgstr "Minimum minutes"
+
+msgid "Minutos por dia"
+msgstr "Minutes per day"
+
+msgid "Minutos por dia ativo"
+msgstr "Minutes per active day"
+
+msgid "Minutos por semana"
+msgstr "Minutes per week"
+
+msgid "Missão"
+msgstr "Mission"
+
+msgid "Missão concluída"
+msgstr "Mission completed"
+
+msgid "Missões e sequência de atividade"
+msgstr "Missions and activity streak"
+
+msgid "Na fila"
+msgstr "Queued"
+
+msgid "Nome da temporada"
+msgstr "Season name"
+
+msgid "Nome do nível"
+msgstr "Level name"
+
+msgid "Notificações de XP"
+msgstr "XP notifications"
+
+msgid "Não foi possível carregar o XP. Tente novamente."
+msgstr "Unable to load XP. Please try again."
+
+msgid "Níveis da temporada"
+msgstr "Season levels"
+
+msgid "Níveis de XP"
+msgstr "XP levels"
+
+msgid "Níveis permanentes"
+msgstr "Lifetime levels"
+
+msgid "Nível"
+msgstr "Level"
+
+msgid "Nível da temporada"
+msgstr "Season level"
+
+msgid "Nível máximo atingido!"
+msgstr "Maximum level reached!"
+
+msgid "Nível permanente"
+msgstr "Lifetime level"
+
+msgid ""
+"O encerramento salva a classificação e preserva o XP vitalício. Os "
+"períodos usam o fuso horário do painel."
+msgstr ""
+"Closing a season saves the standings and preserves lifetime XP. Periods "
+"use the dashboard time zone."
+
+msgid "Os ciclos mensais começam à meia-noite do dia 1."
+msgstr "Monthly cycles start at midnight on the first day."
+
+msgid "Participante"
+msgstr "Participant"
+
+msgid "Permitir bônus repetido"
+msgstr "Allow repeat bonuses"
+
+msgid "Personalizado"
+msgstr "Custom"
+
+msgid "Período"
+msgstr "Period"
+
+msgid "Pontuar ao reassistir"
+msgstr "Allow XP for rewatches"
+
+msgid "Pontuação"
+msgstr "Scoring"
+
+msgid "Porcentagem assistida para contar como concluído"
+msgstr "Minimum completion percentage"
+
+msgid "Primeira reprodução do dia"
+msgstr "First play of the day"
+
+msgid "Progresso, extrato e ranking de XP"
+msgstr "XP progress, history and leaderboard"
+
+msgid "Proteção contra Abuso"
+msgstr "Abuse protection"
+
+msgid "Próxima"
+msgstr "Next"
+
+msgid "Próximo"
+msgstr "Next"
+
+msgid "Ranking de XP"
+msgstr "XP leaderboard"
+
+msgid "Recalcular saldos"
+msgstr "Recalculate balances"
+
+msgid "Reconsultar últimas horas"
+msgstr "Lookback in hours"
+
+msgid "Registrar ajuste"
+msgstr "Record adjustment"
+
+msgid "Reprodução"
+msgstr "Playback"
+
+msgid "Reprodução repetida"
+msgstr "Rewatch"
+
+msgid "Reset Periódico de XP (Temporadas)"
+msgstr "XP seasons"
+
+msgid "Restaurar padrão"
+msgstr "Restore defaults"
+
+msgid "Saldo anterior à migração"
+msgstr "Pre-migration balance"
+
+msgid ""
+"Selecione um usuário para ver o extrato e registrar um ajuste. Use um "
+"valor negativo para remover XP."
+msgstr ""
+"Select a user to view their history and record an adjustment. Use a "
+"negative value to remove XP."
+
+msgid "Sem tempo assistido"
+msgstr "No watch time"
+
+msgid "Semestral"
+msgstr "Every six months"
+
+msgid ""
+"Separe nomes ou códigos por vírgulas. Deixe as bibliotecas em branco para"
+" incluir todas."
+msgstr "Separate names or codes with commas. Leave libraries blank to include all."
+
+msgid "Sequência"
+msgstr "Streak"
+
+msgid "Sequência alcançada"
+msgstr "Streak achieved"
+
+msgid "Sequência curta"
+msgstr "Short streak"
+
+msgid "Sequência longa"
+msgstr "Long streak"
+
+msgid "Sessão sobreposta"
+msgstr "Overlapping session"
+
+msgid "Simular XP"
+msgstr "Simulate XP"
+
+msgid "Simular recálculo"
+msgstr "Preview recalculation"
+
+msgid "Sinalizar atividades anormais"
+msgstr "Flag unusual activity"
+
+msgid "Sincronizar"
+msgstr "Sync"
+
+msgid "Sistema de XP e Níveis"
+msgstr "XP and levels"
+
+msgid "Série completa"
+msgstr "Completed series"
+
+msgid "Tarefa agendada."
+msgstr "Task queued."
+
+msgid "Temporada"
+msgstr "Season"
+
+msgid "Temporada completa"
+msgstr "Completed season"
+
+msgid "Temporadas anteriores"
+msgstr "Past seasons"
+
+msgid "Temporadas completas no mês"
+msgstr "Seasons completed this month"
+
+msgid "Todas"
+msgstr "All"
+
+msgid "Todas as temporadas"
+msgstr "All seasons"
+
+msgid "Todos os níveis"
+msgstr "All levels"
+
+msgid "Todos os usuários"
+msgstr "All users"
+
+msgid "Trimestral"
+msgstr "Quarterly"
+
+msgid "Usar 15 níveis"
+msgstr "Use 15 levels"
+
+msgid "Usar bônus por tipo no lugar do bônus por item"
+msgstr "Replace the flat bonus with content bonuses"
+
+msgid "Usuário"
+msgstr "User"
+
+msgid "Usuário excluído"
+msgstr "Excluded user"
+
+msgid "Usuários excluídos"
+msgstr "Excluded users"
+
+msgid "Usuários que mudariam de nível"
+msgstr "Users whose level would change"
+
+msgid "Variáveis disponíveis"
+msgstr "Available variables"
+
+msgid "Ver impacto"
+msgstr "Preview impact"
+
+msgid "Vitalício"
+msgstr "Lifetime"
+
+msgid "XP base"
+msgstr "Base XP"
+
+msgid "XP de prêmio"
+msgstr "XP reward"
+
+msgid "XP por minuto assistido"
+msgstr "XP per minute watched"
+
+msgid ""
+"Zero desativa o limite. As suspeitas são registradas para análise, sem "
+"mudar o acesso."
+msgstr ""
+"Zero disables a limit. Suspicious activity is logged for review without "
+"changing access."
+
+msgid "dias restantes"
+msgstr "days remaining"
+
+msgid "participantes"
+msgstr "participants"
+
+msgid "Última sincronização"
+msgstr "Last sync"
+

@@ -2,6 +2,7 @@
          id="xp-panel" data-progress="{{ url_for('xp.progress') }}" data-events="{{ url_for('xp.events') }}"
          data-ranking="{{ url_for('xp.ranking') }}" data-archive="{{ url_for('xp.archive') }}"
          data-export="{{ url_for('xp.export') if current_user.is_admin() else '' }}"
+         data-base="{{ _('XP base') }}" data-bonus="{{ _('Bônus') }}" data-total="{{ _('Total') }}"
          data-empty="{{ _('Ainda não há atividades neste período.') }}" data-error="{{ _('Não foi possível carregar o XP. Tente novamente.') }}"
          data-earned="{{ _('Conquistado') }}" data-current="{{ _('Atual') }}" data-next="{{ _('Próximo') }}" data-locked="{{ _('Bloqueado') }}"
          data-max="{{ _('Nível máximo atingido!') }}" data-days="{{ _('dias restantes') }}" data-estimate="{{ _('Estimativa') }}"

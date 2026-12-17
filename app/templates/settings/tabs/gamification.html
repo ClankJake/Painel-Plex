@@ -464,7 +464,7 @@
                     </div>
                     <div>
                         <h4 class="font-bold text-gray-900 dark:text-white">{{ _('Pontuação') }}</h4>
-                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ _('Cada usuário ganha XP pelo tempo assistido e sobe de nível. Sincronizado automaticamente todos os dias, além de em tempo real sempre que alguém visita uma página de estatísticas.') }}</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ _('As visitas às estatísticas também agendam uma atualização. As novas regras valem para reproduções ainda sem lançamento.') }}</p>
                     </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -529,7 +529,7 @@
                         </div>
                         <div>
                             <h4 class="font-bold text-gray-900 dark:text-white">{{ _('Reset Periódico de XP (Temporadas)') }}</h4>
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ _('Zera o XP de todos os usuários automaticamente nos meses escolhidos, criando "temporadas". O total acumulado de sempre (XP vitalício) nunca é apagado.') }}</p>
+                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{{ _('O encerramento salva a classificação e preserva o XP vitalício. Os períodos usam o fuso horário do painel.') }}</p>
                         </div>
                     </div>
                     <label class="relative inline-flex items-center cursor-pointer flex-shrink-0">
@@ -539,7 +539,7 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-semibold text-red-700 dark:text-red-400 mb-2 pl-1">{{ _('Meses em que o reset acontece (dia 1, de madrugada)') }}</label>
+                    <label class="block text-xs font-semibold text-red-700 dark:text-red-400 mb-2 pl-1">{{ _('Os ciclos mensais começam à meia-noite do dia 1.') }}</label>
                     {{ xp.fields([('SEASON_MODE', _('Período'), [('months',_('Meses selecionados')), ('custom',_('Personalizado')), ('manual',_('Manual'))]),
                         ('SEASON_NAME', _('Nome da temporada'), 'text'), ('START', _('Início no fuso do painel'), 'datetime-local'),
                         ('END', _('Fim no fuso do painel'), 'datetime-local')]) }}

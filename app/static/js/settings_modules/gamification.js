@@ -238,6 +238,10 @@ export async function loadSeasonStatus(urls, fetchAPI) {
             el.textContent = i18n.seasonDisabled || 'Reset periódico desativado — o XP acumula indefinidamente.';
             return;
         }
+        if (season.days_remaining == null) {
+            el.textContent = season.name+' · '+season.next_reset_display;
+            return;
+        }
         const template = i18n.seasonNextReset || 'Próximo reset: {date} (em {days} dias).';
         el.textContent = template.replace('{date}', season.next_reset_display).replace('{days}', season.days_remaining);
     } catch {
@@ -247,6 +251,10 @@ export async function loadSeasonStatus(urls, fetchAPI) {
 
 export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     // ⚠️ Ação destrutiva: dupla confirmação, tal como no restauro de backups.
+    let active;
+    try {
+        ({active} = await fetchAPI(document.getElementById('xp-admin').dataset.url));
+    } catch (error) { showToast(error.message, 'error'); return; }
     const msg = i18n.confirmSeasonReset ||
         'ATENÇÃO: isto vai zerar o XP da temporada atual de TODOS os usuários e reiniciar o ranking.\n\nO XP acumulado de sempre (vitalício) será preservado.\n\nDeseja continuar?';
     if (!confirm(msg)) return;
@@ -262,7 +270,6 @@ export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     setButtonLoading(btn, i18n.resetting || 'Zerando...');
 
     try {
-        const { active } = await fetchAPI(document.getElementById('xp-admin').dataset.url);
         const result = await fetchAPI(urls.xpSeasonReset, 'POST', { action:'close', confirm:true, expected:active });
         showToast(result.message || (i18n.seasonResetDone || 'XP reposto com sucesso.'), 'success');
         await loadSeasonStatus(urls, fetchAPI);
@@ -330,8 +337,8 @@ export function setupXP(config, fields) {
             const task = data.task;
             if (task) {
                 const r = task.result;
-                panel.querySelector('output').textContent = [task.status, task.done+'/'+task.total,
-                    r.failed != null ? 'Falhas '+r.failed+' · Alterações '+r.changed : '',
+                panel.querySelector('output').textContent = [panel.dataset[task.status], task.done+'/'+task.total,
+                    r.failed != null ? panel.dataset.errors+' '+r.failed+' · '+panel.dataset.changes+' '+r.changed : '',
                     r.before != null ? r.before+' → '+r.after+' XP · '+r.previous_season+' → '+r.season+' XP' : ''].join(' ');
             }
             changed(user);
@@ -341,7 +348,7 @@ export function setupXP(config, fields) {
     for (const button of panel.querySelectorAll('[data-users]')) {
         button.onclick = () => { page += Number(button.dataset.users); refresh(); };
     }
-    let token;
+    let token, lastPayload;
     for (const button of panel.querySelectorAll('[data-job]')) {
         button.onclick = async () => {
             const action = button.dataset.job;
@@ -354,6 +361,9 @@ export function setupXP(config, fields) {
             if (!confirm(panel.dataset.confirm+' '+button.textContent+' · '+user.selectedOptions[0].textContent)) return;
             button.disabled = true;
             try {
+                const payload = JSON.stringify([action,user.value,amount.value,reason.value]);
+                if (lastPayload !== payload) token = null;
+                lastPayload = payload;
                 token ||= Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n=>n.toString(16).padStart(2,'0')).join('');
                 const result = await fetchAPI(panel.dataset.url, 'POST', {action, user:user.value, confirm:true,
                     amount:Number(amount.value), reason:reason.value, token});

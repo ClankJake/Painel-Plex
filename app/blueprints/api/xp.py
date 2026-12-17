@@ -237,9 +237,13 @@ def statement(uid):
 
 def event(row):
     e, name = row
+    reasons = dict(library=_('Biblioteca excluída'), user=_('Usuário excluído'), trial=_('Conta de teste'),
+                   admin=_('Administrador'), minimum=_('Abaixo do mínimo'), empty=_('Sem tempo assistido'),
+                   rewatch=_('Reprodução repetida'), overlap=_('Sessão sobreposta'))
+    reason = reasons.get(e.reason, e.reason) if e.event_type == 'ignored' else e.reason
     return dict(date=iso(e.occurred_at), type=e.event_type, title=e.title or '', seconds=e.watch_seconds,
                 base=integer(e.base_units), bonus=integer(e.bonus_units), total=integer(e.total_units),
-                season=name, reason=e.reason or '', estimated=e.estimated,
+                season=name, reason=reason or '', estimated=e.estimated,
                 flag=(e.details or {}).get('flag') if current_user.is_admin() else None)
 
 

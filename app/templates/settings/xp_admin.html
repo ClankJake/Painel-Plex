@@ -12,6 +12,8 @@
 </section>
 <section class="rounded-xl p-4 space-y-3 border dark:border-gray-700 text-sm" id="xp-admin"
     data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"
+    data-pending="{{ _('Na fila') }}" data-running="{{ _('Em andamento') }}" data-completed="{{ _('Concluída') }}"
+    data-failed="{{ _('Falhou') }}" data-errors="{{ _('Falhas') }}" data-changes="{{ _('Alterações') }}"
     data-confirm="{{ _('Confirma esta operação de XP?') }}" data-impact-label="{{ _('Usuários que mudariam de nível') }}">
 <h4 class="font-bold">{{ _('Manutenção') }}</h4>
 <div class="flex flex-wrap items-center gap-2">
@@ -31,7 +33,7 @@
 <output class="block" aria-live="polite" id="xp-task"></output>
 <button type="button" class="btn" data-refresh>{{ _('Atualizar tarefas e falhas') }}</button>
 {% include 'partials/xp.html' %}
-<div id="xp-admin-history"></div>
+
 </section>
 <details class="p-4 rounded-xl border dark:border-gray-700">
 <summary class="cursor-pointer font-bold">{{ _('Missões e sequência de atividade') }}</summary>

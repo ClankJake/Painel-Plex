@@ -131,8 +131,11 @@ async function render(mode, offset = 1, past = '') {
             const line = node('div', '', 'rounded-lg p-3 break-words '+(r.mine ? 'bg-indigo-100 dark:bg-indigo-900' : 'bg-gray-50 dark:bg-gray-900'));
             if (view === 'events') {
                 const label = find('option[value="'+r.type+'"]').textContent;
+                const parts = r.type === 'play' || r.type === 'ignored' ?
+                    [r.estimated && i.estimate,r.seconds+' s', i.base+' '+r.base,i.bonus+' '+r.bonus] : [];
+                parts.push(i.total+' '+r.total+' XP');
                 line.append(node('strong', [formatarDataHora(r.date),label,r.title,r.reason,r.season,r.flag].filter(Boolean).join(' · ')),
-                    node('p', [r.estimated && i.estimate,r.seconds+' s', r.base+' XP', '+'+r.bonus+' XP', '= '+r.total+' XP'].filter(Boolean).join(' · ')));
+                    node('p', parts.filter(Boolean).join(' · ')));
             } else if (view === 'archive') {
                 option(r);
                 const button = node('button', [r.name, formatarDataHora(r.end), r.participants+' '+i.participants,'→'].join(' · '), 'text-left font-semibold');
