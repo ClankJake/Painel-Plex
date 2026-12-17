@@ -61,7 +61,7 @@ def progress(c, counts, date):
             value = total['seconds']//60 if metric == 'minutes' else total[metric]
         yield dict(name=names[key], progress=value, goal=goal, reward=reward, done=value >= goal,
                    event_type='streak' if period == 'streak' else 'mission',
-                   key=digest([key, first.isoformat()]))
+                   code=key, start=first.isoformat(), key=digest([key, first.isoformat()]))
 
 
 def current(s, uid, c, now):
@@ -69,7 +69,8 @@ def current(s, uid, c, now):
         return []
     day = local(now).date()
     counts = activity(s, uid, day-timedelta(days=366), day+timedelta(days=1), c)
-    return list(progress(c, counts, day))
+    return [{k: m[k] for k in ('name', 'progress', 'goal', 'reward', 'done')}
+            for m in progress(c, counts, day)]
 
 
 def award(s, p, state, c, now, season, touched, version):
@@ -78,6 +79,11 @@ def award(s, p, state, c, now, season, touched, version):
     # Uma importação não concede anos de missões retroativas.
     start = max(min(touched), today - timedelta(hours=c.get('XP_LOOKBACK_HOURS', 48)+23))
     counts = activity(s, uid, start-timedelta(days=366), today+timedelta(days=1), c)
+    streaks = {}
+    for date, details in s.execute(select(E.occurred_at, E.details).where(
+            E.media_user_id == uid, E.event_type == 'streak', E.occurred_at >= midnight(start-timedelta(days=366)))
+            .order_by(E.occurred_at)):
+        streaks[(details or {}).get('code')] = local(date).date()
     for i in range((today-start).days+1):
         day = start + timedelta(days=i)
         if not counts[day]['seconds']:
@@ -96,6 +102,12 @@ def award(s, p, state, c, now, season, touched, version):
         for m in due:
             if m['key'] in known:
                 continue
+            if m['event_type'] == 'streak':
+                previous = streaks.get(m['code'])
+                if previous and (previous.isoformat() >= m['start'] or
+                                 (m['progress'] == 366 and (day-previous).days <= 366)):
+                    continue
+                streaks[m['code']] = day
             units = m['reward'] * UNIT
             if c.get('XP_PROTECT') and c.get('XP_MISSIONS_CAPPED', True):
                 units = cap(cap(units, c.get('XP_DAILY', 600), used), c.get('XP_DAILY_BONUS'), bonuses)
@@ -105,7 +117,8 @@ def award(s, p, state, c, now, season, touched, version):
             credit(p, state, units, units if active else 0)
             s.add(E(media_user_id=uid, source='xp', event_id=m['key'], event_type=m['event_type'],
                     occurred_at=at, bonus_units=units, total_units=units, season_units=units if active else 0,
-                    season_id=season.id if active and season else None, rule_version=version, reason=m['name']))
+                    season_id=season.id if active and season else None, rule_version=version, reason=m['name'],
+                    details={'code': m['code'], 'goal': m['goal']}))
             if state.synced_at and day == today and units:
                 notices.queue(s, c, p, m['event_type'].upper(), season, mission_name=m['name'], xp_reward=units//UNIT)
         s.flush()

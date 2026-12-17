@@ -19,8 +19,8 @@ def adjust(uid, amount, reason, token, c):
             raise ValueError
         if s.scalar(select(E.id).where(E.media_user_id == uid, E.event_id == key)):
             return False
-        active, _closed = seasons.reconcile(s, c, now)
         state = account(s, profile, now)
+        active, _closed = seasons.reconcile(s, c, now)
         units = amount * UNIT
         seasonal = max(units, -profile.xp * UNIT - state.remainder)
         credit(profile, state, units, seasonal)
@@ -56,12 +56,24 @@ def recalculate(uid, preview=True):
     return result
 
 
+def request_sync(uid, username):
+    """O HTTP só agenda. A mesma visita não cria trabalho em cada worker."""
+    payload = json.dumps(dict(action='sync', user=str(uid), username=username))
+    with transaction() as s:
+        state = s.get(XPAccount, str(uid))
+        if state and state.synced_at and state.synced_at > agora_utc() - timedelta(minutes=5):
+            return
+        if not s.scalar(select(Task.id).where(Task.name == 'xp_view', Task.payload == payload,
+                                               Task.status.in_(['pending', 'running']))):
+            s.add(Task(name='xp_view', payload=payload))
+
+
 def run_task():
     # A tomada da tarefa e a verificação da validade são atômicas. Uma
     # execução interrompida pode repetir os lotes sem duplicar o saldo.
     with transaction() as s:
         now = agora_utc()
-        task = s.scalar(select(Task).where(Task.name == 'xp', or_(Task.status == 'pending',
+        task = s.scalar(select(Task).where(Task.name.in_(['xp', 'xp_view']), or_(Task.status == 'pending',
             (Task.status == 'running') & (Task.started_at < now - timedelta(hours=2))))
             .order_by(Task.created_at).limit(1))
         if not task:
@@ -74,7 +86,11 @@ def run_task():
     failed = changed = done = 0
     result = {}
     try:
-        if action == 'close':
+        if task.name == 'xp_view':
+            if extensions.stats_manager.stats.sync_user_xp(uid, payload['username']) is None:
+                failed = 1
+            done = 1
+        elif action == 'close':
             seasons.reset(load_or_create_config(), True, payload['expected'])
             done = 1
         else:
@@ -105,5 +121,5 @@ def run_task():
                     break
     except Exception:
         failed += 1
-    manager.update_task(task.id, dict(progress_current=done, status='failed' if failed else 'completed',
+    manager.update_task(task.id, dict(progress_current=done, payload=None, status='failed' if failed else 'completed',
                         completed_at=agora_utc(), result=json.dumps(dict(result, failed=failed, changed=changed))))

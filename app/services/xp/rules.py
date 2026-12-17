@@ -16,6 +16,8 @@ def score(item, config):
     if config.get('XP_PROTECT') and not config.get('XP_PAUSES', True):
         seconds += max(0, int(item.get('paused_counter') or 0))
     percent = Decimal(str(item.get('percent_complete') or 0))
+    if not percent.is_finite() or percent < 0:
+        raise ValueError('Conclusão inválida')
     completed = percent >= config.get('XP_COMPLETION_THRESHOLD_PERCENT', 90)
     base = int(rate * 1000000 * seconds)
     bonus = config.get('XP_BONUS_PER_COMPLETED_ITEM', 20)
@@ -48,13 +50,14 @@ class Rules:
         self.used, self.bonus, self.count = self.s.execute(select(
             func.coalesce(func.sum(E.total_units), 0), func.coalesce(func.sum(E.bonus_units), 0),
             func.count(E.id)).where(self.owner, E.occurred_at >= start, E.occurred_at < end,
-                                    E.event_type == 'play')).one()
+                                    E.event_type.in_(['play', 'mission', 'streak'] if
+                                        self.c.get('XP_MISSIONS_CAPPED', True) else ['play']))).one()
 
     def exclude(self, item, seconds):
         c, p = self.c, self.p
         libraries = {str(item.get(k) or '') for k in ('library', 'section_id', 'library_name')}
         included = choices(c, 'XP_LIBRARIES')
-        if included and not libraries & included or libraries & choices(c, 'XP_SKIP_LIBRARIES'):
+        if (included and not libraries & included) or (self.enabled and libraries & choices(c, 'XP_SKIP_LIBRARIES')):
             return 'library'
         if {p.media_user_id, p.username} & choices(c, 'XP_SKIP_USERS'):
             return 'user'
@@ -64,7 +67,8 @@ class Rules:
             if c.get('XP_SKIP_TESTS') and p.trial_end_date and not p.expiration_date:
                 return 'trial'
             minimum = c.get('XP_MINUTES', 5) * 60
-            runtime = int(item.get('runtime') or item.get('media_duration') or 0)
+            runtime = int(item.get('runtime') or item.get('media_duration') or
+                          (seconds if item.get('estimated') else 0))
             if seconds < min(minimum, runtime or minimum):
                 return 'minimum'
         if not seconds:
@@ -126,12 +130,12 @@ class Rules:
                 bonus += c.get('XP_FIRST', 10) * UNIT
                 details['first'] = True
         if self.enabled:
-            if key:
-                self.items.setdefault(key, []).append((at, bonus))
             original = base + bonus
             base = cap(base, c.get('XP_DAILY', 600), self.used)
             bonus = cap(bonus, c.get('XP_DAILY_BONUS'), self.bonus)
             bonus = cap(bonus, c.get('XP_DAILY', 600), self.used + base)
+            if key:
+                self.items.setdefault(key, []).append((at, bonus))
             if base + bonus < original:
                 details['limit'] = True
         if self.watch:

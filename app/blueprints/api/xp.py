@@ -19,6 +19,12 @@ from ...xp_settings import levels, clean
 xp_bp = Blueprint('xp', __name__)
 
 
+@xp_bp.before_request
+def same_origin():
+    if request.method == 'POST' and (not request.is_json or request.headers.get('Sec-Fetch-Site') == 'cross-site'):
+        abort(403)
+
+
 @xp_bp.after_request
 def private(response):
     response.headers['Cache-Control'] = 'private, no-store'
@@ -65,7 +71,7 @@ def impact():
     data = request.get_json()
     try:
         table = levels(data['levels'])
-        if not table:
+        if not table or type(data.get('seasonal',False)) is not bool or not str(data.get('xp')).isdigit():
             raise ValueError
         c = load_or_create_config()
         seasonal = data.get('seasonal') is True
@@ -88,6 +94,8 @@ def maintain():
         return jsonify(success=False, message=_('Confirme a operação.')), 400
     action = data.get('action')
     uid = data.get('user') or None
+    if not isinstance(data.get('user', ''), str) and data.get('user') is not None:
+        abort(400)
     if uid and (not isinstance(uid, str) or not db.session.get(P, uid)):
         abort(404)
     try:
@@ -101,8 +109,8 @@ def maintain():
                 audit.registar('xp.adjust', 'user', uid, {'amount': amount, 'event': token})
             return jsonify(success=True, message=_('Ajuste registrado.'))
         if action in ('sync', 'preview', 'recalculate', 'close'):
-            expected = data.get('expected')
-            if action == 'close' and type(expected) is not int:
+            expected = data.get('expected') if action == 'close' else None
+            if action == 'close' and (type(expected) is not int or expected < 0):
                 raise ValueError
             task = extensions.data_manager.create_task('xp', dict(action=action, user=uid, expected=expected))
             audit.registar(f'xp.{action}', 'task', task['id'], {'user': uid})

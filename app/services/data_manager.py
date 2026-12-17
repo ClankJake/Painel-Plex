@@ -1067,18 +1067,12 @@ class DataManager:
         consulta = self._pagamento_confirmado(media_user_id, assinatura_paga=assinatura_paga)
         return bool(db.session.scalar(select(consulta)))
 
-    @db_transaction
     def reset_all_users_xp(self):
-        """
-        Repõe a zero o XP da temporada atual de TODOS os utilizadores, preservando
-        o 'lifetime_xp' (XP acumulado de sempre) e o 'xp_last_sync_at' — este último
-        é essencial: se fosse limpo, a próxima sincronização reprocessaria todo o
-        histórico do Tautulli desde o início e o XP voltaria imediatamente ao valor
-        anterior, anulando o reset.
-
-        Devolve o número de utilizadores afetados.
-        """
-        affected = UserProfile.query.update({UserProfile.xp: 0}, synchronize_session=False)
+        """Compatibilidade com chamadas antigas, inclusive frações e histórico."""
+        from ..config import load_or_create_config
+        from .xp.seasons import reset
+        affected = UserProfile.query.count()
+        reset(load_or_create_config(), force=True)
         return affected
 
     def get_private_user_ids(self):

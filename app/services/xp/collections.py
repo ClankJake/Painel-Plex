@@ -1,5 +1,6 @@
 """Uma coleção exige o catálogo completo e uma conclusão por episódio."""
 from functools import lru_cache
+import json
 from sqlalchemy import select
 
 from ...models import XPEvent as E
@@ -33,42 +34,61 @@ def catalog(plex, jellyfin):
     return fetch
 
 
+class Manifests:
+    """Catálogo temporário em disco, com cache limitado às últimas consultas."""
+    def __init__(self, db):
+        self.db = db
+        self.db.execute('CREATE TABLE catalog (series TEXT PRIMARY KEY, data TEXT)')
+        self.get = lru_cache(maxsize=16)(self._read)
+
+    def load(self, series, fetch):
+        if not self.db.execute('SELECT 1 FROM catalog WHERE series=?', (series,)).fetchone():
+            self.db.execute('INSERT INTO catalog VALUES (?,?)', (series, json.dumps(fetch(series))))
+
+    def _read(self, series):
+        row = self.db.execute('SELECT data FROM catalog WHERE series=?', (series,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+
 class Collections:
     def __init__(self, s, uid, manifests):
         self.s, self.uid, self.manifests = s, uid, manifests
         self.pending = set()
-        self.seen = set()
+        self.missing = lru_cache(maxsize=16)(self._missing)
+
+    def _missing(self, series):
+        manifest = self.manifests.get(series)
+        if not manifest:
+            return {}, {}
+        episodes = dict(manifest['episodes'])
+        previous = set()
+        keys = list(episodes)
+        for i in range(0, len(keys), 400):
+            previous.update(self.s.scalars(select(E.rating_key).distinct().where(
+                E.media_user_id == self.uid, E.completed.is_(True), E.estimated.is_(False),
+                E.rating_key.in_(keys[i:i+400]))))
+        groups = {}
+        for k in set(episodes) - previous - self.pending:
+            groups.setdefault(('season', episodes[k]), set()).add(k)
+            if manifest.get('ended'):
+                groups.setdefault(('series', series), set()).add(k)
+        return episodes, groups
 
     def completed(self, item):
         key = str(item.get('rating_key') or '')
         series = str(item.get('grandparent_rating_key') or '')
-        manifest = self.manifests.get(series)
-        if not key or not manifest:
+        if not key or not series:
             return {}
-        episodes = dict(manifest['episodes'])
+        episodes, groups = self.missing(series)
         season = episodes.get(key)
         if not season:
             return {}
         self.pending.add(key)
         result = {}
-        for kind, group, ids in [
-                ('season', season, {k for k, v in episodes.items() if v == season}),
-                ('series', series, set(episodes) if manifest.get('ended') else set())]:
-            marker = digest([kind, group])
-            if not ids or marker in self.seen:
-                continue
-            self.seen.add(marker)
-            # Cache limitado ao bloco. Eventos anteriores vêm do índice por conteúdo.
-            previous = set()
-            keys = list(ids)
-            for i in range(0, len(keys), 400):
-                previous.update(self.s.scalars(select(E.rating_key).where(
-                    E.media_user_id == self.uid, E.completed.is_(True), E.estimated.is_(False),
-                    E.rating_key.in_(keys[i:i+400]))))
-            if previous >= ids:
-                continue
-            if (previous | self.pending) >= ids:
-                result[kind] = marker
-            else:
-                self.seen.discard(marker)
+        for kind, group in [('season', season), ('series', series)]:
+            remaining = groups.get((kind, group))
+            if remaining and key in remaining:
+                remaining.remove(key)
+                if not remaining:
+                    result[kind] = digest([kind, group])
         return result

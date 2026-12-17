@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from ... import extensions as ext
 from ...config import load_or_create_config
-from ...models import Task, UserProfile, agora_utc
+from ...models import Task, UserProfile, TelegramVinculo, agora_utc
 from ...xp_settings import CHANNELS, DEFAULTS, VARIABLES
 
 
@@ -57,6 +57,8 @@ def deliver():
             data = json.loads(task.payload)
             uid, text = data['uid'], data['text']
             profile = s.get(UserProfile, uid)
+            link = s.get(TelegramVinculo, uid)
+            chat = (link.chat_id if link else None) or (profile.telegram_user if profile else None)
         failed = False
         if profile:
             for channel in set(data['channels']) & set(enabled(c, data['kind'])):
@@ -64,8 +66,8 @@ def deliver():
                     if channel == 'INTERNAL':
                         ext.data_manager.create_notification(message=text, category='success',
                                                              link='/statistics', media_user_id=uid)
-                    elif channel == 'TELEGRAM' and profile.telegram_user and c.get('TELEGRAM_ENABLED'):
-                        ext.notifier_manager._send_telegram_notification(html.escape(text), profile.telegram_user,
+                    elif channel == 'TELEGRAM' and chat and c.get('TELEGRAM_ENABLED'):
+                        ext.notifier_manager._send_telegram_notification(html.escape(text), chat,
                                                                          task.id, config=c)
                     elif channel == 'WHATSAPP' and c.get('WHATSAPP_ENABLED') and profile.phone_number:
                         ext.notifier_manager._send_whatsapp_notification(profile.phone_number, text, task.id, c)

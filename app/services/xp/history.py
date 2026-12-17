@@ -55,14 +55,14 @@ def pages(api, uid, after, source):
 def history(api, uid, since, config):
     # Congela a escolha durante a paginação, inclusive se o administrador
     # trocar a fonte no meio da leitura.
-    plex = None
-    if hasattr(api, 'externa_ativa'):
-        plex = getattr(api.servidor, '_plex', None)
+    plex = native = None
+    if hasattr(type(api), 'externa_ativa'):
+        native = api.servidor
+        plex = getattr(native, '_plex', None)
         choice = config.get('XP_SOURCE', 'auto')
         api = {'plex': api.servidor, 'tautulli': api.externa}.get(choice, api._fonte)
-    source = api.xp_source() if hasattr(api, 'xp_source') else 'tautulli'
-    from .collections import catalog
-    manifests = {}
+    source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'
+    from .collections import catalog, Manifests
     fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
     after = None
     if since:
@@ -71,13 +71,25 @@ def history(api, uid, since, config):
     # Arquivo temporário privado, removido ao fechar. A ordenação e a chave
     # única não precisam manter o histórico inteiro na memória do worker.
     with closing(sqlite3.connect('')) as stage:
+        manifests = Manifests(stage)
         stage.execute('CREATE TABLE plays (ts REAL, key TEXT PRIMARY KEY, payload TEXT)')
         stage.execute('CREATE INDEX chronology ON plays(ts,key)')
         for rows in pages(api, uid, after, source):
+            if source == 'tautulli' and plex and (config.get('XP_BALANCED') or config.get('XP_PROTECT')):
+                # O histórico informa os segundos vistos, não o tamanho do item.
+                keys = [str(r.get('rating_key')) for r in rows if r.get('media_type') == 'episode'
+                        and not r.get('runtime') and str(r.get('rating_key')).isdigit()]
+                if keys:
+                    # O cliente nativo já faz a busca de metadados em blocos.
+                    info = native._detalhes(keys)
+                    for item in rows:
+                        length = info.get(str(item.get('rating_key')), {}).get('duracao')
+                        if length:
+                            item['runtime'] = length
             for item in rows:
                 ts = Decimal(str(item['date']))
                 seconds = Decimal(str(item['duration']))
-                if not (0 < ts < 253402300800 and 0 <= seconds <= 31_536_000):
+                if seconds != int(seconds) or not (0 < ts < 253402300800 and 0 <= seconds <= 31_536_000):
                     raise ValueError('Reprodução inválida')
                 if source == 'tautulli' and item.get('user_id') is not None and str(item['user_id']) != str(uid):
                     raise ValueError('Usuário incorreto')
@@ -85,14 +97,12 @@ def history(api, uid, since, config):
                 if ((config.get('XP_BALANCED') or config.get('XP_MISSIONS')) and
                         item.get('media_type') == 'episode' and not item.get('estimated')):
                     series = str(item.get('grandparent_rating_key') or '')
-                    if series and series not in manifests:
-                        manifests[series] = fetch(series)
+                    if series:
+                        manifests.load(series, fetch)
                 try:
                     stage.execute('INSERT INTO plays VALUES (?,?,?)', (float(ts), key, json.dumps(item, allow_nan=False)))
                 except sqlite3.IntegrityError:
                     # Um deslocamento que repete uma linha pode ter pulado outra.
-                    if stage.execute('SELECT 1 FROM plays WHERE key=?', (key,)).fetchone():
-                        raise ValueError('Página repetida ou sobreposta') from None
-                    raise
+                    raise ValueError('Página repetida ou sobreposta') from None
         cursor = stage.execute('SELECT ts,key,payload FROM plays ORDER BY ts,key')
         yield source, cursor, manifests

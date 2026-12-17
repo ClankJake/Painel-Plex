@@ -3,7 +3,7 @@ import json
 import logging
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from .rules import Rules, score
+from .rules import Rules
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
@@ -41,6 +41,7 @@ def account(session, profile, now):
             state.cutoff = state.cutoff or now.replace(tzinfo=timezone.utc).timestamp()
             session.add(XPEvent(media_user_id=uid, source='migration', event_id='opening',
                                 event_type='opening', total_units=profile.lifetime_xp * UNIT,
+                                season_id=session.scalar(select(XPSeason.id).where(XPSeason.active == 1)),
                                 season_units=profile.xp * UNIT, occurred_at=now, rule_version='legacy'))
         session.flush()
     return state
@@ -68,7 +69,8 @@ def invalidate():
 
 def apply(session, profile, state, source, cursor, config, now, manifests):
     uid = profile.media_user_id
-    active, closed = seasons.reconcile(session, config, now)
+    active, _closed = seasons.reconcile(session, config, max(now, state.synced_at or now))
+    custom = config.get('XP_RESET_ENABLED') and config.get('XP_SEASON_MODE') in ('manual', 'custom')
     past = session.scalars(select(XPSeason).where(XPSeason.status == 'closed')).all() if active or config.get('XP_RESET_ENABLED') else []
     last = profile.xp_last_sync_at or 0
     if state.source and state.source != source:
@@ -91,20 +93,21 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
         rules.collections = Collections(session, uid, manifests)
         for at, key, item in batch:
             ts = float(item['date'])
-            if ts > now.replace(tzinfo=timezone.utc).timestamp() + 300:
+            if ts > now.replace(tzinfo=timezone.utc).timestamp():
                 raise ValueError('Data futura')
             if item.get('state') in ('playing', 'paused', 'buffering'):
-                continue
+                raise ValueError('Sessão ainda em andamento')
             last = max(last, ts)
             seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
-            if config.get('XP_MISSIONS') and not reason and not item.get('estimated'):
+            if (config.get('XP_MISSIONS') and not reason and not item.get('estimated')
+                    and ts >= config.get('XP_MISSIONS_SINCE', 0)):
                 details['missions'] = True
                 touched.add(seasons.local(at).date())
             total = base + bonus
             season = active
             if not active or at < active.start_date:
                 season = next((x for x in past if x.start_date <= at < x.end_date), None)
-            current = season is active if active else not config.get('XP_RESET_ENABLED')
+            current = season is active if active else not custom
             credit(profile, state, total, total if current else 0)
             events.append(dict(media_user_id=uid, event_id=key, source=source,
                                event_type='ignored' if reason else 'play', reason=reason, details=details,
@@ -124,7 +127,7 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
     if state.synced_at or profile.xp_last_sync_at:
         from .notices import levels
         levels(session, config, profile, before, active)
-    state.synced_at, state.failure = now, None
+    state.synced_at, state.failure = max(state.synced_at or now, now), None
     profile.xp_last_sync_at = max(last, now.replace(tzinfo=timezone.utc).timestamp())
 
 
@@ -133,9 +136,14 @@ def sync(api, manager, uid, username, config):
     now = agora_utc()
     with Session(extensions.db.engine) as read:
         profile = read.get(UserProfile, uid)
+        if profile and profile.media_server_type and config.get('MEDIA_SERVER_TYPE') and (
+                profile.media_server_type.lower() != config['MEDIA_SERVER_TYPE'].lower()):
+            return None
         if not profile and (not username or read.get(ExclusaoDePerfil, uid)):
             return None
         last = profile.xp_last_sync_at if profile else None
+        if profile and not last and (profile.xp or profile.lifetime_xp):
+            last = now.replace(tzinfo=timezone.utc).timestamp()
         existed = bool(profile)
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
     with history(api, uid, since, config) as (source, cursor, manifests), transaction() as session:
@@ -148,10 +156,14 @@ def sync(api, manager, uid, username, config):
             session.add(profile)
             session.flush()
         state = account(session, profile, now)
-        if state.synced_at and state.synced_at >= now:
+        if state.synced_at and state.synced_at > now and state.source != source:
             return profile.xp
+        previous = profile.xp, profile.lifetime_xp
         apply(session, profile, state, source, cursor, config, now, manifests)
-    invalidate()
+    if not existed or previous != (profile.xp, profile.lifetime_xp):
+        invalidate()
+    else:
+        extensions.db.session.expire_all()
     return profile.xp
 
 

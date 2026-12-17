@@ -436,6 +436,7 @@ def load_or_create_config():
             _set_default("ACHIEVEMENT_PIONEER_SILVER", 5)
             _set_default("ACHIEVEMENT_PIONEER_GOLD", 15)
             _set_default("ACHIEVEMENT_PIONEER_WINDOW_HOURS", 48)
+            _set_default('XP_SEASON_LEVEL_TABLE', config.get('XP_LEVEL_TABLE') or [])
             for key, value in XP_DEFAULTS.items():
                 _set_default(key, value)
             _set_default("XP_PER_MINUTE_WATCHED", 1.0)

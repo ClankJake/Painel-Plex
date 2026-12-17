@@ -149,23 +149,38 @@ class JellyfinStatsApi:
     def xp_source(self):
         if not self.is_configured:
             raise ValueError("Jellyfin indisponível")
-        return 'reporting' if self.plugin and self.plugin.esta_disponivel() else 'jellyfin'
+        from .plugins import plugin_instalado
+        from .playback_reporting import ID_DO_PLUGIN, NOME_DO_PLUGIN
+        available = plugin_instalado(self._conn, ID_DO_PLUGIN, NOME_DO_PLUGIN,
+                                     'jellyfin_playback_reporting', incerto=None)
+        if available is None:
+            raise ValueError("Não foi possível confirmar o Playback Reporting")
+        return 'reporting' if available else 'jellyfin'
 
     def xp_page(self, source, user_id, start, length, after=None):
         if source == 'reporting':
             plays = self._do_plugin(self._para_data(after), user_id, page=(start, length))
             if plays is None:
                 raise ValueError("Playback Reporting indisponível")
-            return {'data': self._traduzir(plays)}
+            rows = self._traduzir(plays, strict=True)
+            for row in rows:
+                if not row['runtime']:
+                    row['percent_complete'] = 0
+            return {'data': rows}
         data = self._conn.api.get('/Items', params={
             'userId': user_id, 'Recursive': 'true', 'IncludeItemTypes': ','.join(TIPOS),
             'Filters': 'IsPlayed', 'SortBy': 'DatePlayed,SortName', 'SortOrder': 'Descending',
             'Fields': CAMPOS, 'Limit': length, 'StartIndex': start})
         rows = []
+        if not isinstance(data['Items'], list) or (len(data['Items']) < length and
+                start + len(data['Items']) < int(data.get('TotalRecordCount', 0))):
+            raise ValueError("Página do Jellyfin incompleta")
         for item in data['Items']:
             when = self._data_iso(item['UserData']['LastPlayedDate'])
             if after and when < self._para_data(after):
                 break
+            if not when or not item.get('RunTimeTicks'):
+                raise ValueError('Item sem data ou duração')
             rows.append(dict(date=_epoch(when), duration=int(item['RunTimeTicks']) // 10_000_000,
                              media_type=item['Type'].lower(), title=item.get('Name'), rating_key=item['Id'],
                              percent_complete=100, estimated=True))
@@ -237,6 +252,8 @@ class JellyfinStatsApi:
             # e "zero linhas" aqui lê-se como "nunca viu nada".
             condicao = condicao_de_utilizador(user_id)
             if not condicao:
+                if page:
+                    raise ValueError("Identidade inválida")
                 return []
             condicoes.append(condicao)
 
@@ -255,7 +272,7 @@ class JellyfinStatsApi:
         for linha in linhas:
             (data, dono, item_id, tipo, nome, cliente, aparelho, segundos) = (list(linha) + [None] * 8)[:8]
             quando = _data_do_plugin(data)
-            if page and (not quando or not item_id or chave_de(dono) != chave_de(user_id) or segundos is None):
+            if page and (not str(segundos).isdigit() or not quando or not item_id or chave_de(dono) != chave_de(user_id) or segundos is None):
                 raise ValueError("Reprodução incompleta")
             if quando is None:
                 continue
@@ -348,13 +365,13 @@ class JellyfinStatsApi:
         alvo = chave_de(user_id)
         return {alvo: nomes.get(alvo, '')} if alvo else {}
 
-    def _traduzir(self, reproducoes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _traduzir(self, reproducoes: List[Dict[str, Any]], *, strict=False) -> List[Dict[str, Any]]:
         """As reproduções na forma que a agregação do painel consome."""
         if not reproducoes:
             return []
 
-        nomes = self._utilizadores()
-        detalhes = self._detalhes([r['item_id'] for r in reproducoes if not r.get('item')])
+        nomes = {} if strict else self._utilizadores()
+        detalhes = self._detalhes([r['item_id'] for r in reproducoes if not r.get('item')], strict=strict)
 
         linhas = []
         for reproducao in reproducoes:
@@ -402,7 +419,7 @@ class JellyfinStatsApi:
             return texto.split(' - ', 1)[0]
         return texto
 
-    def _detalhes(self, ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    def _detalhes(self, ids: List[str], *, strict=False) -> Dict[str, Dict[str, Any]]:
         """Os metadados dos itens, numa chamada só.
 
         O plugin guarda o id e pouco mais: os géneros, o ano e a capa vêm daqui.
@@ -422,8 +439,12 @@ class JellyfinStatsApi:
                     'ids': bloco, 'Fields': CAMPOS, 'Recursive': 'true',
                 }) or {}
             except Exception as e:
+                if strict:
+                    raise
                 logger.debug(f"Não foi possível obter os metadados de {len(bloco)} itens: {describe(e)}")
                 continue
+            if strict and not isinstance(resposta.get('Items'), list):
+                raise ValueError('Metadados incompletos')
             for item in (resposta.get('Items') or []):
                 detalhes[str(item.get('Id'))] = item
         return detalhes

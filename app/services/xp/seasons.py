@@ -44,7 +44,7 @@ def bounds(c, now):
         start, end = (datetime.fromisoformat(c[k]).replace(tzinfo=zone()).astimezone(timezone.utc).replace(tzinfo=None)
                       if c.get(k) else None for k in ('XP_START', 'XP_END'))
         if mode == 'manual':
-            return start or now, None
+            return (start or now, None) if not start or start <= now else None
         return (start, end) if start and end and start <= now < end else None
     year = local(now).year
     dates = [midnight(datetime(y, m, 1).date()) for y in range(year - 1, year + 2) for m in months(c)]
@@ -97,6 +97,7 @@ def reconcile(s, c, now, force=False, expected=None):
         raise ValueError('Temporada alterada')
     if not active and not interval and not force:
         return None, []
+    opening = not active
     if not active:
         start, end = interval or (datetime(1970, 1, 1), None)
         last_end = s.scalar(select(func.max(XPSeason.end_date)).where(XPSeason.status == 'closed'))
@@ -109,25 +110,31 @@ def reconcile(s, c, now, force=False, expected=None):
                   XPEvent.season_units != 0).values(season_id=active.id))
     closed = []
     if not c.get('XP_RESET_ENABLED') and not force:
+        active.status = 'paused'
+        active.end_date = None
+        return active, closed
+    if not interval and c.get('XP_SEASON_MODE','months') == 'months' and not force:
         active.end_date = None
         return active, closed
     if interval and c.get('XP_SEASON_MODE') == 'manual':
         active.end_date = None
     while force or (active.end_date and active.end_date <= now):
-        end = now if force else active.end_date
+        # Um botão antigo não pode encerrar o ciclo que acaba de começar.
+        end = min(now, active.end_date or now) if force else active.end_date
         if end <= active.start_date:
             raise ValueError('Intervalo inválido')
         close(s, active, end, now, c)
         closed.append(active)
         following = bounds(c, end)
-        if not following and c.get('XP_SEASON_MODE') == 'custom' and not force:
+        if not following and c.get('XP_SEASON_MODE') == 'custom':
             return None, closed
         active = new(s, c, end, following[1] if following else None)
         force = False
-    if closed and interval and notices.enabled(c, 'START'):
+    if (closed or (opening and now - active.start_date < timedelta(days=1))) and interval and notices.enabled(c, 'START'):
         for profile in s.scalars(select(UserProfile).where(UserProfile.status == 'active')):
             notices.queue(s, c, profile, 'START', active)
     if interval:
+        active.status = 'active'
         active.end_date = interval[1]
         if c.get('XP_SEASON_NAME'):
             active.name = c['XP_SEASON_NAME']

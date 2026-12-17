@@ -138,6 +138,8 @@ class PlexStatsApi:
         if not self.is_configured or not conta:
             raise ValueError("Conta Plex indisponível")
         entradas, total = self._history.entradas(conta, start, length, strict=True)
+        if len(entradas) < length and start + len(entradas) < total:
+            raise ValueError("Página do Plex incompleta")
         linhas = self._traduzir(entradas)
         for linha, entrada in zip(linhas, entradas):
             linha.update(estimated=True, history_id=entrada.attrib.get('historyKey'),

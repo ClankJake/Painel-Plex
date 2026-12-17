@@ -344,6 +344,9 @@ def _handle_settings():
             xp_changes = validate(new_data, old_config)
         except (ValueError, TypeError, OverflowError):
             return jsonify(success=False, message=_('Confira os níveis, períodos e valores de XP.')), 400
+        if xp_changes.get('XP_MISSIONS') and not old_config.get('XP_MISSIONS'):
+            from time import time
+            config_to_update['XP_MISSIONS_SINCE'] = int(time())
         config_to_update.update(xp_changes)
         fields_to_update = [
             'APP_TITLE', 'LOG_LEVEL', 'DAYS_TO_REMOVE_BLOCKED_USER',
@@ -679,7 +682,8 @@ def _handle_settings():
     config_to_send['XP_LEVEL_TABLE'] = normalize_level_table(config_to_send.get('XP_LEVEL_TABLE'))
 
     from ...services.tautulli.stats_handler import get_default_level_table, extended_levels
-    config_to_send['XP_SEASON_LEVEL_TABLE'] = config_to_send.get('XP_SEASON_LEVEL_TABLE') or config_to_send['XP_LEVEL_TABLE']
+    config_to_send['XP_SEASON_LEVEL_TABLE'] = normalize_level_table(
+        config_to_send.get('XP_SEASON_LEVEL_TABLE') or config_to_send['XP_LEVEL_TABLE'])
     config_to_send['xp_presets'] = [get_default_level_table(), extended_levels()]
     return jsonify(config_to_send)
 
