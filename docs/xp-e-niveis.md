@@ -88,7 +88,7 @@ sha256sum "$backup" > "$backup.sha256"
 echo "$backup"
 ```
 
-Se uma etapa falhar, interrompa a atualização. A pasta completa inclui `config.json`, `app_data.db`, `scheduler_jobs.db` e eventuais arquivos auxiliares do SQLite. Com a cópia verificada, crie o arquivo de sobreposição e inicie uma única instância. O `run.py` aplica as migrations na inicialização.
+Se uma etapa falhar, interrompa a atualização. A pasta completa inclui `config.json`, `app_data.db`, `scheduler_jobs.db` e eventuais arquivos auxiliares do SQLite. Com a cópia verificada, crie o arquivo de sobreposição e inicie uma única instância. No Docker, o comando de entrada executa `flask db upgrade` antes de iniciar o Gunicorn. Na execução direta, `python run.py` também aguarda o sucesso da migração. O agendador só inicia no servidor configurado ou ao concluir o assistente.
 
 ```bash
 cat > compose.xp.yml <<'YAML'
@@ -102,12 +102,19 @@ docker compose -f docker-compose.yml -f compose.xp.yml exec -T painel-plex pytho
 import sqlite3
 db = sqlite3.connect("file:/app/config/app_data.db?mode=ro", uri=True)
 print(db.execute("SELECT version_num FROM alembic_version").fetchall())
+print(db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'xp_*' ORDER BY name").fetchall())
 print(db.execute("PRAGMA quick_check").fetchall())
 print(db.execute("SELECT count(*) FROM xp_events WHERE event_type='opening'").fetchone())
 PY
 ```
 
 Espere a revisão `924cf02a1d71` nesta versão e o resultado `ok`. Compare alguns saldos com a cópia anterior e simule o recálculo. Verifique as tarefas antes de ativar as opções novas. Continue usando os dois arquivos de Compose ou atualize a imagem no arquivo principal após a validação.
+
+### Erro de calendário durante a atualização
+
+Se o log mostrar `no such table: xp_seasons` durante uma atualização, o calendário pode ter consultado a tabela antes de o Alembic criá-la. A consulta que falhou não altera saldos. Verifique o resultado da migração com os comandos acima. As quatro tabelas esperadas são `xp_accounts`, `xp_events`, `xp_results` e `xp_seasons`.
+
+Se a revisão estiver correta, as tabelas existirem e o erro não se repetir no servidor, não é preciso recalcular XP nem restaurar o backup. Se faltar uma tabela ou o erro voltar, confira o volume montado em `/app/config` e o primeiro erro do Alembic nos logs de inicialização. Preserve uma cópia dos dados antes de intervir. Não crie tabelas à mão nem altere a revisão registrada pelo Alembic.
 
 ### Recuperação
 

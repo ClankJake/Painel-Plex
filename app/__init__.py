@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from tzlocal import get_localzone_name
 
+from click import get_current_context
+from flask.cli import FlaskGroup
 from flask import Flask, request, redirect, url_for, session, jsonify, render_template, send_from_directory, has_request_context
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_login import current_user
@@ -298,6 +300,17 @@ def _fonte_de_estatisticas(tipo_de_servidor):
     return FonteDeEstatisticasDoPlex(lambda: extensions.media_server)
 
 
+def _comando_de_gestao():
+    """O Flask carrega a fábrica para descobrir comandos, antes de executar o Alembic."""
+    ctx = get_current_context(silent=True)
+    if ctx is None:
+        return False
+    root = ctx.find_root()
+    # Durante a descoberta de 'db', invoked_subcommand ainda pode ser None.
+    # 'flask run' é o único comando que precisa iniciar o agendador.
+    return isinstance(root.command, FlaskGroup) and root.invoked_subcommand != 'run'
+
+
 def create_app() -> Flask:
     """
     Cria e configura a instância principal da aplicação Flask (Application Factory).
@@ -485,7 +498,8 @@ def create_app() -> Flask:
     # o assistente de instalação possa arrancar o agendador no fim, sem reiniciar.
     _configure_scheduler()
 
-    if is_configured():
+    # As tarefas imediatas e as persistidas precisam do esquema já migrado.
+    if not _comando_de_gestao() and is_configured():
         start_background_services(app)
 
     # ==========================================

@@ -22,7 +22,11 @@ os.makedirs(IMAGE_CACHE_DIR, exist_ok=True)
 
 # Carrega a configuração antes de criar a aplicação
 config = load_or_create_config()
-app = create_app()
+
+# O Gunicorn importa run:app depois do upgrade do contêiner. Na execução
+# direta, só podemos criar o app e iniciar suas tarefas após o upgrade abaixo.
+if __name__ != '__main__':
+    app = create_app()
 
 def run_db_upgrade():
     """Executa o comando 'flask db upgrade' para garantir que a base de dados está atualizada."""
@@ -67,6 +71,7 @@ if __name__ == '__main__':
     # Executa a migração da base de dados antes de iniciar o servidor.
     # A aplicação só irá iniciar se a migração for bem-sucedida.
     if run_db_upgrade():
+        app = create_app()
         # Obtém o host e a porta do ficheiro de configuração
         host = config.get('APP_HOST', '0.0.0.0')
         port = int(config.get('APP_PORT', 5000))
@@ -86,3 +91,4 @@ if __name__ == '__main__':
 
     else:
         logging.critical("A aplicação não será iniciada devido a uma falha na migração da base de dados.")
+        sys.exit(1)
