@@ -92,6 +92,8 @@ def close(s, season, end, now, c):
 
 def reconcile(s, c, now, force=False, expected=None):
     active = s.scalar(select(XPSeason).where(XPSeason.active == 1))
+    if not c.get('XP_ENABLED', True) and not force:
+        return active, []
     interval = bounds(c, now)
     if expected is not None and expected != (active.id if active else 0):
         raise ValueError('Temporada alterada')
@@ -155,6 +157,8 @@ def reset(c, force=False, expected=None):
         active, closed = reconcile(s, c, agora_utc(), force, expected)
     if closed:
         invalidate()
+    else:
+        db.session.expire_all()
     return dict(success=True, reset=bool(closed), affected_users=sum(x.participants for x in closed),
                 message=_('Temporada encerrada.') if closed else _('Temporada em dia.'))
 

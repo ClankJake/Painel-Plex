@@ -261,7 +261,7 @@ class JellyfinStatsApi:
         if page:
             ordem = f"DateCreated ASC, rowid ASC LIMIT {int(page[1])} OFFSET {int(page[0])}"
         linhas = self.plugin._consultar(
-            "SELECT DateCreated, UserId, ItemId, ItemType, ItemName, ClientName, DeviceName, PlayDuration "
+            f"SELECT DateCreated, UserId, ItemId, ItemType, ItemName, ClientName, DeviceName, PlayDuration{', rowid' if page else ''} "
             f"FROM PlaybackActivity WHERE {' AND '.join(condicoes)} "
             f"ORDER BY {ordem}"
         )
@@ -278,6 +278,8 @@ class JellyfinStatsApi:
                 continue
             reproducoes.append({
                 'quando': quando,
+                # O SQLite pode reutilizar rowid ao eliminar o último registro.
+                'history_id': f'{linha[8]}:{item_id}:{data}' if page and len(linha) > 8 and linha[8] else None,
                 'user_id': chave_de(dono),
                 'item_id': str(item_id or ''),
                 'tipo': tipo,
@@ -382,8 +384,8 @@ class JellyfinStatsApi:
             linhas.append({
                 'date': _epoch(reproducao['quando']),
                 'duration': reproducao['segundos'],
-                'runtime': duracao_item,
-                'started': reproducao['quando'].isoformat(),
+                **({'runtime': duracao_item, 'started': reproducao['quando'].isoformat(),
+                    'history_id': reproducao.get('history_id')} if strict else {}),
                 'media_type': 'episode' if episodio else 'movie',
                 'title': item.get('Name') or self._titulo_gravado(reproducao),
                 'grandparent_title': item.get('SeriesName') or '',

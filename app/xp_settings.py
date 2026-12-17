@@ -28,7 +28,7 @@ def clean(value, size):
 
 
 def levels(rows):
-    if not isinstance(rows, list) or len(rows) > 100:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise ValueError
     result = []
     seen = set()

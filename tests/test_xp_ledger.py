@@ -417,3 +417,40 @@ def test_falha_ao_detectar_plugin_nao_troca_a_fonte(setup, monkeypatch):
     with pytest.raises(ValueError):
         sync(setup,api,uid=GUID)
     assert not XPEvent.query.count()
+
+
+def test_ajuste_previo_nao_impede_primeira_importacao(setup):
+    setup.set_user_profile('2', dict(username='ana'))
+    maintenance.adjust('2', 5, 'Saldo de boas-vindas', uuid.uuid4().hex, {})
+    api = History([play(at=TS-864000)])
+    assert sync(setup, api) == 6
+    assert 'after' not in api.calls[0]
+    assert maintenance.recalculate('2')['after'] == 6
+
+
+def test_jellyfin_dois_registros_nativos_no_mesmo_instante(setup):
+    from tests.test_jellyfin_estatisticas import _fonte, _item, GUID, QUANDO
+    rows = [[QUANDO,GUID,'item-1','Movie','Duna','web','PC',60,i] for i in [7,8]]
+    api, _backend = _fonte([_item()], rows, {})
+    assert sync(setup,api,uid=GUID) == 2
+    assert sync(setup,api,uid=GUID) == 2
+
+
+def test_avisos_externos_uma_vez_apos_commit(setup, monkeypatch):
+    setup.set_user_profile('2', dict(username='ana', telegram_user='test-chat', phone_number='12025550123'))
+    config = dict(TELEGRAM_ENABLED=True, WHATSAPP_ENABLED=True, PUSH_ENABLED=True,
+                  XP_NOTIFY_ADJUST_TELEGRAM=True, XP_NOTIFY_ADJUST_WHATSAPP=True, XP_NOTIFY_ADJUST_PUSH=True,
+                  XP_TEMPLATE_ADJUST='{username} {xp_reward} {lifetime_xp}')
+    monkeypatch.setattr(notices, 'load_or_create_config', lambda: config)
+    notifier, push = Mock(), Mock()
+    monkeypatch.setattr(extensions, 'notifier_manager', notifier)
+    monkeypatch.setattr(extensions, 'push_manager', push)
+    token = uuid.uuid4().hex
+    for _ in range(2):
+        maintenance.adjust('2', 5, 'Teste', token, config)
+    assert not notifier.mock_calls and not push.mock_calls
+    notices.deliver()
+    notices.deliver()
+    assert notifier._send_telegram_notification.call_count == notifier._send_whatsapp_notification.call_count == 1
+    assert push.enviar.call_count == 1 and push.enviar.call_args.args == ('2', 'XP', 'ana 5 5')
+    assert Notification.query.count() == 0

@@ -143,7 +143,10 @@ def sync(api, manager, uid, username, config):
             return None
         last = profile.xp_last_sync_at if profile else None
         if profile and not last and (profile.xp or profile.lifetime_xp):
-            last = now.replace(tzinfo=timezone.utc).timestamp()
+            # Um saldo sem marcador pode ser anterior à migração ou
+            # um ajuste feito antes de a pessoa assistir pela primeira vez.
+            existing = read.get(XPAccount, uid)
+            last = existing.cutoff if existing else now.replace(tzinfo=timezone.utc).timestamp()
         existed = bool(profile)
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
     with history(api, uid, since, config) as (source, cursor, manifests), transaction() as session:

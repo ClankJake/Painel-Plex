@@ -560,4 +560,3 @@ msgstr "participants"
 
 msgid "Última sincronização"
 msgstr "Last sync"
-

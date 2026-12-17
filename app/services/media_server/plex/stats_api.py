@@ -142,6 +142,8 @@ class PlexStatsApi:
             raise ValueError("Página do Plex incompleta")
         linhas = self._traduzir(entradas)
         for linha, entrada in zip(linhas, entradas):
+            if str(entrada.attrib.get('accountID')) != str(conta):
+                raise ValueError("Conta divergente no histórico do Plex")
             linha.update(estimated=True, history_id=entrada.attrib.get('historyKey'),
                          library=entrada.attrib.get('librarySectionID'))
             if not linha['duration']:
