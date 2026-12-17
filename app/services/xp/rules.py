@@ -91,6 +91,8 @@ class Rules:
                 self.intervals.append((t, t + timedelta(seconds=seconds)))
 
     def evaluate(self, item, at):
+        if item.get('removed'):
+            return 0, False, 0, 0, 'removed', {}
         seconds, complete, base, bonus = score(item, self.c)
         reason = self.exclude(item, seconds)
         details = {}

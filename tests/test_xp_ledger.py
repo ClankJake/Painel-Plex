@@ -496,3 +496,70 @@ def test_tautulli_sessao_oculta_mais_longa_que_janela(setup, monkeypatch):
     assert api.calls[-1]['after'] == '2026-10-04'
     assert sync(setup, api) == 60
     assert XPEvent.query.count() == 1
+
+
+def test_plex_item_removido_nao_bloqueia_substituto(setup, client):
+    from tests.test_plex_estatisticas import _fonte, _filme
+    api, servidor = _fonte([_filme(historyKey='21', viewedAt=TS-60),
+                            _filme(historyKey='20', ratingKey='99', viewedAt=TS-90)])
+    assert sync(setup, api, uid='77') == 170
+    removido = XPEvent.query.filter_by(reason='removed').one()
+    assert not removido.completed and removido.total_units == removido.watch_seconds == 0
+    assert sync(setup, api, uid='77') == 170
+    _autenticar(client, 1, 'admin')
+    assert 'removido' in client.get('/api/xp/events?user=77&type=ignored').json['rows'][0]['reason']
+    servidor.entradas.append(_filme(historyKey='19', ratingKey='899'))
+    servidor.pedidos.clear()
+    assert sync(setup, api, uid='77') == 170
+    assert all('899' not in url for url in servidor.pedidos)
+    assert XPEvent.query.count() == 2
+
+
+def test_plex_pagina_removida_nao_esconde_seguinte(setup):
+    from tests.test_plex_estatisticas import _fonte, _filme
+    api, servidor = _fonte([_filme(ratingKey='999', historyKey=str(i)) for i in range(1,501)]
+                           + [_filme(historyKey='501')])
+    assert sync(setup, api, uid='77') == 170
+    assert XPEvent.query.filter_by(reason='removed').count() == 500
+    assert XPEvent.query.filter_by(event_type='play').count() == 1
+
+
+@pytest.mark.parametrize('falha', ['timeout', 'http', 'truncada', 'duracao'])
+def test_plex_metadados_temporarios_preservam_marcador(setup, falha, monkeypatch):
+    from tests.test_plex_estatisticas import _fonte, _filme
+    from xml.etree import ElementTree
+    api, servidor = _fonte([_filme(viewedAt=TS-10)])
+    setup.set_user_profile('77', dict(username='ana', xp_last_sync_at=TS-60))
+    original = servidor.query
+
+    def interromper(url, **kwargs):
+        if url.startswith('/library/metadata/'):
+            if falha == 'truncada':
+                return ElementTree.fromstring('<MediaContainer size="1"/>')
+            if falha == 'duracao':
+                return ElementTree.fromstring('<MediaContainer><Video ratingKey="10"/></MediaContainer>')
+            raise TimeoutError() if falha == 'timeout' else RuntimeError('503')
+        return original(url, **kwargs)
+
+    monkeypatch.setattr(servidor, 'query', interromper)
+    with pytest.raises((RuntimeError, TimeoutError, ValueError)):
+        sync(setup, api, uid='77')
+    assert UserProfile.query.one().xp_last_sync_at == TS-60 and not XPEvent.query.count()
+    monkeypatch.setattr(servidor, 'query', original)
+    assert sync(setup, api, uid='77') == sync(setup, api, uid='77') == 170
+
+
+def test_plex_404_em_bloco_isola_apenas_o_item_removido(setup, monkeypatch):
+    from plexapi.exceptions import NotFound
+    from tests.test_plex_estatisticas import _fonte, _filme
+    api, servidor = _fonte([_filme(), _filme(ratingKey='99')])
+    original = servidor.query
+
+    def consulta(url, **kwargs):
+        if url.startswith('/library/metadata/') and '99' in url:
+            raise NotFound('removido')
+        return original(url, **kwargs)
+
+    monkeypatch.setattr(servidor, 'query', consulta)
+    assert sync(setup, api, uid='77') == 170
+    assert XPEvent.query.filter_by(reason='removed').one().rating_key == '99'

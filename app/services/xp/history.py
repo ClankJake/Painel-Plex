@@ -63,9 +63,10 @@ def pages(api, uid, after, source, activity=None):
             total = int(count)
         elif total is not None:
             raise ValueError('Total ausente')
-        start += len(rows)
-        if len(rows) > SIZE or (total is not None and (
-                start > total or (start < total and len(rows) < SIZE))):
+        scanned = data.get('scanned', len(rows)) if source == 'plex' else len(rows)
+        start += scanned
+        if not len(rows) <= scanned <= SIZE or (total is not None and (
+                start > total or (start < total and scanned < SIZE))):
             raise ValueError('Página incompleta')
         # O deslocamento e recordsFiltered incluem as linhas ativas que uma
         # versão antiga do servidor pode devolver mesmo com include_activity=0.
@@ -77,7 +78,9 @@ def pages(api, uid, after, source, activity=None):
             yield list(activity.completed(rows, uid))
         else:
             yield rows
-        if start == total or (total is None and len(rows) < SIZE):
+        if source == 'plex' and data.get('past_window'):
+            return
+        if start == total or (total is None and scanned < SIZE):
             return
     raise ValueError('Excesso de páginas')
 

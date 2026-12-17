@@ -140,18 +140,21 @@ class PlexStatsApi:
         entradas, total = self._history.entradas(conta, start, length, strict=True)
         if len(entradas) < length and start + len(entradas) < total:
             raise ValueError("Página do Plex incompleta")
-        linhas = self._traduzir(entradas)
-        for linha, entrada in zip(linhas, entradas):
-            if str(entrada.attrib.get('accountID')) != str(conta):
-                raise ValueError("Conta divergente no histórico do Plex")
+        limite = self._para_instante(after) or 0
+        recentes = []
+        for entrada in entradas:
+            data = int(entrada.attrib['viewedAt'])
+            if data <= 0 or str(entrada.attrib.get('accountID')) != str(conta):
+                raise ValueError("Data ou conta divergente no histórico do Plex")
+            if data >= limite:
+                recentes.append(entrada)
+        linhas = self._traduzir(recentes, xp=True)
+        for linha, entrada in zip(linhas, recentes):
             linha.update(estimated=True, history_id=entrada.attrib.get('historyKey'),
                          library=entrada.attrib.get('librarySectionID'))
-            if not linha['duration']:
-                raise ValueError("Duração do Plex indisponível")
-        if after and linhas and linhas[-1]['date'] < self._para_instante(after):
-            # A página seguinte já é anterior à janela. O total é global.
-            linhas = [l for l in linhas if l['date'] >= self._para_instante(after)]
-        return {'data': linhas}
+        # O PMS ordena por viewedAt decrescente. Só a fronteira de data
+        # permite parar antes do fim da página bruta.
+        return {'data': linhas, 'scanned': len(entradas), 'past_window': len(recentes) < len(entradas)}
 
     def get_history(self, after: Optional[str] = None, user_id: Optional[Any] = None,
                     start: Optional[int] = None, length: Optional[int] = None,
@@ -223,7 +226,7 @@ class PlexStatsApi:
     # TRADUÇÃO
     # =========================================================================
 
-    def _traduzir(self, entradas: List[Any]) -> List[Dict[str, Any]]:
+    def _traduzir(self, entradas: List[Any], *, xp=False) -> List[Dict[str, Any]]:
         """As entradas do servidor na forma que a agregação do painel consome."""
         if not entradas:
             return []
@@ -231,13 +234,17 @@ class PlexStatsApi:
         aparelhos = self._history.aparelhos_por_id()
         donos = self._history.ids_do_painel()
         nomes = self._history.nomes_das_contas()
-        detalhes = self._detalhes([e.attrib.get('ratingKey') for e in entradas])
+        detalhes = self._detalhes([e.attrib.get('ratingKey') for e in entradas], strict=xp)
 
         linhas = []
         for entrada in entradas:
             atributos = entrada.attrib
             chave = str(atributos.get('ratingKey') or '')
             item = detalhes.get(chave, {})
+            if xp and not chave:
+                raise ValueError('Histórico sem identificador do conteúdo')
+            if xp and item and not item['duracao']:
+                raise ValueError('Metadados do Plex sem duração')
 
             conta = str(atributos.get('accountID') or '')
             aparelho = aparelhos.get(str(atributos.get('deviceID') or ''), {})
@@ -266,7 +273,8 @@ class PlexStatsApi:
                 # fim. Um 0 aqui punha uma barra vazia sobre uma reprodução
                 # completa — e, pior, o mínimo de percentagem das recomendações
                 # deitava fora todas as linhas.
-                'percent_complete': 100,
+                'percent_complete': None if xp and not item else 100,
+                **({'removed': True} if xp and not item else {}),
                 'media_index': _inteiro(atributos.get('index')),
                 'parent_media_index': _inteiro(atributos.get('parentIndex')),
                 'parent_title': atributos.get('parentTitle') or '',
@@ -323,7 +331,26 @@ class PlexStatsApi:
                 itens[chave] = {'thumb': item.get('thumb'), 'media_type': item.get('type')}
         return itens
 
-    def _detalhes(self, chaves: List[Any]) -> Dict[str, Dict[str, Any]]:
+    def _metadados_xp(self, bloco):
+        """Só uma resposta completa ou um 404 individual comprova remoção."""
+        if not all(k.isascii() and k.isdecimal() for k in bloco):
+            raise ValueError('Identificador Plex inválido')
+        try:
+            dados = self._plex.query('/library/metadata/' + ','.join(bloco))
+        except NotFound:
+            if len(bloco) == 1:
+                return []
+            meio = len(bloco) // 2
+            return self._metadados_xp(bloco[:meio]) + self._metadados_xp(bloco[meio:])
+        if dados is None or dados.tag != 'MediaContainer':
+            raise ValueError('Resposta de metadados do Plex inválida')
+        chaves = {e.get('ratingKey') for e in dados}
+        if (not chaves.issubset(bloco) or len(chaves) != len(dados)
+                or any(int(dados.get(k, len(dados))) != len(dados) for k in ('size', 'totalSize'))):
+            raise ValueError('Metadados do Plex incompletos')
+        return [e for e in dados if not _inteiro(e.get('deletedAt'))]
+
+    def _detalhes(self, chaves: List[Any], *, strict=False) -> Dict[str, Dict[str, Any]]:
         """A duração, o ano, os géneros e o realizador de cada item.
 
         Nada disto vem no histórico — ele traz o título e pouco mais. O Plex
@@ -339,8 +366,10 @@ class PlexStatsApi:
         for i in range(0, len(unicos), BLOCO_DE_METADADOS):
             bloco = unicos[i:i + BLOCO_DE_METADADOS]
             try:
-                dados = self._plex.query('/library/metadata/' + ','.join(bloco))
+                dados = self._metadados_xp(bloco) if strict else self._plex.query('/library/metadata/' + ','.join(bloco))
             except Exception as e:
+                if strict:
+                    raise
                 logger.debug(f"Não foi possível obter os metadados de {len(bloco)} itens: {describe(e)}")
                 continue
 

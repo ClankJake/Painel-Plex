@@ -237,7 +237,7 @@ def statement(uid):
 
 def event(row):
     e, name = row
-    reasons = dict(library=_('Biblioteca excluída'), user=_('Usuário excluído'), trial=_('Conta de teste'),
+    reasons = dict(removed=_('Conteúdo removido do Plex'), library=_('Biblioteca excluída'), user=_('Usuário excluído'), trial=_('Conta de teste'),
                    admin=_('Administrador'), minimum=_('Abaixo do mínimo'), empty=_('Sem tempo assistido'),
                    rewatch=_('Reprodução repetida'), overlap=_('Sessão sobreposta'))
     reason = reasons.get(e.reason, e.reason) if e.event_type == 'ignored' else e.reason

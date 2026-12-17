@@ -560,3 +560,6 @@ msgstr "participants"
 
 msgid "Última sincronização"
 msgstr "Last sync"
+
+msgid "Conteúdo removido do Plex"
+msgstr "Content removed from Plex"
