@@ -416,6 +416,7 @@ export function setupXP(config, fields) {
             const data = await fetchAPI(panel.dataset.url+'?page='+page);
             renderClosing(data.closing || []);
             const selected = user.value;
+            const previous = user.selectedOptions[0];
             user.replaceChildren(user.firstElementChild);
             for (const row of data.users || []) {
                 const label = [row.username, row.xp+' XP', row.synced && formatarDataHora(row.synced), row.failure].filter(Boolean);
@@ -425,7 +426,10 @@ export function setupXP(config, fields) {
                 user.append(option);
             }
             user.value = selected;
-            if (user.selectedIndex < 0) user.selectedIndex = 0;
+            if (user.selectedIndex < 0 && previous && selected) {
+                user.append(previous);
+                user.value = selected;
+            }
             panel.querySelector('[data-users="-1"]').disabled = page === 1;
             panel.querySelector('[data-users="1"]').disabled = !data.more;
             const task = data.task;

@@ -100,6 +100,8 @@ def history(api, uid, since, config, report=None):
         plex = getattr(native, '_plex', None)
         choice = config.get('XP_SOURCE', 'auto')
         api = {'plex': api.servidor, 'tautulli': api.externa}.get(choice, api._fonte)
+    if report and native is not None:
+        report.source = 'plex' if api is native else 'tautulli'
     if api is None or getattr(api, 'is_configured', None) is False:
         raise ValueError('API não configurada')
     source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'

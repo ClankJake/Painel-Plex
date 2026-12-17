@@ -19,6 +19,7 @@ export function setupMonitor() {
     const num = n => n?.toLocaleString(document.documentElement.lang || undefined);
     let page = 1, batch = 1, timer, debounce, revision = 0, active = false;
     const visible = () => root.open && !document.hidden && root.getClientRects().length;
+    const onScreen = () => root.getBoundingClientRect().bottom > 0 && root.getBoundingClientRect().top < window.innerHeight;
 
     function action(row, value) {
         const user = document.getElementById('xp-user');
@@ -102,7 +103,10 @@ export function setupMonitor() {
             const result = await fetchAPI(root.dataset.url+'?'+params);
             if (revision !== id) return;
             render(result);
-            if (active && visible()) timer = setTimeout(() => load(),15000);
+            if (active && visible()) timer = setTimeout(() => {
+                timer = null;
+                if (onScreen()) load();
+            },15000);
         } catch { if (revision === id) status.textContent = i.error; }
     }
     async function deliveries() {
@@ -148,6 +152,9 @@ export function setupMonitor() {
         debounce = setTimeout(() => { page=1; find('[data-report]').hidden=true; load(); },400);
     };
     for (const field of root.querySelectorAll('[data-state],[data-sort]')) field.onchange = () => { page=1; find('[data-report]').hidden=true; load(); };
+    new window.IntersectionObserver(entries => {
+        if (entries[0].isIntersecting && active && !timer) load();
+    }).observe(root);
     root.ontoggle = () => { load(); deliveries(); };
     root.addEventListener('xp:update', () => load());
     document.addEventListener('visibilitychange', () => { if (active) load(); });

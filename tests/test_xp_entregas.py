@@ -68,3 +68,30 @@ def test_desativado(queue):
     c['XP_ENABLED'] = False
     notices.deliver()
     assert not m.mock_calls and D.query.filter_by(status='cancelled').count() == 2
+
+
+def test_atrasos_limite_e_cancelamento(queue,client):
+    c,clock,m = queue
+    c['XP_NOTICE_MAX_ATTEMPTS'] = 5
+    m._send_whatsapp_notification.return_value = {'success':False}
+    for n,delay in enumerate([1,5,15,60],1):
+        notices.deliver()
+        d = D.query.filter_by(channel='WHATSAPP').one()
+        assert d.attempts == n and d.next_attempt == clock[0]+timedelta(minutes=delay)
+        clock[0] = d.next_attempt
+    _autenticar(client,1,'admin')
+    assert client.post('/api/xp/deliveries',json=dict(confirm=True,id=d.id,action='cancel')).status_code == 200
+    notices.deliver()
+    assert d.status == 'cancelled' and not d.message and m._send_whatsapp_notification.call_count == 4
+
+
+def test_legado_interrompido_nao_reenvia(setup,monkeypatch):
+    import json
+    setup.set_user_profile('2',dict(username='Ana'))
+    payload = json.dumps(dict(uid='2',kind='LEVEL',text='Aviso',channels=['INTERNAL']))
+    for state in ('pending','running'):
+        extensions.db.session.add(Task(name='xp_notice',status=state,payload=payload))
+    extensions.db.session.commit()
+    notices.deliver()
+    notices.deliver()
+    assert sorted(x.status for x in D.query.all()) == ['sent','uncertain']

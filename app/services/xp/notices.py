@@ -5,7 +5,7 @@ import logging
 import uuid
 from datetime import timedelta
 from .history import digest
-from ..notifier_manager import NotificationError
+from ..notifier_manager import NotificationError, NotificationUncertain, _xp_rejected
 from sqlalchemy import select
 
 from ... import extensions as ext
@@ -94,7 +94,7 @@ def recover(s, now):
 def send(d, c, phone, chat):
     try:
         if d.channel == 'TELEGRAM':
-            result = ext.notifier_manager._send_telegram_notification(html.escape(d.message), chat, d.id, config=c)
+            result = ext.notifier_manager._send_telegram_notification(html.escape(d.message), chat, d.id, config=dict(c, _xp_check=True))
         elif d.channel == 'WHATSAPP':
             result = ext.notifier_manager._send_whatsapp_notification(phone, d.message, d.id,
                                                                         dict(c, _xp_check=True))
@@ -103,14 +103,10 @@ def send(d, c, phone, chat):
             # O adaptador Push agrega dispositivos e também devolve zero em timeouts.
             if not result:
                 return 'uncertain'
-        if result is False or result == 0 or (isinstance(result, dict) and
-                (result.get('success') is False or result.get('ok') is False
-                 or result.get('error') or result.get('status') in ('failed', 'error'))):
-            return 'failed'
-        return 'sent'
-    except NotificationError as exc:
-        if 'comunicação com o Telegram' in str(exc) or 'Sem resposta' in str(exc):
-            return 'uncertain'
+        return 'failed' if _xp_rejected(result) else 'sent'
+    except NotificationUncertain:
+        return 'uncertain'
+    except NotificationError:
         return 'failed'
     except Exception:
         return 'uncertain'

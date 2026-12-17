@@ -116,6 +116,16 @@ def truncate(text, limit, suffix='…'):
 class NotificationError(Exception):
     """Falha na entrega de uma notificação por um canal específico."""
 
+class NotificationUncertain(NotificationError):
+    """A chamada pode ter chegado ao provedor sem devolver confirmação."""
+
+
+def _xp_rejected(result):
+    return result is False or result == 0 or (isinstance(result, dict) and (
+        result.get('success') is False or result.get('ok') is False or result.get('error')
+        or result.get('status') in ('failed', 'error')))
+
+
 # --- CONSTANTES DE TEMPLATES PADRÃO ---
 DEFAULT_TEMPLATES = {
     "TELEGRAM_EXPIRATION_MESSAGE_TEMPLATE": "Olá {name}, {greeting}!\n\nEste é um lembrete de que sua fatura está com o vencimento próximo.\nVencimento: *{date}*\nValor: *{price}*\nPlano: *{plan_name}*\nAcesso: `{email}`\n\nNa data do vencimento o sistema poderá bloquear o acesso. Para evitar a interrupção, realize o pagamento clicando no botão abaixo:",
@@ -416,7 +426,7 @@ class NotifierManager:
                 raise
             except Exception as e:
                 logger.error("[ID: %s] Falha no envio ao Telegram (%s).", request_id, type(e).__name__)
-                raise NotificationError("Falha de comunicação com o Telegram.") from None
+                raise NotificationUncertain("Falha de comunicação com o Telegram.") from None
 
         raise NotificationError(
             _("O limite de ritmo do Telegram não permitiu a entrega após %(n)d tentativas.", n=max_retries)
@@ -463,13 +473,14 @@ class NotifierManager:
             # O teclado (botão de pagamento) vai só no último pedaço, onde a
             # chamada para a ação faz sentido.
             markup = reply_markup if indice == len(pedacos) - 1 else None
-            self._telegram_call(
-                lambda p=pedaco, m=markup: bot.send_message(
-                    chat_id=chat_id, text=p, parse_mode='HTML',
-                    reply_markup=m, disable_web_page_preview=True
-                ),
-                request_id, media_user_id
-            )
+            def enviar(p=pedaco, m=markup):
+                result = bot.send_message(chat_id=chat_id, text=p, parse_mode='HTML',
+                                          reply_markup=m, disable_web_page_preview=True)
+                if config and config.get('_xp_check') and _xp_rejected(result):
+                    raise NotificationError('Telegram: envio recusado')
+                return result
+
+            self._telegram_call(enviar, request_id, media_user_id)
         if pedacos:
             logger.info("[ID: %s] Telegram aceitou a notificação de texto (%d parte(s)).", request_id, len(pedacos))
 
@@ -749,13 +760,14 @@ class NotifierManager:
                     result = response.json()
                 except ValueError:
                     result = None
-                if result is False or (isinstance(result, dict) and (
-                        result.get('success') is False or result.get('ok') is False or result.get('error'))):
+                if _xp_rejected(result):
                     raise NotificationError('WhatsApp: envio recusado')
             logger.info("[ID: %s] Mensagem de WhatsApp enviada.", request_id)
             return
 
         logger.error("[ID: %s] Falha no envio de WhatsApp: %s", request_id, detail)
+        if config.get('_xp_check') and not detail.startswith('HTTP '):
+            raise NotificationUncertain('WhatsApp')
         raise NotificationError(f"WhatsApp: {detail}")
 
     def test_whatsapp_connection(self, phone=None):
