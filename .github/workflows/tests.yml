@@ -113,7 +113,7 @@ jobs:
     timeout-minutes: 15
     env:
       PAINEL_EXIGE_NAVEGADOR: "1"
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/browsers
+      XP_SCREENSHOTS: xp-browser-screenshots
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -125,6 +125,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: pip install -r requirements-browser.txt
+      - run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
       - run: python -m playwright install --with-deps chromium
       - run: npm ci && npm run build
       - name: Testar telas de XP sem permitir casos ignorados
@@ -143,3 +144,11 @@ jobs:
           path: xp-browser-failures/
           retention-days: 3
           if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: xp-telas
+          path: xp-browser-screenshots/
+          retention-days: 7
+          if-no-files-found: error
