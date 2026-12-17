@@ -2,7 +2,9 @@
 
 Em **Minha Conta** ou **Estatísticas**, abra **Progresso, extrato e ranking de XP**. O nível permanente usa o saldo vitalício. A competição usa o saldo e os níveis da temporada ativa. O ranking por tempo assistido continua disponível.
 
-O extrato permite filtrar atividade, datas locais inclusivas e temporada. Cada página traz até 25 linhas. O saldo de abertura fica fora dos resumos de hoje, semana e mês. O XP é exibido em inteiros. Duas linhas de meio ponto aparecem com zero em cada linha e somam um ponto no saldo. As estimativas são identificadas. A conta comum só pode consultar o próprio extrato.
+O extrato permite combinar filtros por atividade (inclusive ignoradas), datas locais inclusivas, temporada, fonte, bônus recebido e limitações. Abra a linha para consultar a duração informada pela fonte, os segundos aproveitados, a biblioteca quando conhecida e a composição do crédito. Eventos antigos sem composição conservam o bônus agregado. A indicação de estimativa acompanha o tempo quando a fonte não mede a reprodução. Cada página traz até 25 linhas. O saldo de abertura fica fora dos resumos de hoje, semana e mês. O XP é exibido em inteiros. Duas linhas de meio ponto aparecem com zero em cada linha e somam um ponto no saldo. As estimativas são identificadas. A conta comum só pode consultar o próprio extrato.
+
+Abra **Saldo detalhado** para ver a fração acumulada e quanto falta para completar o próximo ponto. Por exemplo, 45 segundos a 1 XP/min somam 0,75 XP ao saldo e ficam a 0,25 XP de um ponto se o saldo anterior era inteiro. Os decimais na tela e no CSV administrativo seguem o idioma e são arredondados a até dez casas. Para conferência exata, consulte também as unidades inteiras do evento. O CSV mantém as colunas de XP inteiro e inclui valores detalhados de base, bônus e total.
 
 ## Como configurar
 
@@ -24,6 +26,8 @@ Abra **Configurações → Gamificação → Sistema de XP e Níveis**. Confira 
 | `XP_PROTECT` | Desligado. Ative em **Proteção contra Abuso**. A deduplicação técnica está sempre ativa. |
 | `XP_REWATCH`, `XP_REPEAT_BONUS`, `XP_COOLDOWN_DAYS` | Reassistir e repetir bônus permitidos, com intervalo de 30 dias entre bônus do mesmo item quando as proteções estão ligadas. |
 | `XP_DAILY`, `XP_DAILY_BONUS`, `XP_MINUTES` | 600 XP totais por dia, bônus sem teto separado, mínimo de 5 min ou a duração conhecida do item se for menor. Zero remove o limite correspondente. |
+| `XP_OVERLAP_TOLERANCE_SECONDS` | 0 segundo. Aceita inteiros de 0 a 300. Com o desconto ativo, os segundos em comum sempre são removidos. Até o limite inclusive, a sobreposição fica registrada como tolerada. Acima dele, pode gerar alerta. |
+| `XP_NOTICE_MAX_ATTEMPTS` | 5 tentativas por canal. Aceita inteiros de 1 a 10. |
 | `XP_OVERLAP`, `XP_PAUSES`, `XP_FLAG` | Ligados dentro das proteções. Descontam os segundos em comum, descontam pausas disponíveis e sinalizam sobreposição ou reprodução acima de 12 h para análise. |
 | `XP_SKIP_LIBRARIES`, `XP_SKIP_TESTS`, `XP_SKIP_ADMIN` | Lista vazia, contas de teste e administrador incluídos. |
 | `XP_MISSIONS`, `XP_ACTIVE_MINUTES`, `XP_MISSIONS_CAPPED` | Missões desligadas, 5 min por dia ativo e prêmios sujeitos aos limites diários quando ligados. |
@@ -68,7 +72,16 @@ A meta semanal de tempo usa `XP_GOAL_W_TIME`. Esta versão do ranking de tempo n
 
 Em **Notificações de XP**, escolha os canais interno, Telegram, WhatsApp e Web Push para cada evento. Por padrão só está ligado o aviso interno de nível permanente. As chaves seguem `XP_NOTIFY_<evento>_<canal>` e `XP_TEMPLATE_<evento>`. O painel lista as variáveis aceitas, como `{username}`, `{level_name}`, `{season_xp}` e `{xp_reward}`. Para enviar externamente, configure o respectivo canal no painel e vincule o destinatário.
 
-Uma sincronização consolida as subidas em um aviso por tabela. A primeira importação sem marcador, a migração e o recálculo não geram avisos de subida. Cada tarefa de entrega só fica visível após a confirmação do saldo. Se o processo parar durante o envio, um canal pode ficar sem receber o aviso. O painel evita o reenvio automático de entregas incertas.
+Uma sincronização consolida as subidas em um aviso por tabela. A primeira importação sem marcador, a migração e o recálculo não geram avisos de subida. Cada tarefa de entrega só fica visível após a confirmação do saldo. A fila identifica cada entrega por evento, conta e canal. O worker revisa o sistema, o canal e o destino antes do envio. Um canal desativado cancela a respectiva entrega ao processá-la. O aviso interno e sua confirmação são gravados juntos.
+
+### Monitoramento do XP
+
+Abra **Configurações → Gamificação → Sistema de XP e Níveis → Monitoramento do XP**. Pesquise pelo nome, filtre pelo estado ou ordene por saldo, sincronização e pendências. Os dados são locais. Cada página traz até 25 perfis. Os indicadores de atividade usam o calendário do painel, desconsideram saldos iniciais e ajustes e ficam em cache por até 20 segundos. **Atualizar** força nova leitura local. O acompanhamento automático consulta a cada 15 segundos enquanto há trabalho em andamento e a seção está visível.
+
+- **Diagnóstico** mostra a última tentativa, o código de falha, os totais e o tempo da consulta. A última sincronização bem-sucedida aparece na tabela. A contagem de duplicados mede registros já vistos na última consulta de cada perfil. A reconsulta da janela costuma encontrar duplicados mesmo em uma operação saudável. Uma execução sem conclusão por duas horas aparece como interrompida.
+- **Reprocessar pendências** agenda a sincronização individual. Uma sessão ativa ainda depende do encerramento na fonte. Uma conferência de temporada respeita o prazo já definido. Também há atalhos para extrato, ajustes justificados, simulação e recálculo. O próximo horário pode ficar vazio antes do primeiro lote com frequência personalizada em um worker sem agendador.
+- **Entregas de XP para revisão** lista tentativas pendentes, falhas, cancelamentos e resultados indeterminados. A primeira tentativa é imediata no próximo ciclo do worker. Após falha confirmada, os intervalos padrão são 1, 5, 15 e 60 minutos. Para limites maiores, os intervalos seguintes dobram. Quando se esgota o limite, o administrador pode autorizar uma tentativa adicional ou cancelar. Cada ação exige confirmação e gera auditoria. Um canal entregue fica fora das novas tentativas.
+- Após dez minutos sem confirmação de uma chamada externa, a entrega fica **indeterminada**. O mesmo vale para uma falha de comunicação com resultado desconhecido, para Push sem confirmação de nenhum aparelho e para tarefas da versão antiga interrompidas durante o envio. Consulte o provedor. O painel não repete esses envios, pois não há garantia de entrega única no provedor. O monitor não mostra o texto da mensagem, telefones, endereços de entrega nem respostas da API.
 
 ## Operação e integridade
 
@@ -91,7 +104,7 @@ Em **Manutenção**, atualize o andamento e use **Ver pendências** para conferi
 
 ### Banco, histórico e limites das fontes
 
-O painel usa SQLite em `config/app_data.db`. Após `82bc175fde24`, a revisão `182bb7ac39e1` cria `xp_accounts` e `xp_events`. A revisão `924cf02a1d71` acrescenta `xp_seasons` e `xp_results`. A revisão incremental `d38e9c610fb2` cria `xp_closing_sync` e acrescenta `final_sync_at`, `closing_levels` e `forced_pending` em `xp_seasons`. A revisão `6ba97fde20ac` acrescenta apenas a coluna opcional `missions_through` em `xp_accounts`. O sistema conserva `xp`, `lifetime_xp`, `xp_last_sync_at`, conquistas e configurações anteriores. Não há reconstrução de sessões antigas. Cada perfil com saldo recebe um único lançamento de abertura, com valores vitalício e sazonal independentes. Sem marcador anterior, o instante da migração delimita um saldo preexistente. Sem saldo nem marcador, a primeira sincronização importa o histórico disponível. O primeiro ciclo recebe o saldo sazonal anterior, pois o painel antigo não guardava a classificação de cada período.
+O painel usa SQLite em `config/app_data.db`. Após `82bc175fde24`, a revisão `182bb7ac39e1` cria `xp_accounts` e `xp_events`. A revisão `924cf02a1d71` acrescenta `xp_seasons` e `xp_results`. A revisão incremental `d38e9c610fb2` cria `xp_closing_sync` e acrescenta `final_sync_at`, `closing_levels` e `forced_pending` em `xp_seasons`. A revisão `6ba97fde20ac` acrescenta apenas a coluna opcional `missions_through` em `xp_accounts`. A revisão `efd78d21b513` cria `xp_sync_status` e `xp_deliveries` com seus índices. A migração não envia avisos nem altera a pontuação. O sistema conserva `xp`, `lifetime_xp`, `xp_last_sync_at`, conquistas e configurações anteriores. Não há reconstrução de sessões antigas. Cada perfil com saldo recebe um único lançamento de abertura, com valores vitalício e sazonal independentes. Sem marcador anterior, o instante da migração delimita um saldo preexistente. Sem saldo nem marcador, a primeira sincronização importa o histórico disponível. O primeiro ciclo recebe o saldo sazonal anterior, pois o painel antigo não guardava a classificação de cada período.
 
 Um XP equivale a 60.000.000 unidades. Cada segundo gera a taxa por minuto multiplicada por 1.000.000. O banco guarda os restos vitalício e competitivo independentemente. A consulta externa termina antes da transação de escrita. Uma base temporária em disco ordena as páginas por instante e chave e detecta sobreposição. No SQLite, `BEGIN IMMEDIATE` serializa a leitura e a escrita dos saldos entre processos. A transação por conta inclui extrato, saldos, marcador e tarefas de aviso. O par `(media_user_id, event_id)` é único. Os eventos permanecem durante a vida do perfil para permitir deduplicação e recálculo. A exclusão definitiva do perfil segue as chaves estrangeiras do painel. Planeje armazenamento para o extrato e espaço temporário para o maior histórico individual.
 
@@ -143,11 +156,11 @@ print(db.execute("SELECT count(*) FROM xp_events WHERE event_type='opening'").fe
 PY
 ```
 
-Espere a revisão `6ba97fde20ac` nesta versão e o resultado `ok`. Compare alguns saldos com a cópia anterior e simule o recálculo. Verifique as tarefas antes de ativar as opções novas. Continue usando os dois arquivos de Compose ou atualize a imagem no arquivo principal após a validação.
+Espere a revisão `efd78d21b513` nesta versão e o resultado `ok`. Compare alguns saldos com a cópia anterior e simule o recálculo. Verifique as tarefas antes de ativar as opções novas. Continue usando os dois arquivos de Compose ou atualize a imagem no arquivo principal após a validação.
 
 ### Erro de calendário durante a atualização
 
-Se o log mostrar `no such table: xp_seasons` durante uma atualização, o calendário pode ter consultado a tabela antes de o Alembic criá-la. A consulta que falhou não altera saldos. Verifique o resultado da migração com os comandos acima. As cinco tabelas esperadas são `xp_accounts`, `xp_closing_sync`, `xp_events`, `xp_results` e `xp_seasons`.
+Se o log mostrar `no such table: xp_seasons` durante uma atualização, o calendário pode ter consultado a tabela antes de o Alembic criá-la. A consulta que falhou não altera saldos. Verifique o resultado da migração com os comandos acima. As sete tabelas esperadas são `xp_accounts`, `xp_closing_sync`, `xp_events`, `xp_results`, `xp_seasons`, `xp_sync_status` e `xp_deliveries`.
 
 Se a revisão estiver correta, as tabelas existirem e o erro não se repetir no servidor, não é preciso recalcular XP nem restaurar o backup. Se faltar uma tabela ou o erro voltar, confira o volume montado em `/app/config` e o primeiro erro do Alembic nos logs de inicialização. Preserve uma cópia dos dados antes de intervir. Não crie tabelas à mão nem altere a revisão registrada pelo Alembic.
 
@@ -172,3 +185,17 @@ docker compose -f docker-compose.yml -f compose.anterior.yml logs --tail=100 pai
 ```
 
 Confira o acesso, as configurações e os saldos antes de reabrir o painel. Nunca misture arquivos WAL de instalações diferentes ou descarte os volumes durante essa operação.
+
+## Verificação em Chromium
+
+No ambiente de desenvolvimento Linux, use um ambiente virtual e instale as dependências de teste. O job **XP em Chromium** utiliza Ubuntu 24.04, banco isolado e dados fictícios. Ele falha se a suíte não encontrar casos ou se algum deles for ignorado. O artefato `xp-telas` reúne capturas por sete dias. Em caso de falha no navegador, `xp-chromium` guarda as capturas e os traces disponíveis por três dias.
+
+```bash
+python -m pip install -r requirements-browser.txt
+export PLAYWRIGHT_BROWSERS_PATH="$(pwd)/../playwright-browsers"
+python -m playwright install --with-deps chromium
+npm ci
+npm run lint
+npm run build
+PAINEL_EXIGE_NAVEGADOR=1 python -m pytest -q tests/test_xp_browser.py
+```
