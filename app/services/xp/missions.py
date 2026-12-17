@@ -160,6 +160,8 @@ def award(s, p, state, c, now, season, touched, policies, past):
                         occurred_at=at, bonus_units=units, total_units=units, season_units=units if competitive else 0,
                         season_id=target.id if target else None, rule_version=m['version'], reason=m['name'],
                         details={'code': m['code'], 'goal': m['goal'], 'start': m['start'],
+                                 'limit': units < m['reward'] * UNIT,
+                                 'limited_units': m['reward'] * UNIT - units,
                                  'components': {m['event_type'] + '_bonus': units}}))
                 if state.synced_at and day == today and units and c.get('XP_MISSIONS'):
                     notices.queue(s, c, p, m['event_type'].upper(), target, mission_name=m['name'], xp_reward=units//UNIT)

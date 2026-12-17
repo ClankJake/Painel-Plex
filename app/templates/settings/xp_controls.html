@@ -7,7 +7,7 @@
     {% if kind != 'checkbox' %}
     {% set cls = 'mt-1 block w-full rounded-lg p-2 text-sm bg-white border-gray-300 dark:bg-gray-900 dark:border-gray-600' %}
     {% if kind is string %}
-    <input data-xp-field id="XP_{{ key }}" type="{{ kind }}" class="{{ cls }}" {% if kind == 'number' %}min="0" step="1"{% endif %}>
+    <input data-xp-field id="XP_{{ key }}" type="{{ kind }}" class="{{ cls }}" {% if kind == 'number' %}min="{{ 1 if key == 'NOTICE_MAX_ATTEMPTS' else 0 }}" step="1" {% if key == 'OVERLAP_TOLERANCE_SECONDS' %}max="300"{% elif key == 'NOTICE_MAX_ATTEMPTS' %}max="10"{% endif %}{% endif %}>
     {% else %}
     <select data-xp-field id="XP_{{ key }}" class="{{ cls }}">{% for value,text in kind %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select>
     {% endif %}

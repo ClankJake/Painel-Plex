@@ -310,6 +310,18 @@ export function setupXP(config, fields) {
         fields[el.id] = {type: el.type, default: el.type === 'checkbox' ? false : ''};
     }
     setupLibraries();
+    document.getElementById('saveButton').addEventListener('click', event => {
+        for (const el of document.querySelectorAll('[data-xp-field][max]')) {
+            if (!el.checkValidity() || el.value === '') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                el.closest('details')?.setAttribute('open', '');
+                el.required = true;
+                el.reportValidity();
+                return;
+            }
+        }
+    }, true);
     renderLevelEditor(config.XP_SEASON_LEVEL_TABLE, true);
     document.getElementById('season-level-add').onclick = () => addLevelRow(true);
     const changed = el => el.dispatchEvent(new Event('change', {bubbles:true}));

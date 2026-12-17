@@ -117,12 +117,17 @@ class Rules:
         free = list(self.intervals.free(start, start + seconds, seconds))
         overlap = seconds - sum(b-a for a, b in free)
         details['overlap_seconds'] = overlap
+        protected = self.enabled and self.c.get('XP_OVERLAP', True)
+        details['deducted_seconds'] = overlap if protected else 0
+        tolerated = self.enabled and 0 < overlap <= self.c.get('XP_OVERLAP_TOLERANCE_SECONDS', 0)
+        if tolerated:
+            details['tolerated'] = True
         if self.enabled and self.c.get('XP_FLAG', True):
-            if overlap:
+            if overlap and not tolerated:
                 details['flag'] = 'overlap'
             elif seconds > 43200:
                 details['flag'] = 'duration'
-        if self.enabled and self.c.get('XP_OVERLAP', True):
+        if protected:
             seconds -= overlap
         else:
             free = [(start, start+seconds)]
@@ -193,6 +198,7 @@ class Rules:
             self.items.setdefault(key, []).append((at, parts['completion_bonus']))
         if base + bonus < original:
             details['limit'] = True
+            details['limited_units'] = original - base - bonus
         if self.watch:
             self.used += base + bonus
             self.bonus += bonus

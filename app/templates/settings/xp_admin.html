@@ -5,10 +5,12 @@
     ('PROTECT', _('Ativar proteções'), 'checkbox'), ('REWATCH', _('Pontuar ao reassistir'), 'checkbox'),
     ('REPEAT_BONUS', _('Permitir bônus repetido'), 'checkbox'), ('COOLDOWN_DAYS', _('Intervalo entre bônus em dias'), 'number'),
     ('DAILY', _('Limite diário de XP'), 'number'), ('DAILY_BONUS', _('Limite diário de bônus'), 'number'),
-    ('MINUTES', _('Minutos mínimos'), 'number'), ('OVERLAP', _('Ignorar sessões sobrepostas'), 'checkbox'),
+    ('MINUTES', _('Minutos mínimos'), 'number'), ('OVERLAP', _('Descontar tempo sobreposto'), 'checkbox'),
+    ('OVERLAP_TOLERANCE_SECONDS', _('Tolerância de sobreposição em segundos (0 a 300)'), 'number'),
     ('PAUSES', _('Descontar pausas'), 'checkbox'), ('SKIP_LIBRARIES', _('Excluir bibliotecas por nome ou código'), 'text'),
     ('SKIP_TESTS', _('Excluir contas em teste'), 'checkbox'), ('SKIP_ADMIN', _('Excluir administrador'), 'checkbox'),
     ('FLAG', _('Sinalizar atividades anormais'), 'checkbox')]) }}
+<p class="mt-3 text-sm">{{ _('A tolerância reduz alertas na troca de aparelho. Com o desconto ativo, cada segundo conta uma só vez, mesmo dentro da tolerância.') }}</p>
 </section>
 <section class="rounded-xl p-4 space-y-3 border dark:border-gray-700 text-sm" id="xp-admin"
     data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"
