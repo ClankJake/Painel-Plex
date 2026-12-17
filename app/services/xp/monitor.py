@@ -1,8 +1,9 @@
 """O monitor lê apenas dados locais. Uma página tem no máximo 25 perfis."""
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, func, case, literal, distinct
 
+from ... import extensions
 from ...extensions import db, cache
 from ...models import UserProfile as P, XPAccount as A, XPClosingSync as Pending, XPEvent as E
 from ...models import XPSeason, XPSyncStatus as S, XPDelivery as D, Task
@@ -42,22 +43,40 @@ def activity(now, refresh):
     return result
 
 
-def batch(now):
-    task = db.session.scalar(select(Task).where(Task.name.in_(['xp_batch','xp']),
-            (Task.name == 'xp_batch') | Task.result.contains('"general": true') |
-            (Task.payload.contains('"action": "sync"') & Task.payload.contains('"user": null')))
-            .order_by(Task.created_at.desc()).limit(1))
+def batch(now, c):
+    from ...scheduler import xp_trigger, get_app_timezone
+    general = (Task.name == 'xp_batch') | ((Task.name == 'xp') & (
+        Task.result.contains('"general": true') |
+        (Task.payload.contains('"action": "sync"') & Task.payload.contains('"user": null'))))
+    task = db.session.scalar(select(Task).where(general).order_by(Task.created_at.desc()).limit(1))
+    last = db.session.scalar(select(func.max(Task.completed_at)).where(general))
+    upcoming = None
+    if c.get('XP_ENABLED', True):
+        job = extensions.scheduler.get_job('sync_xp_job') if extensions.scheduler else None
+        upcoming = getattr(job, 'next_run_time', None)
+        # Nos outros workers o agendador não está rodando. Para horários
+        # fixos usamos a mesma regra, para intervalos o último lote do líder.
+        if not upcoming and c.get('XP_SYNC_HOURS', 24) == 24:
+            upcoming = xp_trigger(c, get_app_timezone()).get_next_fire_time(None, now.replace(tzinfo=timezone.utc))
+        if not upcoming:
+            saved = db.session.scalar(select(Task.result).where(Task.name == 'xp_batch')
+                                      .order_by(Task.created_at.desc()).limit(1))
+            value = json.loads(saved or '{}').get('next')
+            if value:
+                upcoming = datetime.fromisoformat(value)
+    due = upcoming.astimezone(timezone.utc).replace(tzinfo=None) if upcoming else None
+    schedule = dict(last=iso(last), next=iso(due) if due and due > now else None)
     if not task:
-        return None
+        return None, schedule
     info = json.loads(task.result or '{}')
-    start = task.started_at or task.created_at
+    start = datetime.fromisoformat(info['began']) if info.get('began') else task.started_at or task.created_at
     state = task.status
     if state == 'running' and now-start > timedelta(hours=2) and task.name == 'xp_batch':
         state = 'interrupted'
     done, total, failed = task.progress_current, task.progress_total, info.get('failed',0)
     return dict(state=state, done=done, total=total, success=max(0,done-failed), failed=failed,
                 elapsed=max(0,int(((task.completed_at or now)-start).total_seconds())),
-                percent=min(100,100*done//total) if total else 0, last=iso(task.completed_at), next=info.get('next'))
+                percent=min(100,100*done//total) if total else 0), schedule
 
 
 def overview(c, args, offset, now, permanent, seasonal):
@@ -82,7 +101,7 @@ def overview(c, args, offset, now, permanent, seasonal):
         D.status.in_(['failed','uncertain','retry'])))
     stats['closing'] = db.session.scalar(select(func.count()).select_from(XPSeason).where(XPSeason.status=='closing'))
     season = seasons.current() if c.get('XP_RESET_ENABLED') else None
-    task = batch(now)
+    task, schedule = batch(now, c)
     q = query(P, A, S, state, waiting, pending.c.retry)
     if name := args.get('q','').strip()[:100]:
         q = q.where(func.lower(P.username).contains(name.lower(), autoescape=True))
@@ -103,7 +122,7 @@ def overview(c, args, offset, now, permanent, seasonal):
             season_level=get_level_info(p.xp,seasonal)['level_number'] if season else None,
             state=value, pending=n, synced=iso(a.synced_at) if a else None,
             attempted=iso(status.attempted_at) if status else None, source=status.source if status else a.source if a else None,
-            failures=status.failures if status else 0, retry=iso(retry) or (task or {}).get('next'),
-            code=code, message=labels.get(code), counters=status.counters if status else {}))
-    return dict(success=True, stats=stats, rows=rows, more=len(records)>25, task=task,
+            failures=status.failures if status else 0, retry=iso(retry) or schedule['next'],
+            code=code, message=labels.get(code), counters=dict(status.counters or {}) if status else {}))
+    return dict(success=True, stats=stats, rows=rows, more=len(records)>25, task=task, schedule=schedule,
                 season=season.name if season else None)

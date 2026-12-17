@@ -449,7 +449,6 @@ def review_delivery():
             abort(409)
         notices.summarize(s, d.task_id)
     audit.registar('xp.retry' if action == 'retry' else 'xp.cancel', 'delivery', d.id, dict(channel=d.channel))
-    extensions.cache.delete(notices.CACHE)
     return jsonify(success=True)
 
 

@@ -45,7 +45,7 @@ export function setupMonitor() {
     function render(data) {
         const stats = find('[data-stats]');
         stats.replaceChildren();
-        const metrics = {...data.stats,season:data.season,last:date(data.task?.last),next:date(data.task?.next)};
+        const metrics = {...data.stats,season:data.season,last:date(data.schedule?.last),next:date(data.schedule?.next)};
         for (const key of ['users','synced','running','errors','pending','day','week','month','processed','missions',
             'duplicates','ignored','overlap','missing','limited','notices','closing','season','last','next']) {
             const v = metrics[key];
@@ -65,6 +65,7 @@ export function setupMonitor() {
                 i.success+' '+t.success,i.errors+' '+t.failed,i.elapsed+' '+t.elapsed+' s'].join(' · ')),bar);
         }
         const list = find('tbody');
+        const focused = list.contains(document.activeElement) ? document.activeElement.closest('tr').rowIndex : null;
         list.replaceChildren();
         for (const row of data.rows) {
             const tr = node('tr','','border-t dark:border-gray-700');
@@ -82,6 +83,7 @@ export function setupMonitor() {
             tr.append(cell);
             list.append(tr);
         }
+        if (focused && list.rows[focused-1]) list.rows[focused-1].querySelector('select').focus({preventScroll:true});
         status.textContent = data.rows.length ? '' : i.empty;
         find('[data-prev]').disabled = page === 1;
         find('[data-page]').textContent = page;
@@ -143,9 +145,9 @@ export function setupMonitor() {
     find('[data-update]').onclick = () => { load(true); deliveries(); };
     find('[data-search]').oninput = () => {
         clearTimeout(debounce);
-        debounce = setTimeout(() => { page=1; load(); },400);
+        debounce = setTimeout(() => { page=1; find('[data-report]').hidden=true; load(); },400);
     };
-    for (const field of root.querySelectorAll('[data-state],[data-sort]')) field.onchange = () => { page=1; load(); };
+    for (const field of root.querySelectorAll('[data-state],[data-sort]')) field.onchange = () => { page=1; find('[data-report]').hidden=true; load(); };
     root.ontoggle = () => { load(); deliveries(); };
     root.addEventListener('xp:update', () => load());
     document.addEventListener('visibilitychange', () => { if (active) load(); });

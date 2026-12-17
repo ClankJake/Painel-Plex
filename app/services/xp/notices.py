@@ -5,7 +5,6 @@ import logging
 import uuid
 from datetime import timedelta
 from .history import digest
-from .diagnostics import CACHE
 from ..notifier_manager import NotificationError
 from sqlalchemy import select
 
@@ -39,7 +38,7 @@ def queue(s, c, profile, kind, season=None, previous=0, final_level=None, event=
     task_id = str(uuid.uuid5(uuid.NAMESPACE_OID, key))
     if s.get(Task, task_id) or s.scalar(select(Delivery.id).where(Delivery.task_id == task_id).limit(1)):
         return
-    data = dict(uid=uid, kind=kind, text=text[:2000], channels=channels)
+    data = dict(uid=uid, kind=kind, text=text[:2000], channels=channels, split=True)
     s.add(Task(id=task_id, name='xp_notice', payload=json.dumps(data)))
     split(s, task_id, data)
 
@@ -59,8 +58,9 @@ def levels(s, c, p, before, season):
             continue
         table = normalize_level_table((c.get('XP_SEASON_LEVEL_TABLE') if index else None) or c.get('XP_LEVEL_TABLE'))
         old = get_level_info(before[index], table)['level_number']
-        if get_level_info(p.xp if index else p.lifetime_xp, table)['level_number'] > old:
-            queue(s, c, p, kind, season, previous=old, event=[season.id if index else None, get_level_info(p.xp if index else p.lifetime_xp, table)['level_number']])
+        new = get_level_info(p.xp if index else p.lifetime_xp, table)['level_number']
+        if new > old:
+            queue(s, c, p, kind, season, previous=old, event=[season.id if index else None, new])
 
 
 def summarize(s, task_id):
@@ -82,11 +82,11 @@ def recover(s, now):
     for t in s.scalars(select(Task).where(Task.name == 'xp_notice', orphan,
                       Task.status.in_(['pending','running'])).limit(25)):
         data = json.loads(t.payload or '{}')
-        if data.get('uid') and s.get(UserProfile, data['uid']):
+        if not data.get('split') and data.get('uid') and s.get(UserProfile, data['uid']):
             split(s, t.id, data, t.status == 'running')
         summarize(s, t.id)
     for d in s.scalars(select(Delivery).where(Delivery.status == 'running',
-                       Delivery.last_attempt < now-timedelta(minutes=10)).limit(50)):
+                       (Delivery.last_attempt.is_(None)) | (Delivery.last_attempt < now-timedelta(minutes=10))).limit(50)):
         d.status, d.message = 'uncertain', None
         summarize(s, d.task_id)
 
@@ -104,7 +104,8 @@ def send(d, c, phone, chat):
             if not result:
                 return 'uncertain'
         if result is False or result == 0 or (isinstance(result, dict) and
-                (result.get('success') is False or result.get('ok') is False or result.get('error'))):
+                (result.get('success') is False or result.get('ok') is False
+                 or result.get('error') or result.get('status') in ('failed', 'error'))):
             return 'failed'
         return 'sent'
     except NotificationError as exc:
@@ -169,4 +170,3 @@ def deliver():
             if current and current.status == 'running' and current.attempts == d.attempts:
                 finish(s, current, status, limit)
     ext.db.session.expire_all()
-    ext.cache.delete(CACHE)

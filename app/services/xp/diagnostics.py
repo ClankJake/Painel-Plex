@@ -28,7 +28,7 @@ def messages():
 def classify(error, source):
     if isinstance(error, SQLAlchemyError):
         return 'temporary', 'write'
-    if isinstance(error, (Timeout, TimeoutError)):
+    if isinstance(error, (Timeout, TimeoutError)) or isinstance(error.__cause__, (Timeout, TimeoutError)):
         return 'temporary', 'timeout'
     text = str(error).lower()
     if 'repetida' in text:
@@ -55,6 +55,8 @@ class Attempt:
         self.token = uuid4().hex
         self.start = monotonic()
         self.source = 'jellyfin' if c.get('MEDIA_SERVER_TYPE') == 'jellyfin' else 'tautulli'
+        if c.get('XP_SOURCE') == 'plex':
+            self.source = 'plex'
         self.counts = dict(scanned=0, new=0, duplicates=0, ignored=0, pending=0, units=0, missing=0)
         self.warning = None
 

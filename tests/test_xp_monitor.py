@@ -54,3 +54,28 @@ def test_monitor_paginado_e_cache(setup,client):
     body = client.get(path+'&q=ana2&sort=xp').json
     assert body['stats']['day'] == 29
     assert body['rows'][0]['xp'] == 2 and body['stats']['duplicates'] == 1
+
+
+def test_consultas_independem_do_numero_de_perfis(setup,client):
+    from app.extensions import db
+    from sqlalchemy import event
+    _autenticar(client,1,'admin')
+    for n in range(25):
+        sync(setup,[play()],uid=str(20+n))
+    queries = []
+    def track(conn,cursor,sql,*args):
+        if sql.lstrip().upper().startswith('SELECT'):
+            queries.append(sql)
+    event.listen(db.engine,'before_cursor_execute',track)
+    try:
+        counts = []
+        for term in ('ana21','ana','ana'):
+            queries.clear()
+            result = client.get('/api/xp/monitor?q='+term+('&refresh=1' if len(counts)<2 else ''))
+            assert result.status_code == 200
+            counts.append(len(queries))
+        print('Consultas com 1, 25 e 25 (cache) perfis', counts)
+        assert counts[0] == counts[1] and counts[2] < counts[1]
+        assert not any('xp_events' in sql for sql in queries)
+    finally:
+        event.remove(db.engine,'before_cursor_execute',track)
