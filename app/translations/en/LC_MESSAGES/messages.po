@@ -641,3 +641,363 @@ msgstr "Include in scoring"
 
 msgid "Excluir com as proteções ativas"
 msgstr "Exclude when protections are enabled"
+
+msgid "Participantes"
+msgstr "Participants"
+
+msgid "Sincronizados"
+msgstr "Synced users"
+
+msgid "Com falhas"
+msgstr "With failures"
+
+msgid "Pendências"
+msgstr "Pending"
+
+msgid "Sincronizando"
+msgstr "Syncing"
+
+msgid "XP hoje"
+msgstr "XP today"
+
+msgid "XP na semana"
+msgstr "XP this week"
+
+msgid "XP no mês"
+msgstr "XP this month"
+
+msgid "Eventos no mês"
+msgstr "Events this month"
+
+msgid "Ignorados"
+msgstr "Ignored"
+
+msgid "Sobreposições"
+msgstr "Overlaps"
+
+msgid "Sem metadados"
+msgstr "Missing metadata"
+
+msgid "Usuários limitados"
+msgstr "Users at a limit"
+
+msgid "Missões concluídas"
+msgstr "Missions completed"
+
+msgid "Falhas de entrega"
+msgstr "Delivery failures"
+
+msgid "Temporadas em conferência"
+msgstr "Seasons awaiting confirmation"
+
+msgid "Duplicados"
+msgstr "Duplicates"
+
+msgid "Consultados"
+msgstr "Retrieved"
+
+msgid "Novos"
+msgstr "New"
+
+msgid "Duração (ms)"
+msgstr "Duration (ms)"
+
+msgid "XP concedido"
+msgstr "XP granted"
+
+msgid "Última tentativa"
+msgstr "Last attempt"
+
+msgid "Falhas consecutivas"
+msgstr "Consecutive failures"
+
+msgid "Temporada ativa"
+msgstr "Active season"
+
+msgid "Última sincronização geral"
+msgstr "Last full sync"
+
+msgid "Próxima sincronização geral"
+msgstr "Next full sync"
+
+msgid "Com sucesso"
+msgstr "Successful"
+
+msgid "Tempo decorrido"
+msgstr "Elapsed time"
+
+msgid "Nenhum registro encontrado."
+msgstr "No records found."
+
+msgid "Carregando…"
+msgstr "Loading…"
+
+msgid "Não foi possível atualizar o monitor."
+msgstr "Could not refresh the monitor."
+
+msgid "Indeterminado"
+msgstr "Unknown outcome"
+
+msgid "Cancelado"
+msgstr "Cancelled"
+
+msgid "Reenvio solicitado"
+msgstr "Retry requested"
+
+msgid "Repetir entrega"
+msgstr "Retry delivery"
+
+msgid "Cancelar entrega"
+msgstr "Cancel delivery"
+
+msgid "Diagnóstico"
+msgstr "Diagnostics"
+
+msgid "Interrompida"
+msgstr "Interrupted"
+
+msgid "Escolha uma ação"
+msgstr "Choose an action"
+
+msgid "Enviando"
+msgstr "Sending"
+
+msgid "Nova tentativa agendada"
+msgstr "Retry scheduled"
+
+msgid "Monitoramento do XP"
+msgstr "XP monitoring"
+
+msgid "Pesquisar usuário"
+msgstr "Search users"
+
+msgid "Estado"
+msgstr "Status"
+
+msgid "Todos os estados"
+msgstr "All statuses"
+
+msgid "Aguardando"
+msgstr "Waiting"
+
+msgid "Sincronizado"
+msgstr "Synced"
+
+msgid "Sincronizado com avisos"
+msgstr "Synced with warnings"
+
+msgid "Falha temporária"
+msgstr "Temporary failure"
+
+msgid "Falha de configuração"
+msgstr "Configuration error"
+
+msgid "Fonte indisponível"
+msgstr "Source unavailable"
+
+msgid "Desativado"
+msgstr "Disabled"
+
+msgid "Ordenar por"
+msgstr "Sort by"
+
+msgid "Nome"
+msgstr "Name"
+
+msgid "XP vitalício"
+msgstr "Lifetime XP"
+
+msgid "XP da temporada"
+msgstr "Season XP"
+
+msgid "Atualizar"
+msgstr "Refresh"
+
+msgid "Os eventos são do mês atual. Duplicados representam a última consulta de cada perfil. Pendências incluem sessões abertas e conferências de temporada."
+msgstr "Events are for this month. Duplicate counts refer to each profile’s last query. Pending items include open sessions and season checks."
+
+msgid "Usuários"
+msgstr "Users"
+
+msgid "Ações"
+msgstr "Actions"
+
+msgid "Reprocessar pendências"
+msgstr "Retry pending items"
+
+msgid "Adicionar ou remover XP"
+msgstr "Add or remove XP"
+
+msgid "Histórico de ajustes"
+msgstr "Adjustment history"
+
+msgid "Entregas de XP para revisão"
+msgstr "XP deliveries for review"
+
+msgid "Um resultado indeterminado exige conferência no provedor. Somente falhas confirmadas permitem reenvio."
+msgstr "Check unknown outcomes with the provider. Only confirmed failures can be retried."
+
+msgid "Descontar tempo sobreposto"
+msgstr "Deduct overlapping time"
+
+msgid "Tolerância de sobreposição em segundos (0 a 300)"
+msgstr "Overlap tolerance in seconds (0 to 300)"
+
+msgid "A tolerância reduz alertas na troca de aparelho. Com o desconto ativo, cada segundo conta uma só vez, mesmo dentro da tolerância."
+msgstr "Tolerance reduces alerts when switching devices. With deductions enabled, each second counts only once, even within the tolerance."
+
+msgid "Máximo de tentativas por canal"
+msgstr "Maximum attempts per channel"
+
+msgid "Exportação de XP"
+msgstr "XP export"
+
+msgid "Simulação de XP"
+msgstr "XP simulation"
+
+msgid "Recálculo de XP"
+msgstr "XP recalculation"
+
+msgid "Sincronização de XP"
+msgstr "XP sync"
+
+msgid "Reenvio de aviso de XP"
+msgstr "XP notification retry"
+
+msgid "Cancelamento de aviso de XP"
+msgstr "XP notification cancellation"
+
+msgid "Encerramento da temporada"
+msgstr "End season"
+
+msgid "Saldo detalhado"
+msgstr "Detailed balance"
+
+msgid "Fração acumulada"
+msgstr "Accumulated fraction"
+
+msgid "Falta para o próximo ponto"
+msgstr "Needed for the next point"
+
+msgid "Mesmo com 0 XP inteiro, uma reprodução curta pode somar frações. Cada ponto vale 60 milhões de unidades. Os decimais são arredondados apenas para exibição."
+msgstr "Short plays may add fractions even when they show 0 whole XP. Each point is worth 60 million units. Decimals are rounded for display only."
+
+msgid "Total"
+msgstr "Total"
+
+msgid "Fonte"
+msgstr "Source"
+
+msgid "Todas as fontes"
+msgstr "All sources"
+
+msgid "Administrador"
+msgstr "Administrator"
+
+msgid "Migração"
+msgstr "Migration"
+
+msgid "Com limitações"
+msgstr "With limits applied"
+
+msgid "Com bônus"
+msgstr "With bonuses"
+
+msgid "Tipo de mídia"
+msgstr "Media type"
+
+msgid "Biblioteca"
+msgstr "Library"
+
+msgid "Duração original"
+msgstr "Original duration"
+
+msgid "Tempo estimado"
+msgstr "Estimated time"
+
+msgid "Tempo contabilizado"
+msgstr "Counted time"
+
+msgid "Tempo desconsiderado"
+msgstr "Excluded time"
+
+msgid "Sobreposição tolerada"
+msgstr "Tolerated overlap"
+
+msgid "Sobreposição"
+msgstr "Overlap"
+
+msgid "Desconto por sobreposição"
+msgstr "Overlap deduction"
+
+msgid "XP limitado pelas proteções"
+msgstr "XP withheld by protections"
+
+msgid "Motivo"
+msgstr "Reason"
+
+msgid "XP detalhado"
+msgstr "Detailed XP"
+
+msgid "Unidades internas"
+msgstr "Internal units"
+
+msgid "Conteúdo"
+msgstr "Content"
+
+msgid "Segundos"
+msgstr "Seconds"
+
+msgid "Sinalização"
+msgstr "Flag"
+
+msgid "XP base detalhado"
+msgstr "Detailed base XP"
+
+msgid "Bônus detalhado"
+msgstr "Detailed bonus"
+
+msgid "Detalhes"
+msgstr "Details"
+
+msgid "Tautulli indisponível."
+msgstr "Tautulli is unavailable."
+
+msgid "Plex indisponível."
+msgstr "Plex is unavailable."
+
+msgid "Jellyfin indisponível."
+msgstr "Jellyfin is unavailable."
+
+msgid "Tempo de espera esgotado."
+msgstr "Request timed out."
+
+msgid "Histórico incompleto. O marcador foi preservado."
+msgstr "Incomplete history. The sync marker was preserved."
+
+msgid "Página repetida ou sobreposta."
+msgstr "Repeated or overlapping page."
+
+msgid "Metadados ausentes."
+msgstr "Missing metadata."
+
+msgid "Usuário não encontrado na fonte."
+msgstr "User not found in source."
+
+msgid "Biblioteca desconhecida."
+msgstr "Unknown library."
+
+msgid "Verifique a configuração da API."
+msgstr "Check the API settings."
+
+msgid "Falha ao gravar a sincronização."
+msgstr "Failed to save the sync."
+
+msgid "Evento com dados inválidos."
+msgstr "Invalid event data."
+
+msgid "Sincronização interrompida."
+msgstr "Sync interrupted."
+
+msgid "Há sessões em andamento."
+msgstr "Some sessions are still active."

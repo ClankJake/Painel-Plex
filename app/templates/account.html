@@ -241,7 +241,7 @@
                     </div>
                 </section>
 
-{% if config.get('XP_ENABLED', True) %}{% include 'partials/xp.html' %}{% endif %}
+{% if xp_enabled|default(config.get('XP_ENABLED', True)) %}{% include 'partials/xp.html' %}{% endif %}
                 <div id="user-level-card" class="hidden bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-900/20 dark:to-purple-900/20 rounded-xl p-5 border border-indigo-100 dark:border-indigo-800/30">
                     <div class="flex flex-wrap gap-2 items-center justify-between mb-3">
                         <div class="flex items-center gap-3 min-w-0 break-words">

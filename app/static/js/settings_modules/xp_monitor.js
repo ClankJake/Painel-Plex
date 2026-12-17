@@ -45,7 +45,10 @@ export function setupMonitor() {
     function render(data) {
         const stats = find('[data-stats]');
         stats.replaceChildren();
-        for (const [key,v] of Object.entries({...data.stats,season:data.season,last:date(data.task?.last),next:date(data.task?.next)})) {
+        const metrics = {...data.stats,season:data.season,last:date(data.task?.last),next:date(data.task?.next)};
+        for (const key of ['users','synced','running','errors','pending','day','week','month','processed','missions',
+            'duplicates','ignored','overlap','missing','limited','notices','closing','season','last','next']) {
+            const v = metrics[key];
             const box = node('div',i[key],'rounded-xl p-3 text-xs bg-gray-50 dark:bg-gray-900 break-words');
             box.append(node('strong',num(v),'block text-base mt-1'));
             stats.append(box);

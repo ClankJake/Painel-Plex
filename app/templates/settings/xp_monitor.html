@@ -17,18 +17,18 @@
     <summary class="font-bold cursor-pointer py-2">{{ _('Monitoramento do XP') }}</summary>
     <div class="mt-4 space-y-4">
         <div class="flex flex-wrap gap-2 items-center">
-            <input type="search" data-search placeholder="{{ _('Pesquisar usuário') }}" aria-label="{{ _('Pesquisar usuário') }}" class="max-w-full rounded-lg dark:bg-gray-900">
-            <select data-state aria-label="{{ _('Estado') }}" class="max-w-full rounded-lg dark:bg-gray-900">
+            <input type="search" data-search placeholder="{{ _('Pesquisar usuário') }}" aria-label="{{ _('Pesquisar usuário') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
+            <select data-state aria-label="{{ _('Estado') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
             {% for id,label in [('',_('Todos os estados')),('waiting',_('Aguardando')),('running',_('Sincronizando')),('synced',_('Sincronizado')),('warnings',_('Sincronizado com avisos')),('temporary',_('Falha temporária')),('configuration',_('Falha de configuração')),('unavailable',_('Fonte indisponível')),('disabled',_('Desativado'))] %}
                 <option value="{{ id }}">{{ label }}</option>
             {% endfor %}
             </select>
-            <select data-sort aria-label="{{ _('Ordenar por') }}" class="max-w-full rounded-lg dark:bg-gray-900">
+            <select data-sort aria-label="{{ _('Ordenar por') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
                 {% for id,label in [('name',_('Nome')),('xp',_('XP vitalício')),('season',_('XP da temporada')),('synced',_('Última sincronização')),('pending',_('Pendências'))] %}
                 <option value="{{ id }}">{{ label }}</option>
                 {% endfor %}
             </select>
-            <button type="button" class="btn" data-update>{{ _('Atualizar') }}</button>
+            <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-update>{{ _('Atualizar') }}</button>
         </div>
         <output data-status role="status"></output>
         <div data-progress></div>
@@ -44,22 +44,22 @@
                 <tbody></tbody>
             </table>
         </div>
-        <template><select class="w-48 rounded-lg text-sm dark:bg-gray-900" aria-label="{{ _('Ações') }}">
+        <template><select class="w-48 p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg text-sm dark:bg-gray-900" aria-label="{{ _('Ações') }}">
             {% for id,label in [('',_('Escolha uma ação')),('events',_('Extrato de XP')),('review',_('Diagnóstico')),('sync',_('Sincronizar')),('pending',_('Reprocessar pendências')),('preview',_('Simular recálculo')),('recalculate',_('Recalcular saldos')),('adjust',_('Adicionar ou remover XP')),('adjustment',_('Histórico de ajustes'))] %}
             <option value="{{ id }}">{{ label }}</option>
             {% endfor %}
         </select></template>
         <div class="flex gap-2 items-center">
-            <button type="button" class="btn" data-prev>{{ _('Anterior') }}</button><span data-page></span>
-            <button type="button" class="btn" data-next>{{ _('Próxima') }}</button>
+            <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-prev>{{ _('Anterior') }}</button><span data-page></span>
+            <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-next>{{ _('Próxima') }}</button>
         </div>
         <section data-report tabindex="-1" hidden class="rounded-xl p-4 bg-indigo-50 dark:bg-indigo-950/50 break-words"></section>
         <details data-outbox>
             <summary class="cursor-pointer font-semibold py-2">{{ _('Entregas de XP para revisão') }}</summary>
             <p class="my-2">{{ _('Um resultado indeterminado exige conferência no provedor. Somente falhas confirmadas permitem reenvio.') }}</p>
             <ul class="space-y-2" aria-live="polite"></ul>
-            <button type="button" class="btn" data-back>{{ _('Anterior') }}</button>
-            <button type="button" class="btn" data-forward>{{ _('Próxima') }}</button>
+            <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-back>{{ _('Anterior') }}</button>
+            <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-forward>{{ _('Próxima') }}</button>
         </details>
     </div>
 </details>
