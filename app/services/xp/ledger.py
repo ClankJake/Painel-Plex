@@ -105,7 +105,7 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
             if policy and not reason and not item.get('estimated'):
                 details['missions'] = True
                 # Mudanças futuras do percentual não reclassificam a missão.
-                eligible = max(1, details['original_seconds'] if config.get('XP_PAUSES', True) else details['eligible_seconds'])
+                eligible = max(1, details['original_seconds'], details['eligible_seconds'])
                 details['mission_completed'] = (Decimal(str(item.get('percent_complete') or 0)) * seconds
                                                 >= policy['XP_COMPLETION_THRESHOLD_PERCENT'] * eligible)
                 touched = min(touched or at, at)

@@ -160,3 +160,21 @@ with app.app_context():
     with sqlite3.connect(tmp_path / 'app_data.db') as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ('6ba97fde20ac',)
         assert 'missions_through' in {r[1] for r in conn.execute("PRAGMA table_info(xp_accounts)")}
+
+
+def test_retomada_independe_de_uma_nova_reproducao(setup):
+    sync(setup,[play(1,1800,TS-5*DAY)],{})
+    E.query.one().details = {'missions': True}
+    XPAccount.query.one().missions_through = NOW - timedelta(days=6)
+    db.session.commit()
+    assert sync(setup,[],BASE) == 45
+    assert XPAccount.query.one().missions_through == NOW
+    assert codes()['D_TIME']==1
+
+
+def test_meia_noite_de_sao_paulo_separa_missoes(setup,monkeypatch):
+    monkeypatch.setenv('TZ','America/Sao_Paulo')
+    t = TS - 9*3600
+    sync(setup,[play(1,1800,t-1),play(2,1800,t)],BASE)
+    assert codes()['D_TIME'] == 2
+    assert E.query.filter_by(event_type='mission').count()==2

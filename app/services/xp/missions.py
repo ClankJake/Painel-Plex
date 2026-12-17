@@ -122,14 +122,16 @@ def pending_days(s, uid, start, today, policies):
 def award(s, p, state, c, now, season, touched, policies, past):
     from .ledger import credit
     uid, today = p.media_user_id, local(now).date()
-    checkpoint = state.missions_through
-    if not checkpoint:
-        # A primeira passagem também cobre lançamentos elegíveis da versão
-        # anterior que perderam a janela de reconsulta. Sem recriar sessões.
-        checkpoint = s.scalar(select(func.min(E.occurred_at)).where(
-            E.media_user_id == uid, E.event_type == 'play', E.details['missions'].as_boolean().is_(True)))
-    start = min(checkpoint or now, touched or now)
-    if touched or not state.missions_through:
+    # A primeira passagem cobre também as reproduções elegíveis da
+    # versão anterior. Depois, basta o intervalo pendente e os atrasos.
+    pending = select(func.min(E.occurred_at)).where(
+        E.media_user_id == uid, E.event_type == 'play', E.occurred_at <= now,
+        E.details['missions'].as_boolean().is_(True))
+    if state.missions_through:
+        pending = pending.where(E.occurred_at > state.missions_through)
+    first = s.scalar(pending)
+    if first or touched:
+        start = min(first or now, touched or now)
         for day, due in pending_days(s, uid, local(start).date(), today, policies):
             lower, upper = periods(midnight(day))['day']
             known = set(s.scalars(select(E.event_id).where(E.media_user_id == uid,
