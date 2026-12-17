@@ -777,8 +777,11 @@ def setup_scheduler(app):
     from . import extensions
     from sqlalchemy import inspect
     with app.app_context():
-        missing = set(db.metadata.tables) - set(inspect(db.engine).get_table_names())
-        if missing:
+        schema = inspect(db.engine)
+        missing = set(db.metadata.tables) - set(schema.get_table_names())
+        # Uma revisão incremental também pode acrescentar só colunas de XP.
+        if missing or any(set(table.columns.keys()) - {c['name'] for c in schema.get_columns(name)}
+                          for name, table in db.metadata.tables.items() if name.startswith('xp_')):
             raise RuntimeError("Esquema incompleto. Execute flask db upgrade antes de iniciar o agendador.")
 
     config = load_or_create_config()

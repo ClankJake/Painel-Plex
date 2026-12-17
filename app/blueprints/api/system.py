@@ -456,10 +456,11 @@ def _handle_settings():
                     return jsonify(success=False, message=_('Falha ao validar as bibliotecas.')), 503
                 if all(permitted(row, proposed) for row in catalog):
                     return jsonify(success=False, message=_('Nenhuma biblioteca pode pontuar com esses filtros.')), 400
-        if xp_changes.get('XP_MISSIONS') and not old_config.get('XP_MISSIONS'):
-            from time import time
-            config_to_update['XP_MISSIONS_SINCE'] = int(time())
         config_to_update.update(xp_changes)
+        if xp_changes:
+            from time import time
+            from ...services.xp.mission_rules import record
+            record(old_config, config_to_update, int(time()))
         fields_to_update = [
             *BOLETIM_PADRAO,
             'APP_TITLE', 'LOG_LEVEL', 'DAYS_TO_REMOVE_BLOCKED_USER',
@@ -801,6 +802,7 @@ def _handle_settings():
                 config_to_send[key] = { "is_set": False, "length": 0 }
 
     config_to_send.pop('SECRET_KEY', None)
+    config_to_send.pop('XP_MISSION_HISTORY', None)
 
     # 🪜 Editor de níveis: se o administrador ainda não personalizou nada, a chave
     # 'XP_LEVEL_TABLE' está vazia (o que significa "usar a tabela padrão do código").

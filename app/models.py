@@ -696,6 +696,7 @@ class XPAccount(db.Model):
     source = db.Column(db.String(32))
     cutoff = db.Column(db.Float)
     synced_at = db.Column(db.DateTime)
+    missions_through = db.Column(db.DateTime)
     failure = db.Column(db.String(80))
 
 

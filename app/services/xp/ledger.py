@@ -1,9 +1,9 @@
 """Escrita serializada. Chamadas externas ficam fora da transação."""
 import json
 import logging
+from decimal import Decimal
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from .rules import Rules
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
@@ -13,6 +13,8 @@ from ..data_manager import tipo_de_servidor_configurado
 from . import UNIT, seasons, closing
 from ...models import XPSeason
 from .history import history, digest
+from .mission_rules import Policies
+from .rules import Rules
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +83,8 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
     from .collections import Collections
     rules = Rules(session, profile, config)
     before = (profile.lifetime_xp, profile.xp)
-    touched = set()
+    policies = Policies(config)
+    touched = None
     while batch := cursor.fetchmany(400):
         known = set(session.scalars(select(XPEvent.event_id).where(
             XPEvent.media_user_id == uid, XPEvent.event_id.in_([r[1] for r in batch]))))
@@ -98,10 +101,14 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
                 raise ValueError('Data futura')
             last = max(last, ts)
             seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
-            if (config.get('XP_MISSIONS') and not reason and not item.get('estimated')
-                    and ts >= config.get('XP_MISSIONS_SINCE', 0)):
+            policy = policies.at(ts)
+            if policy and not reason and not item.get('estimated'):
                 details['missions'] = True
-                touched.add(seasons.local(at).date())
+                # Mudanças futuras do percentual não reclassificam a missão.
+                eligible = max(1, details['original_seconds'] if config.get('XP_PAUSES', True) else details['eligible_seconds'])
+                details['mission_completed'] = (Decimal(str(item.get('percent_complete') or 0)) * seconds
+                                                >= policy['XP_COMPLETION_THRESHOLD_PERCENT'] * eligible)
+                touched = min(touched or at, at)
             total = base + bonus
             season = seasons.season_at(at, active, past)
             current = season is active and (active is not None or not custom)
@@ -118,9 +125,9 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
                                season_id=season.id if season else None, rule_version=version))
         if events:
             session.execute(insert(XPEvent.__table__), events)
-    if touched:
+    if config.get('XP_MISSIONS') or config.get('XP_MISSION_HISTORY'):
         from .missions import award
-        award(session, profile, state, config, now, active, touched, version, past)
+        award(session, profile, state, config, now, active, touched, policies, past)
     if state.synced_at or profile.xp_last_sync_at:
         from .notices import levels
         levels(session, config, profile, before, active)

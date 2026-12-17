@@ -139,7 +139,7 @@ def history(api, uid, since, config):
                 if seconds != int(seconds) or not (0 < ts < 253402300800 and 0 <= seconds <= 31_536_000):
                     raise ValueError('Reprodução inválida')
                 key = event_key(source, item)
-                if ((config.get('XP_BALANCED') or config.get('XP_MISSIONS')) and
+                if ((config.get('XP_BALANCED') or config.get('XP_MISSIONS') or config.get('XP_MISSION_HISTORY')) and
                         item.get('media_type') == 'episode' and not item.get('estimated')):
                     series = str(item.get('grandparent_rating_key') or '')
                     if series:

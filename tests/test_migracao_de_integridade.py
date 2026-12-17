@@ -155,7 +155,7 @@ def test_as_migracoes_correm_ate_ao_fim(resultado):
     assert resultado['erro'] is None, resultado['erro']
     # A revisão de topo. Muda sempre que entra uma migração nova — e é isso
     # que garante que a nova também correu até ao fim, e não só as anteriores.
-    assert resultado['versao'] == 'd38e9c610fb2'
+    assert resultado['versao'] == '6ba97fde20ac'
     assert resultado['entregas'] == 0
     assert resultado['origem_legada'] == 'telegram:44'
     assert resultado['origem_manual'] is None
