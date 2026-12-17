@@ -278,6 +278,7 @@
 <!-- Container Principal de Estatísticas -->
 <div id="statsContainer" class="hidden space-y-8 animate-fade-in">
 
+{% if config.get('XP_ENABLED', True) %}{% include 'partials/xp.html' %}{% endif %}
     {% if current_user.is_admin() %}
     <!-- ########## VISÃO DO ADMINISTRADOR ########## -->
     <div id="admin-view" class="space-y-8">

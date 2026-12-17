@@ -1,0 +1,46 @@
+<details class="my-4 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
+         id="xp-panel" data-progress="{{ url_for('xp.progress') }}" data-events="{{ url_for('xp.events') }}"
+         data-ranking="{{ url_for('xp.ranking') }}" data-archive="{{ url_for('xp.archive') }}"
+         data-export="{{ url_for('xp.export') if current_user.is_admin() else '' }}"
+         data-empty="{{ _('Ainda não há atividades neste período.') }}" data-error="{{ _('Não foi possível carregar o XP. Tente novamente.') }}"
+         data-earned="{{ _('Conquistado') }}" data-current="{{ _('Atual') }}" data-next="{{ _('Próximo') }}" data-locked="{{ _('Bloqueado') }}"
+         data-max="{{ _('Nível máximo atingido!') }}" data-days="{{ _('dias restantes') }}" data-estimate="{{ _('Estimativa') }}"
+         data-season="{{ _('Temporada') }}" data-participants="{{ _('participantes') }}" data-sync="{{ _('Última sincronização') }}"
+         data-level="{{ _('Nível') }}" data-permanent="{{ _('Nível permanente') }}">
+    <summary class="font-bold text-indigo-700 dark:text-indigo-300 cursor-pointer">
+        {{ _('Progresso, extrato e ranking de XP') }}
+    </summary>
+    <div class="mt-4 space-y-4">
+        <div data-personal class="space-y-4"></div>
+        <div class="flex flex-wrap gap-2">
+            {% for id,label in [('levels',_('Todos os níveis')),('events',_('Extrato de XP')),('ranking',_('Ranking de XP')),('archive',_('Temporadas anteriores'))] %}
+            <button type="button" data-view="{{ id }}" class="btn text-sm aria-pressed:bg-indigo-600 aria-pressed:text-white">{{ label }}</button>
+            {% endfor %}
+        </div>
+        <div data-filters hidden>
+            <div class="flex flex-wrap gap-2 items-center">
+                {% for key,label in [('start',_('De')),('end',_('Até'))] %}
+                <label>{{ label }} <input type="date" name="{{ key }}" class="rounded-lg dark:bg-gray-900 text-sm"></label>
+                {% endfor %}
+                <select name="type" aria-label="{{ _('Atividade') }}" class="rounded-lg dark:bg-gray-900 text-sm">
+                    {% for id,label in [('',_('Todas')),('opening',_('Saldo anterior à migração')),('play',_('Reprodução')),('ignored',_('Ignorada')),('adjustment',_('Ajuste')),('mission',_('Missão')),('streak',_('Sequência'))] %}
+                    <option value="{{ id }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <select name="season" class="max-w-full rounded-lg dark:bg-gray-900 text-sm" aria-label="{{ _('Temporada') }}"><option value="">{{ _('Todas as temporadas') }}</option></select>
+                {% if current_user.is_admin() %}<a data-csv class="btn" href="#">{{ _('Exportar CSV') }}</a>{% endif %}
+            </div>
+        </div>
+        <select data-period hidden class="rounded-lg dark:bg-gray-900 text-sm" aria-label="{{ _('Período') }}">
+            {% for id,label in [('day',_('Hoje')),('week',_('Esta semana')),('month',_('Este mês')),('season',_('Temporada')),('lifetime',_('Vitalício'))] %}
+            <option value="{{ id }}">{{ label }}</option>
+            {% endfor %}
+        </select>
+        <div aria-live="polite" class="space-y-2" data-rows></div>
+        <div class="flex items-center gap-2">
+            <button type="button" class="btn" data-prev hidden>{{ _('Anterior') }}</button>
+            <button type="button" class="btn" data-next-page hidden>{{ _('Próxima') }}</button>
+        </div>
+    </div>
+</details>
+<script type="module" src="{{ url_for('static', filename='js/xp.js') }}"></script>

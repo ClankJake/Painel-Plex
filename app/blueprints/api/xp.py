@@ -110,3 +110,161 @@ def maintain():
     except (ValueError, TypeError):
         pass
     return jsonify(success=False, message=_('Confira o usuário, o saldo e a justificativa.')), 400
+
+
+def integer(units):
+    return int(units or 0) // UNIT
+
+
+def summary(uid):
+    ranges = seasons.periods(agora_utc())
+    sums = [func.sum(case(((E.occurred_at >= start) & (E.occurred_at < end), E.total_units), else_=0))
+            for start, end in ranges.values()]
+    totals = db.session.execute(select(*sums).where(
+        E.media_user_id == uid, E.event_type != 'opening',
+        E.occurred_at >= min(a for a, b in ranges.values()))).one()
+    return dict(zip(ranges, map(integer, totals)))
+
+
+def table(c, seasonal=False):
+    return normalize_level_table((c.get('XP_SEASON_LEVEL_TABLE') if seasonal else None) or c.get('XP_LEVEL_TABLE'))
+
+
+def board(period, historic=None):
+    uid = P.media_user_id
+    if historic:
+        return select(uid, P.username, XPResult.position, XPResult.units, XPResult.level).join(
+            XPResult, XPResult.media_user_id == uid).where(XPResult.season_id == historic,
+                                                          P.hide_from_leaderboard.is_(False)).subquery()
+    if period in ('season', 'lifetime'):
+        xp, rest = (P.xp, XPAccount.remainder) if period == 'season' else (P.lifetime_xp, XPAccount.lifetime_remainder)
+        units = xp * UNIT + func.coalesce(rest, 0)
+        q = select(uid, P.username, P.lifetime_xp, units.label('units')).outerjoin(XPAccount).where(units > 0)
+    else:
+        ranges = seasons.periods(agora_utc())
+        if period not in ranges:
+            abort(400)
+        start, end = ranges[period]
+        totals = select(E.media_user_id, func.sum(E.total_units).label('total')).where(
+            E.occurred_at >= start, E.occurred_at < end, E.event_type != 'opening'
+        ).group_by(E.media_user_id).subquery()
+        units = totals.c.total
+        q = select(uid, P.username, P.lifetime_xp, units.label('units')).join(
+            totals, totals.c.media_user_id == uid).where(units > 0)
+    return q.add_columns(func.row_number().over(order_by=(units.desc(), uid)).label('position')).where(
+        P.hide_from_leaderboard.is_(False)).subquery()
+
+
+@xp_bp.get('/progress')
+@login_required
+def progress():
+    c = load_or_create_config()
+    uid = target()
+    profile = db.session.get(P, uid)
+    if not c.get('XP_ENABLED', True) or not profile:
+        return jsonify(success=True, enabled=False)
+    state = db.session.get(XPAccount, uid)
+    active = seasons.info(c, seasons.current())
+    if active:
+        b = board('season')
+        active.update(level=get_level_info(profile.xp, table(c, True)), levels=table(c, True),
+                      position=db.session.scalar(select(b.c.position).where(b.c.media_user_id == uid)))
+    return jsonify(success=True, enabled=True, level=get_level_info(profile.lifetime_xp, table(c)),
+                   levels=table(c), season=active, summary=summary(uid),
+                   synced=iso(state.synced_at) if state else None,
+                   estimated=bool(state and state.source in ('plex', 'jellyfin')))
+
+
+@xp_bp.get('/ranking')
+@login_required
+def ranking():
+    c = load_or_create_config()
+    period = request.args.get('period', 'lifetime')
+    historic = request.args.get('season', type=int)
+    if not c.get('XP_ENABLED', True) or (period == 'season' and not historic and not seasons.bounds(c, agora_utc())):
+        abort(404)
+    b = board(period, historic)
+    rows = db.session.execute(select(b).order_by(b.c.position).offset(page()).limit(26)).all()
+    levels = table(c, period == 'season')
+    results = []
+    for row in rows[:25]:
+        xp = integer(row.units)
+        level = row.level if historic else get_level_info(xp if period == 'season' else row.lifetime_xp, levels)
+        # O avatar usa iniciais. URLs externas podem conter tokens ou IDs da conta.
+        name = row.username if '@' not in row.username and row.username != row.media_user_id else _('Participante')
+        results.append(dict(name=name, avatar=name[:1].upper(), position=row.position, xp=xp,
+                            level=level['level_number'], icon=level['level_icon'], level_name=level['level_name'],
+                            mine=row.media_user_id == str(current_user.id)))
+    return jsonify(success=True, rows=results, more=len(rows)>25)
+
+
+@xp_bp.get('/seasons')
+@login_required
+def archive():
+    rows = db.session.scalars(select(XPSeason).where(XPSeason.status == 'closed')
+                              .order_by(XPSeason.end_date.desc()).offset(page()).limit(26)).all()
+    return jsonify(success=True, more=len(rows)>25, rows=[
+        dict(id=x.id, name=x.name, start=iso(x.start_date), end=iso(x.end_date),
+             closed=iso(x.closed_at), participants=x.participants) for x in rows[:25]])
+
+
+def statement(uid):
+    from datetime import date, timedelta
+    q = select(E, XPSeason.name).outerjoin(XPSeason, XPSeason.id == E.season_id).where(E.media_user_id == uid)
+    args = request.args
+    if args.get('type'):
+        q = q.where(E.event_type == args['type'])
+    if args.get('season'):
+        q = q.where(E.season_id == args.get('season', type=int))
+    try:
+        if args.get('start'):
+            q = q.where(E.occurred_at >= seasons.midnight(date.fromisoformat(args['start'])))
+        if args.get('end'):
+            q = q.where(E.occurred_at < seasons.midnight(date.fromisoformat(args['end']) + timedelta(days=1)))
+    except (ValueError, OverflowError):
+        abort(400)
+    return q.order_by(E.occurred_at.desc(), E.id.desc())
+
+
+def event(row):
+    e, name = row
+    return dict(date=iso(e.occurred_at), type=e.event_type, title=e.title or '', seconds=e.watch_seconds,
+                base=integer(e.base_units), bonus=integer(e.bonus_units), total=integer(e.total_units),
+                season=name, reason=e.reason or '', estimated=e.estimated,
+                flag=(e.details or {}).get('flag') if current_user.is_admin() else None)
+
+
+@xp_bp.get('/events')
+@login_required
+def events():
+    uid = target()
+    rows = db.session.execute(statement(uid).offset(page()).limit(26)).all()
+    return jsonify(success=True, rows=list(map(event, rows[:25])), summary=summary(uid), more=len(rows)>25)
+
+
+@xp_bp.get('/events.csv')
+@login_required
+@admin_required
+def export():
+    import csv
+    import io
+    from flask import Response, stream_with_context
+
+    uid = target()
+    q = statement(uid)
+    audit.registar('xp.export', 'user', uid)
+
+    def stream():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['UTC', _('Atividade'), _('Conteúdo'), _('Segundos'), 'XP', _('Bônus'), _('Total'),
+                         _('Temporada'), _('Motivo'), _('Estimativa'), _('Sinalização')])
+        yield '\ufeff' + buf.getvalue()
+        for row in db.session.execute(q.execution_options(yield_per=250)):
+            buf.seek(0)
+            buf.truncate()
+            writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(('=', '+', '-', '@')) else v
+                             for v in event(row).values()])
+            yield buf.getvalue()
+    return Response(stream_with_context(stream()), mimetype='text/csv',
+                    headers={'Content-Disposition': 'attachment; filename=extrato-xp.csv'})
