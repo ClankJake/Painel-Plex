@@ -290,6 +290,7 @@ def _aplicar_horarios(config, anterior):
         ('removal_job', 'BLOCK_REMOVAL_TIME', None, None),
         ('cleanup_job', 'CLEANUP_TIME', None, None),
         ('stream_check_job', 'STREAM_CHECK_INTERVAL_SECONDS', None, None),
+        ('sync_xp_job', 'XP_SYNC_HOURS', None, None),
         ('backup_job', 'BACKUP_TIME', 'BACKUP_ENABLED', backup_job),
         ('cleanup_image_cache_job', 'IMAGE_CACHE_CLEANUP_TIME', 'IMAGE_CACHE_CLEANUP_ENABLED', cleanup_image_cache_job),
     ):
@@ -300,6 +301,9 @@ def _aplicar_horarios(config, anterior):
             if opcional and not config.get(opcional):
                 if scheduler.get_job(job):
                     scheduler.remove_job(job)
+            elif job == 'sync_xp_job':
+                from ...scheduler import xp_trigger
+                scheduler.reschedule_job(job, trigger=xp_trigger(config, _get_safe_timezone()))
             elif job == 'stream_check_job':
                 scheduler.reschedule_job(job, trigger='interval', seconds=int(config[chave]))
             else:
@@ -335,6 +339,12 @@ def _handle_settings():
         if 'LOG_LEVEL' in new_data and new_data['LOG_LEVEL'] not in tuple(LOG_LEVELS):
             return jsonify(success=False, message=_("Nível de log inválido.")), 400
         
+        from ...xp_settings import validate
+        try:
+            xp_changes = validate(new_data, old_config)
+        except (ValueError, TypeError, OverflowError):
+            return jsonify(success=False, message=_('Confira os níveis, períodos e valores de XP.')), 400
+        config_to_update.update(xp_changes)
         fields_to_update = [
             'APP_TITLE', 'LOG_LEVEL', 'DAYS_TO_REMOVE_BLOCKED_USER',
             'EXPIRATION_NOTIFICATION_TIME', 'BLOCK_REMOVAL_TIME', 'WEBHOOK_URL', 'WEBHOOK_ENABLED',
@@ -466,7 +476,7 @@ def _handle_settings():
             config_to_update['SCREEN_PRICES'] = new_data['SCREEN_PRICES']
             
         for field in fields_to_update:
-            if field in new_data:
+            if field in new_data and field not in xp_changes:
                 value = new_data[field]
                 
                 if (field in ('TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
@@ -490,17 +500,6 @@ def _handle_settings():
                         config_to_update[field] = settings_validation.number(field, value, integer=field in numeric_fields)
                     except ValueError:
                         return jsonify(success=False, message=_("Confira o valor de %(field)s.", field=field)), 400
-                elif field == 'XP_LEVEL_TABLE':
-                    # Tabela de níveis personalizada: sanitiza no servidor (ordena por XP,
-                    # remove entradas inválidas/duplicadas, garante que começa em 0 XP)
-                    # para que uma edição malformada na interface nunca corrompa o cálculo
-                    # de níveis de todos os utilizadores.
-                    from ...services.tautulli.stats_handler import normalize_level_table, get_default_level_table
-                    if not value:
-                        config_to_update[field] = []  # lista vazia = volta a usar a tabela padrão
-                    else:
-                        normalized = normalize_level_table(value)
-                        config_to_update[field] = [] if normalized == get_default_level_table() else normalized
                 elif field == 'ONLINE_MEDIA_SOURCES_TO_DISABLE':
                     # Lista de chaves da Plex: filtrada no servidor para que uma
                     # interface adulterada não consiga guardar lixo no config.json.
@@ -540,6 +539,9 @@ def _handle_settings():
         def _changed(*keys):
             return any(old_config.get(k) != config_to_update.get(k) for k in keys)
 
+        if _changed(*xp_changes):
+            from ...services.xp.ledger import invalidate
+            invalidate()
         if _changed('LOG_LEVEL'):
             apply_log_level(app, config_to_update['LOG_LEVEL'])
 
@@ -676,6 +678,9 @@ def _handle_settings():
     from ...services.tautulli.stats_handler import normalize_level_table
     config_to_send['XP_LEVEL_TABLE'] = normalize_level_table(config_to_send.get('XP_LEVEL_TABLE'))
 
+    from ...services.tautulli.stats_handler import get_default_level_table, extended_levels
+    config_to_send['XP_SEASON_LEVEL_TABLE'] = config_to_send.get('XP_SEASON_LEVEL_TABLE') or config_to_send['XP_LEVEL_TABLE']
+    config_to_send['xp_presets'] = [get_default_level_table(), extended_levels()]
     return jsonify(config_to_send)
 
 # ==========================================

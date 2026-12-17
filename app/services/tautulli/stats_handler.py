@@ -46,6 +46,16 @@ def get_default_level_table() -> List[Dict[str, Any]]:
     ]
 
 
+def extended_levels():
+    return get_default_level_table()[:5] + [
+        dict(threshold=xp, icon=icon, name=name) for xp, icon, name in [
+            (10000, "🎞️", _("Colecionador de Histórias")), (15000, "🔥", _("Maratonista")),
+            (22000, "🏆", _("Maratonista Lendário")), (30000, "🛋️", _("Mestre do Sofá")),
+            (40000, "👑", _("Lenda do Streaming")), (55000, "💎", _("Cinéfilo Diamante")),
+            (75000, "⚡", _("Mestre das Maratonas")), (100000, "🌟", _("Estrela de Hollywood")),
+            (150000, "🚀", _("Imperador do Streaming")), (250000, "🌌", _("Imortal do Cinema"))]]
+
+
 def normalize_level_table(raw_table: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """
     Sanitiza uma tabela de níveis vinda do config.json (potencialmente editada
@@ -129,6 +139,7 @@ def get_level_info(xp: int, level_table: Optional[List[Dict[str, Any]]] = None) 
         "progress_percent": progress_percent,
         "is_max_level": is_max_level,
         "total_levels": len(table),
+        "next_level": None if is_max_level else table[current_index+1],
     }
 
 
@@ -377,6 +388,11 @@ class StatsHandler:
             return []
             
         achievement_definitions = self._get_achievement_definitions(days)
+        if stats.get('permanent_level'):
+            achievement_definitions['permanent'] = dict(
+                title=_('Nível permanente'), icon='🏅', check=lambda data: data['permanent_level'],
+                levels={tier: dict(goal=goal, description=_('Alcance o nível %(n)s.', n=goal))
+                        for tier, goal in [('bronze', 2), ('silver', 5), ('gold', 8)]})
         unlocked_in_db = self.data_manager.get_unlocked_achievements(media_user_id)
         newly_unlocked = []
 
@@ -464,7 +480,7 @@ class StatsHandler:
                 level_table = normalize_level_table(load_or_create_config().get("XP_LEVEL_TABLE"))
                 profiles_by_id = self.data_manager.get_user_profiles_by_id(list(user_stats.keys()))
                 for uid, profile in profiles_by_id.items():
-                    xp_by_user[uid] = get_level_info(profile.get('xp', 0), level_table)
+                    xp_by_user[uid] = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
             
             formatted_stats = [
                 {
@@ -601,10 +617,10 @@ class StatsHandler:
             # alcançado e uma estimativa do XP gerado por este ano especificamente
             # (calculado com as mesmas regras da sincronização normal, para bater
             # com o que o utilizador vê na página de estatísticas).
-            if self.data_manager:
+            if self.data_manager and load_or_create_config().get('XP_ENABLED', True):
                 profile = self.data_manager.get_user_profile(media_user_id) or {}
                 level_table = normalize_level_table(config.get("XP_LEVEL_TABLE"))
-                wrapped_data["level_info"] = get_level_info(profile.get('xp', 0), level_table)
+                wrapped_data["level_info"] = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
                 wrapped_data["lifetime_xp"] = profile.get('lifetime_xp') or 0
 
                 xp_per_minute = config.get("XP_PER_MINUTE_WATCHED", 1)
@@ -661,10 +677,10 @@ class StatsHandler:
                 self.sync_user_xp(media_user_id, username)
 
             level_info = None
-            if self.data_manager:
+            if self.data_manager and load_or_create_config().get('XP_ENABLED', True):
                 profile = self.data_manager.get_user_profile(media_user_id) or {}
                 level_table = normalize_level_table(load_or_create_config().get("XP_LEVEL_TABLE"))
-                level_info = get_level_info(profile.get('xp', 0), level_table)
+                level_info = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
                 level_info['lifetime_xp'] = profile.get('lifetime_xp') or 0
                 level_info['season'] = self.get_season_info()
 
@@ -680,6 +696,8 @@ class StatsHandler:
 
             self._finalize_stats(stats)
             
+            if level_info:
+                stats['permanent_level'] = level_info['level_number']
             stats["achievements"] = self._calculate_achievements(stats, days, media_user_id, username)
             stats["level_info"] = level_info
             

@@ -678,6 +678,12 @@ def sync_xp_job():
 # INICIALIZAÇÃO DO SCHEDULER (MASTER)
 # ==========================================
 
+def xp_trigger(config, tz):
+    from apscheduler.triggers.interval import IntervalTrigger
+    hours = config.get('XP_SYNC_HOURS', 24)
+    return CronTrigger(hour=4, minute=30, timezone=tz) if hours == 24 else IntervalTrigger(hours=hours, timezone=tz)
+
+
 def setup_scheduler(app):
     """Configura e inicia o agendador com as tarefas recorrentes da aplicação."""
     
@@ -773,7 +779,7 @@ def setup_scheduler(app):
     # faz parte do núcleo do sistema de gamificação, junto às conquistas.
     extensions.scheduler.add_job(
         id='sync_xp_job', func=sync_xp_job,
-        trigger=CronTrigger(hour=4, minute=30, timezone=tz_str),
+        trigger=xp_trigger(config, tz_str),
         replace_existing=True, misfire_grace_time=3600
     )
 

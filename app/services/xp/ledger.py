@@ -3,7 +3,7 @@ import json
 import logging
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from decimal import Decimal
+from .rules import Rules, score
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
@@ -55,18 +55,6 @@ def credit(profile, state, total, seasonal):
     profile.xp, state.remainder = divmod(current, UNIT)
 
 
-def score(item, config):
-    rate = Decimal(str(config.get('XP_PER_MINUTE_WATCHED', 1)))
-    if not rate.is_finite() or not 0 <= rate <= 100000:
-        raise ValueError('Taxa inválida')
-    seconds = int(item['duration'])
-    percent = Decimal(str(item.get('percent_complete') or 0))
-    completed = percent >= config.get('XP_COMPLETION_THRESHOLD_PERCENT', 90)
-    base = int(rate * 1000000 * seconds)
-    bonus = config.get('XP_BONUS_PER_COMPLETED_ITEM', 20) if completed else 0
-    return seconds, completed, base, bonus * UNIT
-
-
 def invalidate():
     extensions.db.session.expire_all()
     try:
@@ -87,21 +75,24 @@ def apply(session, profile, state, source, cursor, config, now):
         state.cutoff = max(last, state.cutoff or 0)
     state.source = source
     version = digest({k: v for k, v in config.items() if k.startswith('XP_')})
+    rules = Rules(session, profile, config)
     while batch := cursor.fetchmany(400):
         known = set(session.scalars(select(XPEvent.event_id).where(
             XPEvent.media_user_id == uid, XPEvent.event_id.in_([r[1] for r in batch]))))
         events = []
-        for ts, key, payload in batch:
-            item = json.loads(payload)
+        batch = [(datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None), key, json.loads(raw))
+                 for ts, key, raw in batch if key not in known and ts > (state.cutoff or 0)]
+        if not batch:
+            continue
+        rules.prepare(batch)
+        for at, key, item in batch:
+            ts = float(item['date'])
             if ts > now.replace(tzinfo=timezone.utc).timestamp() + 300:
                 raise ValueError('Data futura')
             if item.get('state') in ('playing', 'paused', 'buffering'):
                 continue
             last = max(last, ts)
-            if key in known or ts <= (state.cutoff or 0):
-                continue
-            at = datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
-            seconds, completed, base, bonus = score(item, config)
+            seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
             total = base + bonus
             season = active
             if not active or at < active.start_date:
@@ -109,7 +100,8 @@ def apply(session, profile, state, source, cursor, config, now):
             current = season is active if active else not config.get('XP_RESET_ENABLED')
             credit(profile, state, total, total if current else 0)
             events.append(dict(media_user_id=uid, event_id=key, source=source,
-                               event_type='play', occurred_at=at, created_at=now,
+                               event_type='ignored' if reason else 'play', reason=reason, details=details,
+                               occurred_at=at, created_at=now,
                                rating_key=str(item.get('rating_key') or '')[:128],
                                title=str(item.get('title') or '')[:240],
                                media_type=str(item.get('media_type') or '')[:24],

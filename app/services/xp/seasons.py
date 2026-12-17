@@ -41,7 +41,7 @@ def bounds(c, now):
         return None
     mode = c.get('XP_SEASON_MODE', 'months')
     if mode != 'months':
-        start, end = (datetime.fromisoformat(c[k]).replace(tzinfo=timezone.utc).replace(tzinfo=None)
+        start, end = (datetime.fromisoformat(c[k]).replace(tzinfo=zone()).astimezone(timezone.utc).replace(tzinfo=None)
                       if c.get(k) else None for k in ('XP_START', 'XP_END'))
         if mode == 'manual':
             return start or now, None

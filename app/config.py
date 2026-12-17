@@ -3,6 +3,7 @@ import json
 import secrets
 import logging
 
+from .xp_settings import DEFAULTS as XP_DEFAULTS
 from .utils.ficheiros import proteger_ficheiro
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ def load_or_create_config():
     if not os.path.exists(CONFIG_FILE):
         logger.info(f"O ficheiro de configuração '{CONFIG_FILE}' não foi encontrado. Criando um novo.")
         default_config = {
+            **XP_DEFAULTS,
             "IS_CONFIGURED": False,
             # Se a variável de ambiente existir, usa-a; senão, gera uma nova chave segura.
             "SECRET_KEY": secret_key_from_env or secrets.token_hex(16),
@@ -434,6 +436,8 @@ def load_or_create_config():
             _set_default("ACHIEVEMENT_PIONEER_SILVER", 5)
             _set_default("ACHIEVEMENT_PIONEER_GOLD", 15)
             _set_default("ACHIEVEMENT_PIONEER_WINDOW_HOURS", 48)
+            for key, value in XP_DEFAULTS.items():
+                _set_default(key, value)
             _set_default("XP_PER_MINUTE_WATCHED", 1.0)
             _set_default("XP_BONUS_PER_COMPLETED_ITEM", 20)
             _set_default("XP_COMPLETION_THRESHOLD_PERCENT", 90)
