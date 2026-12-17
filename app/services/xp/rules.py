@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy import select, func
 
 from ...models import XPEvent as E
-from . import UNIT
+from . import UNIT, libraries
 from .seasons import periods
 from .intervals import epoch, window, Timeline
 
@@ -56,10 +56,9 @@ class Rules:
 
     def exclude(self, item, seconds):
         c, p = self.c, self.p
-        libraries = {str(item.get(k) or '') for k in ('library', 'section_id', 'library_name')}
-        included = choices(c, 'XP_LIBRARIES')
-        if (included and not libraries & included) or (self.enabled and libraries & choices(c, 'XP_SKIP_LIBRARIES')):
-            return 'library'
+        reason = libraries.permitted(item['xp_library'], c)
+        if reason:
+            return reason
         if {p.media_user_id, p.username} & choices(c, 'XP_SKIP_USERS'):
             return 'user'
         if self.enabled:
@@ -137,7 +136,7 @@ class Rules:
             return 0, False, 0, 0, 'removed', {}
         seconds, complete, base, bonus = score(item, self.c)
         reason = self.exclude(item, seconds)
-        details = dict(original_seconds=int(item['duration']), eligible_seconds=seconds,
+        details = dict(library=item['xp_library'], original_seconds=int(item['duration']), eligible_seconds=seconds,
                        overlap_seconds=0, scored_seconds=0)
         c = self.c
         key = str(item.get('rating_key') or '')

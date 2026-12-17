@@ -97,6 +97,8 @@ def history(api, uid, since, config):
         api = {'plex': api.servidor, 'tautulli': api.externa}.get(choice, api._fonte)
     source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'
     from .collections import catalog, Manifests
+    from .libraries import Libraries
+    libraries = Libraries(api, native, source, config)
     fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
     activity = Activity()
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
@@ -119,6 +121,7 @@ def history(api, uid, since, config):
         stage.execute('CREATE TABLE plays (ts REAL, key TEXT PRIMARY KEY, payload TEXT)')
         stage.execute('CREATE INDEX chronology ON plays(ts,key)')
         for rows in pages(api, uid, after, source, activity):
+            libraries.resolve(rows)
             if source == 'tautulli' and plex and (config.get('XP_BALANCED') or config.get('XP_PROTECT')):
                 # O histórico informa os segundos vistos, não o tamanho do item.
                 keys = [str(r.get('rating_key')) for r in rows if r.get('media_type') == 'episode'

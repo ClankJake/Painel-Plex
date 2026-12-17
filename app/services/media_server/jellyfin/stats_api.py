@@ -157,6 +157,53 @@ class JellyfinStatsApi:
             raise ValueError("Não foi possível confirmar o Playback Reporting")
         return 'reporting' if available else 'jellyfin'
 
+    def xp_libraries(self, rows, folders):
+        """Uma consulta por bloco e pasta só para os itens sem raiz identificável."""
+        def path(value):
+            return (value or '').replace('\\', '/').rstrip('/') + '/'
+
+        roots = [(path(root), str(f['ItemId'])) for f in folders if f.get('ItemId')
+                 for root in f.get('Locations') or [] if root]
+        ids = {str(f['ItemId']) for f in folders if f.get('ItemId')}
+        missing = {}
+        for row in rows:
+            parent = str(row.pop('xp_parent', None) or '')
+            location = path(row.pop('xp_path', None))
+            matches = [(len(root), key) for root, key in roots if location.startswith(root)]
+            if parent in ids:
+                row['section_id'] = parent
+            elif matches:
+                longest = max(size for size, _ in matches)
+                keys = {key for size, key in matches if size == longest}
+                if len(keys) == 1:
+                    row['section_id'] = keys.pop()
+            if not row.get('section_id'):
+                key = chave_de(row['rating_key'])
+                if key and key.isalnum():
+                    missing.setdefault(key, []).append(row)
+        keys = list(missing)
+        for i in range(0, len(keys), 100):
+            block = keys[i:i+100]
+            found = {key: set() for key in block}
+            for folder in sorted(ids):
+                result = self._conn.api.get('/Items', params={
+                    'ParentId': folder, 'Recursive': 'true', 'Ids': ','.join(block),
+                    'IncludeItemTypes': ','.join(TIPOS), 'Limit': len(block),
+                    'EnableImages': 'false', 'EnableUserData': 'false'})
+                if not isinstance(result, dict) or not isinstance(result.get('Items'), list):
+                    raise ValueError('Identificação da biblioteca indisponível')
+                if int(result.get('TotalRecordCount', len(result['Items']))) != len(result['Items']):
+                    raise ValueError('Página de bibliotecas incompleta')
+                for item in result['Items']:
+                    key = chave_de(item['Id'])
+                    if key in found:
+                        found[key].add(folder)
+            for key, matches in found.items():
+                if len(matches) == 1:
+                    folder = matches.pop()
+                    for row in missing[key]:
+                        row['section_id'] = folder
+
     def xp_page(self, source, user_id, start, length, after=None):
         if source == 'reporting':
             plays = self._do_plugin(self._para_data(after), user_id, page=(start, length))
@@ -170,7 +217,7 @@ class JellyfinStatsApi:
         data = self._conn.api.get('/Items', params={
             'userId': user_id, 'Recursive': 'true', 'IncludeItemTypes': ','.join(TIPOS),
             'Filters': 'IsPlayed', 'SortBy': 'DatePlayed,SortName', 'SortOrder': 'Descending',
-            'Fields': CAMPOS, 'Limit': length, 'StartIndex': start})
+            'Fields': CAMPOS+',Path,ParentId', 'Limit': length, 'StartIndex': start})
         rows = []
         if not isinstance(data['Items'], list) or (len(data['Items']) < length and
                 start + len(data['Items']) < int(data.get('TotalRecordCount', 0))):
@@ -183,6 +230,7 @@ class JellyfinStatsApi:
                 raise ValueError('Item sem data ou duração')
             rows.append(dict(date=_epoch(when), duration=int(item['RunTimeTicks']) // 10_000_000,
                              media_type=item['Type'].lower(), title=item.get('Name'), rating_key=item['Id'],
+                             xp_path=item.get('Path'), xp_parent=item.get('ParentId'),
                              percent_complete=100, estimated=True))
         return {'data': rows}
 
@@ -385,6 +433,7 @@ class JellyfinStatsApi:
                 'date': _epoch(reproducao['quando']),
                 'duration': reproducao['segundos'],
                 **({'runtime': duracao_item, 'started': reproducao['quando'].isoformat(),
+                    'xp_path': item.get('Path'), 'xp_parent': item.get('ParentId'),
                     'history_id': reproducao.get('history_id')} if strict else {}),
                 'media_type': 'episode' if episodio else 'movie',
                 'title': item.get('Name') or self._titulo_gravado(reproducao),
@@ -438,7 +487,7 @@ class JellyfinStatsApi:
         for bloco in (unicos[i:i + 200] for i in range(0, len(unicos), 200)):
             try:
                 resposta = self._conn.api.get('/Items', params={
-                    'ids': bloco, 'Fields': campos, 'Recursive': 'true',
+                    'ids': bloco, 'Fields': campos+',Path,ParentId' if strict else campos, 'Recursive': 'true',
                 }) or {}
             except Exception as e:
                 if strict:

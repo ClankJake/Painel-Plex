@@ -18,6 +18,8 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
              pending=1, failed=1)])))
     page.route('**/api/xp/closing/7*', lambda r:r.fulfill(json=dict(success=True, more=False,
         rows=[dict(name='Ana', attempts=3, failure='active', retry='2026-11-03T00:00:00Z')])))
+    page.route('**/api/xp/libraries', lambda r:r.fulfill(json=dict(success=True, rows=[
+        dict(id='1',name='Filmes'), dict(id='2',name='Cinema 🎥 (Baixa Qualidade)')])))
     open_settings()
     page.select_option('#main-tabs-select','gamificacao')
     page.click('[data-subtab="xp"]')
@@ -29,6 +31,9 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     page.locator('#xp-closing button').first.click()
     assert 'Ana' in page.inner_text('#xp-closing li')
     assert 'Outubro' in page.inner_text('#xp-closing')
+    page.fill('#XP_LIBRARIES','Legado')
+    page.locator('#xp-libraries [data-field="XP_LIBRARIES"] input').last.check()
+    assert 'Legado' in page.inner_text('#xp-libraries [role="status"]')
     page.check('#XP_PROTECT')
     page.locator('details:has(#XP_MISSIONS) > summary').last.click()
     page.check('#XP_MISSIONS')
@@ -38,6 +43,7 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     assert posts[0]['XP_SEASON_LEVEL_TABLE'][-1]['name'] == 'Top'
     assert posts[0]['XP_SEASON_LEVEL_TABLE'][-1]['threshold'] == 100000
     assert posts[0]['XP_SEASON_CLOSING_GRACE_HOURS'] == 36
+    assert posts[0]['XP_LIBRARIES'] == 'Legado, 2'
     assert posts[0]['XP_PROTECT'] and posts[0]['XP_MISSIONS']
     assert posts[0]['XP_REWARD_D_MOVIE'] == 50
     page.click('#xp-panel summary')

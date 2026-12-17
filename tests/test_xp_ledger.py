@@ -385,7 +385,8 @@ def test_historia_encerrada_e_desempate(setup, client):
 
 def test_exclusoes_e_conteudo_curto(setup):
     c = dict(XP_PROTECT=True, XP_MINUTES=5, XP_SKIP_LIBRARIES='Trailers')
-    assert sync(setup,[play(1,120,runtime=120),play(2,120),play(3,600,library_name='Trailers')],c) == 2
+    assert sync(setup,[play(1,120,runtime=120,library_name='Filmes'),play(2,120,library_name='Filmes'),
+                       play(3,600,library_name='Trailers')],c) == 2
     assert {e.reason for e in XPEvent.query.filter_by(event_type='ignored')} == {'library','minimum'}
 
 

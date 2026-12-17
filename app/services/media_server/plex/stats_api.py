@@ -251,6 +251,7 @@ class PlexStatsApi:
 
             linhas.append({
                 'section_id': atributos.get('librarySectionID') or item.get('section_id'),
+                **({'library_name': atributos.get('librarySectionTitle') or item.get('section_name')} if xp else {}),
                 'date': _inteiro(atributos.get('viewedAt')),
                 # ⚠️ Segundos do ITEM, não da reprodução: o Plex só regista o
                 # que foi dado por visto e não guarda quanto tempo lá esteve.
@@ -381,6 +382,7 @@ class PlexStatsApi:
                     # O Plex conta em milissegundos; a agregação conta em
                     # segundos, como o Tautulli devolve.
                     'section_id': elemento.get('librarySectionID'),
+                    'section_name': elemento.get('librarySectionTitle'),
                     'duracao': _inteiro(elemento.attrib.get('duration')) // 1000,
                     'ano': _inteiro(elemento.attrib.get('year')),
                     'summary': elemento.get('summary'),

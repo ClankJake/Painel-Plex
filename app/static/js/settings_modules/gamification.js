@@ -253,12 +253,63 @@ export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     }
 }
 
+function setupLibraries() {
+    const root = document.getElementById('xp-libraries');
+    const warning = root.querySelector('[role="status"]');
+    const groups = [...root.querySelectorAll('[data-field]')];
+    const field = group => document.getElementById(group.dataset.field);
+    const tokens = input => input.value.split(',').map(x => x.trim()).filter(Boolean);
+    const fold = s => s.normalize('NFC').toLowerCase();
+    const matches = (row, token) => [fold(row.id), fold(row.name)].includes(fold(token));
+    let libraries = [];
+    function update() {
+        const missing = new Set();
+        for (const group of groups) {
+            const current = tokens(field(group));
+            for (const value of current) {
+                if (!libraries.some(row => matches(row, value))) missing.add(value);
+            }
+            group.querySelectorAll('input').forEach((box, i) => {
+                box.checked = current.some(v => matches(libraries[i], v));
+            });
+        }
+        warning.textContent = !libraries.length ? root.dataset.unavailable :
+            missing.size ? root.dataset.unknown+' · '+[...missing].join(', ') : '';
+    }
+    for (const group of groups) field(group).addEventListener('input', update);
+    document.querySelector('[data-subtab="xp"]').addEventListener('click', async () => {
+        try {
+            libraries = (await fetchAPI(root.dataset.url)).rows || [];
+        } catch { libraries = []; }
+        for (const group of groups) {
+            const input = field(group);
+            group.replaceChildren();
+            for (const row of libraries) {
+                const label = document.createElement('label');
+                label.className = 'block break-words text-sm py-1';
+                const box = document.createElement('input');
+                box.type = 'checkbox';
+                box.onchange = () => {
+                    const values = tokens(input).filter(v => !matches(row, v));
+                    if (box.checked) values.push(row.id);
+                    input.value = values.join(', ');
+                    input.dispatchEvent(new Event('input', {bubbles:true}));
+                };
+                label.append(box, ' '+row.name+' ('+row.id+')');
+                group.append(label);
+            }
+        }
+        update();
+    });
+}
+
 export function setupXP(config, fields) {
     const panel = document.getElementById('xp-admin');
     if (!panel) return;
     for (const el of document.querySelectorAll('[data-xp-field]')) {
         fields[el.id] = {type: el.type, default: el.type === 'checkbox' ? false : ''};
     }
+    setupLibraries();
     renderLevelEditor(config.XP_SEASON_LEVEL_TABLE, true);
     document.getElementById('season-level-add').onclick = () => addLevelRow(true);
     const changed = el => el.dispatchEvent(new Event('change', {bubbles:true}));

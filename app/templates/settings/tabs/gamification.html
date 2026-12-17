@@ -459,6 +459,18 @@
                    ('SOURCE', _('Fonte para XP no Plex'), [('auto', _('Automática')), ('tautulli','Tautulli'),('plex','Plex')]),
                    ('SYNC_HOURS', _('Intervalo em horas'), 'number'), ('LOOKBACK_HOURS', _('Reconsultar últimas horas'), 'number'),
                    ('LIBRARIES', _('Bibliotecas participantes'), 'text'), ('SKIP_USERS', _('Usuários excluídos'), 'text')]) }}
+                <div id="xp-libraries" class="mt-3 space-y-2" data-url="{{ url_for('xp.list_libraries') }}"
+                     data-unknown="{{ _('Bibliotecas não encontradas') }}"
+                     data-unavailable="{{ _('A fonte não informou as bibliotecas. Verifique a conexão antes de aplicar filtros.') }}">
+                    <div class="grid sm:grid-cols-2 gap-3">
+                    {% for field,label in [('XP_LIBRARIES', _('Incluir na pontuação')), ('XP_SKIP_LIBRARIES', _('Excluir com as proteções ativas'))] %}
+                        <fieldset class="min-w-0"><legend class="text-sm font-semibold">{{ label }}</legend>
+                            <div class="max-h-44 overflow-y-auto" data-field="{{ field }}"></div>
+                        </fieldset>
+                    {% endfor %}
+                    </div>
+                    <p class="text-sm text-amber-700 dark:text-amber-300" role="status"></p>
+                </div>
                 <p class="text-xs mt-3">{{ _('Separe nomes ou códigos por vírgulas. Deixe as bibliotecas em branco para incluir todas.') }}</p>
             </section>
             <!-- Ganho de XP -->

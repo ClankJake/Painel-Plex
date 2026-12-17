@@ -71,6 +71,18 @@ def status():
         total=task.progress_total, result=json.loads(task.result or '{}')) if task else None)
 
 
+@xp_bp.get('/libraries')
+@login_required
+@admin_required
+def list_libraries():
+    from ...services.xp.libraries import available
+    try:
+        rows = available()
+    except Exception:
+        rows = []
+    return jsonify(success=True, rows=rows)
+
+
 @xp_bp.get('/closing/<int:sid>')
 @login_required
 @admin_required
@@ -277,7 +289,7 @@ def composition(e):
 
 def event(row):
     e, name = row
-    reasons = dict(removed=_('Conteúdo removido do Plex'), library=_('Biblioteca excluída'), user=_('Usuário excluído'), trial=_('Conta de teste'),
+    reasons = dict(removed=_('Conteúdo removido do Plex'), library_unknown=_('Biblioteca não identificada'), library=_('Biblioteca excluída'), user=_('Usuário excluído'), trial=_('Conta de teste'),
                    admin=_('Administrador'), minimum=_('Abaixo do mínimo'), empty=_('Sem tempo assistido'),
                    rewatch=_('Reprodução repetida'), overlap=_('Sessão sobreposta'))
     reason = reasons.get(e.reason, e.reason) if e.event_type == 'ignored' else e.reason

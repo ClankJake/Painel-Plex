@@ -443,6 +443,19 @@ def _handle_settings():
             xp_changes = validate(new_data, old_config)
         except (ValueError, TypeError, OverflowError):
             return jsonify(success=False, message=_('Confira os níveis, períodos e valores de XP.')), 400
+        if any(k in xp_changes and xp_changes[k] != old_config.get(k)
+               for k in ('XP_LIBRARIES', 'XP_SKIP_LIBRARIES', 'XP_PROTECT', 'XP_SOURCE')):
+            from ...services.xp.libraries import available, filters, permitted
+            proposed = old_config | xp_changes
+            if any(filters(proposed)):
+                try:
+                    catalog = available()
+                except Exception:
+                    catalog = []
+                if not catalog:
+                    return jsonify(success=False, message=_('Falha ao validar as bibliotecas.')), 503
+                if all(permitted(row, proposed) for row in catalog):
+                    return jsonify(success=False, message=_('Nenhuma biblioteca pode pontuar com esses filtros.')), 400
         if xp_changes.get('XP_MISSIONS') and not old_config.get('XP_MISSIONS'):
             from time import time
             config_to_update['XP_MISSIONS_SINCE'] = int(time())
