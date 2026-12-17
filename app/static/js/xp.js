@@ -22,10 +22,11 @@ function node(tag, text, classes = '') {
     return el;
 }
 
-function progress(level, title) {
+const number = new Intl.NumberFormat(document.documentElement.lang || undefined);
+function progress(level, title, balance) {
     const box = node('section', '', 'rounded-xl bg-indigo-50 dark:bg-indigo-950/40 p-4 space-y-2');
     box.append(node('p', title, 'text-xs font-semibold uppercase text-indigo-700 dark:text-indigo-300'),
-        node('h4', level.level_icon+' '+i.level+' '+level.level_number+' · '+level.level_name+' · '+level.xp+' XP', 'font-bold text-lg'));
+        node('h4', level.level_icon+' '+i.level+' '+level.level_number+' · '+level.level_name+' · '+number.format(level.xp)+' XP', 'font-bold text-lg'));
     const bar = node('progress', '', 'w-full accent-indigo-600 motion-safe:transition-all');
     bar.max = 100;
     bar.value = level.progress_percent;
@@ -33,6 +34,13 @@ function progress(level, title) {
     const n = level.next_level;
     box.append(bar, node('p', level.progress_percent+'% · '+(n ?
         level.xp_for_next_level+' XP → '+n.icon+' '+n.name : i.max)));
+    if (balance) {
+        const detail = node('details', '', 'text-sm');
+        detail.append(node('summary', i.detail+' · '+balance.exact+' XP', 'cursor-pointer font-semibold py-2'),
+            node('p', i.fraction+' · '+balance.fraction+' XP'),
+            node('p', i.missing+' · '+balance.missing+' XP'), node('p', i.hint, 'mt-2'));
+        box.append(detail);
+    }
     personal.append(box);
 }
 
@@ -66,7 +74,7 @@ async function load() {
         data = profile;
         const active = data.season;
         if (data.enabled) {
-            progress(data.level, i.permanent);
+            progress(data.level, i.permanent, data.balance);
             const summary = node('div', '', 'grid grid-cols-3 text-center gap-2');
             for (const key of ['day','week','month']) {
                 const box = node('div', period.querySelector('[value="'+key+'"]').textContent, 'p-2 rounded-lg bg-gray-50 dark:bg-gray-900');
@@ -77,7 +85,7 @@ async function load() {
                 (data.estimated ? ' · '+i.estimate : ''), 'text-xs'));
             if (active) {
                 progress(active.level, [i.season,active.name,active.position && '#'+active.position,active.next_reset_display,
-                    active.days_remaining != null && active.days_remaining+' '+i.days].filter(Boolean).join(' · '));
+                    active.days_remaining != null && active.days_remaining+' '+i.days].filter(Boolean).join(' · '), active.balance);
                 if (active.id) option(active);
             }
             for (const m of data.missions || []) {
@@ -115,7 +123,7 @@ async function render(mode, offset = 1, past = '') {
     }
     const q = new URLSearchParams({page});
     if (view === 'events') {
-        for (const el of filters.querySelectorAll('[name]')) if (el.value) q.set(el.name, el.value);
+        for (const el of filters.querySelectorAll('[name]')) if (el.value && (el.type !== 'checkbox' || el.checked)) q.set(el.name, el.value);
         if (user?.value) q.set('user', user.value);
         if (csv) csv.href = i.export+'?'+q;
     }
@@ -124,19 +132,25 @@ async function render(mode, offset = 1, past = '') {
         else q.set('period', period.value);
     }
     try {
+        rows.textContent = i.loading;
         const result = await fetchAPI(i[view]+'?'+q);
         if (request !== revision) return;
+        rows.replaceChildren();
         next.hidden = !result.more;
         for (const r of result.rows) {
             const line = node('div', '', 'rounded-lg p-3 break-words '+(r.mine ? 'bg-indigo-100 dark:bg-indigo-900' : 'bg-gray-50 dark:bg-gray-900'));
             if (view === 'events') {
-                const label = find('option[value="'+r.type+'"]').textContent;
-                const parts = r.type === 'play' || r.type === 'ignored' ?
-                    [r.estimated && i.estimate,r.seconds+' s', i.base+' '+r.base,i.bonus+' '+r.bonus] : [];
-                if (r.composition) parts.push(r.composition);
-                parts.push(i.total+' '+r.total+' XP');
-                line.append(node('strong', [formatarDataHora(r.date),label,r.title,r.reason,r.season,r.flag].filter(Boolean).join(' · ')),
-                    node('p', parts.filter(Boolean).join(' · ')));
+                const label = [...filters.querySelector('[name=type]').options].find(o => o.value === r.type)?.textContent;
+                const detail = node('details', '');
+                const heading = node('summary', '', 'cursor-pointer py-1');
+                heading.append(node('strong', [label,r.title,number.format(r.total)+' XP'].filter(Boolean).join(' · ')),
+                    node('span', [formatarDataHora(r.date),r.season,r.reason,r.estimated && i.estimate,r.flag].filter(Boolean).join(' · '), 'block mt-1 text-sm'));
+                const list = node('dl', '', 'grid grid-cols-2 gap-2 mt-3');
+                for (const [key,value] of r.breakdown || []) {
+                    list.append(node('dt', key), node('dd', value, 'text-right font-semibold break-words'));
+                }
+                detail.append(heading, list);
+                line.append(detail);
             } else if (view === 'archive') {
                 option(r);
                 const button = node('button', [r.name, formatarDataHora(r.end), r.participants+' '+i.participants,
@@ -163,3 +177,13 @@ period.onchange = () => render('ranking');
 prev.onclick = () => render(view,page-1,historic);
 next.onclick = () => render(view,page+1,historic);
 if (csv) csv.onclick = e => { if (!confirm(csv.textContent+'?')) e.preventDefault(); };
+
+root.addEventListener('xp:inspect', e => {
+    for (const el of filters.querySelectorAll('[name]')) {
+        if (el.type === 'checkbox') el.checked = false;
+        else el.value = el.name === 'type' ? e.detail : '';
+    }
+    if (root.open) load();
+    else root.open = true;
+    root.scrollIntoView({block:'center'});
+});

@@ -35,3 +35,21 @@ def test_sem_desconto(setup,config):
 def test_tolerancia_invalida(v):
     with pytest.raises(ValueError):
         validate(dict(XP_OVERLAP_TOLERANCE_SECONDS=v),{})
+
+
+def test_extrato_fracoes_e_filtros(setup,client):
+    sync(setup,[play(1,45)])
+    _autenticar(client,2,'user')
+    balance = client.get('/api/xp/progress').json['balance']
+    assert balance['integer'] == 0 and balance['units'] == str(UNIT*3//4)
+    assert balance['missing'].endswith('25')
+    row, = client.get('/api/xp/events?source=tautulli').json['rows']
+    assert row['exact'] == balance['exact'] and row['total'] == 0
+    assert '00:00:45' in dict(row['breakdown']).values()
+    for query in ('source=plex','limited=1','bonus=1'):
+        assert not client.get('/api/xp/events?'+query).json['rows']
+
+def test_csv_fracoes(setup,client):
+    sync(setup,[play(1,45)])
+    _autenticar(client,1,'admin')
+    assert b'45000000' in client.get('/api/xp/events.csv?user=2').data

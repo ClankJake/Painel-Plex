@@ -1,6 +1,9 @@
 """Extrato pessoal e administração de XP."""
 import json
 import uuid
+from decimal import Decimal
+from babel.numbers import format_decimal
+from flask_babel import get_locale
 from flask import Blueprint, request, jsonify, abort
 from flask_login import current_user, login_required
 from flask_babel import gettext as _
@@ -166,6 +169,15 @@ def integer(units):
     return int(units or 0) // UNIT
 
 
+def exact(units):
+    return format_decimal(Decimal(units or 0) / UNIT, '#,##0.00########', locale=str(get_locale()))
+
+
+def balance(xp, rest):
+    return dict(integer=xp, fraction=exact(rest), exact=exact(xp*UNIT+rest),
+                missing=exact(UNIT-rest), units=str(xp*UNIT+rest))
+
+
 def summary(uid):
     ranges = seasons.periods(agora_utc())
     sums = [func.sum(case(((E.occurred_at >= start) & (E.occurred_at < end), E.total_units), else_=0))
@@ -218,9 +230,9 @@ def progress():
     active = seasons.info(c, seasons.current())
     if active:
         b = board('season')
-        active.update(level=get_level_info(profile.xp, table(c, True)), levels=table(c, True),
+        active.update(balance=balance(profile.xp, state.remainder if state else 0), level=get_level_info(profile.xp, table(c, True)), levels=table(c, True),
                       position=db.session.scalar(select(b.c.position).where(b.c.media_user_id == uid)))
-    return jsonify(success=True, enabled=True, level=get_level_info(profile.lifetime_xp, table(c)),
+    return jsonify(success=True, enabled=True, balance=balance(profile.lifetime_xp, state.lifetime_remainder if state else 0), level=get_level_info(profile.lifetime_xp, table(c)),
                    missions=missions.current(db.session, uid, c, agora_utc()),
                    levels=table(c), season=active, summary=summary(uid),
                    synced=iso(state.synced_at) if state else None,
@@ -271,6 +283,12 @@ def statement(uid):
     args = request.args
     if args.get('type'):
         q = q.where(E.event_type == args['type'])
+    if args.get('source'):
+        q = q.where(E.source == args['source'])
+    if args.get('limited') == '1':
+        q = q.where(E.details['limit'].as_boolean().is_(True))
+    if args.get('bonus') == '1':
+        q = q.where(E.bonus_units > 0)
     if args.get('season'):
         q = q.where(E.season_id == args.get('season', type=int))
     try:
@@ -283,14 +301,58 @@ def statement(uid):
     return q.order_by(E.occurred_at.desc(), E.id.desc())
 
 
+def labels():
+    return dict(completion_bonus=_('Conclusão'), first_play_bonus=_('Primeira reprodução'),
+                  season_completion_bonus=_('Temporada completa'), series_completion_bonus=_('Série completa'),
+                  mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
+
+
 def composition(e):
     parts = (e.details or {}).get('components')
     if parts is None:
         return _('Bônus antigo sem detalhamento') if e.bonus_units else ''
-    labels = dict(completion_bonus=_('Conclusão'), first_play_bonus=_('Primeira reprodução'),
-                  season_completion_bonus=_('Temporada completa'), series_completion_bonus=_('Série completa'),
-                  mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
-    return ' · '.join(f'{name} {integer(parts[key])} XP' for key, name in labels.items() if parts.get(key))
+    return ' · '.join(f'{name} {integer(parts[key])} XP' for key, name in labels().items() if parts.get(key))
+
+
+def breakdown(e):
+    # Só os campos de apresentação podem sair do servidor.
+    d = e.details or {}
+    media = {'movie': _('Filme'), 'episode': _('Episódio')}
+    yield _('Fonte'), e.source
+    if e.media_type:
+        yield _('Tipo de mídia'), media.get(e.media_type, e.media_type)
+    library = (d.get('library') or {}).get('name')
+    if library:
+        yield _('Biblioteca'), library
+    if e.event_type in ('play', 'ignored'):
+        def duration(t):
+            h, rest = divmod(t, 3600)
+            m, sec = divmod(rest, 60)
+            return f'{h:02}:{m:02}:{sec:02}'
+        original = d.get('original_seconds')
+        if original is not None:
+            yield _('Duração original'), duration(original)
+        yield _('Tempo estimado') if e.estimated else _('Tempo contabilizado'), duration(e.watch_seconds)
+        if original and original > e.watch_seconds:
+            yield _('Tempo desconsiderado'), duration(original - e.watch_seconds)
+        if d.get('overlap_seconds'):
+            yield _('Sobreposição tolerada') if d.get('tolerated') else _('Sobreposição'), duration(d['overlap_seconds'])
+            if 'deducted_seconds' in d:
+                yield _('Desconto por sobreposição'), duration(d['deducted_seconds'])
+        if e.event_type == 'play':
+            yield _('XP base'), exact(e.base_units)
+    parts = d.get('components')
+    if parts is None and e.bonus_units:
+        yield _('Bônus antigo sem detalhamento'), exact(e.bonus_units)
+    for key, label in labels().items():
+        if (parts or {}).get(key):
+            yield label, exact(parts[key]) + ' XP'
+    if d.get('limit'):
+        yield _('XP limitado pelas proteções'), exact(d['limited_units']) if 'limited_units' in d else '—'
+    if e.reason and e.event_type != 'ignored':
+        yield _('Motivo'), e.reason
+    yield _('XP detalhado'), exact(e.total_units)
+    yield _('Unidades internas'), str(e.total_units)
 
 
 def event(row):
@@ -303,7 +365,9 @@ def event(row):
                 base=integer(e.base_units), bonus=integer(e.bonus_units), total=integer(e.total_units),
                 season=name, reason=reason or '', estimated=e.estimated,
                 flag=(e.details or {}).get('flag') if current_user.is_admin() else None,
-                composition=composition(e))
+                composition=composition(e), exact=exact(e.total_units), units=str(e.total_units),
+                base_exact=exact(e.base_units), bonus_exact=exact(e.bonus_units), source=e.source,
+                breakdown=list(breakdown(e)))
 
 
 @xp_bp.get('/events')
@@ -330,13 +394,17 @@ def export():
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(['UTC', _('Atividade'), _('Conteúdo'), _('Segundos'), 'XP', _('Bônus'), _('Total'),
-                         _('Temporada'), _('Motivo'), _('Estimativa'), _('Sinalização'), _('Composição')])
+                         _('Temporada'), _('Motivo'), _('Estimativa'), _('Sinalização'), _('Composição'),
+                         _('XP detalhado'), _('Unidades internas'), _('XP base detalhado'),
+                         _('Bônus detalhado'), _('Fonte'), _('Detalhes')])
         yield '\ufeff' + buf.getvalue()
         for row in db.session.execute(q.execution_options(yield_per=250)):
             buf.seek(0)
             buf.truncate()
+            values = event(row)
+            values['breakdown'] = ' · '.join(f'{k} {v}' for k, v in values['breakdown'])
             writer.writerow(["'" + v if isinstance(v, str) and v.lstrip().startswith(('=', '+', '-', '@')) else v
-                             for v in event(row).values()])
+                             for v in values.values()])
             yield buf.getvalue()
     return Response(stream_with_context(stream()), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename=extrato-xp.csv'})

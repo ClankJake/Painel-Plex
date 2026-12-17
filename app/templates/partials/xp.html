@@ -1,8 +1,10 @@
-<details class="my-4 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
+<details class="min-w-0 break-words my-4 p-4 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"
          id="xp-panel" data-progress="{{ url_for('xp.progress') }}" data-events="{{ url_for('xp.events') }}"
          data-ranking="{{ url_for('xp.ranking') }}" data-archive="{{ url_for('xp.archive') }}"
          data-export="{{ url_for('xp.export') if current_user.is_admin() else '' }}"
-         data-forced="{{ _('Fechamento forçado. Pendências') }}"
+         data-detail="{{ _('Saldo detalhado') }}" data-fraction="{{ _('Fração acumulada') }}" data-missing="{{ _('Falta para o próximo ponto') }}"
+         data-hint="{{ _('Mesmo com 0 XP inteiro, uma reprodução curta pode somar frações. Cada ponto vale 60 milhões de unidades. Os decimais são arredondados apenas para exibição.') }}"
+         data-loading="{{ _('Carregando…') }}" data-forced="{{ _('Fechamento forçado. Pendências') }}"
          data-base="{{ _('XP base') }}" data-bonus="{{ _('Bônus') }}" data-total="{{ _('Total') }}"
          data-empty="{{ _('Ainda não há atividades neste período.') }}" data-error="{{ _('Não foi possível carregar o XP. Tente novamente.') }}"
          data-earned="{{ _('Conquistado') }}" data-current="{{ _('Atual') }}" data-next="{{ _('Próximo') }}" data-locked="{{ _('Bloqueado') }}"
@@ -29,6 +31,13 @@
                     <option value="{{ id }}">{{ label }}</option>
                     {% endfor %}
                 </select>
+                <select name="source" class="max-w-full rounded-lg dark:bg-gray-900 text-sm" aria-label="{{ _('Fonte') }}">
+                    {% for id,label in [('',_('Todas as fontes')),('tautulli','Tautulli'),('plex','Plex'),('jellyfin','Jellyfin'),('reporting','Playback Reporting'),('admin',_('Administrador')),('xp','XP'),('migration',_('Migração'))] %}
+                    <option value="{{ id }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <label><input type="checkbox" name="limited" value="1"> {{ _('Com limitações') }}</label>
+                <label><input type="checkbox" name="bonus" value="1"> {{ _('Com bônus') }}</label>
                 <select name="season" class="max-w-full rounded-lg dark:bg-gray-900 text-sm" aria-label="{{ _('Temporada') }}"><option value="">{{ _('Todas as temporadas') }}</option></select>
                 {% if current_user.is_admin() %}<a data-csv class="btn" href="#">{{ _('Exportar CSV') }}</a>{% endif %}
             </div>
