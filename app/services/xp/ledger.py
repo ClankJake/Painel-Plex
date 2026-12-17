@@ -147,3 +147,13 @@ def sync(api, manager, uid, username, config):
         manager.create_notification(message=f"Você subiu de nível! {level['level_icon']} {level['level_name']}",
                                     category='success', link='/statistics', media_user_id=uid)
     return profile.xp
+
+
+def record_failure(uid, failure):
+    try:
+        with transaction() as s:
+            profile = s.get(UserProfile, str(uid))
+            if profile:
+                account(s, profile, agora_utc()).failure = failure[:80]
+    except Exception:
+        log.warning('Não foi possível registrar a falha de XP.')

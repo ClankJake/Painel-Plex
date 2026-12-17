@@ -163,6 +163,8 @@ class StatsHandler:
                 return sync(self.api, self.data_manager, media_user_id, username, config)
             except Exception as exc:
                 logger.warning("Sincronização de XP interrompida (%s).", type(exc).__name__)
+                from ..xp.ledger import record_failure
+                record_failure(media_user_id, type(exc).__name__)
                 return None
 
         # Adaptadores externos sem sessão SQLAlchemy mantêm o contrato original.

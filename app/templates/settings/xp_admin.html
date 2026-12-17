@@ -1,0 +1,34 @@
+<section class="rounded-xl p-4 border dark:border-gray-700">
+<h4 class="font-bold">{{ _('Proteção contra Abuso') }}</h4>
+<p class="text-xs mt-2">{{ _('Zero desativa o limite. As suspeitas são registradas para análise, sem mudar o acesso.') }}</p>
+{{ xp.fields([
+    ('PROTECT', _('Ativar proteções'), 'checkbox'), ('REWATCH', _('Pontuar ao reassistir'), 'checkbox'),
+    ('REPEAT_BONUS', _('Permitir bônus repetido'), 'checkbox'), ('COOLDOWN_DAYS', _('Intervalo entre bônus em dias'), 'number'),
+    ('DAILY', _('Limite diário de XP'), 'number'), ('DAILY_BONUS', _('Limite diário de bônus'), 'number'),
+    ('MINUTES', _('Minutos mínimos'), 'number'), ('OVERLAP', _('Ignorar sessões sobrepostas'), 'checkbox'),
+    ('PAUSES', _('Descontar pausas'), 'checkbox'), ('SKIP_LIBRARIES', _('Excluir bibliotecas por nome ou código'), 'text'),
+    ('SKIP_TESTS', _('Excluir contas em teste'), 'checkbox'), ('SKIP_ADMIN', _('Excluir administrador'), 'checkbox'),
+    ('FLAG', _('Sinalizar atividades anormais'), 'checkbox')]) }}
+</section>
+<section class="rounded-xl p-4 space-y-3 border dark:border-gray-700 text-sm" id="xp-admin"
+    data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"
+    data-confirm="{{ _('Confirma esta operação de XP?') }}" data-impact-label="{{ _('Usuários que mudariam de nível') }}">
+<h4 class="font-bold">{{ _('Manutenção') }}</h4>
+<div class="flex flex-wrap items-center gap-2">
+    <button type="button" data-users="-1" class="btn">{{ _('Anterior') }}</button>
+    <select id="xp-user" aria-label="{{ _('Usuário') }}" class="rounded-lg max-w-full dark:bg-gray-900"><option value="">{{ _('Todos os usuários') }}</option></select>
+    <button type="button" data-users="1" class="btn">{{ _('Próxima') }}</button>
+    <button type="button" class="btn" data-job="sync">{{ _('Sincronizar') }}</button>
+    <button type="button" class="btn" data-job="preview">{{ _('Simular recálculo') }}</button>
+    <button type="button" class="btn" data-job="recalculate">{{ _('Recalcular saldos') }}</button>
+</div>
+<p>{{ _('Selecione um usuário para ver o extrato e registrar um ajuste. Use um valor negativo para remover XP.') }}</p>
+<div class="flex flex-wrap gap-2">
+    <input type="number" placeholder="± XP" aria-label="{{ _('Ajuste de XP') }}" id="xp-delta" class="w-28 rounded-lg dark:bg-gray-900">
+    <input type="text" maxlength="300" id="xp-reason" class="min-w-0 flex-1 rounded-lg dark:bg-gray-900" placeholder="{{ _('Justificativa obrigatória') }}">
+    <button type="button" class="btn" data-job="adjust">{{ _('Registrar ajuste') }}</button>
+</div>
+<output class="block" aria-live="polite" id="xp-task"></output>
+<button type="button" class="btn" data-refresh>{{ _('Atualizar tarefas e falhas') }}</button>
+<div id="xp-admin-history"></div>
+</section>

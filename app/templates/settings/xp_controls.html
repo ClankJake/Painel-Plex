@@ -1,0 +1,28 @@
+{% macro fields(items) %}
+<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mt-4">
+{% for key,label,kind in items %}
+<label class="text-sm font-medium min-w-0">
+    {% if kind == 'checkbox' %}<input type="checkbox" data-xp-field id="XP_{{ key }}" class="mr-2 rounded">{% endif %}
+    {{ label }}
+    {% if kind != 'checkbox' %}
+    {% set cls = 'mt-1 block w-full rounded-lg p-2 text-sm bg-white border-gray-300 dark:bg-gray-900 dark:border-gray-600' %}
+    {% if kind is string %}
+    <input data-xp-field id="XP_{{ key }}" type="{{ kind }}" class="{{ cls }}" {% if kind == 'number' %}min="0" step="1"{% endif %}>
+    {% else %}
+    <select data-xp-field id="XP_{{ key }}" class="{{ cls }}">{% for value,text in kind %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select>
+    {% endif %}
+    {% endif %}
+</label>
+{% endfor %}
+</div>
+{% endmacro %}
+
+{% macro tools(seasonal=False) %}
+<div class="flex flex-wrap items-end gap-2 mt-4 text-sm" data-editor="{{ 'season' if seasonal else 'permanent' }}">
+    <button type="button" class="btn" data-model="0">{{ _('Restaurar padrão') }}</button>
+    <button type="button" class="btn" data-model="1">{{ _('Usar 15 níveis') }}</button>
+    <label>{{ _('Simular XP') }} <input type="number" class="rounded-lg p-2 w-28 dark:bg-gray-900" min="0" value="1500"></label>
+    <button type="button" class="btn" data-simulate>{{ _('Ver impacto') }}</button>
+    <output class="w-full" aria-live="polite"></output>
+</div>
+{% endmacro %}

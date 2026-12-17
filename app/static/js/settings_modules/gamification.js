@@ -5,7 +5,7 @@
 // e a grade de seleção dos meses de reset periódico.
 
 import { i18n } from './config.js';
-import { setButtonLoading, restoreButton } from '../utils.js';
+import { setButtonLoading, restoreButton, fetchAPI, showToast, formatarDataHora } from '../utils.js';
 
 const MONTH_NAMES_PT = [
     'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
@@ -62,12 +62,12 @@ function createLevelRow(level, index, isOnly) {
 
     row.innerHTML = `
         <span class="text-xs font-mono text-gray-400 w-6 text-center flex-shrink-0" data-role="level-number">${index + 1}</span>
-        <input type="text" data-role="icon" maxlength="4"
+        <input type="text" data-role="icon" maxlength="16" aria-label="Ícone"
             class="w-14 text-center p-2 text-lg rounded-lg border border-gray-300 bg-white dark:bg-gray-900/50 dark:border-gray-600 flex-shrink-0">
-        <input type="text" data-role="name" placeholder="${i18n.levelName || 'Nome do nível'}"
-            class="flex-1 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white">
+        <input type="text" data-role="name" aria-label="Nome" maxlength="80" placeholder="${i18n.levelName || 'Nome do nível'}"
+            class="min-w-0 flex-1 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white">
         <div class="flex items-center gap-1 flex-shrink-0">
-            <input type="number" data-role="threshold" value="${level.threshold || 0}" min="0" ${isFirst ? 'disabled' : ''}
+            <input type="number" data-role="threshold" aria-label="XP" value="${level.threshold || 0}" min="0" ${isFirst ? 'disabled' : ''}
                 title="${isFirst ? (i18n.firstLevelAlwaysZero || 'O primeiro nível começa sempre em 0 XP') : ''}"
                 class="w-24 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white ${isFirst ? 'opacity-50 cursor-not-allowed' : ''}">
             <span class="text-xs text-gray-400">XP</span>
@@ -81,10 +81,10 @@ function createLevelRow(level, index, isOnly) {
     row.querySelector('[data-role="icon"]').value = level.icon || '🎬';
     row.querySelector('[data-role="name"]').value = level.name || '';
     row.querySelector('[data-role="delete"]')?.addEventListener('click', () => {
-        const container = document.getElementById('xp-level-editor-rows');
+        const container = row.parentElement;
         if (container && container.children.length > 1) {
             row.remove();
-            renumberLevelRows();
+            renumberLevelRows(container);
             container.dispatchEvent(new Event('change', { bubbles: true }));
         }
     });
@@ -92,8 +92,7 @@ function createLevelRow(level, index, isOnly) {
     return row;
 }
 
-function renumberLevelRows() {
-    const container = document.getElementById('xp-level-editor-rows');
+function renumberLevelRows(container) {
     if (!container) return;
     const rows = Array.from(container.children);
     rows.forEach((row, index) => {
@@ -112,8 +111,8 @@ function renumberLevelRows() {
     });
 }
 
-export function renderLevelEditor(levels) {
-    const container = document.getElementById('xp-level-editor-rows');
+export function renderLevelEditor(levels, seasonal = false) {
+    const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
     if (!container) return;
     container.innerHTML = '';
 
@@ -122,29 +121,32 @@ export function renderLevelEditor(levels) {
     const sorted = [...safeLevels].sort((a, b) => (a.threshold || 0) - (b.threshold || 0));
 
     sorted.forEach((level, index) => {
-        container.appendChild(createLevelRow(level, index, sorted.length === 1));
+        const row = createLevelRow(level, index, sorted.length === 1);
+        if (seasonal) row.classList.replace('xp-level-row', 'season-level-row');
+        container.appendChild(row);
     });
 }
 
-export function addLevelRow() {
-    const container = document.getElementById('xp-level-editor-rows');
+export function addLevelRow(seasonal = false) {
+    const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
     if (!container) return;
     const rowCount = container.children.length;
     // Sugere um XP maior que o último nível, para facilitar o preenchimento.
-    const lastThresholdInput = container.querySelector('.xp-level-row:last-child [data-role="threshold"]');
+    const lastThresholdInput = container.querySelector(':scope > div:last-child [data-role="threshold"]');
     const suggestedThreshold = lastThresholdInput ? (parseInt(lastThresholdInput.value, 10) || 0) + 1000 : 1000;
 
     container.appendChild(createLevelRow(
-        { threshold: suggestedThreshold, name: '', icon: '⭐' },
+        { threshold: suggestedThreshold, name: (i18n.level || 'Nível') + ' ' + (rowCount+1), icon: '⭐' },
         rowCount,
         false
     ));
-    renumberLevelRows();
+    if (seasonal === true) container.lastElementChild.classList.replace('xp-level-row', 'season-level-row');
+    renumberLevelRows(container);
     container.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-export function collectLevelsFromEditor() {
-    const container = document.getElementById('xp-level-editor-rows');
+export function collectLevelsFromEditor(seasonal = false) {
+    const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
     const msgEl = document.getElementById('xp-level-validation-msg');
     if (!container) return [FALLBACK_LEVEL];
 
@@ -260,7 +262,8 @@ export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     setButtonLoading(btn, i18n.resetting || 'Zerando...');
 
     try {
-        const result = await fetchAPI(urls.xpSeasonReset, 'POST');
+        const { active } = await fetchAPI(document.getElementById('xp-admin').dataset.url);
+        const result = await fetchAPI(urls.xpSeasonReset, 'POST', { action:'close', confirm:true, expected:active });
         showToast(result.message || (i18n.seasonResetDone || 'XP reposto com sucesso.'), 'success');
         await loadSeasonStatus(urls, fetchAPI);
     } catch (error) {
@@ -268,4 +271,99 @@ export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     } finally {
         restoreButton(btn);
     }
+}
+
+export function setupXP(config, fields) {
+    const panel = document.getElementById('xp-admin');
+    if (!panel) return;
+    for (const el of document.querySelectorAll('[data-xp-field]')) {
+        fields[el.id] = {type: el.type, default: el.type === 'checkbox' ? false : ''};
+    }
+    renderLevelEditor(config.XP_SEASON_LEVEL_TABLE, true);
+    document.getElementById('season-level-add').onclick = () => addLevelRow(true);
+    const changed = el => el.dispatchEvent(new Event('change', {bubbles:true}));
+    for (const button of document.querySelectorAll('[data-cycle]')) {
+        button.onclick = () => {
+            document.getElementById('XP_SEASON_MODE').value = 'months';
+            renderResetMonthsGrid(Array.from({length:12/Number(button.dataset.cycle)}, (_, i) => 1+i*Number(button.dataset.cycle)));
+            changed(button);
+        };
+    }
+    for (const editor of document.querySelectorAll('[data-editor]')) {
+        const seasonal = editor.dataset.editor === 'season';
+        for (const button of editor.querySelectorAll('[data-model]')) {
+            button.onclick = () => {
+                if (!confirm(panel.dataset.confirm)) return;
+                renderLevelEditor(config.xp_presets[button.dataset.model], seasonal);
+                changed(button);
+            };
+        }
+        editor.querySelector('[data-simulate]').onclick = async () => {
+            try {
+                const result = await fetchAPI(panel.dataset.impact, 'POST', {
+                    xp: editor.querySelector('input').value, seasonal, levels: collectLevelsFromEditor(seasonal)
+                });
+                const l = result.level;
+                editor.querySelector('output').textContent = [l.level_icon, l.level_name, l.progress_percent+'%',
+                    '·', panel.dataset.impactLabel, result.changed].join(' ');
+            } catch (error) { showToast(error.message, 'error'); }
+        };
+    }
+    const user = panel.querySelector('select');
+    let page = 1;
+    async function refresh() {
+        try {
+            const data = await fetchAPI(panel.dataset.url+'?page='+page);
+            const selected = user.value;
+            user.replaceChildren(user.firstElementChild);
+            for (const row of data.users || []) {
+                const label = [row.username, row.xp+' XP', row.synced && formatarDataHora(row.synced), row.failure].filter(Boolean);
+                const option = document.createElement('option');
+                option.textContent = label.join(' · ');
+                option.value = row.id;
+                user.append(option);
+            }
+            user.value = selected;
+            if (user.selectedIndex < 0) user.selectedIndex = 0;
+            panel.querySelector('[data-users="-1"]').disabled = page === 1;
+            panel.querySelector('[data-users="1"]').disabled = !data.more;
+            const task = data.task;
+            if (task) {
+                const r = task.result;
+                panel.querySelector('output').textContent = [task.status, task.done+'/'+task.total,
+                    r.failed != null ? 'Falhas '+r.failed+' · Alterações '+r.changed : '',
+                    r.before != null ? r.before+' → '+r.after+' XP · '+r.previous_season+' → '+r.season+' XP' : ''].join(' ');
+            }
+            changed(user);
+        } catch (error) { showToast(error.message, 'error'); }
+    }
+    panel.querySelector('[data-refresh]').onclick = refresh;
+    for (const button of panel.querySelectorAll('[data-users]')) {
+        button.onclick = () => { page += Number(button.dataset.users); refresh(); };
+    }
+    let token;
+    for (const button of panel.querySelectorAll('[data-job]')) {
+        button.onclick = async () => {
+            const action = button.dataset.job;
+            const reason = document.getElementById('xp-reason');
+            const amount = document.getElementById('xp-delta');
+            if (action === 'adjust' && (!user.value || !reason.value.trim() || !Number.isInteger(Number(amount.value)) || !Number(amount.value))) {
+                showToast(reason.placeholder, 'error');
+                return;
+            }
+            if (!confirm(panel.dataset.confirm+' '+button.textContent+' · '+user.selectedOptions[0].textContent)) return;
+            button.disabled = true;
+            try {
+                token ||= Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n=>n.toString(16).padStart(2,'0')).join('');
+                const result = await fetchAPI(panel.dataset.url, 'POST', {action, user:user.value, confirm:true,
+                    amount:Number(amount.value), reason:reason.value, token});
+                token = null;
+                if (action === 'adjust') amount.value = reason.value = '';
+                showToast(result.message, 'success');
+                await refresh();
+            } catch (error) { showToast(error.message, 'error'); }
+            finally { button.disabled = false; }
+        };
+    }
+    document.querySelector('[data-subtab="xp"]').addEventListener('click', refresh);
 }

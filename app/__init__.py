@@ -635,6 +635,7 @@ def create_app() -> Flask:
     from .blueprints.redirect import redirect_bp
     from .blueprints.image import image_bp
     from .blueprints.api.system import system_api_bp
+    from .blueprints.api.xp import xp_bp
     from .blueprints.api.users import users_api_bp
     from .blueprints.api.invites import invites_api_bp
     from .blueprints.api.payments import payments_api_bp
@@ -654,6 +655,7 @@ def create_app() -> Flask:
     app.register_blueprint(users_api_bp, url_prefix='/api/users')
     app.register_blueprint(invites_api_bp, url_prefix='/api/invites')
     app.register_blueprint(payments_api_bp, url_prefix='/api/payments')
+    app.register_blueprint(xp_bp, url_prefix='/api/xp')
     app.register_blueprint(stats_api_bp, url_prefix='/api/statistics')
     app.register_blueprint(notifications_api_bp, url_prefix='/api/notifications')
     app.register_blueprint(coupons_api_bp, url_prefix='/api/coupons') 

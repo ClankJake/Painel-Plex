@@ -57,6 +57,8 @@ export function trackSettings(config) {
     messages('WHATSAPP_AUTO_MESSAGES', 'mensagemWhatsapp', '[data-mensagem-whatsapp]');
     register('XP_LEVEL_TABLE', byId('xp-level-editor-rows'), () =>
         [...dom.form.querySelectorAll('.xp-level-row input')].map(el => el.value));
+    register('XP_SEASON_LEVEL_TABLE', byId('season-level-editor-rows'), () =>
+        [...dom.form.querySelectorAll('#season-level-editor-rows input')].map(el => el.value));
     register('XP_RESET_MONTHS', byId('xp-reset-months-grid'), collectResetMonths);
     ready = true;
     refresh();
@@ -107,7 +109,10 @@ function invalid(el, message) {
 function serialize(item, value, body) {
     const { key, el } = item;
     const type = fieldMap[key]?.type;
-    if (key === 'XP_LEVEL_TABLE') {
+    if (key === 'XP_LEVEL_TABLE' || key === 'XP_SEASON_LEVEL_TABLE') {
+        for (const input of el.querySelectorAll('[data-role="name"], [data-role="icon"]')) {
+            if (!input.value.trim() || /[<>]/.test(input.value)) invalid(input, 'Informe um nome e um ícone válidos.');
+        }
         const seen = new Set();
         for (const input of el.querySelectorAll('[data-role="threshold"]')) {
             const xp = Number(input.value);
@@ -116,7 +121,8 @@ function serialize(item, value, body) {
             }
             seen.add(xp);
         }
-        body[key] = collectLevelsFromEditor();
+        if (!seen.has(0)) invalid(el.querySelector('input'), 'O primeiro nível deve começar em zero.');
+        body[key] = collectLevelsFromEditor(key === 'XP_SEASON_LEVEL_TABLE');
         return;
     }
     if (el.validity && !el.validity.valid) invalid(el, el.validationMessage);
