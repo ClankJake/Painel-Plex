@@ -12,6 +12,7 @@ from ...models import XPAccount, XPEvent, UserProfile, ExclusaoDePerfil, agora_u
 from ..data_manager import tipo_de_servidor_configurado
 from . import UNIT, seasons, closing
 from ...models import XPSeason
+from .diagnostics import Attempt, CACHE
 from .history import history, digest
 from .mission_rules import Policies
 from .rules import Rules
@@ -61,6 +62,7 @@ def credit(profile, state, total, seasonal):
 def invalidate():
     extensions.db.session.expire_all()
     try:
+        extensions.cache.delete(CACHE)
         if extensions.stats_manager:
             cache = extensions.cache
             cache.delete_memoized(extensions.stats_manager.get_user_watch_details)
@@ -69,7 +71,7 @@ def invalidate():
         log.warning('Não foi possível invalidar o cache de XP.')
 
 
-def apply(session, profile, state, source, cursor, config, now, manifests):
+def apply(session, profile, state, source, cursor, config, now, manifests, report):
     uid = profile.media_user_id
     active, _closed = seasons.reconcile(session, config, max(now, state.synced_at or now))
     custom = config.get('XP_RESET_ENABLED') and config.get('XP_SEASON_MODE') in ('manual', 'custom')
@@ -88,6 +90,7 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
     while batch := cursor.fetchmany(400):
         known = set(session.scalars(select(XPEvent.event_id).where(
             XPEvent.media_user_id == uid, XPEvent.event_id.in_([r[1] for r in batch]))))
+        report.counts['duplicates'] += len(known)
         events = []
         batch = [(datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None), key, json.loads(raw))
                  for ts, key, raw in batch if key not in known and ts > (state.cutoff or 0)]
@@ -101,6 +104,14 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
                 raise ValueError('Data futura')
             last = max(last, ts)
             seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
+            report.counts['new'] += 1
+            report.counts['ignored'] += int(bool(reason))
+            if reason == 'removed' or not (item.get('title') and item.get('media_type')):
+                report.counts['missing'] += 1
+                report.warning = 'metadata'
+                details['missing'] = True
+            if reason == 'library_unknown':
+                report.warning = 'library'
             policy = policies.at(ts)
             if policy and not reason and not item.get('estimated'):
                 details['missions'] = True
@@ -138,10 +149,33 @@ def apply(session, profile, state, source, cursor, config, now, manifests):
 def sync(api, manager, uid, username, config):
     uid = str(uid)
     now = agora_utc()
+    report = Attempt(uid, now, config)
+    try:
+        with transaction() as s:
+            report.begin(s)
+        return _sync(api, uid, username, config, now, report)
+    except Exception as exc:
+        try:
+            with transaction() as s:
+                report.finish(s, exc)
+        except Exception:
+            log.warning('Não foi possível registrar a falha de XP.')
+        raise
+    finally:
+        extensions.db.session.expire_all()
+        try:
+            extensions.cache.delete(CACHE)
+        except Exception:
+            log.warning('Falha ao invalidar o monitor de XP.')
+
+
+def _sync(api, uid, username, config, now, report):
     with Session(extensions.db.engine) as read:
         profile = read.get(UserProfile, uid)
         if profile and profile.media_server_type and config.get('MEDIA_SERVER_TYPE') and (
                 profile.media_server_type.lower() != config['MEDIA_SERVER_TYPE'].lower()):
+            with transaction() as s:
+                report.finish(s, ValueError('Usuário de outro servidor'))
             return None
         if not profile and (not username or read.get(ExclusaoDePerfil, uid)):
             return None
@@ -156,7 +190,7 @@ def sync(api, manager, uid, username, config):
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
     if checks:
         since = min(since, min(start.replace(tzinfo=timezone.utc).timestamp() for _, start, _ in checks))
-    with history(api, uid, since, config) as (source, cursor, manifests, pending), transaction() as session:
+    with history(api, uid, since, config, report) as (source, cursor, manifests, pending), transaction() as session:
         profile = session.get(UserProfile, uid)
         if not profile:
             if existed or session.get(ExclusaoDePerfil, uid):
@@ -167,9 +201,13 @@ def sync(api, manager, uid, username, config):
             session.flush()
         state = account(session, profile, now)
         if state.synced_at and state.synced_at > now and state.source != source:
+            report.finish(session)
             return profile.xp
         previous = profile.xp, profile.lifetime_xp
-        apply(session, profile, state, source, cursor, config, now, manifests)
+        before = profile.lifetime_xp * UNIT + state.lifetime_remainder
+        apply(session, profile, state, source, cursor, config, now, manifests, report)
+        report.counts['units'] = profile.lifetime_xp * UNIT + state.lifetime_remainder - before
+        report.finish(session)
         closing.confirm(session, uid, checks, pending)
         if pending and state.synced_at == now:
             profile.xp_last_sync_at = min(profile.xp_last_sync_at, pending)
@@ -178,13 +216,3 @@ def sync(api, manager, uid, username, config):
     else:
         extensions.db.session.expire_all()
     return profile.xp
-
-
-def record_failure(uid, failure):
-    try:
-        with transaction() as s:
-            profile = s.get(UserProfile, str(uid))
-            if profile:
-                account(s, profile, agora_utc()).failure = failure[:80]
-    except Exception:
-        log.warning('Não foi possível registrar a falha de XP.')

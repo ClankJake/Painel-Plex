@@ -164,8 +164,6 @@ class StatsHandler:
             return backend.sync(self.api, self.data_manager, media_user_id, username, config)
         except Exception as exc:
             logger.warning("Sincronização de XP interrompida (%s).", type(exc).__name__)
-            if persistent:
-                ledger.record_failure(media_user_id, type(exc).__name__)
             return None
 
     def get_season_info(self) -> Optional[Dict[str, Any]]:

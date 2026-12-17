@@ -23,11 +23,14 @@ def event_key(source, item):
 class Activity:
     """Limita o avanço da janela enquanto há uma sessão sem registro final."""
     earliest = None
+    report = None
 
     def observe(self, item):
         start = float(item.get('started') or item.get('date') or 0)
         if not 0 < start < 253402300800:
             raise ValueError('Início de sessão inválido')
+        if self.report:
+            self.report.counts['pending'] += 1
         self.earliest = min(self.earliest or start, start)
 
     def completed(self, rows, uid):
@@ -64,6 +67,8 @@ def pages(api, uid, after, source, activity=None):
         elif total is not None:
             raise ValueError('Total ausente')
         scanned = data.get('scanned', len(rows)) if source == 'plex' else len(rows)
+        if activity.report:
+            activity.report.counts['scanned'] += scanned
         start += scanned
         if not len(rows) <= scanned <= SIZE or (total is not None and (
                 start > total or (start < total and scanned < SIZE))):
@@ -86,7 +91,7 @@ def pages(api, uid, after, source, activity=None):
 
 
 @contextmanager
-def history(api, uid, since, config):
+def history(api, uid, since, config, report=None):
     # Congela a escolha durante a paginação, inclusive se o administrador
     # trocar a fonte no meio da leitura.
     plex = native = None
@@ -95,7 +100,11 @@ def history(api, uid, since, config):
         plex = getattr(native, '_plex', None)
         choice = config.get('XP_SOURCE', 'auto')
         api = {'plex': api.servidor, 'tautulli': api.externa}.get(choice, api._fonte)
+    if api is None or getattr(api, 'is_configured', None) is False:
+        raise ValueError('API não configurada')
     source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'
+    if report:
+        report.source = source
     from .collections import catalog, Manifests
     from .libraries import Libraries
     from .mission_rules import Policies
@@ -103,6 +112,7 @@ def history(api, uid, since, config):
     libraries = Libraries(api, native, source, config)
     fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
     activity = Activity()
+    activity.report = report
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
         # Consultar antes do histórico evita perder uma sessão que termine
         # entre os dois pedidos. O histórico normal exclui sessões ativas.
