@@ -781,3 +781,32 @@ class EntregaBoletim(db.Model):
     destino = db.Column(db.String(64), primary_key=True)
     estado = db.Column(db.String(12), nullable=False)
     criado_em = db.Column(db.DateTime, nullable=False, default=agora_utc)
+
+
+class XPSyncStatus(db.Model):
+    """Última tentativa por perfil, independente do marcador de crédito."""
+    __tablename__ = 'xp_sync_status'
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', onupdate='CASCADE', ondelete='CASCADE'), primary_key=True)
+    token = db.Column(db.String(32), nullable=False)
+    attempted_at = db.Column(db.DateTime, nullable=False)
+    state = db.Column(db.String(24), nullable=False, index=True)
+    source = db.Column(db.String(32))
+    code = db.Column(db.String(40))
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    counters = db.Column(db.JSON)
+
+
+class XPDelivery(db.Model):
+    """O identificador combina evento, usuário e canal. Não persiste destinos."""
+    __tablename__ = 'xp_deliveries'
+    id = db.Column(db.String(64), primary_key=True)
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', onupdate='CASCADE', ondelete='CASCADE'), nullable=False)
+    task_id = db.Column(db.String(36), nullable=False, index=True)
+    kind = db.Column(db.String(20), nullable=False)
+    channel = db.Column(db.String(16), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default='pending')
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    last_attempt = db.Column(db.DateTime)
+    next_attempt = db.Column(db.DateTime)
+    message = db.Column(db.Text)
+    __table_args__ = (db.Index('ix_xp_delivery_due', 'status', 'next_attempt'),)

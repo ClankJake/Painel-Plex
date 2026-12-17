@@ -1280,6 +1280,8 @@ class DataManager:
         ('xp_closing_sync', 'media_user_id'),
         ('xp_results', 'media_user_id'),
         ('xp_accounts', 'media_user_id'),
+        ('xp_sync_status', 'media_user_id'),
+        ('xp_deliveries', 'media_user_id'),
         ('xp_events', 'media_user_id'),
         ('coupon_usages', 'media_user_id'),
         ('blocked_users', 'media_user_id'),
