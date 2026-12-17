@@ -80,9 +80,11 @@ class Rules:
             return
         keys = {str(item.get('rating_key')) for _, _, item in batch if item.get('rating_key')}
         if keys:
-            for key, at, bonus in self.s.execute(select(E.rating_key, E.occurred_at, E.bonus_units)
+            for key, at, details in self.s.execute(select(E.rating_key, E.occurred_at, E.details)
                     .where(self.owner, E.event_type == 'play', E.rating_key.in_(keys))):
-                self.items.setdefault(key, []).append((at, bonus))
+                # Um bônus legado agregado não comprova uma conclusão premiada.
+                parts = (details or {}).get('components', {})
+                self.items.setdefault(key, []).append((at, parts.get('completion_bonus', 0)))
         if self.c.get('XP_OVERLAP', True) or self.c.get('XP_FLAG', True):
             start, end = batch[0][0], batch[-1][0]
             for t, seconds in self.s.execute(select(E.occurred_at, E.watch_seconds).where(
@@ -105,7 +107,7 @@ class Rules:
             if previous and not c.get('XP_REWATCH', True):
                 reason = 'rewatch'
             cooldown = timedelta(days=c.get('XP_COOLDOWN_DAYS', 30))
-            if any(b and (not c.get('XP_REPEAT_BONUS', True) or abs(t-at) < cooldown) for t, b in previous):
+            if bonus and any(b and (not c.get('XP_REPEAT_BONUS', True) or abs(t-at) < cooldown) for t, b in previous):
                 bonus = 0
                 details['repeat'] = True
             if not item.get('estimated'):
@@ -123,23 +125,31 @@ class Rules:
             return 0, False, 0, 0, reason, details
         if complete and item.get('media_type') == 'episode' and not item.get('estimated'):
             details.update(self.collections.completed(item))
+        # A ordem define a prioridade quando resta apenas parte do teto.
+        requested = {'completion_bonus': bonus}
         if c.get('XP_BALANCED'):
-            if details.get('season'):
-                bonus += c.get('XP_SEASON_BONUS', 100) * UNIT
-            if details.get('series'):
-                bonus += c.get('XP_SERIES', 300) * UNIT
             if not self.count:
-                bonus += c.get('XP_FIRST', 10) * UNIT
+                requested['first_play_bonus'] = c.get('XP_FIRST', 10) * UNIT
                 details['first'] = True
+            if details.get('season'):
+                requested['season_completion_bonus'] = c.get('XP_SEASON_BONUS', 100) * UNIT
+            if details.get('series'):
+                requested['series_completion_bonus'] = c.get('XP_SERIES', 300) * UNIT
+        original = base + sum(requested.values())
         if self.enabled:
-            original = base + bonus
             base = cap(base, c.get('XP_DAILY', 600), self.used)
-            bonus = cap(bonus, c.get('XP_DAILY_BONUS'), self.bonus)
-            bonus = cap(bonus, c.get('XP_DAILY', 600), self.used + base)
-            if key:
-                self.items.setdefault(key, []).append((at, bonus))
-            if base + bonus < original:
-                details['limit'] = True
+        parts = details['components'] = {'base_xp': base}
+        bonus = 0
+        for kind, value in requested.items():
+            if self.enabled:
+                value = cap(value, c.get('XP_DAILY_BONUS'), self.bonus + bonus)
+                value = cap(value, c.get('XP_DAILY', 600), self.used + base + bonus)
+            parts[kind] = value
+            bonus += value
+        if self.enabled and key:
+            self.items.setdefault(key, []).append((at, parts['completion_bonus']))
+        if base + bonus < original:
+            details['limit'] = True
         if self.watch:
             self.used += base + bonus
             self.bonus += bonus

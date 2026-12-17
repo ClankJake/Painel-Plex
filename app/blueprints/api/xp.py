@@ -265,6 +265,16 @@ def statement(uid):
     return q.order_by(E.occurred_at.desc(), E.id.desc())
 
 
+def composition(e):
+    parts = (e.details or {}).get('components')
+    if parts is None:
+        return _('Bônus antigo sem detalhamento') if e.bonus_units else ''
+    labels = dict(completion_bonus=_('Conclusão'), first_play_bonus=_('Primeira reprodução'),
+                  season_completion_bonus=_('Temporada completa'), series_completion_bonus=_('Série completa'),
+                  mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
+    return ' · '.join(f'{name} {integer(parts[key])} XP' for key, name in labels.items() if parts.get(key))
+
+
 def event(row):
     e, name = row
     reasons = dict(removed=_('Conteúdo removido do Plex'), library=_('Biblioteca excluída'), user=_('Usuário excluído'), trial=_('Conta de teste'),
@@ -274,7 +284,8 @@ def event(row):
     return dict(date=iso(e.occurred_at), type=e.event_type, title=e.title or '', seconds=e.watch_seconds,
                 base=integer(e.base_units), bonus=integer(e.bonus_units), total=integer(e.total_units),
                 season=name, reason=reason or '', estimated=e.estimated,
-                flag=(e.details or {}).get('flag') if current_user.is_admin() else None)
+                flag=(e.details or {}).get('flag') if current_user.is_admin() else None,
+                composition=composition(e))
 
 
 @xp_bp.get('/events')
@@ -301,7 +312,7 @@ def export():
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(['UTC', _('Atividade'), _('Conteúdo'), _('Segundos'), 'XP', _('Bônus'), _('Total'),
-                         _('Temporada'), _('Motivo'), _('Estimativa'), _('Sinalização')])
+                         _('Temporada'), _('Motivo'), _('Estimativa'), _('Sinalização'), _('Composição')])
         yield '\ufeff' + buf.getvalue()
         for row in db.session.execute(q.execution_options(yield_per=250)):
             buf.seek(0)

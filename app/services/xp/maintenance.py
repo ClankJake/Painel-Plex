@@ -28,7 +28,8 @@ def adjust(uid, amount, reason, token, c):
         queue(s, c, profile, 'ADJUST', active, xp_reward=amount)
         s.add(E(media_user_id=uid, event_id=key, source='admin', event_type='adjustment',
                 occurred_at=now, season_id=active.id if active else None, total_units=units,
-                season_units=seasonal, reason=reason, rule_version='manual'))
+                season_units=seasonal, reason=reason, rule_version='manual',
+                details={'components': {'administrative_adjustment': units}}))
     invalidate()
     return True
 

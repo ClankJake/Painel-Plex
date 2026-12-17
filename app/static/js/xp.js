@@ -133,6 +133,7 @@ async function render(mode, offset = 1, past = '') {
                 const label = find('option[value="'+r.type+'"]').textContent;
                 const parts = r.type === 'play' || r.type === 'ignored' ?
                     [r.estimated && i.estimate,r.seconds+' s', i.base+' '+r.base,i.bonus+' '+r.bonus] : [];
+                if (r.composition) parts.push(r.composition);
                 parts.push(i.total+' '+r.total+' XP');
                 line.append(node('strong', [formatarDataHora(r.date),label,r.title,r.reason,r.season,r.flag].filter(Boolean).join(' · ')),
                     node('p', parts.filter(Boolean).join(' · ')));

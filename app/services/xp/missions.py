@@ -144,7 +144,8 @@ def award(s, p, state, c, now, season, touched, version, past):
             s.add(E(media_user_id=uid, source='xp', event_id=m['key'], event_type=m['event_type'],
                     occurred_at=at, bonus_units=units, total_units=units, season_units=units if competitive else 0,
                     season_id=target.id if target else None, rule_version=version, reason=m['name'],
-                    details={'code': m['code'], 'goal': m['goal']}))
+                    details={'code': m['code'], 'goal': m['goal'],
+                             'components': {m['event_type'] + '_bonus': units}}))
             if state.synced_at and day == today and units:
                 notices.queue(s, c, p, m['event_type'].upper(), target, mission_name=m['name'], xp_reward=units//UNIT)
         s.flush()
