@@ -767,8 +767,14 @@ def setup_scheduler(app):
         return 
 
     from . import extensions
+    from sqlalchemy import inspect
+    with app.app_context():
+        missing = set(db.metadata.tables) - set(inspect(db.engine).get_table_names())
+        if missing:
+            raise RuntimeError("Esquema incompleto. Execute flask db upgrade antes de iniciar o agendador.")
+
     config = load_or_create_config()
-    
+
     tz_str = get_app_timezone()
     logger.info(f"O agendador iniciará no fuso horário: {tz_str}")
 
@@ -839,7 +845,7 @@ def setup_scheduler(app):
     extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',
                                  seconds=10, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_calendar', func=xp_calendar, trigger='interval',
-                                 minutes=15, next_run_time=datetime.now(timezone.utc),
+                                 minutes=15, misfire_grace_time=900, max_instances=1,
                                  replace_existing=True, coalesce=True)
 
     # Sincronização de XP/Nível: roda todos os dias de madrugada, atualizando o
@@ -889,5 +895,11 @@ def setup_scheduler(app):
     )
 
     if not extensions.scheduler.running:
+        # O dono do lock reconcilia o calendário antes de liberar a fila.
+        # next_run_time=agora podia vencer no próprio registro dos jobs.
+        try:
+            xp_calendar()
+        except Exception:
+            logger.exception("Calendário de XP pendente. O agendador tentará novamente.")
         extensions.scheduler.start()
         logger.info(f"Agendador de tarefas iniciado com PID: {os.getpid()}")

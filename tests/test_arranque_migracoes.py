@@ -35,10 +35,22 @@ def test_upgrade_de_painel_configurado_so_inicia_calendario_no_servidor(tmp_path
     # sem esperar pelo próximo intervalo de 15 minutos.
     executar(tmp_path, '-c', '''
 import time
+from gevent import monkey
+monkey.patch_all()
+from app.extensions import scheduler
+iniciar = scheduler.start
+
+def inicio_lento():
+    # A primeira virada não pode depender do prazo padrão de 1 s do APScheduler.
+    time.sleep(1.2)
+    iniciar()
+
+scheduler.start = inicio_lento
 from run import app, extensions
 from app.models import XPSeason
 assert extensions.scheduler.running
 assert extensions.scheduler.get_job("xp_calendar")
+assert extensions.scheduler.get_job("xp_calendar").misfire_grace_time == 900
 fim = time.monotonic() + 10
 while True:
     with app.app_context():
