@@ -95,3 +95,19 @@ def test_catalogo_plex_temporariamente_indisponivel(setup, monkeypatch, kind):
     with pytest.raises(ValueError):
         sync(setup, api, dict(XP_LIBRARIES='Filmes'), uid)
     assert E.query.count() == 0
+
+
+def test_jellyfin_resolve_itens_sem_caminho_em_blocos():
+    from tests.test_jellyfin_estatisticas import _fonte
+    api, backend = _fonte()
+    calls = []
+
+    def get(path,params):
+        calls.append(params)
+        assert path == '/Items' and len(params['Ids'].split(',')) <= 100
+        return {'Items': [dict(Id=k) for k in params['Ids'].split(',')] if params['ParentId']=='7' else []}
+
+    backend.conn.api.get = get
+    rows = [dict(rating_key=str(n), xp_parent='temporada') for n in range(205)]
+    api.xp_libraries(rows, [dict(ItemId='7'),dict(ItemId='8')])
+    assert len(calls)==6 and all(r['section_id']=='7' for r in rows)

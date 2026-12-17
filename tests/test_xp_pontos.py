@@ -120,3 +120,23 @@ def test_sobreposicao_entre_dias_e_temporadas(setup, monkeypatch):
     clock(monkeypatch, end+timedelta(hours=1))
     assert sync(setup, [play(1,120,t-60), play(2,120,t)], c) == 1
     assert profile().lifetime_xp == 3
+
+
+@pytest.mark.parametrize('overlap,complete', [(60,True), (61,False)])
+def test_conclusao_proporcional_no_limiar(setup,overlap,complete):
+    c = dict(BALANCED, XP_FIRST=0)
+    sync(setup,[play(1,overlap,TS-600)],c)
+    sync(setup,[play(2,600,TS-600,percent_complete=100)],c)
+    last = E.query.order_by(E.id.desc()).first()
+    assert last.watch_seconds == 600-overlap
+    assert last.completed is complete
+    assert last.bonus_units == (30*UNIT if complete else 0)
+    assert profile().xp == (40 if complete else 10)
+
+
+def test_colecao_sem_bonus_de_episodio_nao_impede_futura_conclusao(setup,monkeypatch):
+    monkeypatch.setattr(collections,'catalog',lambda *args: lambda key: dict(episodes=[('film','s')],ended=True))
+    ep = dict(play(at=TS-3600,percent_complete=100), media_type='episode', grandparent_rating_key='9')
+    assert sync(setup,[ep],dict(BALANCED,XP_EPISODE=0)) == 411
+    assert sync(setup,[dict(ep,row_id=2,date=TS-60)],BALANCED) == 422
+    assert E.query.order_by(E.id.desc()).first().details['components'] == dict(base_xp=UNIT,completion_bonus=10*UNIT)
