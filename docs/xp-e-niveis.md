@@ -1,0 +1,132 @@
+# Sistema de XP e níveis
+
+Em **Minha Conta** ou **Estatísticas**, abra **Progresso, extrato e ranking de XP**. O nível permanente usa o saldo vitalício. A competição usa o saldo e os níveis da temporada ativa. O ranking por tempo assistido continua disponível.
+
+O extrato permite filtrar atividade, datas locais inclusivas e temporada. Cada página traz até 25 linhas. O saldo de abertura fica fora dos resumos de hoje, semana e mês. O XP é exibido em inteiros. Duas linhas de meio ponto aparecem com zero em cada linha e somam um ponto no saldo. As estimativas são identificadas. A conta comum só pode consultar o próprio extrato.
+
+## Como configurar
+
+Abra **Configurações → Gamificação → Sistema de XP e Níveis**. Confira o fuso horário do servidor antes de escolher as datas. As mudanças de pontuação valem para novos lançamentos. A edição dos nomes, ícones ou limites dos níveis atualiza o nível exibido para os saldos atuais. Use **Ver impacto** antes de salvar. As duas tabelas aceitam até 100 níveis, com início em zero e requisitos inteiros distintos. Os modelos padrão e de 15 níveis exigem confirmação.
+
+| Opção | Padrão e funcionamento |
+| --- | --- |
+| `XP_ENABLED`, `XP_SOURCE` | Ligado, automático. Em Plex é possível fixar Plex ou Tautulli. No Jellyfin a detecção do plugin é automática. |
+| `XP_LOOKBACK_HOURS`, `XP_SYNC_HOURS` | Janela de 48 h, ajustável de 1 a 8760 h. Sincronização a cada 24 h às 04h30 locais, ou intervalo de 1 a 168 h. |
+| `XP_LIBRARIES`, `XP_SKIP_USERS` | Vazios. Informe nomes ou códigos separados por vírgula. Uma lista de inclusão exige que a fonte informe a biblioteca. |
+| `XP_PER_MINUTE_WATCHED`, `XP_BONUS_PER_COMPLETED_ITEM`, `XP_COMPLETION_THRESHOLD_PERCENT` | 1 por minuto com até seis casas decimais, 20 por conclusão e 90% de conclusão. As configurações existentes têm precedência. |
+| `XP_BALANCED` | Desligado. Ao ativar, o bônus por tipo substitui o bônus único. Zero desliga cada prêmio. |
+| `XP_MOVIE`, `XP_EPISODE`, `XP_SHORT`, `XP_FIRST` | 30 por filme, 10 por episódio, 5 por episódio com duração conhecida inferior a 15 min e 10 pela primeira reprodução válida do dia. |
+| `XP_SEASON_BONUS`, `XP_SERIES` | 100 por temporada de uma série, 300 por série encerrada, condicionados ao catálogo e à conclusão registrada de todos os episódios. |
+| `XP_LEVEL_TABLE`, `XP_SEASON_LEVEL_TABLE` | Tabelas permanente e competitiva. A sazonal parte da permanente quando ainda não foi definida. |
+| `XP_RESET_ENABLED`, `XP_RESET_MONTHS`, `XP_SEASON_MODE` | Desligado, lista vazia, modo `months`. Selecione os meses de início ou use os atalhos mensal, trimestral, semestral e anual. |
+| `XP_SEASON_NAME`, `XP_START`, `XP_END` | Vazios. Nome automático por mês e ano. O modo `custom` exige início e fim locais. Em `manual`, o início é opcional e o encerramento depende do administrador. |
+| `XP_PROTECT` | Desligado. Ative em **Proteção contra Abuso**. A deduplicação técnica está sempre ativa. |
+| `XP_REWATCH`, `XP_REPEAT_BONUS`, `XP_COOLDOWN_DAYS` | Reassistir e repetir bônus permitidos, com intervalo de 30 dias entre bônus do mesmo item quando as proteções estão ligadas. |
+| `XP_DAILY`, `XP_DAILY_BONUS`, `XP_MINUTES` | 600 XP totais por dia, bônus sem teto separado, mínimo de 5 min ou a duração conhecida do item se for menor. Zero remove o limite correspondente. |
+| `XP_OVERLAP`, `XP_PAUSES`, `XP_FLAG` | Ligados dentro das proteções. Descartam sobreposição medida, descontam pausas disponíveis e sinalizam sobreposição ou reprodução acima de 12 h para análise. |
+| `XP_SKIP_LIBRARIES`, `XP_SKIP_TESTS`, `XP_SKIP_ADMIN` | Lista vazia, contas de teste e administrador incluídos. |
+| `XP_MISSIONS`, `XP_ACTIVE_MINUTES`, `XP_MISSIONS_CAPPED` | Missões desligadas, 5 min por dia ativo e prêmios sujeitos aos limites diários quando ligados. |
+
+As proteções afetam somente a pontuação. Eventos ignorados e sinalizações ficam disponíveis para revisão. Nenhuma suspeita altera acesso, cobrança, permissão ou assinatura.
+
+### Missões e avisos
+
+A ativação registra `XP_MISSIONS_SINCE`. Só reproduções elegíveis e medidas contam para as missões. O progresso usa o extrato persistente. A semana começa na segunda-feira local. Altere `XP_GOAL_*` e `XP_REWARD_*` pela interface. Zero desliga uma missão. O prêmio é único por missão e período ou sequência. A aplicação do teto pode reduzir o valor pago.
+
+| Período | Metas iniciais e XP concedido |
+| --- | --- |
+| Dia | 30 min dão 15 XP, 1 episódio dá 10 XP e 1 filme dá 25 XP |
+| Semana | 90 min dão 100 XP, 3 filmes dão 150 XP, 10 episódios dão 100 XP e 5 dias ativos dão 150 XP |
+| Mês | 1 temporada completa dá 250 XP, 15 filmes dão 300 XP e 20 dias ativos dão 400 XP |
+| Sequência | 7 dias seguidos dão 150 XP e 30 dias dão 500 XP |
+
+A meta semanal de tempo usa `XP_GOAL_W_TIME`. Esta versão do ranking de tempo não possui um campo de meta semanal compartilhável.
+
+Em **Notificações de XP**, escolha os canais interno, Telegram, WhatsApp e Web Push para cada evento. Por padrão só está ligado o aviso interno de nível permanente. As chaves seguem `XP_NOTIFY_<evento>_<canal>` e `XP_TEMPLATE_<evento>`. O painel lista as variáveis aceitas, como `{username}`, `{level_name}`, `{season_xp}` e `{xp_reward}`. Para enviar externamente, configure o respectivo canal no painel e vincule o destinatário.
+
+Uma sincronização consolida as subidas em um aviso por tabela. A primeira importação sem marcador, a migração e o recálculo não geram avisos de subida. Cada tarefa de entrega só fica visível após a confirmação do saldo. Se o processo parar durante o envio, um canal pode ficar sem receber o aviso. O painel evita o reenvio automático de entregas incertas.
+
+## Operação e integridade
+
+- **Manutenção** permite sincronizar, simular e recalcular uma conta ou todas. Atualize o andamento para consultar o resultado. A sincronização pela página apenas enfileira trabalho, com intervalo mínimo de cinco minutos após sucesso. Tarefas de processamento interrompidas podem ser retomadas após duas horas. Uma falha em um perfil não desfaz os demais.
+- Para ajustar, selecione uma conta, informe o valor inteiro com sinal e a justificativa e confirme. A justificativa aparece no extrato do usuário. Não inclua dados confidenciais. O débito não pode deixar o vitalício negativo. O saldo competitivo para em zero. É possível filtrar ajustes e exportar o extrato individual em CSV como administrador.
+- **Simular recálculo** compara os saldos atuais com a soma do saldo de abertura, reproduções, prêmios e ajustes. **Recalcular saldos** grava o resultado com as frações originais. Nenhuma das ações consulta a fonte ou aplica preços de XP atuais a eventos antigos.
+- Os rankings de XP ordenam o saldo exato, incluindo frações, em ordem decrescente. Em empate, usam o identificador de mídia normalizado em ordem textual crescente. Perfis privados ficam ocultos. O ranking mostra iniciais como avatar para evitar expor URLs privadas. Os três primeiros são as posições 1 a 3. O histórico mantém as posições originais mesmo se um perfil se tornar privado.
+- A temporada inclui o instante inicial e exclui o final. O calendário usa `TZ` e o banco armazena UTC. Há verificação na partida do agendador, a cada 15 minutos e nas operações de crédito. No fechamento ficam registrados nível, saldo, posição, participantes com XP e campo de recompensas. Não há prêmios financeiros. Apenas o saldo competitivo e sua fração são reiniciados. Uma reprodução tardia de um ciclo encerrado entra no vitalício, com a referência ao ciclo quando disponível. O pódio permanece congelado.
+
+### Banco, histórico e limites das fontes
+
+O painel usa SQLite em `config/app_data.db`. Após `71a4c92bc058`, a revisão `182bb7ac39e1` cria `xp_accounts` e `xp_events`. A revisão `924cf02a1d71` acrescenta `xp_seasons` e `xp_results`. O sistema conserva `xp`, `lifetime_xp`, `xp_last_sync_at`, conquistas e configurações anteriores. Não há reconstrução de sessões antigas. Cada perfil com saldo recebe um único lançamento de abertura, com valores vitalício e sazonal independentes. Sem marcador anterior, o instante da migração delimita um saldo preexistente. Sem saldo nem marcador, a primeira sincronização importa o histórico disponível. O primeiro ciclo recebe o saldo sazonal anterior, pois o painel antigo não guardava a classificação de cada período.
+
+Um XP equivale a 60.000.000 unidades. Cada segundo gera a taxa por minuto multiplicada por 1.000.000. O banco guarda os restos vitalício e competitivo independentemente. A consulta externa termina antes da transação de escrita. Uma base temporária em disco ordena as páginas por instante e chave e detecta sobreposição. No SQLite, `BEGIN IMMEDIATE` serializa a leitura e a escrita dos saldos entre processos. A transação por conta inclui extrato, saldos, marcador e tarefas de aviso. O par `(media_user_id, event_id)` é único. Os eventos permanecem durante a vida do perfil para permitir deduplicação e recálculo. A exclusão definitiva do perfil segue as chaves estrangeiras do painel. Planeje armazenamento para o extrato e espaço temporário para o maior histórico individual.
+
+- **Tautulli** usa páginas de 500 registros sem agrupamento, data crescente, duração informada já descontando pausas e percentual conhecido. O padrão global de `get_history` continua igual. Mudança na contagem, página incompleta diante de `recordsFiltered`, repetição, erro e conteúdo inválido interrompem o lote. Sem total, uma página curta encerra a consulta. A API pode omitir registros sem sinalizar a omissão.
+- **Plex nativo** informa o que foi marcado como visto. A duração do item é estimada. O histórico de Plex não confirma se uma série terminou.
+- **Jellyfin** usa Playback Reporting quando detectado, com duração registrada. Uma falha de detecção interrompe o lote. Sem o plugin, só há a última visualização de cada item e a duração estimada. O novo modelo dispensa bônus de conclusão e missões em estimativas. O modelo legado conserva a pontuação por item dado como visto.
+- **Identidade** usa o identificador da fonte e o da linha quando disponíveis. No Playback Reporting combina `rowid`, conteúdo e data para lidar com reutilização de números. A alternativa é o SHA-256 de fonte, conteúdo, tipo, instante, início, reprodutor, plataforma e sessão. Registros indistinguíveis sem ID não podem ser separados com segurança. O catálogo de episódios só prova o que o servidor lista e precisa estar completo na consulta. Bibliotecas ou pausas ausentes na fonte não podem ser inferidas.
+- **Atrasos e troca de fonte** usam reconsulta por data com margem de um dia para diferenças de fuso e filtros exclusivos. As chaves impedem o crédito repetido. Ao trocar a fonte, o último marcador bem-sucedido delimita o histórico já contabilizado. Itens anteriores a essa fronteira ou fora da janela podem faltar. Amplie a janela antes de sincronizar atrasos conhecidos. Se a fronteira já impedir a recuperação, confira a fonte e use um ajuste justificado. Fontes diferentes podem atribuir instantes distintos à mesma sessão.
+
+## Atualização por Docker Compose
+
+O exemplo pressupõe o serviço e os volumes do [README](../README.md), com `./config` e `./certs`. Adapte os caminhos e salve também arquivos de ambiente externos e demais volumes da sua instalação. Faça o build a partir do código desta branch em um diretório de código separado dos dados. Use uma etiqueta local até haver uma imagem publicada que contenha essas migrations.
+
+```bash
+docker build -t painel-plex:xp .
+```
+
+No diretório da instalação, guarde a imagem anterior e pare todos os processos que gravam nos volumes antes de copiar os arquivos. Use um caminho de backup fora do contexto de build. Confira o arquivo e mantenha uma cópia protegida fora do servidor. Ele contém credenciais, certificados e histórico privado.
+
+```bash
+umask 077
+anterior=$(docker inspect --format '{{.Image}}' "$(docker compose ps -q painel-plex)")
+docker image tag "$anterior" painel-plex:pre-xp
+docker compose stop painel-plex
+backup="../painel-antes-xp-$(date +%Y%m%d-%H%M%S).tar.gz"
+tar -czf "$backup" config certs docker-compose.yml
+tar -tzf "$backup" >/dev/null
+sha256sum "$backup" > "$backup.sha256"
+echo "$backup"
+```
+
+Se uma etapa falhar, interrompa a atualização. A pasta completa inclui `config.json`, `app_data.db`, `scheduler_jobs.db` e eventuais arquivos auxiliares do SQLite. Com a cópia verificada, crie o arquivo de sobreposição e inicie uma única instância. O `run.py` aplica as migrations na inicialização.
+
+```bash
+cat > compose.xp.yml <<'YAML'
+services:
+  painel-plex:
+    image: painel-plex:xp
+YAML
+docker compose -f docker-compose.yml -f compose.xp.yml up -d --no-deps --pull never painel-plex
+docker compose -f docker-compose.yml -f compose.xp.yml logs --tail=100 painel-plex
+docker compose -f docker-compose.yml -f compose.xp.yml exec -T painel-plex python - <<'PY'
+import sqlite3
+db = sqlite3.connect("file:/app/config/app_data.db?mode=ro", uri=True)
+print(db.execute("SELECT version_num FROM alembic_version").fetchall())
+print(db.execute("PRAGMA quick_check").fetchall())
+print(db.execute("SELECT count(*) FROM xp_events WHERE event_type='opening'").fetchone())
+PY
+```
+
+Espere a revisão `924cf02a1d71` nesta versão e o resultado `ok`. Compare alguns saldos com a cópia anterior e simule o recálculo. Verifique as tarefas antes de ativar as opções novas. Continue usando os dois arquivos de Compose ou atualize a imagem no arquivo principal após a validação.
+
+### Recuperação
+
+O downgrade automático das revisões de XP é bloqueado para proteger o extrato. Restaure o conjunto consistente da imagem e dos volumes anteriores. As gravações posteriores ao backup ficarão na pasta separada. Verifique essas diferenças antes de retomar a operação. Substitua a variável `backup` pelo caminho salvo se tiver aberto outro terminal.
+
+```bash
+sha256sum -c "$backup.sha256"
+docker compose -f docker-compose.yml -f compose.xp.yml stop painel-plex
+resgate="../painel-pos-xp-$(date +%Y%m%d-%H%M%S)"
+mkdir -m 700 "$resgate"
+mv config certs docker-compose.yml "$resgate/"
+tar -xzf "$backup"
+cat > compose.anterior.yml <<'YAML'
+services:
+  painel-plex:
+    image: painel-plex:pre-xp
+YAML
+docker compose -f docker-compose.yml -f compose.anterior.yml up -d --no-deps --pull never painel-plex
+docker compose -f docker-compose.yml -f compose.anterior.yml logs --tail=100 painel-plex
+```
+
+Confira o acesso, as configurações e os saldos antes de reabrir o painel. Nunca misture arquivos WAL de instalações diferentes ou descarte os volumes durante essa operação.
