@@ -59,6 +59,7 @@
 </details>
 <details class="p-4 rounded-xl border dark:border-gray-700">
 <summary class="cursor-pointer font-bold">{{ _('Notificações de XP') }}</summary>
+{{ xp.fields([('NOTICE_MAX_ATTEMPTS', _('Máximo de tentativas por canal'), 'number')]) }}
 <p class="text-xs my-3">{{ _('Variáveis disponíveis') }} · {% for v in xp_variables %}{{ '{' ~ v ~ '}' }} {% endfor %}</p>
 {% for key,label in [('LEVEL',_('Nível permanente')),('SEASON_LEVEL',_('Nível da temporada')),('MISSION',_('Missão concluída')),
 ('STREAK',_('Sequência alcançada')),('START',_('Início da temporada')),('END',_('Fim da temporada')),

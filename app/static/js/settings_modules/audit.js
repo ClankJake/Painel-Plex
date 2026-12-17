@@ -41,6 +41,8 @@ const ROTULOS = {
     'xp.sync': 'acaoXpSync',
     'xp.close': 'acaoXpClose',
     'xp.finalize': 'acaoXpFinalize',
+    'xp.retry': 'acaoXpRetry',
+    'xp.cancel': 'acaoXpCancel',
     'definicoes.gravar': 'acaoDefinicoesGravar',
     'log.limpar': 'acaoLogLimpar',
     'backup.restaurar': 'acaoBackupRestaurar',

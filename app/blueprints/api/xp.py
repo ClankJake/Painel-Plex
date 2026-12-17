@@ -408,3 +408,46 @@ def export():
             yield buf.getvalue()
     return Response(stream_with_context(stream()), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename=extrato-xp.csv'})
+
+
+@xp_bp.get('/deliveries')
+@login_required
+@admin_required
+def deliveries():
+    from ...models import XPDelivery as D
+    q = select(D, P.username).join(P).where(D.status != 'sent')
+    records = db.session.execute(q.order_by(
+        case((D.status.in_(['failed','uncertain']), 0), else_=1), D.last_attempt.desc(), D.id
+    ).offset(page()).limit(26)).all()
+    return jsonify(success=True, more=len(records)>25, rows=[
+        dict(id=d.id, username=name, kind=d.kind, channel=d.channel, state=d.status,
+             attempts=d.attempts, last=iso(d.last_attempt), next=iso(d.next_attempt))
+        for d, name in records[:25]])
+
+
+@xp_bp.post('/deliveries')
+@login_required
+@admin_required
+def review_delivery():
+    from ...models import XPDelivery as D
+    from ...services.xp import ledger, notices
+    data = request.get_json()
+    if (not isinstance(data, dict) or data.get('confirm') is not True or
+            not isinstance(data.get('id'), str) or len(data['id']) != 64 or
+            data.get('action') not in ('retry', 'cancel')):
+        abort(400)
+    action = data['action']
+    with ledger.transaction() as s:
+        d = s.get(D, data['id'])
+        if not d:
+            abort(404)
+        if action == 'retry' and d.status == 'failed' and d.message and load_or_create_config().get('XP_ENABLED', True):
+            d.status, d.next_attempt = 'manual', agora_utc()
+        elif action == 'cancel' and d.status in ('pending', 'manual', 'failed', 'retry'):
+            d.status, d.message, d.next_attempt = 'cancelled', None, None
+        else:
+            abort(409)
+        notices.summarize(s, d.task_id)
+    audit.registar('xp.'+action, 'delivery', d.id, dict(channel=d.channel))
+    extensions.cache.delete(notices.CACHE)
+    return jsonify(success=True)

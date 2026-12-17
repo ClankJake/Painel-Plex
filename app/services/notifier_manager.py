@@ -744,6 +744,14 @@ class NotifierManager:
             else:
                 detail = "Sem resposta do servidor (falha de conexão/timeout)"
         else:
+            if config.get('_xp_check'):
+                try:
+                    result = response.json()
+                except ValueError:
+                    result = None
+                if result is False or (isinstance(result, dict) and (
+                        result.get('success') is False or result.get('ok') is False or result.get('error'))):
+                    raise NotificationError('WhatsApp: envio recusado')
             logger.info("[ID: %s] Mensagem de WhatsApp enviada.", request_id)
             return
 

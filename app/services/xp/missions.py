@@ -164,7 +164,7 @@ def award(s, p, state, c, now, season, touched, policies, past):
                                  'limited_units': m['reward'] * UNIT - units,
                                  'components': {m['event_type'] + '_bonus': units}}))
                 if state.synced_at and day == today and units and c.get('XP_MISSIONS'):
-                    notices.queue(s, c, p, m['event_type'].upper(), target, mission_name=m['name'], xp_reward=units//UNIT)
+                    notices.queue(s, c, p, m['event_type'].upper(), target, event=m['key'], mission_name=m['name'], xp_reward=units//UNIT)
             s.flush()
     state.missions_through = max(state.missions_through or now, now)
 
