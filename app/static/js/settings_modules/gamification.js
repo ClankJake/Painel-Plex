@@ -133,7 +133,7 @@ export function addLevelRow(seasonal = false) {
     const rowCount = container.children.length;
     // Sugere um XP maior que o último nível, para facilitar o preenchimento.
     const lastThresholdInput = container.querySelector(':scope > div:last-child [data-role="threshold"]');
-    const suggestedThreshold = lastThresholdInput ? (parseInt(lastThresholdInput.value, 10) || 0) + 1000 : 1000;
+    const suggestedThreshold = lastThresholdInput ? (Number(lastThresholdInput.value) || 0) + 1000 : 1000;
 
     container.appendChild(createLevelRow(
         { threshold: suggestedThreshold, name: (i18n.level || 'Nível') + ' ' + (rowCount+1), icon: '⭐' },
@@ -147,40 +147,13 @@ export function addLevelRow(seasonal = false) {
 
 export function collectLevelsFromEditor(seasonal = false) {
     const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
-    const msgEl = document.getElementById('xp-level-validation-msg');
-    if (!container) return [FALLBACK_LEVEL];
-
-    const rows = Array.from(container.children);
-    let levels = rows.map(row => ({
-        threshold: parseInt(row.querySelector('[data-role="threshold"]').value, 10) || 0,
-        name: (row.querySelector('[data-role="name"]').value || '').trim() || (i18n.unnamedLevel || 'Nível sem nome'),
-        icon: (row.querySelector('[data-role="icon"]').value || '⭐').trim() || '⭐'
-    }));
-
-    // Nunca deixa a lista vazia, e o primeiro nível é sempre fixado em 0 XP.
-    if (levels.length === 0) levels = [FALLBACK_LEVEL];
-    levels.sort((a, b) => a.threshold - b.threshold);
-    levels[0].threshold = 0;
-
-    // Remove XPs duplicados (mantém o primeiro), para não gerar níveis ambíguos.
-    const seenThresholds = new Set();
-    const deduped = [];
-    for (const lvl of levels) {
-        if (seenThresholds.has(lvl.threshold)) continue;
-        seenThresholds.add(lvl.threshold);
-        deduped.push(lvl);
-    }
-
-    if (msgEl) {
-        if (deduped.length < levels.length) {
-            msgEl.textContent = i18n.duplicateLevelXpWarning || 'Níveis com o mesmo XP mínimo foram combinados automaticamente.';
-            msgEl.classList.remove('hidden');
-        } else {
-            msgEl.classList.add('hidden');
-        }
-    }
-
-    return deduped;
+    // A simulação e o salvamento enviam a mesma tabela. O backend precisa
+    // receber também os erros, como um requisito repetido ou um nome vazio.
+    return Array.from(container.children, row => ({
+        threshold: row.querySelector('[data-role="threshold"]').valueAsNumber,
+        name: row.querySelector('[data-role="name"]').value.trim(),
+        icon: row.querySelector('[data-role="icon"]').value.trim()
+    })).sort((a, b) => a.threshold - b.threshold);
 }
 
 // --- Grade de meses de reset ---

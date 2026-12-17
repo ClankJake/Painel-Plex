@@ -19,6 +19,7 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     page.locator('details:has(#season-level-editor-rows) > summary').last.click()
     page.click('#season-level-add')
     page.locator('#season-level-editor-rows [data-role="name"]').last.fill('Top')
+    page.locator('#season-level-editor-rows [data-role="threshold"]').last.fill('1e5')
     page.check('#XP_PROTECT')
     page.locator('details:has(#XP_MISSIONS) > summary').last.click()
     page.check('#XP_MISSIONS')
@@ -26,6 +27,7 @@ def test_sazonal_missoes_e_extrato_em_tela_pequena(tela):
     page.click('#saveButton')
     page.wait_for_selector('#save-bar',state='hidden')
     assert posts[0]['XP_SEASON_LEVEL_TABLE'][-1]['name'] == 'Top'
+    assert posts[0]['XP_SEASON_LEVEL_TABLE'][-1]['threshold'] == 100000
     assert posts[0]['XP_PROTECT'] and posts[0]['XP_MISSIONS']
     assert posts[0]['XP_REWARD_D_MOVIE'] == 50
     page.click('#xp-panel summary')
