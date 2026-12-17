@@ -608,3 +608,36 @@ msgstr "Season awaiting final checks."
 
 msgid "Atualize as pendências e confirme novamente."
 msgstr "Refresh pending checks and confirm again."
+
+msgid "Bônus antigo sem detalhamento"
+msgstr "Legacy bonus without a breakdown"
+
+msgid "Conclusão"
+msgstr "Completion"
+
+msgid "Primeira reprodução"
+msgstr "First play"
+
+msgid "Composição"
+msgstr "Breakdown"
+
+msgid "Biblioteca não identificada"
+msgstr "Unidentified library"
+
+msgid "Nenhuma biblioteca pode pontuar com esses filtros."
+msgstr "These filters would prevent every library from earning XP."
+
+msgid "Bibliotecas não encontradas"
+msgstr "Libraries not found"
+
+msgid "Falha ao validar as bibliotecas."
+msgstr "Unable to validate the libraries."
+
+msgid "A fonte não informou as bibliotecas. Verifique a conexão antes de aplicar filtros."
+msgstr "The source did not report any libraries. Check the connection before applying filters."
+
+msgid "Incluir na pontuação"
+msgstr "Include in scoring"
+
+msgid "Excluir com as proteções ativas"
+msgstr "Exclude when protections are enabled"

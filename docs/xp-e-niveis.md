@@ -24,11 +24,28 @@ Abra **Configurações → Gamificação → Sistema de XP e Níveis**. Confira 
 | `XP_PROTECT` | Desligado. Ative em **Proteção contra Abuso**. A deduplicação técnica está sempre ativa. |
 | `XP_REWATCH`, `XP_REPEAT_BONUS`, `XP_COOLDOWN_DAYS` | Reassistir e repetir bônus permitidos, com intervalo de 30 dias entre bônus do mesmo item quando as proteções estão ligadas. |
 | `XP_DAILY`, `XP_DAILY_BONUS`, `XP_MINUTES` | 600 XP totais por dia, bônus sem teto separado, mínimo de 5 min ou a duração conhecida do item se for menor. Zero remove o limite correspondente. |
-| `XP_OVERLAP`, `XP_PAUSES`, `XP_FLAG` | Ligados dentro das proteções. Descartam sobreposição medida, descontam pausas disponíveis e sinalizam sobreposição ou reprodução acima de 12 h para análise. |
+| `XP_OVERLAP`, `XP_PAUSES`, `XP_FLAG` | Ligados dentro das proteções. Descontam os segundos em comum, descontam pausas disponíveis e sinalizam sobreposição ou reprodução acima de 12 h para análise. |
 | `XP_SKIP_LIBRARIES`, `XP_SKIP_TESTS`, `XP_SKIP_ADMIN` | Lista vazia, contas de teste e administrador incluídos. |
 | `XP_MISSIONS`, `XP_ACTIVE_MINUTES`, `XP_MISSIONS_CAPPED` | Missões desligadas, 5 min por dia ativo e prêmios sujeitos aos limites diários quando ligados. |
 
 As proteções afetam somente a pontuação. Eventos ignorados e sinalizações ficam disponíveis para revisão. Nenhuma suspeita altera acesso, cobrança, permissão ou assinatura.
+
+### Como conferir uma pontuação
+
+- O extrato e o CSV detalham o XP concedido. Cada reprodução usa primeiro o saldo disponível do limite diário para a base, depois para conclusão do item, primeira reprodução válida do dia, temporada de uma série e série completa, nessa ordem. A parcela de bônus também respeita o teto próprio. Missões, sequências e ajustes são lançamentos separados. As frações continuam no banco.
+- Só um bônus de conclusão efetivamente concedido para o mesmo item aciona o intervalo ou a proibição de repetir esse bônus. Receber 10 XP por começar o dia com um filme não impede receber os 30 XP ao terminá-lo. A comprovação de temporada e série usa o conjunto de episódios do catálogo. Um episódio repetido não completa a coleção outra vez.
+- Um bônus antigo sem detalhamento conserva o valor agregado. Ele não serve como prova de que uma conclusão foi premiada. Isso pode permitir o primeiro novo bônus de conclusão durante um intervalo iniciado antes da atualização. A deduplicação técnica continua valendo para os eventos antigos.
+- Com a proteção contra sobreposição, cada segundo medido só entra uma vez por perfil, mesmo entre aparelhos, páginas ou sincronizações. Duas sessões de uma hora com um minuto em comum rendem 119 minutos. Vale a data de início registrada pela fonte. O trecho já creditado mantém sua atribuição original quando outro registro chega com atraso.
+- O tempo mínimo é verificado na reprodução original. Na parte não coberta, o percentual informado é multiplicado pela proporção de tempo que restou antes de testar a conclusão. Cobertura total não concede tempo nem bônus. O detalhe interno guarda duração original, duração elegível, interseção e segundos inteiros remunerados pela base após os tetos. A fração exata de XP fica nas unidades do lançamento.
+- O início e o fim medidos delimitam a sessão. Quando se conhece apenas o total das pausas, a duração líquida é contada a partir do início. Não há como localizar os trechos pausados com exatidão. Durações estimadas ficam fora dessa comparação.
+
+### Bibliotecas participantes
+
+Na seção **Geral**, marque as bibliotecas detectadas ou mantenha a lista de nomes e códigos separados por vírgulas. O nome deve ser completo. Maiúsculas e minúsculas são equivalentes e acentos e emojis são preservados. Para um nome que contém vírgula, selecione pelo código. Deixe a inclusão vazia para permitir todas. Com as proteções ligadas, a exclusão prevalece sobre a inclusão.
+
+A interface avisa sobre nomes e códigos ausentes sem apagá-los. O painel recusa uma alteração dos filtros que deixaria todas as bibliotecas de fora. No Plex, o painel cruza a seção com o catálogo. No Jellyfin, com ou sem Playback Reporting, compara a pasta da biblioteca e as raízes de mídia. Quando necessário, verifica os itens em lotes por biblioteca. O identificador da série ou temporada não é uma biblioteca. Caminhos locais não são gravados no extrato.
+
+Se a consulta ao catálogo falhar, a sincronização poderá ser repetida com o marcador anterior. Se uma resposta válida não permitir identificar a biblioteca exigida, a reprodução fica sem XP com motivo próprio. Uma biblioteca excluída por regra recebe outro motivo.
 
 ### Missões e avisos
 
@@ -41,6 +58,12 @@ A ativação registra `XP_MISSIONS_SINCE`. Só reproduções elegíveis e medida
 | Mês | 1 temporada completa dá 250 XP, 15 filmes dão 300 XP e 20 dias ativos dão 400 XP |
 | Sequência | 7 dias seguidos dão 150 XP e 30 dias dão 500 XP |
 
+A janela `XP_LOOKBACK_HOURS` limita a consulta à fonte. A recuperação de missões usa o extrato, inclusive os dias anteriores a essa janela. A primeira conferência após a atualização verifica também as reproduções que já estavam marcadas como elegíveis. Só é possível recuperar o que a fonte devolveu ou o painel registrou.
+
+O painel mantém em `XP_MISSION_HISTORY` as mudanças de regras feitas nas configurações. Não pontuam períodos anteriores à ativação nem reproduções durante a desativação. A meta e o prêmio são os vigentes no início do dia, semana, mês ou sequência, ou na primeira ativação dentro do período. Os tetos seguem a regra vigente no instante da meta. A identidade da missão e a data inicial do período impedem um segundo pagamento por mudança de versão. Para datas anteriores ao primeiro registro de versões, o painel dispõe apenas da configuração vigente na atualização e das evidências do extrato. Faça alterações pela interface para preservar esse histórico.
+
+A leitura ocorre em lotes de 500 lançamentos e mantém os contadores dos períodos correntes. O marcador `xp_accounts.missions_through` só avança com a confirmação do saldo. Uma falha desfaz a transação do perfil. A próxima sincronização retoma a partir da última confirmação e considera também registros atrasados anteriores ao marcador. Um prêmio segue a temporada do instante da meta. Depois do fechamento definitivo, só altera o vitalício. Missões de dias anteriores não geram avisos individuais.
+
 A meta semanal de tempo usa `XP_GOAL_W_TIME`. Esta versão do ranking de tempo não possui um campo de meta semanal compartilhável.
 
 Em **Notificações de XP**, escolha os canais interno, Telegram, WhatsApp e Web Push para cada evento. Por padrão só está ligado o aviso interno de nível permanente. As chaves seguem `XP_NOTIFY_<evento>_<canal>` e `XP_TEMPLATE_<evento>`. O painel lista as variáveis aceitas, como `{username}`, `{level_name}`, `{season_xp}` e `{xp_reward}`. Para enviar externamente, configure o respectivo canal no painel e vincule o destinatário.
@@ -52,7 +75,8 @@ Uma sincronização consolida as subidas em um aviso por tabela. A primeira impo
 - **Manutenção** permite sincronizar, simular e recalcular uma conta ou todas. Atualize o andamento para consultar o resultado. A sincronização pela página apenas enfileira trabalho, com intervalo mínimo de cinco minutos após sucesso. Tarefas de processamento interrompidas podem ser retomadas após duas horas. Uma falha em um perfil não desfaz os demais.
 - Para ajustar, selecione uma conta, informe o valor inteiro com sinal e a justificativa e confirme. A justificativa aparece no extrato do usuário. Não inclua dados confidenciais. O débito não pode deixar o vitalício negativo. O saldo competitivo para em zero. É possível filtrar ajustes e exportar o extrato individual em CSV como administrador.
 - **Simular recálculo** compara os saldos atuais com a soma do saldo de abertura, reproduções, prêmios e ajustes. **Recalcular saldos** grava o resultado com as frações originais. Nenhuma das ações consulta a fonte ou aplica preços de XP atuais a eventos antigos.
-- Os rankings de XP ordenam o saldo exato, incluindo frações, em ordem decrescente. Em empate, usam o identificador de mídia normalizado em ordem textual crescente. Perfis privados ficam ocultos. O ranking mostra iniciais como avatar para evitar expor URLs privadas. Os três primeiros são as posições 1 a 3. O histórico mantém as posições originais mesmo se um perfil se tornar privado.
+- Os rankings de XP ordenam o saldo exato, incluindo frações, em ordem decrescente. Em empate, usam o identificador de mídia normalizado em ordem textual crescente. Perfis privados ficam ocultos. O ranking mostra iniciais como avatar para evitar expor URLs privadas. Os três primeiros são as posições 1 a 3. A classificação pública e o fechamento excluem os perfis privados antes de atribuir posições, medalhas e avisos. O XP pessoal e o extrato permanecem disponíveis. Quem estiver oculto no fechamento não entra depois naquele pódio. Se um participante público se ocultar posteriormente, a lista visível e a contagem são atualizadas sem lacunas. O resultado original fica preservado para auditoria. A mudança não redistribui recompensas nem reenvia avisos.
+
 ### Virada e classificação final
 
 O calendário usa `TZ` e o banco armazena UTC. O processo líder confere o calendário após as migrations, antes de iniciar a fila do APScheduler. Isso evita perder a primeira execução quando o carregamento das tarefas persistidas demora. A conferência se repete a cada 15 minutos e nas operações de crédito. Cada período inclui o instante inicial e exclui o final.
@@ -67,7 +91,7 @@ Em **Manutenção**, atualize o andamento e use **Ver pendências** para conferi
 
 ### Banco, histórico e limites das fontes
 
-O painel usa SQLite em `config/app_data.db`. Após `82bc175fde24`, a revisão `182bb7ac39e1` cria `xp_accounts` e `xp_events`. A revisão `924cf02a1d71` acrescenta `xp_seasons` e `xp_results`. A revisão incremental `d38e9c610fb2` cria `xp_closing_sync` e acrescenta `final_sync_at`, `closing_levels` e `forced_pending` em `xp_seasons`. O sistema conserva `xp`, `lifetime_xp`, `xp_last_sync_at`, conquistas e configurações anteriores. Não há reconstrução de sessões antigas. Cada perfil com saldo recebe um único lançamento de abertura, com valores vitalício e sazonal independentes. Sem marcador anterior, o instante da migração delimita um saldo preexistente. Sem saldo nem marcador, a primeira sincronização importa o histórico disponível. O primeiro ciclo recebe o saldo sazonal anterior, pois o painel antigo não guardava a classificação de cada período.
+O painel usa SQLite em `config/app_data.db`. Após `82bc175fde24`, a revisão `182bb7ac39e1` cria `xp_accounts` e `xp_events`. A revisão `924cf02a1d71` acrescenta `xp_seasons` e `xp_results`. A revisão incremental `d38e9c610fb2` cria `xp_closing_sync` e acrescenta `final_sync_at`, `closing_levels` e `forced_pending` em `xp_seasons`. A revisão `6ba97fde20ac` acrescenta apenas a coluna opcional `missions_through` em `xp_accounts`. O sistema conserva `xp`, `lifetime_xp`, `xp_last_sync_at`, conquistas e configurações anteriores. Não há reconstrução de sessões antigas. Cada perfil com saldo recebe um único lançamento de abertura, com valores vitalício e sazonal independentes. Sem marcador anterior, o instante da migração delimita um saldo preexistente. Sem saldo nem marcador, a primeira sincronização importa o histórico disponível. O primeiro ciclo recebe o saldo sazonal anterior, pois o painel antigo não guardava a classificação de cada período.
 
 Um XP equivale a 60.000.000 unidades. Cada segundo gera a taxa por minuto multiplicada por 1.000.000. O banco guarda os restos vitalício e competitivo independentemente. A consulta externa termina antes da transação de escrita. Uma base temporária em disco ordena as páginas por instante e chave e detecta sobreposição. No SQLite, `BEGIN IMMEDIATE` serializa a leitura e a escrita dos saldos entre processos. A transação por conta inclui extrato, saldos, marcador e tarefas de aviso. O par `(media_user_id, event_id)` é único. Os eventos permanecem durante a vida do perfil para permitir deduplicação e recálculo. A exclusão definitiva do perfil segue as chaves estrangeiras do painel. Planeje armazenamento para o extrato e espaço temporário para o maior histórico individual.
 
@@ -119,7 +143,7 @@ print(db.execute("SELECT count(*) FROM xp_events WHERE event_type='opening'").fe
 PY
 ```
 
-Espere a revisão `d38e9c610fb2` nesta versão e o resultado `ok`. Compare alguns saldos com a cópia anterior e simule o recálculo. Verifique as tarefas antes de ativar as opções novas. Continue usando os dois arquivos de Compose ou atualize a imagem no arquivo principal após a validação.
+Espere a revisão `6ba97fde20ac` nesta versão e o resultado `ok`. Compare alguns saldos com a cópia anterior e simule o recálculo. Verifique as tarefas antes de ativar as opções novas. Continue usando os dois arquivos de Compose ou atualize a imagem no arquivo principal após a validação.
 
 ### Erro de calendário durante a atualização
 
