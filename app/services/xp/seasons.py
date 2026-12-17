@@ -9,6 +9,10 @@ from ...models import XPEvent, XPSeason, UserProfile, agora_utc
 from . import notices
 
 
+def public():
+    return UserProfile.hide_from_leaderboard.is_(False)
+
+
 def zone():
     from ...scheduler import get_app_timezone
     return ZoneInfo(get_app_timezone())

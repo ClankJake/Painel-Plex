@@ -183,9 +183,10 @@ def table(c, seasonal=False):
 def board(period, historic=None):
     uid = P.media_user_id
     if historic:
-        return select(uid, P.username, XPResult.position, XPResult.units, XPResult.level).join(
+        position = func.row_number().over(order_by=XPResult.position).label('position')
+        return select(uid, P.username, position, XPResult.units, XPResult.level).join(
             XPResult, XPResult.media_user_id == uid).where(XPResult.season_id == historic,
-                                                          P.hide_from_leaderboard.is_(False)).subquery()
+                                                          seasons.public()).subquery()
     if period in ('season', 'lifetime'):
         xp, rest = (P.xp, XPAccount.remainder) if period == 'season' else (P.lifetime_xp, XPAccount.lifetime_remainder)
         units = xp * UNIT + func.coalesce(rest, 0)
@@ -202,7 +203,7 @@ def board(period, historic=None):
         q = select(uid, P.username, P.lifetime_xp, units.label('units')).join(
             totals, totals.c.media_user_id == uid).where(units > 0)
     return q.add_columns(func.row_number().over(order_by=(units.desc(), uid)).label('position')).where(
-        P.hide_from_leaderboard.is_(False)).subquery()
+        seasons.public()).subquery()
 
 
 @xp_bp.get('/progress')
@@ -252,11 +253,16 @@ def ranking():
 @xp_bp.get('/seasons')
 @login_required
 def archive():
-    rows = db.session.scalars(select(XPSeason).where(XPSeason.status == 'closed')
+    # O resultado de auditoria fica congelado. A lista pública acompanha
+    # mudanças de privacidade sem redistribuir recompensas.
+    visible = select(func.count()).select_from(XPResult).join(
+        P, P.media_user_id == XPResult.media_user_id).where(
+        XPResult.season_id == XPSeason.id, seasons.public()).correlate(XPSeason).scalar_subquery()
+    rows = db.session.execute(select(XPSeason, visible).where(XPSeason.status == 'closed')
                               .order_by(XPSeason.end_date.desc()).offset(page()).limit(26)).all()
     return jsonify(success=True, more=len(rows)>25, rows=[
         dict(id=x.id, name=x.name, start=iso(x.start_date), end=iso(x.end_date),
-             closed=iso(x.closed_at), participants=x.participants, forced_pending=x.forced_pending) for x in rows[:25]])
+             closed=iso(x.closed_at), participants=n, forced_pending=x.forced_pending) for x, n in rows[:25]])
 
 
 def statement(uid):

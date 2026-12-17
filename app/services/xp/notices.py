@@ -60,7 +60,7 @@ def deliver():
             link = s.get(TelegramVinculo, uid)
             chat = (link.chat_id if link else None) or (profile.telegram_user if profile else None)
         failed = False
-        if profile:
+        if profile and not (data['kind'] == 'RANK' and profile.hide_from_leaderboard):
             for channel in set(data['channels']) & set(enabled(c, data['kind'])):
                 try:
                     if channel == 'INTERNAL':

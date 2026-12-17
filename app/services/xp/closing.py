@@ -73,7 +73,7 @@ def finalize(sid, c, *, force=False, expected=None):
         totals = select(XPEvent.media_user_id, func.sum(XPEvent.season_units).label('units')).where(
             XPEvent.season_id == sid).group_by(XPEvent.media_user_id).subquery()
         rows = s.execute(select(UserProfile, totals.c.units).join(
-            totals, totals.c.media_user_id == UserProfile.media_user_id).where(totals.c.units > 0)
+            totals, totals.c.media_user_id == UserProfile.media_user_id).where(totals.c.units > 0, seasons.public())
             .order_by(totals.c.units.desc(), UserProfile.media_user_id).execution_options(yield_per=250))
         season.participants = 0
         for rank, (profile, units) in enumerate(rows, 1):
