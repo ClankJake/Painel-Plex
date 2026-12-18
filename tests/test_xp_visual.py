@@ -238,8 +238,18 @@ def test_textos_extensos_e_movimento_reduzido(tela, admin, data_manager):
     assert page.locator('html').get_attribute('lang') == 'en'
     assert page.locator('[data-personal] section').count() == 1
     assert '12,345,678,901' in page.inner_text('[data-personal]')
-    page.click('#xp-panel > summary')
+    # Alternar de aba enquanto o histórico chega não deve ocultar as temporadas.
+    historico = []
+    page.route('**/api/xp/seasons*', lambda r: historico.append(r), times=1)
+    with page.expect_request('**/api/xp/seasons*'):
+        page.click('#xp-panel > summary')
     assert page.locator('[data-view=missions]').is_hidden()
+    page.click('[data-view=events]')
+    page.wait_for_selector('[data-rows] summary')
+    historico[0].fulfill(json=amostras['seasons'])
+    page.wait_for_selector('[data-view=archive]', timeout=2500)
+    assert page.locator('[data-view=events]').get_attribute('aria-selected') == 'true'
+    assert page.locator('[name=season] option[value="1"]').count() == 1
     # O zoom do navegador reduz a largura CSS e altera os breakpoints.
     cdp = page.context.new_cdp_session(page)
     for zoom in (1.25, 2):

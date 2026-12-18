@@ -255,21 +255,23 @@ async function load() {
 }
 
 async function explore(selected='') {
+    // O arquivo pertence ao perfil, mas a aba e os filtros podem mudar durante a consulta.
+    const profile = data;
     const request = revision;
     selectTab(user?'events':'levels');
     loading(rows);
     try {
         const archive = await fetchAPI(i.archive);
-        if (request !== revision) return;
+        if (data !== profile) return;
         for (const row of archive.rows || []) option(row);
-        if ([...season.options].some(o=>o.value===selected)) season.value = selected;
+        if (request === revision && [...season.options].some(o=>o.value===selected)) season.value = selected;
         season.hidden = season.options.length === 1;
         find('[data-view="archive"]').hidden = !archive.rows?.length;
     } catch {
-        if (request !== revision) return;
+        if (data !== profile) return;
         find('[data-view="archive"]').hidden = false;
     }
-    await render(user?'events':'levels');
+    if (request === revision) await render(user?'events':'levels');
 }
 
 root.ontoggle = () => {
