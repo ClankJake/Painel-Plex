@@ -6,6 +6,8 @@ O extrato permite combinar filtros por atividade (inclusive ignoradas), datas lo
 
 Abra **Saldo detalhado** para ver a fração acumulada e quanto falta para completar o próximo ponto. Por exemplo, 45 segundos a 1 XP/min somam 0,75 XP ao saldo e ficam a 0,25 XP de um ponto se o saldo anterior era inteiro. Os decimais na tela e no CSV administrativo seguem o idioma e são arredondados a até dez casas. Para conferência exata, consulte também as unidades inteiras do evento. O CSV mantém as colunas de XP inteiro e inclui valores detalhados de base, bônus e total.
 
+As [recompensas por medalha](conquistas.md) aparecem no extrato como Conquista. Por padrão, aumentam apenas o XP permanente. Quando a proteção está ativa, elas compartilham os tetos de XP diário e de bônus com as reproduções.
+
 ## Como configurar
 
 Abra **Configurações → Gamificação → Sistema de XP e Níveis**. Confira o fuso horário do servidor antes de escolher as datas. As mudanças de pontuação valem para novos lançamentos. A edição dos nomes, ícones ou limites dos níveis atualiza o nível exibido para os saldos atuais. Use **Ver impacto** antes de salvar. As duas tabelas aceitam até 100 níveis, com início em zero e requisitos inteiros distintos. Os modelos padrão e de 15 níveis exigem confirmação.
