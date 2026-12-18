@@ -1,0 +1,86 @@
+{% set tiers = [('bronze', _('Bronze')), ('silver', _('Prata')), ('gold', _('Ouro'))] %}
+{% macro field(key, title, help='', group='') %}
+{% set bounds = achievement_limits.get(key) %}
+<label class="block min-w-0 text-sm">
+    <span class="flex items-center justify-between gap-2 min-h-6">
+        <span class="font-semibold">{{ title }}</span>
+        {% if not bounds %}<input class="xp-switch" type="checkbox" id="ACHIEVEMENT_{{ key }}" data-ach-field>{% endif %}
+    </span>
+    {% if bounds %}<input type="number" class="xp-input" id="ACHIEVEMENT_{{ key }}" min="{{ bounds[0] }}" max="{{ bounds[1] }}" required step="1" data-ach-field {% if group %}data-ach-order="{{ group }}"{% endif %}>{% endif %}
+    {% if help %}<span class="block xp-caption mt-1">{{ help }}</span>{% endif %}
+</label>
+{% endmacro %}
+<div id="gam-subtab-content-achievements" class="gam-subtab-content p-3 sm:p-6 space-y-3 bg-gray-50/50 dark:bg-gray-900/20 text-sm text-gray-900 dark:text-gray-100"
+    data-order="{{ _('Use metas crescentes de Bronze, Prata e Ouro.') }}" data-hours="{{ _('Escolha horários diferentes para o início e o fim da madrugada.') }}">
+    <details class="xp-box xp-group" open>
+        <summary class="xp-heading">{{ _('Configurações gerais') }}</summary>
+        <div class="xp-grid mt-4">
+            {{ field('ENABLED', _('Ativar conquistas'), _('Desativar pausa a avaliação e oculta a central, preservando o histórico.')) }}
+            {{ field('PERIOD_DAYS', _('Período padrão (dias)'), _('Inclui o dia de hoje no fuso do painel.')) }}
+            {{ field('COMPLETION_PERCENT', _('Conclusão mínima (%%)'), _('Percentual assistido para contar um conteúdo.')) }}
+            {{ field('SESSION_MINUTES', _('Sessão mínima (minutos)'), _('Vale para Coruja e Guerreiro de Fim de Semana.')) }}
+            {{ field('SYNC_MINUTES', _('Processar a cada (minutos)'), _('De 1 a 1.440 minutos. Intervalos menores aumentam as consultas.')) }}
+            {{ field('PIONEER_WINDOW_HOURS', _('Janela de Pioneiro (horas)'), _('Contada a partir da inclusão no servidor.')) }}
+            {{ field('OWL_START', _('Coruja · início'), _('Hora local de 0 a 23, inclusive.')) }}
+            {{ field('OWL_END', _('Coruja · fim'), _('Hora final exclusiva. Pode atravessar a meia-noite.')) }}
+        </div>
+    </details>
+    <details class="xp-box xp-group">
+        <summary class="xp-heading">{{ _('Recompensas de XP') }}</summary>
+        <p class="xp-caption my-3">{{ _('Ouro direto soma as medalhas pendentes. Os tetos diários continuam valendo. Medalhas de nível não pagam XP.') }}</p>
+        <div class="xp-grid">
+            {{ field('REWARDS_ENABLED', _('Ativar recompensas'), _('Somente novos desbloqueios com XP ativo.')) }}
+            {{ field('XP_SEASONAL', _('Incluir na temporada'), _('Também credita no ciclo ativo.')) }}
+            {% for t, name in tiers %}{{ field('XP_' ~ t|upper, name ~ ' · XP', _('Use zero para desativar esse prêmio.')) }}{% endfor %}
+        </div>
+    </details>
+    <details class="xp-box xp-group">
+        <summary class="xp-heading">{{ _('Exibição e privacidade') }}</summary>
+        <div class="xp-grid mt-4">
+            {{ field('SHOW_LOCKED', _('Exibir bloqueadas'), _('Mostra categorias sem medalhas conquistadas.')) }}
+            {{ field('RARITY_ENABLED', _('Exibir raridade'), _('Usa totais anônimos das contas elegíveis.')) }}
+            {{ field('SHOW_PROGRESS', _('Exibir progresso'), _('Mostra o avanço até a próxima medalha.')) }}
+            {{ field('PUBLIC', _('Permitir visualização pública'), _('Apenas medalhas de perfis visíveis aos demais usuários do painel.')) }}
+        </div>
+    </details>
+    <details class="xp-box xp-group">
+        <summary class="xp-heading">{{ _('Avisos de conquistas') }}</summary>
+        <div class="xp-grid mt-4">
+            {{ field('NOTIFY_INTERNAL', _('No painel'), _('Um aviso por categoria para o proprietário.')) }}
+            {{ field('NOTIFY_WHATSAPP', 'WhatsApp', _('Exige canal ativo, telefone e autorização do usuário.')) }}
+            {{ field('NOTIFY_WEBHOOK', _('Webhook do administrador'), _('Envia o ID da conta e o aviso apenas com autorização do usuário.')) }}
+        </div>
+    </details>
+    <details class="xp-box xp-group" id="achievement-goals">
+        <summary class="xp-heading">{{ _('Categorias e metas') }}</summary>
+        <p class="xp-caption my-3">{{ _('Use metas crescentes de Bronze, Prata e Ouro. Desativar uma categoria preserva suas medalhas. A recorrência permite um prêmio por período e usa ciclos fixos no período padrão.') }}</p>
+        <div class="xp-cards">
+        {% for key,d in achievement_catalog.items() %}
+            <fieldset class="min-w-0 rounded-xl border dark:border-gray-600 p-3 space-y-3">
+                <legend class="font-bold px-1">{{ d.icon }} {{ d.title }}</legend>
+                <label class="flex items-center gap-2"><input type="checkbox" class="xp-switch" data-ach-enabled="{{ key }}" data-search-field>{{ _('Ativar categoria') }}</label>
+                {% if key != 'permanent' %}
+                <label class="block">{{ _('Período de avaliação') }}
+                    <select class="xp-input" data-ach-period="{{ key }}">
+                    {% for value,label in [('periodic',_('Período padrão')),('day',_('Dia')),('week',_('Semana')),('month',_('Mês')),('season',_('Temporada'))] %}
+                        <option value="{{ value }}">{{ label }}</option>
+                    {% endfor %}
+                    </select>
+                </label>
+                <label class="flex items-center gap-2"><input type="checkbox" class="xp-switch" data-ach-repeat="{{ key }}">{{ _('Repetir a cada período') }}</label>
+                {% else %}<p class="xp-caption">{{ _('Usa o nível vitalício. As medalhas são permanentes e não geram XP.') }}</p>{% endif %}
+                {% if key == 'weekend_warrior' %}
+                    {% for suffix,label in [('PERCENT',_('Tempo no fim de semana (%%)')),('HOURS',_('Horas mínimas no fim de semana'))] %}
+                    <p class="xp-caption">{{ label }}</p>
+                    <div class="grid grid-cols-3 gap-2">{% for t,name in tiers %}{{ field('WEEKEND_' ~ t|upper ~ '_' ~ suffix, name, group=suffix) }}{% endfor %}</div>
+                    {% endfor %}
+                {% else %}
+                    <p class="xp-caption">{{ {'movie_marathon':_('Filmes diferentes'), 'series_binger':_('Episódios diferentes'), 'time_traveler':_('Décadas diferentes'), 'director_fan':_('Filmes diferentes do mesmo diretor'), 'night_owl':_('Sessões na madrugada'), 'pioneer':_('Conteúdos diferentes dentro da janela'), 'permanent':_('Nível permanente')}[key] }}</p>
+                    <div class="grid grid-cols-3 gap-2">{% for t,name in tiers %}{{ field(key|upper ~ '_' ~ t|upper, name, group=key) }}{% endfor %}</div>
+                {% endif %}
+            </fieldset>
+        {% endfor %}
+        </div>
+    </details>
+    {% include 'settings/achievement_tools.html' %}
+</div>

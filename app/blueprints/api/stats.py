@@ -1,6 +1,7 @@
 # app/blueprints/api/stats.py
 
 import logging
+import re
 from flask import Blueprint, jsonify, request, abort
 from flask_login import login_required, current_user
 from flask_babel import gettext as _
@@ -11,6 +12,20 @@ from ...utils.identity import normalize_user_id, same_user
 
 logger = logging.getLogger(__name__)
 stats_api_bp = Blueprint('stats_api', __name__)
+
+def _check_server(uid, profile):
+    from ...config import load_or_create_config
+    from ...extensions import db
+    from ...models import AchievementState
+    from ...services.achievements.definitions import server_key
+    config = load_or_create_config()
+    state = db.session.get(AchievementState, uid)
+    server = (profile.get('media_server_type') or '').lower()
+    if (state and state.server_key and state.server_key != server_key(config)) or (
+            server and server != config.get('MEDIA_SERVER_TYPE', 'plex').lower()):
+        abort(404)
+    return config
+
 
 def _dono_do_servidor():
     """O administrador do painel, com o avatar já pronto para a interface.
@@ -100,7 +115,10 @@ def get_user_statistics(media_user_id):
     # ADMINISTRADOR não tem perfil local (por desenho) e bastava-lhe abrir as
     # suas próprias estatísticas para levar com um 500. Quem não tem perfil
     # também não pediu privacidade — não há nada a esconder.
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', media_user_id):
+        abort(400)
     profile = data_manager.get_user_profile(media_user_id) or {}
+    config = _check_server(media_user_id, profile)
     is_private = profile.get('hide_from_leaderboard', False)
 
     if not is_private or current_user.is_admin() or current_user.id == str(media_user_id):
@@ -112,6 +130,8 @@ def get_user_statistics(media_user_id):
                       'total_episode_duration', 'favorite_genre', 'level_info', 'achievements'}
             result = {**result, 'details': {k: v for k, v in result.get('details', {}).items() if k in public}}
             details = result['details']
+            if not config.get('ACHIEVEMENT_PUBLIC', True) or not config.get('ACHIEVEMENT_ENABLED', True):
+                details.pop('achievements', None)
             if 'achievements' in details:
                 details['achievements'] = [{k: v for k, v in medal.items() if k != 'criteria'}
                                            for medal in details['achievements']]
@@ -222,6 +242,7 @@ def achievement_preferences():
     profile = data_manager.get_user_profile(uid)
     if not profile:
         abort(404)
+    _check_server(uid, profile)
     prefs = dict(internal=True, whatsapp=False, webhook=False)
     prefs.update(profile.get('achievement_preferences') or {})
     if request.method == 'POST':

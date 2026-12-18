@@ -1,0 +1,147 @@
+"""Central pessoal e operações administrativas de conquistas."""
+import json
+import re
+
+from flask import Blueprint, abort, jsonify, render_template, request
+from flask_babel import gettext as _
+from flask_login import current_user, login_required
+from sqlalchemy import select
+
+from ..auth import admin_required
+from ...config import load_or_create_config
+from ...extensions import db
+from ...models import Task, UnlockedAchievement as Medal, UserProfile
+from ...services.achievements import admin, hub
+from ...services.achievements.definitions import definitions, server_key, tier_name, TIERS
+from ...services.xp import ledger
+
+achievements_bp = Blueprint('achievements', __name__)
+
+
+@achievements_bp.app_template_filter('format_achievement')
+def format_achievement(value):
+    return hub.format_decimal(value)
+
+
+@achievements_bp.after_request
+def private(response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@achievements_bp.get('/mine')
+@login_required
+def mine():
+    config = load_or_create_config()
+    if not config.get('ACHIEVEMENT_ENABLED', True):
+        abort(404)
+    data = hub.summary(str(current_user.id), config)
+    if data is None:
+        abort(404)
+    return jsonify(html=render_template('partials/achievement_cards.html', **data,
+        channels=[ch for ch in ('internal', 'whatsapp', 'webhook')
+                  if config.get('ACHIEVEMENT_NOTIFY_'+ch.upper(), ch == 'internal')]))
+
+
+def user_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', value):
+        abort(400)
+    return value
+
+
+def job_data(task, key):
+    if not task:
+        return None
+    auto = task.name == admin.AUTO
+    data = {} if auto else json.loads(task.payload)
+    if not auto and data['server'] != key:
+        return None
+    result = json.loads(task.result or '{}')
+    return dict(status=task.status, total=task.progress_total, done=task.progress_current,
+                at=hub.date_text(task.completed_at or task.started_at or task.created_at),
+                action=data.get('action'), xp=hub.xp_text(result.get('units')), result=result)
+
+
+@achievements_bp.get('/admin')
+@login_required
+@admin_required
+def monitor():
+    config = load_or_create_config()
+    key = server_key(config)
+    query = admin.accounts(config)
+    search = request.args.get('search', '').strip()[:80]
+    if search:
+        query = query.where(UserProfile.username.contains(search, autoescape=True))
+    options = db.session.execute(query.with_only_columns(UserProfile.media_user_id, UserProfile.username)
+                                 .order_by(UserProfile.username).limit(51)).all()
+    jobs = select(Task).order_by(Task.created_at.desc())
+    auto = db.session.scalar(jobs.where(Task.name == admin.AUTO, Task.payload == key).limit(1))
+    job = db.session.scalar(jobs.where(Task.name == admin.JOB).limit(1))
+    return jsonify(users=[dict(id=uid, name=name) for uid, name in options[:50]], more=len(options)>50,
+        running=bool(job and job.status in ('pending', 'running')),
+        html=render_template('partials/achievement_jobs.html', auto=job_data(auto, key),
+            task=job_data(job, key), enabled=config.get('ACHIEVEMENT_ENABLED', True),
+            interval=config.get('ACHIEVEMENT_SYNC_MINUTES', 30)))
+
+
+@achievements_bp.get('/history')
+@login_required
+@admin_required
+def history():
+    config = load_or_create_config()
+    users = admin.accounts(config).with_only_columns(UserProfile.media_user_id, UserProfile.username).subquery()
+    query = select(Medal, users.c.username).join(users, users.c.media_user_id == Medal.media_user_id)
+    if uid := request.args.get('uid'):
+        query = query.where(Medal.media_user_id == user_id(uid))
+    page = max(0, min(100000, request.args.get('page', 0, type=int)))
+    catalog = definitions(config, include_disabled=True)
+    rows = []
+    for medal, name in db.session.execute(query.order_by(Medal.unlocked_at.desc(), Medal.id.desc())
+                                         .offset(page*20).limit(21)):
+        category, separator, tier = medal.achievement_id.rpartition('_')
+        rows.append(dict(name=name, date=hub.date_text(medal.unlocked_at), manual=medal.origin == 'manual',
+                         title=catalog[category]['title']+' · '+tier_name(tier)
+                         if category in catalog and tier in TIERS else _('Medalha anterior'),
+                         revoked=bool(medal.revoked_at), reason=medal.revocation_reason if medal.revoked_at else None))
+    return jsonify(rows=rows[:20], more=len(rows)>20)
+
+
+@achievements_bp.post('/admin')
+@login_required
+@admin_required
+def change():
+    if not request.is_json or request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        abort(403)
+    data = request.get_json()
+    if not isinstance(data, dict):
+        abort(400)
+    config = load_or_create_config()
+    action = data.get('action')
+    bulk = data.get('all') is True
+    uid = None if bulk else user_id(data.get('uid'))
+    if bulk and (data.get('confirm') is not True or action not in ('simulate', 'recalculate')):
+        abort(400)
+    if action not in ('simulate', 'recalculate', 'grant', 'revoke', 'restore'):
+        abort(400)
+    pay = data.get('pay') is True
+    if pay and (action != 'recalculate' or data.get('confirmXP') is not True):
+        abort(400)
+    try:
+        with ledger.transaction() as s:
+            if uid:
+                profile = s.scalar(admin.accounts(config).where(UserProfile.media_user_id == uid))
+                if not profile:
+                    abort(404)
+            if action in ('simulate', 'recalculate'):
+                admin.schedule(s, current_user, action, uid, pay, config)
+                message = _('Operação agendada.')
+            else:
+                reason, code = data.get('reason'), data.get('medal')
+                if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500 or not isinstance(code, str):
+                    raise ValueError(_('Informe uma justificativa de até 500 caracteres.'))
+                admin.manual(s, profile, current_user, action, code, reason.strip(), config)
+                message = _('Medalha atualizada. O saldo de XP foi preservado.')
+    except ValueError as exc:
+        return jsonify(message=str(exc)), 400
+    ledger.invalidate()
+    return jsonify(message=message)

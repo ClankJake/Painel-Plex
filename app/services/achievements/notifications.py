@@ -34,7 +34,9 @@ def notify(session, profile, grants, catalog, config):
         label = tier_name(rule['tier'])
         text = _('🏆 Nova conquista desbloqueada! %(title)s · %(tier)s.', title=title, tier=label)
         if category == 'weekend_warrior':
-            text += ' ' + _('%(n)d minutos elegíveis no fim de semana.', n=rule['weekend_seconds']//60)
+            minutes = rule['weekend_seconds']//60
+            text += ' ' + (_('1 minuto elegível no fim de semana.') if minutes == 1
+                           else _('%(n)d minutos elegíveis no fim de semana.', n=minutes))
         elif category == 'movie_marathon':
             text += ' ' + _('Filmes elegíveis assistidos: %(value)d.', value=rule['value'])
         else:

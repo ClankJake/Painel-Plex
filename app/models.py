@@ -587,6 +587,8 @@ class UnlockedAchievement(db.Model):
     scope = db.Column(db.String(80), nullable=False, server_default='once')
     origin = db.Column(db.String(24), nullable=False, server_default='legacy')
     xp_event_id = db.Column(db.String(96))
+    revoked_at = db.Column(db.DateTime)
+    revocation_reason = db.Column(db.String(500))
     __table_args__ = (
         db.UniqueConstraint('media_user_id', 'achievement_id', 'scope', name='uq_achievement_scope'),
         db.Index('ix_achievement_holders', 'achievement_id', 'media_user_id'),

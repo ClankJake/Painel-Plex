@@ -75,10 +75,10 @@ def population(config):
 
 
 def report(config):
-    if not config.get('ACHIEVEMENT_RARITY_ENABLED', True):
+    if not config.get('ACHIEVEMENT_ENABLED', True) or not config.get('ACHIEVEMENT_RARITY_ENABLED', True):
         return dict(enabled=False, medals={})
     filters = [config.get(key) for key in ('XP_PROTECT', 'XP_SKIP_USERS', 'XP_SKIP_ADMIN',
-                                        'XP_SKIP_TESTS', 'ADMIN_USER_ID')]
+                                        'XP_SKIP_TESTS', 'ADMIN_USER_ID', 'ACHIEVEMENT_DISABLED')]
     generation = cache.get(GENERATION)
     if not generation:
         generation = uuid4().hex
@@ -90,7 +90,8 @@ def report(config):
     eligible = population(config)
     total = db.session.scalar(select(func.count()).select_from(eligible))
     counts = dict(db.session.execute(select(Medal.achievement_id, func.count(func.distinct(Medal.media_user_id)))
-        .join(eligible, eligible.c.media_user_id == Medal.media_user_id).group_by(Medal.achievement_id)).all())
+        .join(eligible, eligible.c.media_user_id == Medal.media_user_id)
+        .where(Medal.revoked_at.is_(None)).group_by(Medal.achievement_id)).all())
     medals = {}
     for name, definition in definitions(config).items():
         for tier in definition['levels']:

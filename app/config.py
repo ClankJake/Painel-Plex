@@ -203,6 +203,14 @@ def load_or_create_config():
             # recebe um aviso de vencimento tem sempre um link bom. 0 desliga a
             # validade e volta ao comportamento antigo (um token eterno).
             "PAYMENT_TOKEN_VALIDITY_DAYS": 30,
+            "ACHIEVEMENT_ENABLED": True,
+            "ACHIEVEMENT_SHOW_LOCKED": True,
+            "ACHIEVEMENT_SHOW_PROGRESS": True,
+            "ACHIEVEMENT_PUBLIC": True,
+            "ACHIEVEMENT_DISABLED": [],
+            "ACHIEVEMENT_PERMANENT_BRONZE": 2,
+            "ACHIEVEMENT_PERMANENT_SILVER": 5,
+            "ACHIEVEMENT_PERMANENT_GOLD": 8,
             "ACHIEVEMENT_REWARDS_ENABLED": True,
             "ACHIEVEMENT_XP_BRONZE": 25,
             "ACHIEVEMENT_XP_SILVER": 75,
@@ -455,6 +463,14 @@ def load_or_create_config():
             _set_default("ENABLE_LINK_SHORTENER", True)
             _set_default("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7)
             _set_default("PAYMENT_TOKEN_VALIDITY_DAYS", 30)
+            _set_default("ACHIEVEMENT_ENABLED", True)
+            _set_default("ACHIEVEMENT_SHOW_LOCKED", True)
+            _set_default("ACHIEVEMENT_SHOW_PROGRESS", True)
+            _set_default("ACHIEVEMENT_PUBLIC", True)
+            _set_default("ACHIEVEMENT_DISABLED", [])
+            _set_default("ACHIEVEMENT_PERMANENT_BRONZE", 2)
+            _set_default("ACHIEVEMENT_PERMANENT_SILVER", 5)
+            _set_default("ACHIEVEMENT_PERMANENT_GOLD", 8)
             _set_default("ACHIEVEMENT_REWARDS_ENABLED", True)
             _set_default("ACHIEVEMENT_XP_BRONZE", 25)
             _set_default("ACHIEVEMENT_XP_SILVER", 75)

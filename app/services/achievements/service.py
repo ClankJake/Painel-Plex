@@ -16,11 +16,11 @@ from sqlalchemy.dialects.sqlite import insert
 from ... import extensions
 from ...locks import trava_por_chave
 from ...models import (AchievementPlay as Play, AchievementState as State, ExclusaoDePerfil,
-                       UserProfile, XPEvent, XPSeason, agora_utc)
+                       UserProfile, XPEvent, XPSeason, Task, agora_utc)
 from ...utils.identity import normalize_user_id
 from ..media_server.jellyfin.stats_api import JellyfinStatsApi
 from ..xp import seasons
-from ..xp.history import pages, prepare_pages, select_source
+from ..xp.history import digest, pages, prepare_pages, select_source
 from ..xp.intervals import epoch
 from ..xp.ledger import transaction
 from .definitions import definitions, server_key, windows
@@ -140,6 +140,8 @@ def sync(api, uid, name, config, now=None):
 
 def _sync(api, uid, name, config, now, stage):
     catalog = definitions(config)
+    if not catalog:
+        return
     zone = seasons.zone()
     server = config.get('MEDIA_SERVER_TYPE', 'plex').lower()
     with Session(extensions.db.engine, expire_on_commit=False) as read:
@@ -153,7 +155,7 @@ def _sync(api, uid, name, config, now, stage):
             return
         if profile and profile.status != 'active':
             return
-        checkpoint = state.through if state else None
+        checkpoint = state.through if state and state.source != 'manual' else None
         cycles = []
         periods = {d['period'] for d in catalog.values()} - {'permanent'}
         if 'season' in periods:
@@ -162,7 +164,7 @@ def _sync(api, uid, name, config, now, stage):
                 .order_by(XPSeason.start_date.desc())).all()
         current = windows(config, now, cycles)
         first = min((current[k][0] for k in periods & current.keys()), default=now)
-        review = not state or now - state.reviewed_at >= DAY
+        review = not checkpoint or now - state.reviewed_at >= DAY
         since = checkpoint - 2*DAY if checkpoint else first
         if review and checkpoint:
             # Após uma parada longa a primeira janela perdida começa ANTES
@@ -190,7 +192,7 @@ def _sync(api, uid, name, config, now, stage):
         state = session.get(State, uid)
         if owner.status != 'active' or (owner.media_server_type and owner.media_server_type.lower() != server):
             return
-        if (state.through if state else None) != checkpoint:
+        if (state.through if state and state.source != 'manual' else None) != checkpoint:
             return
         if not state:
             state = State(media_user_id=uid)
@@ -238,6 +240,35 @@ def _sync(api, uid, name, config, now, stage):
 
 def run_batch(api, config, users=()):
     """Prioriza novas reproduções já detectadas pelo XP, mesmo com saldo limitado."""
+    if not definitions(config):
+        return
+    now = agora_utc()
+    with transaction() as session:
+        task = Task(name='achievement_auto', status='running', started_at=now, payload=server_key(config))
+        session.add(task)
+    if not api or not api.is_configured:
+        with transaction() as session:
+            row = session.get(Task, task.id)
+            row.status, row.completed_at = 'failed', agora_utc()
+            row.result = json.dumps(dict(offline=True))
+        return
+    failures = []
+    try:
+        done = _process_profiles(api, config, users, failures)
+    except Exception:
+        with transaction() as session:
+            row = session.get(Task, task.id)
+            row.status, row.completed_at = 'failed', agora_utc()
+        raise
+    with transaction() as session:
+        row = session.get(Task, task.id)
+        row.progress_total = row.progress_current = done
+        row.result = json.dumps(dict(failures=failures, failed=len(failures)))
+        row.status = 'failed' if failures else 'completed'
+        row.completed_at = agora_utc()
+
+
+def _process_profiles(api, config, users, failures):
     metadata.expire(agora_utc())
     with Session(extensions.db.engine) as read:
         recent = select(XPEvent.id).where(
@@ -269,4 +300,6 @@ def run_batch(api, config, users=()):
         try:
             sync(api, uid, name, config)
         except Exception as exc:
+            failures.append(digest(uid))
             log.warning('Conquistas adiadas até o próximo ciclo (%s).', type(exc).__name__)
+    return len(profiles)

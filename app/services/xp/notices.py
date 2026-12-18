@@ -151,7 +151,13 @@ def deliver():
             phone = p.phone_number if p else None
             if d.kind == 'ACHIEVEMENT':
                 from ..achievements.notifications import channels
-                allowed = channels(p, c) if p and p.status == 'active' else ()
+                from ..achievements.definitions import server_key
+                from ...models import AchievementState
+                state = s.get(AchievementState, d.media_user_id)
+                allowed = ()
+                if (p and p.status == 'active' and c.get('ACHIEVEMENT_ENABLED', True)
+                        and state and state.server_key == server_key(c)):
+                    allowed = channels(p, c)
             else:
                 allowed = enabled(c, d.kind) if c.get('XP_ENABLED', True) else ()
             if (not p or d.channel not in allowed

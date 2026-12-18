@@ -397,7 +397,7 @@ class DataManager:
 
     # --- MÉTODOS DE GAMIFICAÇÃO ---
     def get_unlocked_achievements(self, media_user_id):
-        achievements = UnlockedAchievement.query.filter_by(media_user_id=media_user_id).all()
+        achievements = UnlockedAchievement.query.filter_by(media_user_id=media_user_id, revoked_at=None).all()
         return {ach.achievement_id for ach in achievements}
 
     @db_transaction

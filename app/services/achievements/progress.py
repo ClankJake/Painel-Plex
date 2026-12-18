@@ -3,7 +3,7 @@ from sqlalchemy import select, bindparam, func
 from sqlalchemy.dialects.sqlite import insert
 
 from ...extensions import db
-from ...models import AchievementState, UnlockedAchievement
+from ...models import AchievementState, UnlockedAchievement, UserProfile
 from .definitions import definitions, description, number, tier_name, server_key
 
 
@@ -60,7 +60,7 @@ def _candidate(rule, definition, tier, goal):
     return dict(data, goal=goal, version='2', tier=tier)
 
 
-def award(session, profile, catalog, evaluations, now, config, source):
+def award(session, profile, catalog, evaluations, now, config, source, *, preview=False, report=None):
     """Só a inserção vencedora pode gerar um crédito ou aviso."""
     from ..xp import ledger
     from ..tautulli.stats_handler import get_level_info, normalize_level_table
@@ -73,7 +73,22 @@ def award(session, profile, catalog, evaluations, now, config, source):
             UnlockedAchievement.media_user_id == uid).order_by(UnlockedAchievement.id)):
         known.setdefault(medal.achievement_id, {})[medal.scope] = medal
 
+    blocked = {key for key, scopes in known.items() if any(m.revoked_at for m in scopes.values())}
+
+    if report is not None:
+        report['existing'] += sum(1 for key, scopes in known.items()
+                                  if key.rpartition('_')[0] in catalog
+                                  for medal in scopes.values() if not medal.revoked_at)
+
     def save(identifier, scope, at, origin, criteria):
+        if identifier in blocked:
+            return
+        if report is not None:
+            report['added'] += 1
+            if origin == 'reconciliation':
+                report['issues'] += 1
+        if preview:
+            return -1
         statement = insert(table).values(media_user_id=uid, username=profile.username,
             achievement_id=identifier, scope=scope, origin=origin, unlocked_at=at,
             criteria=criteria).on_conflict_do_nothing(index_elements=['media_user_id', 'achievement_id', 'scope'])
@@ -87,7 +102,7 @@ def award(session, profile, catalog, evaluations, now, config, source):
         tiers = list(definition['levels'])
         for i, tier in enumerate(tiers[1:], 1):
             for scope, old in known.get(f'{key}_{tier}', {}).items():
-                if scope.startswith('legacy:'):
+                if old.revoked_at or scope.startswith('legacy:'):
                     continue
                 for lower in tiers[:i]:
                     identifier = f'{key}_{lower}'
@@ -102,15 +117,19 @@ def award(session, profile, catalog, evaluations, now, config, source):
             scope = _scoped(rule, definition)
             for tier, goal in definition['levels'].items():
                 identifier = f'{key}_{tier}'
+                criteria = _candidate(rule, definition, tier, goal)
+                if not criteria:
+                    continue
                 previous = known.get(identifier, {})
+                if report is not None:
+                    report['eligible'] += 1
+                    if identifier in blocked:
+                        report['issues'] += 1
                 if (identifier, scope) in seen or scope in previous or (scope == 'once' and previous):
                     continue
                 # Ligar a recorrência ou trocar o calendário no meio de uma
                 # janela já paga não dá direito a uma segunda recompensa.
                 if any(_overlaps(m, rule) for m in previous.values()):
-                    continue
-                criteria = _candidate(rule, definition, tier, goal)
-                if not criteria:
                     continue
                 seen.add((identifier, scope))
                 criteria['category'] = key
@@ -123,20 +142,32 @@ def award(session, profile, catalog, evaluations, now, config, source):
 
     grants = [g for key, definition in catalog.items() if key != 'permanent'
               for g in collect(key, definition, evaluations)]
-    ledger.reward_achievements(session, profile, grants, config, now)
+    projected_level_xp = profile.lifetime_xp
+    if preview:
+        if ledger.achievement_rewards_allowed(profile, config):
+            potential = sum(g['reward'] for g in grants)*ledger.UNIT
+            units = ledger.achievement_budget(session, profile, config, now, potential)
+            report['units'] += units
+            account = session.get(ledger.XPAccount, uid)
+            projected_level_xp += (units + (account.lifetime_remainder if account else 0)) // ledger.UNIT
+    else:
+        ledger.reward_achievements(session, profile, grants, config, now)
+        if report is not None:
+            report['units'] += sum(g.get('paid', 0) for g in grants)
     links = [dict(row=g['row_id'], ref=g['event_id']) for g in grants if g.get('event_id')]
     if links:
         session.execute(table.update().where(table.c.id == bindparam('row')).values(
             xp_event_id=bindparam('ref')), links)
 
     # Avalia uma só vez, após o crédito. Nível nunca entra na lista de prêmios.
-    if config.get('XP_ENABLED', True):
-        level = get_level_info(profile.lifetime_xp, normalize_level_table(config.get('XP_LEVEL_TABLE')))
+    if 'permanent' in catalog and config.get('XP_ENABLED', True):
+        level = get_level_info(projected_level_xp if preview else profile.lifetime_xp, normalize_level_table(config.get('XP_LEVEL_TABLE')))
         progress = evaluations[-1]
         progress['permanent'] = dict(period='permanent', value=level['level_number'],
                                      goals=catalog['permanent']['levels'])
         list(collect('permanent', catalog['permanent'], [progress]))
-    notify(session, profile, grants, catalog, config)
+    if not preview and source != 'recalculation':
+        notify(session, profile, grants, catalog, config)
     return bool(session.info.get('achievement_changed'))
 
 
@@ -146,9 +177,12 @@ def read(uid, config, manager):
     catalog = definitions(config)
     from ..data_manager import DataManager
     if isinstance(manager, DataManager):
+        owner = db.session.get(UserProfile, uid)
+        if owner and owner.media_server_type and owner.media_server_type.lower() != config.get('MEDIA_SERVER_TYPE', 'plex').lower():
+            return dict(achievements=[], achievement_progress={})
         # O histórico de ciclos não aumenta o tamanho da resposta de perfil.
         latest = select(func.max(UnlockedAchievement.id)).where(
-            UnlockedAchievement.media_user_id == uid).group_by(UnlockedAchievement.achievement_id)
+            UnlockedAchievement.media_user_id == uid, UnlockedAchievement.revoked_at.is_(None)).group_by(UnlockedAchievement.achievement_id)
         rows = db.session.scalars(select(UnlockedAchievement).where(
             UnlockedAchievement.id.in_(latest)).order_by(UnlockedAchievement.id))
         medals = [(r.achievement_id, r.unlocked_at, r.criteria) for r in rows]
@@ -165,5 +199,6 @@ def read(uid, config, manager):
             item = catalog[key]
             rule = criteria or dict(goal=item['levels'][tier])
             result.append(dict(id=identifier, title=item['title'], description=description(key, rule),
-                               icon=item['icon'], level=tier, unlocked_at=iso(at), criteria=criteria))
-    return dict(achievements=result, achievement_progress=state.progress if state else {})
+                               icon=item['icon'], level=tier, tier_name=tier_name(tier), unlocked_at=iso(at), criteria=criteria))
+    progress = state.progress if state and config.get('ACHIEVEMENT_SHOW_PROGRESS', True) else {}
+    return dict(achievements=result, achievement_progress={k: v for k, v in progress.items() if k in catalog})

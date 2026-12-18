@@ -702,6 +702,13 @@ def xp_calendar():
         reset(load_or_create_config())
 
 
+@single_instance_job('achievement_review')
+def achievement_review():
+    with _app.app_context():
+        from .services.achievements.admin import run_task
+        run_task(load_or_create_config())
+
+
 @single_instance_job('sync_achievements_job')
 def sync_achievements_job():
     if not _app:
@@ -709,6 +716,9 @@ def sync_achievements_job():
     from . import extensions
     from .services.achievements.service import run_batch
     with _app.app_context():
+        config = load_or_create_config()
+        if not config.get('ACHIEVEMENT_ENABLED', True):
+            return
         api = extensions.stats_manager.api_client
         if api.is_configured:
             # Quem ainda não entrou no painel pode não ter perfil local.
@@ -717,7 +727,9 @@ def sync_achievements_job():
             except Exception:
                 logger.warning('Lista do servidor indisponível. Usando os perfis locais.')
                 users = []
-            run_batch(api, load_or_create_config(), users)
+        else:
+            users = []
+        run_batch(api, config, users)
 
 
 @single_instance_job('sync_xp_job')
@@ -887,6 +899,8 @@ def setup_scheduler(app):
     extensions.scheduler.add_job(id='sync_achievements_job', func=sync_achievements_job,
                                  trigger='interval', minutes=minutes, max_instances=1,
                                  misfire_grace_time=minutes * 60, replace_existing=True, coalesce=True)
+    extensions.scheduler.add_job(id='achievement_review', func=achievement_review, trigger='interval',
+                                 seconds=10, replace_existing=True, coalesce=True, max_instances=1)
     extensions.scheduler.add_job(id='xp_notices', func=xp_notices, trigger='interval',
                                  seconds=15, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',

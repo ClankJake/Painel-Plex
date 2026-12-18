@@ -164,7 +164,9 @@ def statistics_page():
     """Página de estatísticas de consumo do utilizador e globais."""
     if not _tem_estatisticas():
         return redirect(url_for('main.account_page'))
-    return render_template('statistics.html', xp_enabled=load_or_create_config().get('XP_ENABLED', True))
+    settings = load_or_create_config()
+    return render_template('statistics.html', xp_enabled=settings.get('XP_ENABLED', True),
+                           achievements_enabled=settings.get('ACHIEVEMENT_ENABLED', True))
 
 @main_bp.route('/wrapped')
 @login_required
@@ -209,13 +211,17 @@ def settings_page():
     from ..services.whatsapp_autoatendimento import MENSAGENS as mensagens_whatsapp
     # Um módulo antigo pode ignorar uma chave nova mesmo depois de o HTML já exibi-la.
     importacoes = {}
-    for modulo in ('config', 'ui', 'handlers', 'changes', 'navigation', 'gamification', 'api'):
+    for modulo in ('config', 'ui', 'handlers', 'changes', 'navigation', 'gamification', 'achievements', 'api'):
         caminho = f'js/settings_modules/{modulo}.js'
         versao = sha256(Path(current_app.static_folder, caminho).read_bytes()).hexdigest()[:16]
         importacoes[url_for('static', filename=caminho)] = url_for('static', filename=caminho, v=versao)
     from ..services.xp.missions import labels
     from ..xp_settings import VARIABLES
-    return render_template('settings.html', xp_missions=labels(), xp_variables=VARIABLES, mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
+    from ..services.achievements.definitions import definitions
+    from ..services.achievements.settings import limits
+    catalog = definitions({}, include_disabled=True)
+    return render_template('settings.html', achievement_catalog=catalog, achievement_limits=limits(catalog),
+                           xp_missions=labels(), xp_variables=VARIABLES, mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
                            variaveis_bot=VARIAVEL.findall, importacoes=importacoes)
 
 @main_bp.route('/account')

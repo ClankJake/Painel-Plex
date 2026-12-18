@@ -237,22 +237,35 @@ def _sync(api, uid, username, config, now, report):
     return profile.xp
 
 
+def achievement_rewards_allowed(profile, config):
+    from .rules import choices
+    uid = profile.media_user_id
+    if (not config.get('XP_ENABLED', True) or not config.get('ACHIEVEMENT_REWARDS_ENABLED', True)
+            or {uid, profile.username} & choices(config, 'XP_SKIP_USERS')):
+        return False
+    return not (config.get('XP_PROTECT') and (
+        (config.get('XP_SKIP_ADMIN') and uid == str(config.get('ADMIN_USER_ID')))
+        or (config.get('XP_SKIP_TESTS') and profile.trial_end_date and not profile.expiration_date)))
+
+
+def achievement_budget(session, profile, config, now, units):
+    from .rules import cap
+    if not config.get('XP_PROTECT'):
+        return units
+    rules = Rules(session, profile, config)
+    rules.start_day(now)
+    return cap(cap(units, config.get('XP_DAILY', 600), rules.used),
+               config.get('XP_DAILY_BONUS'), rules.bonus)
+
+
 def reward_achievements(session, profile, grants, config, now):
     """Credita só inserções novas, na mesma transação das medalhas e do marcador."""
     from sqlalchemy.dialects.sqlite import insert as sqlite_insert
     from . import notices
-    from .rules import cap, choices
 
     uid = profile.media_user_id
-    if (not grants or not config.get('XP_ENABLED', True)
-            or not config.get('ACHIEVEMENT_REWARDS_ENABLED', True)
-            or {uid, profile.username} & choices(config, 'XP_SKIP_USERS')):
+    if not grants or not achievement_rewards_allowed(profile, config):
         return
-    protect = config.get('XP_PROTECT')
-    if protect and ((config.get('XP_SKIP_ADMIN') and uid == str(config.get('ADMIN_USER_ID')))
-                    or (config.get('XP_SKIP_TESTS') and profile.trial_end_date and not profile.expiration_date)):
-        return
-
     state = account(session, profile, now)
     active = None
     if config.get('XP_RESET_ENABLED') and config.get('ACHIEVEMENT_XP_SEASONAL') is True:
@@ -261,18 +274,11 @@ def reward_achievements(session, profile, grants, config, now):
                        (active.end_date and now >= active.end_date)):
             active = None
     before = profile.lifetime_xp, profile.xp
-    used = bonuses = 0
-    if protect:
-        rules = Rules(session, profile, config)
-        rules.start_day(now)
-        used, bonuses = rules.used, rules.bonus
-
+    available = achievement_budget(session, profile, config, now, sum(g['reward'] for g in grants)*UNIT)
     for grant in grants:
         rule = grant['criteria']
-        requested = units = grant['reward'] * UNIT
-        if protect:
-            units = cap(cap(units, config.get('XP_DAILY', 600), used),
-                        config.get('XP_DAILY_BONUS'), bonuses)
+        requested = grant['reward'] * UNIT
+        units = min(available, requested)
         # Um período antigo recuperado não transfere pontos para uma nova temporada.
         competitive = active and rule.get('season_id', active.id) == active.id and (
             not rule.get('end') or datetime.fromisoformat(rule['end'].removesuffix('Z')) > active.start_date)
@@ -290,7 +296,6 @@ def reward_achievements(session, profile, grants, config, now):
         if not result.rowcount:
             continue
         credit(profile, state, units, units if competitive else 0)
-        used += units
-        bonuses += units
+        available -= units
         grant['paid'] = units
     notices.levels(session, config, profile, before, active)
