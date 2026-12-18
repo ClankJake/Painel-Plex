@@ -59,6 +59,11 @@ INSERT INTO user_profiles (media_user_id, username, screen_limit, status,
   allow_downloads)
 VALUES ('2', 'bruno', -3, 'estado-inventado', -5, 0, 0, -1, 0, 0);
 
+INSERT INTO unlocked_achievements (media_user_id, username, achievement_id, unlocked_at) VALUES
+('1','ana','movie_marathon_gold','2026-01-03'),
+('1','ana','movie_marathon_bronze','2025-01-01'),
+('2','bruno','night_owl_silver','2026-02-01');
+
 -- Órfãos: apontam para perfis que já não existem.
 INSERT INTO blocked_users (media_user_id, username, blocked_at)
 VALUES ('999', 'fantasma', '2026-01-01');
@@ -112,6 +117,9 @@ with app.app_context():
     print('RESULTADO:' + json.dumps({
         'erro': erro,
         'entregas': uma('SELECT COUNT(*) FROM entregas_boletim'),
+        'medalhas': dict(db.session.execute(text("SELECT achievement_id, unlocked_at FROM unlocked_achievements")).all()),
+        'avisos': uma("SELECT COUNT(*) FROM notifications WHERE media_user_id IN ('1','2')"),
+        'xp_ana': uma("SELECT lifetime_xp FROM user_profiles WHERE media_user_id='1'"),
         'versao': uma('SELECT version_num FROM alembic_version'),
         'origem_legada': uma("SELECT origem_autoatendimento FROM invitations WHERE code='bot-antigo'"),
         'origem_manual': uma("SELECT origem_autoatendimento FROM invitations WHERE code='manual'"),
@@ -155,7 +163,7 @@ def test_as_migracoes_correm_ate_ao_fim(resultado):
     assert resultado['erro'] is None, resultado['erro']
     # A revisão de topo. Muda sempre que entra uma migração nova — e é isso
     # que garante que a nova também correu até ao fim, e não só as anteriores.
-    assert resultado['versao'] == 'efd78d21b513'
+    assert resultado['versao'] == 'b5e9af160c42'
     assert resultado['entregas'] == 0
     assert resultado['origem_legada'] == 'telegram:44'
     assert resultado['origem_manual'] is None
@@ -212,3 +220,11 @@ def test_os_usos_duplicados_do_mesmo_cupao_sao_reduzidos_a_um(resultado):
     rebentar a meio. Mantém-se o registo mais antigo, que é o que responde à
     pergunta 'esta pessoa já usou este cupão?'."""
     assert resultado['usos_do_cupao'] == 1
+
+
+def test_reconciliacao_preserva_datas_e_nao_concede_xp_ou_avisos(resultado):
+    assert resultado['medalhas'] == {
+        'movie_marathon_bronze': '2025-01-01', 'movie_marathon_silver': '2026-01-03',
+        'movie_marathon_gold': '2026-01-03', 'night_owl_bronze': '2026-02-01',
+        'night_owl_silver': '2026-02-01'}
+    assert resultado['avisos'] == resultado['xp_ana'] == 0

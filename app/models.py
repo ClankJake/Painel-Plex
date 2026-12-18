@@ -581,7 +581,31 @@ class UnlockedAchievement(db.Model):
     username = db.Column(db.String, nullable=False)
     achievement_id = db.Column(db.String, nullable=False)
     unlocked_at = db.Column(db.DateTime, default=agora_utc)
+    # Nulo nas medalhas legadas, cuja regra original não é conhecida.
+    criteria = db.Column(db.JSON)
     __table_args__ = (db.UniqueConstraint('media_user_id', 'achievement_id', name='_user_achievement_uc'),)
+
+
+class AchievementState(db.Model):
+    __tablename__ = 'achievement_states'
+    media_user_id = db.Column(UserId(), db.ForeignKey(
+        'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    source = db.Column(db.String(32), nullable=False)
+    through = db.Column(db.DateTime, nullable=False)
+    reviewed_at = db.Column(db.DateTime, nullable=False)
+    progress = db.Column(db.JSON, nullable=False)
+
+
+class AchievementPlay(db.Model):
+    """Somente evidências medidas. Sem títulos, caminhos, aparelhos ou dados de acesso."""
+    __tablename__ = 'achievement_plays'
+    media_user_id = db.Column(UserId(), db.ForeignKey(
+        'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    event_id = db.Column(db.String(96), primary_key=True)
+    started = db.Column(db.BigInteger, nullable=False)
+    evidence = db.Column(db.JSON, nullable=False)
+    __table_args__ = (db.Index('ix_achievement_user_start', 'media_user_id', 'started'),)
+
 
 class AuditLog(db.Model):
     """Quem mudou o quê, quando, e a partir de onde.
