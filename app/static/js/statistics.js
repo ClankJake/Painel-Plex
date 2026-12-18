@@ -1,3 +1,5 @@
+import {medals} from './medals.js';
+import {levelCard} from './xp_ui.js';
 import { renderRecommendationCard, setupRecommendations } from './recommendations.js';
 import { fetchAPI, showToast, createModal, escapeHTML, lerConfiguracaoDoScript } from './utils.js';
 
@@ -396,12 +398,6 @@ document.addEventListener('DOMContentLoaded', () => {
            </span>`
         : '';
 
-    const medals = [
-        { badge: 'bg-amber-300 text-amber-950', card: 'sm:order-2 sm:pt-10 from-amber-100/90 border-amber-300 dark:from-amber-500/20 dark:border-amber-400/50', ring: 'ring-amber-400' },
-        { badge: 'bg-slate-200 text-slate-800', card: 'sm:order-1 sm:mt-4 sm:pt-6 from-slate-100 border-slate-300 dark:from-slate-500/25 dark:border-slate-500/60', ring: 'ring-slate-400' },
-        { badge: 'bg-orange-200 text-orange-950', card: 'sm:order-3 sm:mt-6 sm:pt-4 from-orange-100/80 border-orange-200 dark:from-orange-500/15 dark:border-orange-500/40', ring: 'ring-orange-400' }
-    ];
-
     const avatar = (user, classes) => `
         <span aria-hidden="true" class="relative shrink-0 place-items-center rounded-full overflow-hidden bg-gray-200 dark:bg-gray-700 font-bold ${classes}">
             ${escapeHTML(Array.from(user.username || '?')[0].toUpperCase())}
@@ -655,41 +651,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
             }
 
-            // Renderização do Nível / Barra de XP
-            let levelHtmlForContainer = '';
-            if (details.level_info) {
-                const lvl = details.level_info;
-                const levelTitle = isOwnerViewing ? (i18n.myLevel || 'O Meu Nível') : (i18n.userLevel || 'Nível de {username}').replace('{username}', `<strong>${escapeHTML(username)}</strong>`);
-                const nextLevelText = lvl.is_max_level
-                    ? (i18n.maxLevelReached || 'Nível máximo atingido! 🎉')
-                    : (i18n.xpToNextLevel || '{xp} XP para o próximo nível').replace('{xp}', Number(lvl.xp_for_next_level).toLocaleString());
-
-                levelHtmlForContainer = `
-                    <div class="pt-6 border-t border-gray-200 dark:border-gray-700">
-                        <h4 class="text-xl font-semibold mb-4 text-gray-900 dark:text-gray-100">${levelTitle}</h4>
-                        <div class="bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-indigo-900/20 dark:to-purple-900/20 rounded-2xl p-5 border border-indigo-100 dark:border-indigo-800/30">
-                            <div class="flex items-center justify-between mb-3">
-                                <div class="flex items-center gap-3">
-                                    <span class="text-4xl">${escapeHTML(lvl.level_icon)}</span>
-                                    <div>
-                                        <p class="text-xs font-semibold text-indigo-500 dark:text-indigo-400 uppercase tracking-wide">${i18n.level || 'Nível'} ${escapeHTML(lvl.level_number)}</p>
-                                        <p class="text-lg font-bold text-gray-900 dark:text-white leading-tight">${escapeHTML(lvl.level_name)}</p>
-                                    </div>
-                                </div>
-                                <div class="text-right">
-                                    <p class="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">${Number(lvl.xp).toLocaleString()}</p>
-                                    <p class="text-xs text-gray-500 dark:text-gray-400">XP</p>
-                                </div>
-                            </div>
-                            <div class="w-full bg-white/60 dark:bg-black/20 rounded-full h-3 overflow-hidden">
-                                <div class="bg-gradient-to-r from-indigo-500 to-purple-500 h-3 rounded-full transition-all duration-700" style="width: ${Math.min(100, Math.max(0, Number(lvl.progress_percent) || 0))}%"></div>
-                            </div>
-                            <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 text-right">${nextLevelText}</p>
-                        </div>
-                    </div>
-                `;
-            }
-
             const totalDuration = Number(details.total_duration) || Number(details.total_movie_duration || 0) + Number(details.total_episode_duration || 0);
             const plays = Number(details.plays) || Number(details.movie_count || 0) + Number(details.episode_count || 0);
             const week = (details.weekly_activity_js || []).map(Number);
@@ -742,10 +703,18 @@ document.addEventListener('DOMContentLoaded', () => {
                             : createStatCard('▶️', i18n.totalPlays, plays.toLocaleString(), 'bg-teal-100 dark:bg-teal-900/30 text-teal-800 dark:text-teal-200')}
                     </div>
                     ${chartsAndRecentHtml}
-                    ${levelHtmlForContainer}
+                    <div data-profile-level hidden></div>
                     ${achievementsHtmlForContainer}
                 </div>
             `;
+
+            // O painel pessoal já mostra o progresso do titular. O modal usa
+            // só os dados públicos devolvidos para o perfil consultado.
+            const panel = document.getElementById('xp-panel');
+            if (panel && details.level_info && (!isOwnerViewing || containerElement.closest('[role="dialog"]'))) {
+                const card = levelCard(details.level_info, panel.dataset);
+                containerElement.querySelector('[data-profile-level]').replaceWith(card);
+            }
 
             const canvasContent = containerElement.querySelector('#contentTypeChart');
             renderUserContentTypeChart(canvasContent, [details.movie_count || 0, details.episode_count || 0], contexto);

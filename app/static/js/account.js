@@ -232,24 +232,12 @@ const renderProfileBaseInfo = (data, expiration) => {
     // dentro de watch_stats (o mesmo objeto usado na página de Estatísticas).
     const levelInfo = data.watch_stats && data.watch_stats.level_info;
     const levelBadge = document.getElementById('user-level-badge');
-    const levelCard = document.getElementById('user-level-card');
 
     if (levelInfo) {
         if (levelBadge) {
             levelBadge.textContent = levelInfo.level_icon;
             levelBadge.title = `${state.i18n.level || 'Nível'} ${levelInfo.level_number}: ${levelInfo.level_name}`;
             levelBadge.classList.remove('hidden');
-        }
-        if (levelCard) {
-            document.getElementById('user-level-icon').textContent = levelInfo.level_icon;
-            document.getElementById('user-level-number-label').textContent = `${state.i18n.level || 'Nível'} ${levelInfo.level_number}`;
-            document.getElementById('user-level-name').textContent = levelInfo.level_name;
-            document.getElementById('user-xp-total').textContent = Number(levelInfo.xp || 0).toLocaleString();
-            document.getElementById('user-xp-progress-bar').style.width = `${Math.max(0, Math.min(100, Number(levelInfo.progress_percent) || 0))}%`;
-            document.getElementById('user-xp-next-level').textContent = levelInfo.is_max_level
-                ? (state.i18n.maxLevelReached || 'Nível máximo atingido! 🎉')
-                : (state.i18n.xpToNextLevel || '{xp} XP para o próximo nível').replace('{xp}', Number(levelInfo.xp_for_next_level || 0).toLocaleString());
-            levelCard.classList.remove('hidden');
         }
     }
 };
