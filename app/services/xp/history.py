@@ -15,6 +15,9 @@ def digest(value):
 
 def event_key(source, item):
     native = item.get('row_id') or item.get('history_id') or item.get('id')
+    if source == 'plex' and not native:
+        # O nome do aparelho muda e /devices pode estar fora do ar.
+        return 'plex-' + digest([item.get(k) for k in ('rating_key', 'media_type', 'date', 'device_id')])
     identity = native or [item.get(k) for k in (
         'rating_key', 'media_type', 'date', 'started', 'player', 'platform', 'session_key')]
     return digest([source, str(identity) if native else identity])
@@ -66,7 +69,7 @@ def pages(api, uid, after, source, activity=None):
             total = int(count)
         elif total is not None:
             raise ValueError('Total ausente')
-        scanned = data.get('scanned', len(rows)) if source == 'plex' else len(rows)
+        scanned = data.get('scanned', len(rows)) if source in ('plex', 'jellyfin') else len(rows)
         if activity.report:
             activity.report.counts['scanned'] += scanned
         start += scanned
@@ -83,7 +86,7 @@ def pages(api, uid, after, source, activity=None):
             yield list(activity.completed(rows, uid))
         else:
             yield rows
-        if source == 'plex' and data.get('past_window'):
+        if source in ('plex', 'jellyfin') and data.get('past_window'):
             return
         if start == total or (total is None and scanned < SIZE):
             return

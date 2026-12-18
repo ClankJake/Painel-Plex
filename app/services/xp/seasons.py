@@ -82,6 +82,10 @@ def reconcile(s, c, now, force=False, expected=None):
     active = s.scalar(select(XPSeason).where(XPSeason.active == 1))
     if not c.get('XP_ENABLED', True) and not force:
         return active, []
+    # Uma operação pode ter esperado pelo lock enquanto outra abriu um ciclo.
+    # Nunca recalcule o fim do ciclo novo com a data do ciclo anterior.
+    if active and now < active.start_date and not force:
+        return active, []
     interval = bounds(c, now)
     if expected is not None and expected != (active.id if active else 0):
         raise ValueError('Temporada alterada')

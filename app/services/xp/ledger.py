@@ -71,9 +71,26 @@ def invalidate():
         log.warning('Não foi possível invalidar o cache de XP.')
 
 
+def without_legacy_duplicates(session, uid, batch, report):
+    # As chaves antigas eram hashes que incluíam o nome editável do aparelho.
+    # Na ausência de historyKey, reconheça coincidências antigas sem reescrever
+    # o extrato. O índice por usuário e data restringe a consulta a este lote.
+    times = {at for at, key, _ in batch if key.startswith('plex-')}
+    if not times:
+        return batch
+    e = XPEvent
+    old = set(session.execute(select(e.occurred_at, e.rating_key, e.media_type).where(
+        e.media_user_id == uid, e.source == 'plex', e.occurred_at.in_(times),
+        ~e.event_id.startswith('plex-'))))
+    kept = [row for row in batch if not (row[1].startswith('plex-') and
+            (row[0], row[2]['rating_key'], row[2]['media_type']) in old)]
+    report.counts['duplicates'] += len(batch) - len(kept)
+    return kept
+
+
 def apply(session, profile, state, source, cursor, config, now, manifests, report):
     uid = profile.media_user_id
-    active, _closed = seasons.reconcile(session, config, max(now, state.synced_at or now))
+    active, _closed = seasons.reconcile(session, config, max(agora_utc(), now, state.synced_at or now))
     custom = config.get('XP_RESET_ENABLED') and config.get('XP_SEASON_MODE') in ('manual', 'custom')
     past = session.scalars(select(XPSeason).where(XPSeason.status.in_(['closing', 'closed']))).all()
     last = profile.xp_last_sync_at or 0
@@ -94,6 +111,8 @@ def apply(session, profile, state, source, cursor, config, now, manifests, repor
         events = []
         batch = [(datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None), key, json.loads(raw))
                  for ts, key, raw in batch if key not in known and ts > (state.cutoff or 0)]
+        if source == "plex" and batch:
+            batch = without_legacy_duplicates(session, uid, batch, report)
         if not batch:
             continue
         rules.prepare(batch)

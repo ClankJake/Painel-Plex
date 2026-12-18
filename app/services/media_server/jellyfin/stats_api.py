@@ -232,7 +232,8 @@ class JellyfinStatsApi:
                              media_type=item['Type'].lower(), title=item.get('Name'), rating_key=item['Id'],
                              xp_path=item.get('Path'), xp_parent=item.get('ParentId'),
                              percent_complete=100, estimated=True))
-        return {'data': rows}
+        return {'data': rows, 'scanned': len(data['Items']), 'recordsFiltered': data.get('TotalRecordCount'),
+                'past_window': len(rows) < len(data['Items'])}
 
     def get_history(self, after: Optional[str] = None, user_id: Optional[Any] = None,
                     start: Optional[int] = None, length: Optional[int] = None,

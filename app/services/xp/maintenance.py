@@ -11,9 +11,9 @@ from .ledger import transaction, account, credit, invalidate
 
 
 def adjust(uid, amount, reason, token, c):
-    now = agora_utc()
     key = 'admin-' + token
     with transaction() as s:
+        now = agora_utc()
         profile = s.get(P, uid)
         if not profile:
             raise ValueError
@@ -23,6 +23,9 @@ def adjust(uid, amount, reason, token, c):
         active, _closed = seasons.reconcile(s, c, now)
         units = amount * UNIT
         seasonal = max(units, -profile.xp * UNIT - state.remainder)
+        if not active and c.get('XP_RESET_ENABLED') and c.get('XP_SEASON_MODE') in ('custom', 'manual'):
+            # Fora da janela não há competição. O ajuste vale só no vitalício.
+            seasonal = 0
         credit(profile, state, units, seasonal)
         from .notices import queue
         queue(s, c, profile, 'ADJUST', active, event=key, xp_reward=amount)

@@ -138,7 +138,7 @@ class PlexStatsApi:
         if not self.is_configured or not conta:
             raise ValueError("Conta Plex indisponível")
         entradas, total = self._history.entradas(conta, start, length, strict=True)
-        if len(entradas) < length and start + len(entradas) < total:
+        if total is not None and len(entradas) < length and start + len(entradas) < total:
             raise ValueError("Página do Plex incompleta")
         limite = self._para_instante(after) or 0
         recentes = []
@@ -151,10 +151,12 @@ class PlexStatsApi:
         linhas = self._traduzir(recentes, xp=True)
         for linha, entrada in zip(linhas, recentes):
             linha.update(estimated=True, history_id=entrada.attrib.get('historyKey'),
+                         device_id=entrada.attrib.get('deviceID'),
                          library=entrada.attrib.get('librarySectionID'))
         # O PMS ordena por viewedAt decrescente. Só a fronteira de data
         # permite parar antes do fim da página bruta.
-        return {'data': linhas, 'scanned': len(entradas), 'past_window': len(recentes) < len(entradas)}
+        return {'data': linhas, 'scanned': len(entradas), 'recordsFiltered': total,
+                'past_window': len(recentes) < len(entradas)}
 
     def get_history(self, after: Optional[str] = None, user_id: Optional[Any] = None,
                     start: Optional[int] = None, length: Optional[int] = None,
