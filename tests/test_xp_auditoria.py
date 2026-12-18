@@ -226,3 +226,12 @@ def test_plex_preserva_chave_antiga_sem_identificador_nativo(setup):
     db.session.commit()
     assert sync(setup, api, uid='77') == 170
     assert E.query.one().event_id == antiga
+
+
+@pytest.mark.parametrize('valor', ['abc', '-1', '0', str(2**63)])
+def test_temporada_invalida_nao_retorna_outros_periodos(setup, client, valor):
+    _autenticar(client, 1, 'admin')
+    for rota in ('ranking', 'events', 'events.csv'):
+        assert client.get(f'/api/xp/{rota}?season={valor}').status_code == 400
+    if valor.isdigit():
+        assert client.get('/api/xp/closing/' + valor).status_code == 400

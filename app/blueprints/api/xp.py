@@ -86,10 +86,21 @@ def list_libraries():
     return jsonify(success=True, rows=rows)
 
 
+def season_filter():
+    if not request.args.get('season'):
+        return None
+    sid = request.args.get('season', type=int)
+    if sid is None or not 1 <= sid < 2**63:
+        abort(400)
+    return sid
+
+
 @xp_bp.get('/closing/<int:sid>')
 @login_required
 @admin_required
 def pending_sync(sid):
+    if not 1 <= sid < 2**63:
+        abort(400)
     rows = db.session.execute(select(Pending, P.username).join(P).where(Pending.season_id == sid)
                               .order_by(Pending.next_attempt, P.media_user_id).offset(page()).limit(26)).all()
     return jsonify(success=True, more=len(rows) > 25, rows=[
@@ -244,7 +255,7 @@ def progress():
 def ranking():
     c = load_or_create_config()
     period = request.args.get('period', 'lifetime')
-    historic = request.args.get('season', type=int)
+    historic = season_filter()
     if not c.get('XP_ENABLED', True) or (period == 'season' and not historic and not seasons.bounds(c, agora_utc())):
         abort(404)
     b = board(period, historic)
@@ -289,8 +300,8 @@ def statement(uid):
         q = q.where(E.details['limit'].as_boolean().is_(True))
     if args.get('bonus') == '1':
         q = q.where(E.bonus_units > 0)
-    if args.get('season'):
-        q = q.where(E.season_id == args.get('season', type=int))
+    if sid := season_filter():
+        q = q.where(E.season_id == sid)
     try:
         if args.get('start'):
             q = q.where(E.occurred_at >= seasons.midnight(date.fromisoformat(args['start'])))
