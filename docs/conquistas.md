@@ -2,6 +2,14 @@
 
 A página de estatísticas e os perfis consultam as medalhas salvas. O filtro de dias só muda os indicadores visuais. Abrir um perfil também deixou de agendar a sincronização do XP. O nível mostrado usa o saldo vitalício confirmado.
 
+## Central de conquistas
+
+Abra **Estatísticas → Central de conquistas**. O resumo conta medalhas distintas nas categorias ativas. Cada cartão representa uma categoria. O total disponível inclui todas as metas dessas categorias. A conclusão divide as medalhas já obtidas pelas elegíveis, excluindo metas ainda inacessíveis, como as de uma temporada ausente. Uma recorrência pode somar XP novamente sem aumentar a quantidade de medalhas distintas. O XP recebido soma os lançamentos de conquista do extrato, inclusive de categorias posteriormente desativadas.
+
+O cartão mostra o avanço na janela atual até a próxima medalha. Em uma categoria completa, a barra fica em 100% e a atividade da janela aparece separadamente. Toque no cartão ou use Enter para consultar as regras, as datas e os valores por medalha. Escape fecha os detalhes e devolve o foco. Use os filtros para localizar medalhas raras, recentes e categorias por estado. A ordenação padrão prioriza os últimos sete dias, a proximidade da meta e a medalha mais alta.
+
+A central é pessoal. O perfil público respeita a privacidade do ranking e a configuração de exibição pública. Apenas o titular e administradores têm acesso aos critérios registrados e ao progresso individual. Uma falha de sincronização mantém as medalhas confirmadas e sinaliza a indisponibilidade do progresso.
+
 ## Regras de avaliação
 
 - A janela padrão inclui hoje e os 29 dias anteriores no fuso do painel (`TZ`, por exemplo `America/Sao_Paulo`). O início é inclusivo e o fim é exclusivo. A semana começa na segunda-feira.
@@ -20,10 +28,15 @@ A página de estatísticas e os perfis consultam as medalhas salvas. O filtro de
 
 ## Configuração
 
-Use o `config.json` do painel. Reinicie ao mudar o intervalo do agendador. As metas existentes de Bronze, Prata e Ouro mantêm as mesmas chaves.
+Abra **Configurações → Gamificação → Conquistas** como administrador. Salve os ajustes antes de usar as ferramentas. Se editar o `config.json` diretamente, reinicie o painel para aplicar o intervalo do agendador. As metas existentes de Bronze, Prata e Ouro mantêm as mesmas chaves.
 
 | Chave | Padrão | Valores |
 | --- | --- | --- |
+| `ACHIEVEMENT_ENABLED` | `true` | Pausar o sistema conserva o histórico |
+| `ACHIEVEMENT_DISABLED` | `[]` | Categorias desativadas |
+| `ACHIEVEMENT_PUBLIC` | `true` | Permite mostrar medalhas nos perfis visíveis a outros usuários autenticados |
+| `ACHIEVEMENT_SHOW_LOCKED`, `ACHIEVEMENT_SHOW_PROGRESS` | `true` | Exibem categorias bloqueadas e o progresso por categoria |
+| `ACHIEVEMENT_PERMANENT_<MEDALHA>` | 2, 5, 8 | Níveis da tabela vitalícia |
 | `ACHIEVEMENT_SYNC_MINUTES` | 30 | 1 a 1440 minutos |
 | `ACHIEVEMENT_PERIOD_DAYS` | 30 | 1 a 3650 dias |
 | `ACHIEVEMENT_COMPLETION_PERCENT` | 85 | 1 a 100 |
@@ -72,9 +85,25 @@ Em `/api/statistics/achievements/preferences`, `GET` consulta as preferências d
 
 Os canais externos usam a fila persistente de XP e conferem de novo as preferências antes de enviar. O webhook configurado pelo administrador recebe o identificador da conta, a mensagem e uma chave de entrega, também enviada como `Idempotency-Key`. O destinatário deve deduplicar pela chave. Recusas permitem tentativas limitadas. Se a entrega ficou sem confirmação, o estado passa a `uncertain` e não ocorre reenvio automático.
 
+## Ferramentas administrativas
+
+**Ferramentas e processamento** mostra o estado do último lote automático e a última operação da fila de revisão. A busca retorna até 50 contas ativas por vez. O histórico lista 20 desbloqueios por página, com identificação de concessões manuais e justificativa das revogações em vigor.
+
+1. Escolha uma conta ou marque todas as elegíveis. O painel pede confirmação para o lote. A lista é fixada no agendamento. Contas que deixarem de ser elegíveis são ignoradas.
+2. Use **Simular** para consultar as evidências locais da janela atual. O painel conta medalhas elegíveis agora, registros já existentes, novas concessões, XP potencial, inconsistências e falhas. A operação grava a tarefa e a auditoria. Medalhas, saldos, notificações, progresso e marcadores permanecem intactos. Contas ainda sem sincronização requerem atenção.
+3. **Recalcular** aplica as regras às mesmas fontes locais, sem buscar histórico externo e sem avançar o marcador de reprodução. Por padrão, os novos registros não pagam XP. Uma autorização adicional permite premiar as novas medalhas qualificadas nessa execução. Uma medalha registrada sem prêmio continua sem prêmio. A simulação é uma estimativa, pois a janela e o saldo diário podem mudar até a execução.
+4. O agendador processa até dez contas a cada dez segundos. Cada conta e o avanço da tarefa são confirmados juntos. Uma interrupção permite retomar a partir da próxima conta. Alterações de servidor ou das configurações de XP e conquistas interrompem o lote quando detectadas. Confira os resultados e agende outra operação se necessário.
+5. Para uma correção individual, selecione conta e medalha e informe o motivo. **Conceder** inclui as medalhas inferiores ausentes. **Revogar** suspende a medalha selecionada em todos os períodos. A avaliação automática e a reconciliação ignoram essa medalha até **Restaurar**, que preserva as datas originais. As demais medalhas continuam independentes. As três ações ficam na auditoria e preservam os lançamentos de XP. Se for necessário compensar um valor, use o ajuste justificado do sistema de XP.
+
+A central usa `GET /api/achievements/mine`. A leitura e a alteração de tarefas e medalhas usam `GET` e `POST /api/achievements/admin`. O histórico usa `GET /api/achievements/history`. Os dois últimos caminhos exigem administrador. As alterações usam JSON. Para o lote, confirme `all` e `confirm`. Para pagar novos desbloqueios no recálculo, confirme também `pay` e `confirmXP`.
+
 ## Atualização e recuperação
 
-Faça backup da base e execute `flask db upgrade` antes de iniciar o agendador. A revisão `b5e9af160c42` completa as medalhas antigas de forma silenciosa, sem alterar o XP ou as datas existentes. As novas medalhas inferiores herdam a data da superior. O campo `criteria` fica nulo para concessões históricas sem regra conhecida. Novos desbloqueios gravam a meta e o período usados.
+Pare o painel e guarde uma cópia consistente do diretório de configuração, incluindo o SQLite e seus arquivos auxiliares. Guarde também a versão instalada. Na instalação manual, instale as dependências da versão, execute `npm ci`, `npm run build` e `flask db upgrade` antes de iniciar o agendador. A imagem Docker faz o build na construção e a migração ao iniciar.
+
+A última revisão, `d81fe447a630`, acrescenta data e justificativa opcionais de revogação. Confira `flask db current`, abra a central e verifique o primeiro lote automático. Para reverter, pare os serviços, preserve uma cópia do estado atual e restaure a versão e o diretório de configuração salvos juntos. As revisões não oferecem downgrade destrutivo. Registros posteriores ao backup devem ser conciliados antes de retomar a operação.
+
+A revisão `b5e9af160c42` completa as medalhas antigas de forma silenciosa, sem alterar o XP ou as datas existentes. As novas medalhas inferiores herdam a data da superior. O campo `criteria` fica nulo para concessões históricas sem regra conhecida. Novos desbloqueios gravam a meta e o período usados.
 
 A revisão seguinte, `c6a12fa91d30`, troca a unicidade antiga por conta, medalha e escopo. Preserva registros duplicados de nomes anteriores sob escopos históricos, completa lacunas sem pagamento, registra a origem e permite vincular o evento de XP. Também adiciona preferências, identificação do servidor, índices e a tabela `achievement_metadata`. A reversão exige restaurar o backup.
 
@@ -87,3 +116,13 @@ O identificador do servidor deriva do tipo e endereço configurados. Se o endere
 A tabela `achievement_plays` guarda evidências medidas. A tabela `achievement_states` guarda o marcador UTC e o progresso. As gravações do perfil, incluindo os avisos, são confirmadas juntas. A recuperação depende das linhas que o provedor ainda disponibiliza ou que o painel conseguiu registrar.
 
 Plex nativo e Jellyfin sem Playback Reporting fornecem estimativas de tempo. Elas continuam nas estatísticas gerais e não comprovam uma reprodução para medalhas. Use Tautulli com Plex ou Playback Reporting com Jellyfin para medir as sessões. A consulta de detalhes indica `history_status` como `available`, `empty` ou `unavailable` e conserva as conquistas e o último progresso confirmado.
+
+## Validação visual
+
+As capturas usam contas fictícias e respostas locais. Confira a central nos temas [claro](conquistas/central-clara.png) e [escuro](conquistas/central-escura.png), o [modal no celular](conquistas/detalhes-celular.png), as [configurações](conquistas/configuracoes.png) e uma [simulação](conquistas/simulacao.png).
+
+Para reproduzir a validação, use um ambiente de testes com as dependências de desenvolvimento e de navegador do projeto. Após instalar o Chromium com Playwright e gerar os recursos com `npm ci` e `npm run build`, execute o comando abaixo. As verificações usam a resolução solicitada. As capturas de seções longas ampliam a altura para incluir todo o conteúdo.
+
+```sh
+PAINEL_EXIGE_NAVEGADOR=1 ACHIEVEMENT_SCREENSHOTS=/tmp/conquistas python -m pytest tests/test_conquistas_visual.py -q
+```
