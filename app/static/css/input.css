@@ -81,6 +81,12 @@
     .ach-rare { @apply text-blue-700 dark:text-blue-300; }
     .ach-epic { @apply text-purple-700 dark:text-purple-300; }
     .ach-legendary { @apply text-amber-800 dark:text-yellow-400; }
+    #achievement-tools progress {
+        @apply block mt-2 h-2 rounded-full overflow-hidden bg-gray-200 dark:bg-gray-700 appearance-none;
+    }
+    #achievement-tools progress::-webkit-progress-bar { background:transparent; }
+    #achievement-tools progress::-webkit-progress-value { @apply bg-indigo-600 dark:bg-indigo-400 rounded-full; }
+    #achievement-tools progress::-moz-progress-bar { @apply bg-indigo-600 dark:bg-indigo-400 rounded-full; }
     #achievement-center dialog { margin:auto; width:min(32rem,94vw); overflow:auto; }
     #achievement-center dialog:not([open]), #gam-subtab-content-achievements [hidden] { display:none; }
     #gam-subtab-content-achievements { overflow-wrap:anywhere; }

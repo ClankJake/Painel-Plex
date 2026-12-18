@@ -50,7 +50,9 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     sync(films(17))
     tools = admin.get(TOOLS).get_json()
     monkeypatch.setattr(tasks, 'agora_utc', lambda: NOW)
-    assert admin.post(TOOLS, json=dict(action='simulate', uid='2')).status_code == 200
+    result = admin.post(TOOLS, json=dict(action='simulate', uid='2'))
+    assert result.status_code == 200
+    message = result.get_json()
     tasks.run_task(load_or_create_config())
     simulated = admin.get(TOOLS).get_json()
     operations = []
@@ -69,7 +71,7 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
         if path == TOOLS and route.request.method == 'POST':
             operations.append(route.request.post_data_json)
             responses[TOOLS] = simulated
-            return route.fulfill(json=dict(message='OK'))
+            return route.fulfill(json=message)
         if path in responses:
             return route.fulfill(json=responses[path])
         if path.startswith('/api/notifications'):
