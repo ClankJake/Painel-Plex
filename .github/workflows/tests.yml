@@ -116,6 +116,9 @@ jobs:
       XP_SCREENSHOTS: xp-browser-screenshots
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event.pull_request.number == 64 && '0' || '1' }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -128,14 +131,37 @@ jobs:
       - run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
       - run: python -m playwright install --with-deps chromium
       - run: npm ci && npm run build
+      - name: Capturar a interface anterior com o CSS original e os mesmos dados fictícios
+        if: github.event.pull_request.number == 64
+        env:
+          XP_VISUAL_BASE: "1"
+          XP_SCREENSHOTS: ${{ github.workspace }}/xp-browser-screenshots/antes
+        run: |
+          mkdir -p "$RUNNER_TEMP/antes"
+          git archive 920e695c7930491ef4f8b6bf510022c8e837060b | tar -x -C "$RUNNER_TEMP/antes"
+          cp tests/test_xp_visual.py "$RUNNER_TEMP/antes/tests/"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/antes/node_modules"
+          cd "$RUNNER_TEMP/antes"
+          npm run build
+          python -m pytest tests/test_xp_visual.py::test_painel_visual -q --junitxml="$GITHUB_WORKSPACE/antes.xml"
       - name: Testar telas de XP sem permitir casos ignorados
         run: |
-          python -m pytest tests/test_xp_browser.py -q --junitxml=xp.xml
+          XP_SCREENSHOTS=xp-browser-screenshots/depois python -m pytest tests/test_xp_browser.py tests/test_xp_visual.py -q --junitxml=xp.xml
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          cases = ET.parse('xp.xml').findall('.//testcase')
-          if not cases or any(t.find('skipped') is not None for t in cases):
-              raise SystemExit('A suíte de navegador não foi executada por completo.')
+          from pathlib import Path
+          baseline = '${{ github.event.pull_request.number == 64 }}' == 'true'
+          for file in (['antes.xml', 'xp.xml'] if baseline else ['xp.xml']):
+              cases = ET.parse(file).findall('.//testcase')
+              if not cases or any(t.find('skipped') is not None for t in cases):
+                  raise SystemExit(f'Suíte de navegador incompleta em {file}')
+          for stage in (['antes','depois'] if baseline else ['depois']):
+              for size in [390,1366]:
+                  for theme in ['claro','escuro']:
+                      folder = Path('xp-browser-screenshots') / stage / f'{size}-{theme}'
+                      for n in range(1,21):
+                          if not any(folder.glob(f'{n:02}-*.png')):
+                              raise SystemExit(f'Falta a captura {n} em {folder}')
           PY
       - uses: actions/upload-artifact@v4
         if: failure()
