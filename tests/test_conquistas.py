@@ -177,7 +177,10 @@ def test_varias_categorias(setup, monkeypatch):
 
 
 def test_guerreiro_de_fim_de_semana(setup):
-    assert sync([play(date=local('2026-06-06T12:00'))]) == {'weekend_warrior_bronze'}
+    # O P2 mantém o percentual e exige também três horas no fim de semana.
+    saturday = local('2026-06-06T12:00')
+    assert not sync([play(date=saturday, duration=10799)])
+    assert sync([play(date=saturday, duration=10800)], NOW+DAY) == {'weekend_warrior_bronze'}
 
 
 def test_janela_sazonal_exclui_fim_e_inclui_inicio(setup, db_session):
@@ -280,7 +283,8 @@ def test_tautulli_com_metadados_plex_e_estimativa_nativa(setup):
     source = Source([play(10, duration=7650, date=TS-10000)])
     api = FonteDeEstatisticasDoPlex(native._obter_backend, source)
     config = dict(ACHIEVEMENT_MOVIE_MARATHON_BRONZE=1)
-    assert not service.fetch(native, '77', NOW-DAY, NOW, config)[1]
+    service.sync(native, '77', 'ana', config)
+    assert not AchievementPlay.query.count()
     service.sync(api, '2', 'ana', config)
     assert UnlockedAchievement.query.one().achievement_id == 'movie_marathon_bronze'
     assert AchievementPlay.query.one().evidence['runtime'] == 9000

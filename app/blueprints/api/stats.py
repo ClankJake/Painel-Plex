@@ -1,11 +1,12 @@
 # app/blueprints/api/stats.py
 
 import logging
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, abort
 from flask_login import login_required, current_user
 from flask_babel import gettext as _
 
 from ...extensions import media_server, stats_manager, data_manager
+from ...services.achievements import rarity
 from ...utils.identity import normalize_user_id, same_user
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,10 @@ def get_user_statistics(media_user_id):
             public = {'plays', 'movie_count', 'episode_count', 'total_duration', 'total_movie_duration',
                       'total_episode_duration', 'favorite_genre', 'level_info', 'achievements'}
             result = {**result, 'details': {k: v for k, v in result.get('details', {}).items() if k in public}}
+            details = result['details']
+            if 'achievements' in details:
+                details['achievements'] = [{k: v for k, v in medal.items() if k != 'criteria'}
+                                           for medal in details['achievements']]
         return jsonify(result)
     else:
         logger.warning(f"Acesso negado para '{current_user.username}' ao tentar ver as estatísticas privadas do utilizador ID '{media_user_id}'.")
@@ -199,3 +204,34 @@ def get_wrapped_data_route(media_user_id):
         return jsonify({"success": False, "message": _("Ano inválido.")}), 400
     return jsonify(stats_manager.get_wrapped_data(media_user_id=media_user_id, year=year))
 
+
+
+@stats_api_bp.get('/achievements/rarity')
+@login_required
+def achievement_rarity():
+    from ...config import load_or_create_config
+    response = jsonify(rarity.report(load_or_create_config()))
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@stats_api_bp.route('/achievements/preferences', methods=['GET', 'POST'])
+@login_required
+def achievement_preferences():
+    uid = str(current_user.id)
+    profile = data_manager.get_user_profile(uid)
+    if not profile:
+        abort(404)
+    prefs = dict(internal=True, whatsapp=False, webhook=False)
+    prefs.update(profile.get('achievement_preferences') or {})
+    if request.method == 'POST':
+        if not request.is_json or request.headers.get('Sec-Fetch-Site') == 'cross-site':
+            abort(403)
+        changes = request.get_json()
+        if not isinstance(changes, dict) or any(k not in prefs or type(v) is not bool for k, v in changes.items()):
+            abort(400)
+        prefs.update(changes)
+        data_manager.set_user_profile(uid, dict(achievement_preferences=prefs))
+    response = jsonify(preferences=prefs)
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response

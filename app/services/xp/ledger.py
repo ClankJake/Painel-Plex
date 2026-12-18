@@ -235,3 +235,62 @@ def _sync(api, uid, username, config, now, report):
     else:
         extensions.db.session.expire_all()
     return profile.xp
+
+
+def reward_achievements(session, profile, grants, config, now):
+    """Credita só inserções novas, na mesma transação das medalhas e do marcador."""
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    from . import notices
+    from .rules import cap, choices
+
+    uid = profile.media_user_id
+    if (not grants or not config.get('XP_ENABLED', True)
+            or not config.get('ACHIEVEMENT_REWARDS_ENABLED', True)
+            or {uid, profile.username} & choices(config, 'XP_SKIP_USERS')):
+        return
+    protect = config.get('XP_PROTECT')
+    if protect and ((config.get('XP_SKIP_ADMIN') and uid == str(config.get('ADMIN_USER_ID')))
+                    or (config.get('XP_SKIP_TESTS') and profile.trial_end_date and not profile.expiration_date)):
+        return
+
+    state = account(session, profile, now)
+    active = None
+    if config.get('XP_RESET_ENABLED') and config.get('ACHIEVEMENT_XP_SEASONAL') is True:
+        active, _ = seasons.reconcile(session, config, now)
+        if active and (active.status != 'active' or active.start_date > now or
+                       (active.end_date and now >= active.end_date)):
+            active = None
+    before = profile.lifetime_xp, profile.xp
+    used = bonuses = 0
+    if protect:
+        rules = Rules(session, profile, config)
+        rules.start_day(now)
+        used, bonuses = rules.used, rules.bonus
+
+    for grant in grants:
+        rule = grant['criteria']
+        requested = units = grant['reward'] * UNIT
+        if protect:
+            units = cap(cap(units, config.get('XP_DAILY', 600), used),
+                        config.get('XP_DAILY_BONUS'), bonuses)
+        # Um período antigo recuperado não transfere pontos para uma nova temporada.
+        competitive = active and rule.get('season_id', active.id) == active.id and (
+            not rule.get('end') or datetime.fromisoformat(rule['end'].removesuffix('Z')) > active.start_date)
+        event_id = 'achievement-' + digest([uid, grant['id'], grant['scope']])
+        data = dict(media_user_id=uid, event_id=event_id, event_type='achievement', source='xp',
+                    title=grant['title'], occurred_at=now, created_at=now,
+                    rule_version=rule['version'], bonus_units=units, total_units=units,
+                    season_id=active.id if competitive else None, season_units=units if competitive else 0,
+                    details=dict(achievement=grant['id'], scope=grant['scope'], goal=rule['goal'],
+                                 limit=units < requested, limited_units=requested-units,
+                                 components=dict(achievement_bonus=units)))
+        result = session.execute(sqlite_insert(XPEvent.__table__).values(**data).on_conflict_do_nothing(
+            index_elements=['media_user_id', 'event_id']))
+        grant['event_id'] = event_id
+        if not result.rowcount:
+            continue
+        credit(profile, state, units, units if competitive else 0)
+        used += units
+        bonuses += units
+        grant['paid'] = units
+    notices.levels(session, config, profile, before, active)

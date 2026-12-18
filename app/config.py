@@ -203,6 +203,22 @@ def load_or_create_config():
             # recebe um aviso de vencimento tem sempre um link bom. 0 desliga a
             # validade e volta ao comportamento antigo (um token eterno).
             "PAYMENT_TOKEN_VALIDITY_DAYS": 30,
+            "ACHIEVEMENT_REWARDS_ENABLED": True,
+            "ACHIEVEMENT_XP_BRONZE": 25,
+            "ACHIEVEMENT_XP_SILVER": 75,
+            "ACHIEVEMENT_XP_GOLD": 150,
+            "ACHIEVEMENT_XP_SEASONAL": False,
+            "ACHIEVEMENT_RECURRING": [],
+            "ACHIEVEMENT_RARITY_ENABLED": True,
+            "ACHIEVEMENT_NOTIFY_INTERNAL": True,
+            "ACHIEVEMENT_NOTIFY_WHATSAPP": False,
+            "ACHIEVEMENT_NOTIFY_WEBHOOK": False,
+            "ACHIEVEMENT_WEEKEND_BRONZE_PERCENT": 55,
+            "ACHIEVEMENT_WEEKEND_SILVER_PERCENT": 65,
+            "ACHIEVEMENT_WEEKEND_GOLD_PERCENT": 75,
+            "ACHIEVEMENT_WEEKEND_BRONZE_HOURS": 3,
+            "ACHIEVEMENT_WEEKEND_SILVER_HOURS": 6,
+            "ACHIEVEMENT_WEEKEND_GOLD_HOURS": 10,
             "ACHIEVEMENT_PERIOD_DAYS": 30,
             "ACHIEVEMENT_SYNC_MINUTES": 30,
             "ACHIEVEMENT_COMPLETION_PERCENT": 85,
@@ -439,6 +455,22 @@ def load_or_create_config():
             _set_default("ENABLE_LINK_SHORTENER", True)
             _set_default("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7)
             _set_default("PAYMENT_TOKEN_VALIDITY_DAYS", 30)
+            _set_default("ACHIEVEMENT_REWARDS_ENABLED", True)
+            _set_default("ACHIEVEMENT_XP_BRONZE", 25)
+            _set_default("ACHIEVEMENT_XP_SILVER", 75)
+            _set_default("ACHIEVEMENT_XP_GOLD", 150)
+            _set_default("ACHIEVEMENT_XP_SEASONAL", False)
+            _set_default("ACHIEVEMENT_RECURRING", [])
+            _set_default("ACHIEVEMENT_RARITY_ENABLED", True)
+            _set_default("ACHIEVEMENT_NOTIFY_INTERNAL", True)
+            _set_default("ACHIEVEMENT_NOTIFY_WHATSAPP", False)
+            _set_default("ACHIEVEMENT_NOTIFY_WEBHOOK", False)
+            _set_default("ACHIEVEMENT_WEEKEND_BRONZE_PERCENT", 55)
+            _set_default("ACHIEVEMENT_WEEKEND_SILVER_PERCENT", 65)
+            _set_default("ACHIEVEMENT_WEEKEND_GOLD_PERCENT", 75)
+            _set_default("ACHIEVEMENT_WEEKEND_BRONZE_HOURS", 3)
+            _set_default("ACHIEVEMENT_WEEKEND_SILVER_HOURS", 6)
+            _set_default("ACHIEVEMENT_WEEKEND_GOLD_HOURS", 10)
             _set_default("ACHIEVEMENT_PERIOD_DAYS", 30)
             _set_default("ACHIEVEMENT_SYNC_MINUTES", 30)
             _set_default("ACHIEVEMENT_COMPLETION_PERCENT", 85)

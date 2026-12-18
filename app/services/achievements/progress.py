@@ -1,10 +1,10 @@
 """Projeção de leitura e registro cumulativo das medalhas."""
-from flask_babel import gettext as _
-from sqlalchemy import select
+from sqlalchemy import select, bindparam, func
+from sqlalchemy.dialects.sqlite import insert
 
 from ...extensions import db
-from ...models import AchievementState, Notification, UnlockedAchievement
-from .definitions import definitions, description, number
+from ...models import AchievementState, UnlockedAchievement
+from .definitions import definitions, description, number, tier_name, server_key
 
 
 def iso(at):
@@ -29,47 +29,115 @@ def snapshot(key, definition, bounds, config, zone):
     return data
 
 
-def award(session, profile, catalog, evaluations, now):
-    """Grava todos os degraus e avisa só o mais alto de cada categoria no lote."""
+def _scoped(rule, definition):
+    if not definition['recurring']:
+        return 'once'
+    return rule['period'] + ':' + str(rule.get('season_id') or rule['start'])
+
+
+def _overlaps(medal, rule):
+    previous = medal.criteria or {}
+    start = previous.get('start') or iso(medal.unlocked_at)
+    end = previous.get('end')
+    if not start:
+        return True
+    if rule['end'] and start >= rule['end']:
+        return False
+    # Datas em UTC. O fim da janela é exclusivo. Para medalhas antigas
+    # sem período conhecido usamos apenas o instante de desbloqueio.
+    return end > rule['start'] if end else (iso(medal.unlocked_at) or start) >= rule['start']
+
+
+def _candidate(rule, definition, tier, goal):
+    if rule['value'] < goal:
+        return None
+    hours = definition.get('hours', {}).get(tier)
+    if hours and rule['weekend_seconds'] < hours * 3600:
+        return None
+    data = {k: v for k, v in rule.items() if k not in ('goals', 'active_days')}
+    if hours:
+        data['minimum_hours'] = hours
+    return dict(data, goal=goal, version='2', tier=tier)
+
+
+def award(session, profile, catalog, evaluations, now, config, source):
+    """Só a inserção vencedora pode gerar um crédito ou aviso."""
+    from ..xp import ledger
+    from ..tautulli.stats_handler import get_level_info, normalize_level_table
+    from .notifications import notify
+
     uid = profile.media_user_id
-    known = {row.achievement_id: row for row in session.scalars(
-        select(UnlockedAchievement).where(UnlockedAchievement.media_user_id == uid))}
-    changed = False
-    for key, definition in catalog.items():
-        inherited = None
-        notice = None
-        for tier, goal in reversed(definition['levels'].items()):
-            identifier = f'{key}_{tier}'
-            if identifier in known:
-                inherited = known[identifier]
+    table = UnlockedAchievement.__table__
+    known = {}
+    for medal in session.scalars(select(UnlockedAchievement).where(
+            UnlockedAchievement.media_user_id == uid).order_by(UnlockedAchievement.id)):
+        known.setdefault(medal.achievement_id, {})[medal.scope] = medal
+
+    def save(identifier, scope, at, origin, criteria):
+        statement = insert(table).values(media_user_id=uid, username=profile.username,
+            achievement_id=identifier, scope=scope, origin=origin, unlocked_at=at,
+            criteria=criteria).on_conflict_do_nothing(index_elements=['media_user_id', 'achievement_id', 'scope'])
+        result = session.execute(statement)
+        if result.rowcount:
+            session.info['achievement_changed'] = True
+            return result.lastrowid
+
+    def collect(key, definition, windows):
+        # Reconciliação inclusive para importações realizadas após a migração.
+        tiers = list(definition['levels'])
+        for i, tier in enumerate(tiers[1:], 1):
+            for scope, old in known.get(f'{key}_{tier}', {}).items():
+                if scope.startswith('legacy:'):
+                    continue
+                for lower in tiers[:i]:
+                    identifier = f'{key}_{lower}'
+                    if scope not in known.get(identifier, {}):
+                        if save(identifier, scope, old.unlocked_at, 'reconciliation', None):
+                            known.setdefault(identifier, {})[scope] = old
+        seen = set()
+        for data in windows:
+            rule = data.get(key)
+            if not rule:
                 continue
-            rule = next((data[key] for data in evaluations
-                         if key in data and data[key]['value'] >= goal), None)
-            if inherited is None and rule is None:
-                continue
-            legacy = inherited is not None and inherited.achievement_id in known
-            criteria = None
-            if not legacy:
-                criteria = dict(rule or inherited.criteria, goal=goal)
-                criteria.pop('goals', None)
-                criteria.pop('active_days', None)
-                criteria.pop('value', None)
-            medal = UnlockedAchievement(
-                media_user_id=uid, username=profile.username, achievement_id=identifier,
-                unlocked_at=inherited.unlocked_at if legacy else now, criteria=criteria)
-            session.add(medal)
-            changed = True
-            if not legacy and not notice:
-                notice = tier
-            if not inherited:
-                inherited = medal
-        # O aviso de subida de nível já cobre a categoria permanente.
-        if notice and key != 'permanent':
-            label = dict(bronze=_('Bronze'), silver=_('Prata'), gold=_('Ouro'))[notice]
-            session.add(Notification(media_user_id=uid, category='success', link='/statistics',
-                message=_('Nova conquista desbloqueada: %(title)s (%(level)s)!',
-                          title=definition['title'], level=label)))
-    return changed
+            scope = _scoped(rule, definition)
+            for tier, goal in definition['levels'].items():
+                identifier = f'{key}_{tier}'
+                previous = known.get(identifier, {})
+                if (identifier, scope) in seen or scope in previous or (scope == 'once' and previous):
+                    continue
+                # Ligar a recorrência ou trocar o calendário no meio de uma
+                # janela já paga não dá direito a uma segunda recompensa.
+                if any(_overlaps(m, rule) for m in previous.values()):
+                    continue
+                criteria = _candidate(rule, definition, tier, goal)
+                if not criteria:
+                    continue
+                seen.add((identifier, scope))
+                criteria['category'] = key
+                row_id = save(identifier, scope, now, 'level' if key == 'permanent' else source, criteria)
+                if row_id:
+                    yield dict(id=identifier, row_id=row_id, scope=scope, criteria=criteria,
+                               title=definition['title'] + ' · ' + tier_name(tier),
+                               reward=number(config, 'XP_' + tier.upper(),
+                                             dict(bronze=25, silver=75, gold=150)[tier], low=0))
+
+    grants = [g for key, definition in catalog.items() if key != 'permanent'
+              for g in collect(key, definition, evaluations)]
+    ledger.reward_achievements(session, profile, grants, config, now)
+    links = [dict(row=g['row_id'], ref=g['event_id']) for g in grants if g.get('event_id')]
+    if links:
+        session.execute(table.update().where(table.c.id == bindparam('row')).values(
+            xp_event_id=bindparam('ref')), links)
+
+    # Avalia uma só vez, após o crédito. Nível nunca entra na lista de prêmios.
+    if config.get('XP_ENABLED', True):
+        level = get_level_info(profile.lifetime_xp, normalize_level_table(config.get('XP_LEVEL_TABLE')))
+        progress = evaluations[-1]
+        progress['permanent'] = dict(period='permanent', value=level['level_number'],
+                                     goals=catalog['permanent']['levels'])
+        list(collect('permanent', catalog['permanent'], [progress]))
+    notify(session, profile, grants, catalog, config)
+    return bool(session.info.get('achievement_changed'))
 
 
 def read(uid, config, manager):
@@ -78,10 +146,15 @@ def read(uid, config, manager):
     catalog = definitions(config)
     from ..data_manager import DataManager
     if isinstance(manager, DataManager):
+        # O histórico de ciclos não aumenta o tamanho da resposta de perfil.
+        latest = select(func.max(UnlockedAchievement.id)).where(
+            UnlockedAchievement.media_user_id == uid).group_by(UnlockedAchievement.achievement_id)
         rows = db.session.scalars(select(UnlockedAchievement).where(
-            UnlockedAchievement.media_user_id == uid).order_by(UnlockedAchievement.id))
+            UnlockedAchievement.id.in_(latest)).order_by(UnlockedAchievement.id))
         medals = [(r.achievement_id, r.unlocked_at, r.criteria) for r in rows]
         state = db.session.get(AchievementState, uid)
+        if state and state.server_key and state.server_key != server_key(config):
+            return dict(achievements=[], achievement_progress={})
     else:
         medals = [(key, None, None) for key in manager.get_unlocked_achievements(uid)]
         state = None

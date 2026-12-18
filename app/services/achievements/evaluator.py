@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from math import isfinite
+from unicodedata import normalize as unicode_normalize
 
 from ..xp.history import event_key
 from ..xp.intervals import Timeline, epoch, instant
@@ -14,11 +15,21 @@ def integer(value):
     return int(float(value))
 
 
+def director_name(value):
+    if not isinstance(value, str):
+        return None
+    name = ' '.join(unicode_normalize('NFKC', value).casefold().split())
+    if name in ('unknown', 'n/a', 'n/d', 'null', 'none', 'desconhecido', 'sem diretor'):
+        return None
+    return name if any(ch.isalpha() for ch in name) else None
+
+
 def normalize(item, source):
     kind = item.get('media_type')
     key = item.get('rating_key')
     if (kind not in ('movie', 'episode') or not isinstance(key, (str, int)) or isinstance(key, bool)
             or str(key).strip().lower() in ('', '0', 'none', 'null', '-1')
+            or len(str(key)) > 128
             or any(item.get(k) for k in ('removed', 'estimated', 'is_extra', 'extra_type',
                                          'is_trailer', 'extraType', 'trailer'))
             or item.get('state') in ('playing', 'paused', 'buffering')):
@@ -98,7 +109,7 @@ def metrics(rows, start, end, config, zone):
         media = row['kind'], row['media']
         session = media, row['reference']
         sessions[session].extend(spans)
-        if ts < lower or media in completed:
+        if ts < lower or (media in completed and media in pioneers):
             continue
         # Sem duração total confiável, percentuais de duas sessões não se somam.
         percent = row['percent']
@@ -121,13 +132,15 @@ def metrics(rows, start, end, config, zone):
                 continue
         elif percent is None or percent * net < threshold * seconds:
             continue
+        if row['added'] and 0 < row['added'] <= ts <= row['added'] + hours * 3600:
+            pioneers.add(media)
+        if media in completed:
+            continue
         completed.add(media)
         if row['kind'] == 'movie':
-            if row['year'] and 1880 <= row['year'] <= datetime.fromtimestamp(ts, zone).year + 1:
+            if row['year'] and 1888 <= row['year'] <= datetime.fromtimestamp(ts, zone).year:
                 decades.add(row['year'] // 10)
-            directors.update(set(row['directors']))
-        if row['added'] and 0 <= ts - row['added'] <= hours * 3600:
-            pioneers.add(media)
+            directors.update({director_name(d) for d in row['directors']} - {None})
     for spans in sessions.values():
         if sum(b - a for a, b in spans) < minimum:
             continue
@@ -141,7 +154,7 @@ def metrics(rows, start, end, config, zone):
             owls += 1
     weekend = sum(seconds for day, seconds in daily.items() if day.weekday() >= 5)
     movies = sum(kind == 'movie' for kind, _ in completed)
-    return dict(movie_marathon=movies, series_binger=len(completed) - movies,
+    return dict(weekend_seconds=weekend, movie_marathon=movies, series_binger=len(completed) - movies,
                 time_traveler=len(decades), director_fan=max(directors.values(), default=0),
                 pioneer=len(pioneers), night_owl=owls, active_days=len(daily),
                 weekend_warrior=weekend / sum(daily.values()) if daily else 0)

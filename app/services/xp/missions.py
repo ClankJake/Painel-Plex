@@ -141,7 +141,7 @@ def award(s, p, state, c, now, season, touched, policies, past):
                 continue
             used, bonuses = s.execute(select(func.sum(E.total_units), func.sum(E.bonus_units)).where(
                 E.media_user_id == uid, E.occurred_at >= lower, E.occurred_at < upper,
-                E.event_type.in_(['play', 'mission', 'streak']))).one()
+                E.event_type.in_(['play', 'mission', 'streak', 'achievement']))).one()
             used, bonuses = used or 0, bonuses or 0
             for at, m in due:
                 if m['event_type'] == 'streak' and already_paid(s, uid, at, m):

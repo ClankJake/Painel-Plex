@@ -45,7 +45,7 @@
                 <label>{{ label }} <input type="date" name="{{ key }}" class="xp-input"></label>
                 {% endfor %}
                 <select name="type" aria-label="{{ _('Atividade') }}" class="xp-input">
-                    {% for id,label in [('',_('Todas')),('opening',_('Saldo anterior à migração')),('play',_('Reprodução')),('ignored',_('Ignorada')),('adjustment',_('Ajuste')),('mission',_('Missão')),('streak',_('Sequência'))] %}
+                    {% for id,label in [('',_('Todas')),('opening',_('Saldo anterior à migração')),('play',_('Reprodução')),('ignored',_('Ignorada')),('adjustment',_('Ajuste')),('achievement',_('Conquista')),('mission',_('Missão')),('streak',_('Sequência'))] %}
                     <option value="{{ id }}">{{ label }}</option>
                     {% endfor %}
                 </select>

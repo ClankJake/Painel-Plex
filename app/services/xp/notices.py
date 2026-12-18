@@ -33,8 +33,11 @@ def queue(s, c, profile, kind, season=None, previous=0, final_level=None, event=
         xp_remaining=lvl['xp_for_next_level'], season_name=season.name if season else '', **values)
     key = 'XP_TEMPLATE_'+kind
     text = c.get(key, DEFAULTS[key]).format_map(variables)
-    uid = profile.media_user_id
-    key = digest([uid, kind, event or (season.id if season else None)])
+    enqueue(s, profile.media_user_id, kind, event or (season.id if season else None), text, channels)
+
+
+def enqueue(s, uid, kind, event, text, channels):
+    key = digest([uid, kind, event])
     task_id = str(uuid.uuid5(uuid.NAMESPACE_OID, key))
     if s.get(Task, task_id) or s.scalar(select(Delivery.id).where(Delivery.task_id == task_id).limit(1)):
         return
@@ -44,7 +47,8 @@ def queue(s, c, profile, kind, season=None, previous=0, final_level=None, event=
 
 
 def split(s, task_id, data, uncertain=False):
-    for ch in set(data['channels']).intersection(CHANNELS):
+    allowed = ('WHATSAPP', 'WEBHOOK') if data['kind'] == 'ACHIEVEMENT' else CHANNELS
+    for ch in set(data['channels']).intersection(allowed):
         s.add(Delivery(id=digest([task_id, data['uid'], ch]), task_id=task_id,
             media_user_id=data['uid'], kind=data['kind'], channel=ch,
             message=None if uncertain else data['text'], status='uncertain' if uncertain else 'pending',
@@ -93,7 +97,10 @@ def recover(s, now):
 
 def send(d, c, phone, chat):
     try:
-        if d.channel == 'TELEGRAM':
+        if d.channel == 'WEBHOOK' and d.kind == 'ACHIEVEMENT':
+            payload = dict(event='achievement', event_id=d.id, media_user_id=d.media_user_id, message=d.message)
+            result = ext.notifier_manager._send_webhook_notification(payload, d.id, dict(c, _xp_check=True))
+        elif d.channel == 'TELEGRAM':
             result = ext.notifier_manager._send_telegram_notification(html.escape(d.message), chat, d.id, config=dict(c, _xp_check=True))
         elif d.channel == 'WHATSAPP':
             result = ext.notifier_manager._send_whatsapp_notification(phone, d.message, d.id,
@@ -142,7 +149,12 @@ def deliver():
             link = s.get(TelegramVinculo, d.media_user_id) if d.channel == 'TELEGRAM' else None
             chat = (link.chat_id if link else None) or (p.telegram_user if p else None)
             phone = p.phone_number if p else None
-            if (not p or not c.get('XP_ENABLED', True) or d.channel not in enabled(c, d.kind)
+            if d.kind == 'ACHIEVEMENT':
+                from ..achievements.notifications import channels
+                allowed = channels(p, c) if p and p.status == 'active' else ()
+            else:
+                allowed = enabled(c, d.kind) if c.get('XP_ENABLED', True) else ()
+            if (not p or d.channel not in allowed
                     or (d.kind == 'RANK' and p.hide_from_leaderboard)
                     or (d.channel != 'INTERNAL' and not c.get(d.channel+'_ENABLED'))
                     or (d.channel == 'TELEGRAM' and not chat) or (d.channel == 'WHATSAPP' and not phone)):

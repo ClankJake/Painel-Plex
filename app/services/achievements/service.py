@@ -1,21 +1,31 @@
 """Sincronização incremental com confirmação atômica por perfil."""
+import json
 import logging
+import sqlite3
+from bisect import bisect_left
+from contextlib import closing
+from functools import partial
+from operator import itemgetter
 from datetime import datetime, timedelta, timezone
 
 from filelock import Timeout
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
+from sqlalchemy.dialects.sqlite import insert
 
 from ... import extensions
 from ...locks import trava_por_chave
 from ...models import (AchievementPlay as Play, AchievementState as State, ExclusaoDePerfil,
                        UserProfile, XPEvent, XPSeason, agora_utc)
 from ...utils.identity import normalize_user_id
+from ..media_server.jellyfin.stats_api import JellyfinStatsApi
 from ..xp import seasons
 from ..xp.history import pages, prepare_pages, select_source
 from ..xp.intervals import epoch
 from ..xp.ledger import transaction
-from .definitions import definitions, windows
+from .definitions import definitions, server_key, windows
+from . import metadata
+from .rarity import SYSTEM_IDS
 from .evaluator import metrics, normalize
 from .progress import award, snapshot
 
@@ -23,25 +33,29 @@ log = logging.getLogger(__name__)
 DAY = timedelta(days=1)
 
 
-def fetch(api, uid, since, now, config):
+def fetch(api, uid, since, now, config, stage):
     api, source, native, plex = select_source(api, config)
     after, activity = prepare_pages(api, uid, source, epoch(since))
-    events = {}
+    lookup = partial(metadata.lookup, config, now)
+    resolver = lookup if source == 'reporting' and isinstance(api, JellyfinStatsApi) else None
+    stage.execute('CREATE TABLE events (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
     lower, upper = epoch(since), epoch(now)
-    for batch in pages(api, uid, after, source, activity):
+    for batch in pages(api, uid, after, source, activity, metadata=resolver):
         details = {}
-        current_page = set()
+        current_page = {}
         if source == 'tautulli' and plex:
-            keys = [str(row['rating_key']) for row in batch if str(row.get('rating_key')).isdigit()
+            keys = [str(row['rating_key']) for row in batch
+                    if str(row.get('rating_key')).isascii() and str(row.get('rating_key')).isdigit()
                     and row.get('media_type') in ('movie', 'episode')]
             if keys:
-                details = native._detalhes(keys, strict=True)
+                details = lookup(keys, native._detalhes)
         for item in batch:
             if item.get('user_id') is not None and normalize_user_id(item['user_id']) != uid:
                 raise ValueError('Usuário incorreto')
             meta = details.get(str(item.get('rating_key')))
             if meta:
-                item = dict(item, runtime=meta.get('duracao') or item.get('runtime'),
+                item = dict(item, is_extra=item.get('is_extra') or meta.get('extra'),
+                            runtime=meta.get('duracao') or item.get('runtime'),
                             year=meta.get('ano') or item.get('year'),
                             directors=meta.get('realizadores') or item.get('directors'),
                             added_at=meta.get('adicionado') or item.get('added_at'))
@@ -51,18 +65,19 @@ def fetch(api, uid, since, now, config):
             if row['start'] + row['seconds'] > upper:
                 activity.observe(dict(started=row['start']))
                 continue
-            # Uma linha deslocada para a próxima página pode ter escondido
-            # outra. Nesse caso repetimos a janela inteira com o mesmo marcador.
-            if row['id'] in events and row['id'] not in current_page:
-                raise ValueError('Páginas de histórico sobrepostas')
-            current_page.add(row['id'])
-            previous = events.setdefault(row['id'], row)
+            previous = current_page.setdefault(row['id'], row)
             if previous != row:
                 raise ValueError('Identificador de reprodução conflitante')
+        try:
+            stage.executemany('INSERT INTO events VALUES (?, ?)',
+                              ((key, json.dumps(row)) for key, row in current_page.items()))
+        except sqlite3.IntegrityError as exc:
+            # Uma página deslocada pode ocultar registros. Não avance o marcador.
+            raise ValueError('Páginas de histórico sobrepostas') from exc
     through = now
     if activity.earliest:
         through = min(now, datetime.fromtimestamp(activity.earliest, timezone.utc).replace(tzinfo=None))
-    return source, events, through
+    return source, through
 
 
 def evaluate(rows, catalog, config, cycles, at, zone):
@@ -74,51 +89,56 @@ def evaluate(rows, catalog, config, cycles, at, zone):
             continue
         start, end = periods[period]
         if period not in results:
-            results[period] = metrics(rows, start, min(end or at, at), config, zone)
+            stop = min(end or at, at)
+            # Cada sessão dura no máximo um dia. Restrinja também a recuperação
+            # de janelas fechadas ao trecho relevante das evidências ordenadas.
+            first = bisect_left(rows, epoch(start - DAY), key=itemgetter('start'))
+            last = bisect_left(rows, epoch(stop) + bool(stop.microsecond), key=itemgetter('start'))
+            results[period] = metrics(rows[first:last], start, stop, config, zone)
         values = results[period]
         progress[key] = dict(snapshot(key, definition, (start, end), config, zone),
                              value=values[key], goals=definition['levels'], active_days=values['active_days'])
+        if key == 'weekend_warrior':
+            progress[key].update(weekend_seconds=values['weekend_seconds'], hours=definition['hours'])
+        if period == 'season':
+            progress[key]['season_id'] = next(c.id for c in cycles if c.start_date == start)
     return progress
 
 
-def store(session, uid, events):
-    changed = []
-    ids = list(events)
-    for i in range(0, len(ids), 400):
-        block = ids[i:i+400]
-        known = {p.event_id: p for p in session.scalars(select(Play).where(
-            Play.media_user_id == uid, Play.event_id.in_(block)))}
-        for eid in block:
-            row = events[eid]
-            play = known.get(eid)
-            if play and play.evidence == row:
+def store(session, uid, stage):
+    earliest = None
+    cursor = stage.execute('SELECT id, data FROM events')
+    while block := cursor.fetchmany(400):
+        events = {eid: json.loads(raw) for eid, raw in block}
+        known = dict(session.execute(select(Play.event_id, Play.evidence).where(
+            Play.media_user_id == uid, Play.event_id.in_(list(events)))).all())
+        changes = []
+        for eid, row in events.items():
+            if known.get(eid) == row:
                 continue
-            if not play:
-                play = Play(media_user_id=uid, event_id=eid)
-                session.add(play)
-            play.started, play.evidence = row['start'], row
-            changed.append(row['start'])
-    session.flush()
-    return changed
+            earliest = min(earliest or row['start'], row['start'])
+            changes.append(dict(media_user_id=uid, event_id=eid, started=row['start'], evidence=row))
+        if changes:
+            stmt = insert(Play.__table__)
+            session.execute(stmt.on_conflict_do_update(index_elements=['media_user_id', 'event_id'],
+                set_=dict(started=stmt.excluded.started, evidence=stmt.excluded.evidence)), changes)
+    return earliest
 
 
 def sync(api, uid, name, config, now=None):
     uid = normalize_user_id(uid)
-    if not uid or not name:
+    if not uid or not name or uid in SYSTEM_IDS:
         return
-    with trava_por_chave('achievements', uid, timeout=0):
-        changed = _sync(api, uid, name, config, now or agora_utc())
+    with trava_por_chave('achievements', uid, timeout=0), closing(sqlite3.connect('')) as stage:
+        changed = _sync(api, uid, name, config, now or agora_utc(), stage)
     extensions.db.session.expire_all()
     if not changed:
         return
-    try:
-        extensions.cache.delete_memoized(extensions.stats_manager.get_user_watch_details)
-    except Exception:
-        log.warning('Falha ao invalidar o cache de detalhes das conquistas.')
+    from ..xp.ledger import invalidate
+    invalidate()
 
 
-def _sync(api, uid, name, config, now):
-    from ..tautulli.stats_handler import get_level_info, normalize_level_table
+def _sync(api, uid, name, config, now, stage):
     catalog = definitions(config)
     zone = seasons.zone()
     server = config.get('MEDIA_SERVER_TYPE', 'plex').lower()
@@ -129,6 +149,10 @@ def _sync(api, uid, name, config, now):
         if not profile and read.get(ExclusaoDePerfil, uid):
             return
         state = read.get(State, uid)
+        if state and state.server_key and state.server_key != server_key(config):
+            return
+        if profile and profile.status != 'active':
+            return
         checkpoint = state.through if state else None
         cycles = []
         periods = {d['period'] for d in catalog.values()} - {'permanent'}
@@ -154,26 +178,35 @@ def _sync(api, uid, name, config, now):
                 since = min(since, late)
 
     # Nenhum acesso externo dentro da reserva de escrita do SQLite.
-    source, events, through = fetch(api, uid, since, now, config)
+    source, through = fetch(api, uid, since, now, config, stage)
     with transaction() as session:
         owner = session.get(UserProfile, uid)
         if not owner:
-            if profile or session.get(ExclusaoDePerfil, uid) or not events:
+            if profile or session.get(ExclusaoDePerfil, uid) or not stage.execute('SELECT 1 FROM events LIMIT 1').fetchone():
                 return
             owner = UserProfile(media_user_id=uid, username=name, media_server_type=server)
             session.add(owner)
             session.flush()
         state = session.get(State, uid)
+        if owner.status != 'active' or (owner.media_server_type and owner.media_server_type.lower() != server):
+            return
+        if (state.through if state else None) != checkpoint:
+            return
         if not state:
             state = State(media_user_id=uid)
             session.add(state)
+        elif state.server_key and state.server_key != server_key(config):
+            return
+        if not state.server_key:
+            session.info['achievement_changed'] = True
+        state.server_key = server_key(config)
         state.source, state.through = source, through
         if review:
             state.reviewed_at = now
         previous = state.progress
         if previous is None:
             state.progress = {}
-        changed = store(session, uid, events)
+        changed = store(session, uid, stage)
         # Reconstitui as janelas que fecharam enquanto o servidor ficou fora.
         # Um registro atrasado também pode completar uma janela já encerrada.
         times = {now}
@@ -182,7 +215,7 @@ def _sync(api, uid, name, config, now):
             # atividade podem ser os primeiros a atingir uma meta.
             if changed:
                 days = {datetime.fromtimestamp(ts, zone).date() for ts in session.scalars(
-                    select(Play.started).where(Play.media_user_id == uid, Play.started >= min(changed)))}
+                    select(Play.started).where(Play.media_user_id == uid, Play.started >= changed))}
                 for day in days:
                     midnight = seasons.midnight(day + DAY)
                     if midnight <= now:
@@ -198,17 +231,14 @@ def _sync(api, uid, name, config, now):
             .order_by(Play.started, Play.event_id)).all()
         evaluations = [evaluate(rows, catalog, config, cycles, at, zone) for at in sorted(times)]
         progress = evaluations[-1]
-        if config.get('XP_ENABLED', True):
-            level = get_level_info(owner.lifetime_xp, normalize_level_table(config.get('XP_LEVEL_TABLE')))
-            progress['permanent'] = dict(period='permanent', value=level['level_number'],
-                                         goals=catalog['permanent']['levels'])
-        awarded = award(session, owner, catalog, evaluations, now)
+        awarded = award(session, owner, catalog, evaluations, now, config, source)
         state.progress = progress
     return awarded or previous != progress
 
 
 def run_batch(api, config, users=()):
     """Prioriza novas reproduções já detectadas pelo XP, mesmo com saldo limitado."""
+    metadata.expire(agora_utc())
     with Session(extensions.db.engine) as read:
         recent = select(XPEvent.id).where(
             XPEvent.media_user_id == UserProfile.media_user_id,
