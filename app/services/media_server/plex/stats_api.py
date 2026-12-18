@@ -56,7 +56,7 @@ BLOCO_DE_METADADOS = 100
 def _inteiro(valor: Any, omissao: int = 0) -> int:
     try:
         return int(float(valor))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return omissao
 
 
@@ -390,8 +390,9 @@ class PlexStatsApi:
                     'summary': elemento.get('summary'),
                     'thumb': elemento.get('thumb'),
                     'adicionado': _inteiro(elemento.attrib.get('addedAt')),
+                    'extra': bool(elemento.get('extraType') or elemento.get('type') in ('clip', 'trailer')),
                     'generos': self._etiquetas(elemento, 'Genre'),
-                    'realizadores': self._etiquetas(elemento, 'Director')[:3],
+                    'realizadores': self._etiquetas(elemento, 'Director'),
                 }
         return detalhes
 

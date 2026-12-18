@@ -475,30 +475,6 @@ class TestProcessHistoryItem:
 
         assert stats["night_owl_session_count"] == 0
 
-    def test_pioneiro_dentro_da_janela(self, handler):
-        stats = handler._initialize_stats_dict()
-        visto = int(datetime(2026, 3, 14, 20, 0, tzinfo=UTC).timestamp())
-        adicionado = visto - 3600  # 1 hora antes
-
-        handler._process_history_item(
-            self._item(date=visto, rating_key="10"), stats,
-            {}, {"10": adicionado, "_window_hours": 48},
-        )
-
-        assert stats["pioneer_count"] == 1
-
-    def test_pioneiro_fora_da_janela(self, handler):
-        stats = handler._initialize_stats_dict()
-        visto = int(datetime(2026, 3, 14, 20, 0, tzinfo=UTC).timestamp())
-        adicionado = visto - (72 * 3600)  # 3 dias antes
-
-        handler._process_history_item(
-            self._item(date=visto, rating_key="10"), stats,
-            {}, {"10": adicionado, "_window_hours": 48},
-        )
-
-        assert stats["pioneer_count"] == 0
-
     def test_atividade_semanal_em_ambos_os_formatos(self, handler):
         stats = handler._initialize_stats_dict()
         # 14/03/2026 é um sábado: índice 5 em Python, 6 em JavaScript.

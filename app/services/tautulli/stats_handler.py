@@ -284,7 +284,7 @@ class StatsHandler:
             daily_duration = Counter()
 
             for item in history:
-                self._process_history_item(item, stats, series_genre_cache, recently_added_lookup=None)
+                self._process_history_item(item, stats, series_genre_cache)
                 dt = datetime.fromtimestamp(item.get('date', 0), tz=timezone.utc)
                 monthly_duration[dt.month - 1] += item.get('duration', 0) or 0
                 daily_duration[dt.date()] += item.get('duration', 0) or 0
@@ -411,9 +411,8 @@ class StatsHandler:
                 status = 'available' if history else 'empty'
                 if history:
                     genres = {}
-                    recent = self._get_recently_added_lookup()
                     for item in history:
-                        self._process_history_item(item, stats, genres, recent)
+                        self._process_history_item(item, stats, genres)
         except Exception as error:
             logger.warning("Histórico indisponível nos detalhes (%s).", type(error).__name__)
             stats = self._initialize_stats_dict()
@@ -421,6 +420,7 @@ class StatsHandler:
 
         self._finalize_stats(stats)
         stats.update(read(media_user_id, config, self.data_manager))
+        stats['pioneer_count'] = stats['achievement_progress'].get('pioneer', {}).get('value', 0)
         stats.update(history_status=status, level_info=None)
         if self.data_manager and config.get('XP_ENABLED', True):
             profile = self.data_manager.get_user_profile(media_user_id) or {}
@@ -430,38 +430,6 @@ class StatsHandler:
             level['season'] = self.get_season_info()
             stats.update(level_info=level, permanent_level=level['level_number'])
         return {"success": True, "details": stats}
-
-    def _get_recently_added_lookup(self) -> Dict[str, int]:
-        """
-        Constrói um dicionário {rating_key: added_at_timestamp} com os itens
-        recentemente adicionados ao servidor, usado para calcular a conquista
-        "Pioneiro". Busca uma janela ampla (90 dias) para cobrir o histórico
-        de visualização mais longo possível sem precisar de uma chamada extra
-        por item assistido (só 1 chamada no total, reaproveitando get_recently_added).
-
-        Falha de forma segura: se a API do Tautulli não devolver o formato
-        esperado, devolve um dicionário vazio (a conquista "Pioneiro" simplesmente
-        não é concedida nesta execução, sem quebrar o resto das estatísticas).
-        """
-        try:
-            config = load_or_create_config()
-            window_hours = config.get("ACHIEVEMENT_PIONEER_WINDOW_HOURS", 48)
-            # Busca uma janela generosa (90 dias) de itens adicionados, para cobrir
-            # o período de histórico consultado pelo utilizador.
-            response = self.api.get_recently_added(count=500)
-            items = response.get('recently_added', []) if isinstance(response, dict) else []
-
-            lookup = {}
-            for item in items:
-                rating_key = item.get('rating_key')
-                added_at = _safe_int_float(item.get('added_at'), default=0)
-                if rating_key and added_at > 0:
-                    lookup[str(rating_key)] = added_at
-            lookup['_window_hours'] = window_hours
-            return lookup
-        except Exception as e:
-            logger.debug(f"Não foi possível construir a lista de 'recém-adicionados' para a conquista Pioneiro: {e}")
-            return {}
 
     # --- HELPERS DA LÓGICA DE DETALHES ---
 
@@ -490,7 +458,7 @@ class StatsHandler:
             "unique_decades": set()
         }
 
-    def _process_history_item(self, item: Dict[str, Any], stats: Dict[str, Any], series_genre_cache: Dict[str, Any], recently_added_lookup: Optional[Dict[str, int]] = None) -> None:
+    def _process_history_item(self, item: Dict[str, Any], stats: Dict[str, Any], series_genre_cache: Dict[str, Any]) -> None:
         """Trata cada entrada do histórico alimentando as métricas parciais."""
         dt = datetime.fromtimestamp(_safe_int_float(item.get('date')), tz=timezone.utc)
         duration = max(0, _safe_int_float(item.get('duration')))
@@ -512,18 +480,6 @@ class StatsHandler:
         if 2 <= dt.hour < 5:
             stats["night_owl_session_count"] += 1
 
-        # Indicador geral: assistiu a algo pouco tempo depois de ser
-        # adicionado ao servidor (não confundir com data de lançamento/estreia).
-        if recently_added_lookup:
-            rating_key = str(item.get('rating_key') or '')
-            added_at_ts = recently_added_lookup.get(rating_key)
-            if added_at_ts:
-                window_hours = recently_added_lookup.get('_window_hours', 48)
-                watched_ts = _safe_int_float(item.get('date'))
-                elapsed_hours = (watched_ts - added_at_ts) / 3600
-                if 0 <= elapsed_hours <= window_hours:
-                    stats["pioneer_count"] += 1
-            
         item_genres = item.get("genres")
         if not item_genres and media_type == 'episode':
             grandparent_rating_key = item.get('grandparent_rating_key')

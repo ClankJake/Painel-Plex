@@ -46,7 +46,7 @@ class Activity:
             yield item
 
 
-def pages(api, uid, after, source, activity=None):
+def pages(api, uid, after, source, activity=None, metadata=None):
     activity = activity or Activity()
     start = 0
     total = None
@@ -58,6 +58,8 @@ def pages(api, uid, after, source, activity=None):
         if source == 'tautulli':
             data = api.get_history(**params, grouping=0, include_activity=0, order_column='date', order_dir='asc')
         else:
+            if metadata is not None:
+                params['metadata'] = metadata
             data = api.xp_page(source, **params)
         if not isinstance(data, dict) or data.get('unavailable') or not isinstance(data.get('data'), list):
             raise ValueError('Histórico inválido')
