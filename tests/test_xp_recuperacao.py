@@ -158,7 +158,7 @@ with app.app_context():
     executar(tmp_path, '-m', 'flask', 'db', 'upgrade')
     import sqlite3
     with sqlite3.connect(tmp_path / 'app_data.db') as conn:
-        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ('b5e9af160c42',)
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchone() == ('c6a12fa91d30',)
         assert 'missions_through' in {r[1] for r in conn.execute("PRAGMA table_info(xp_accounts)")}
 
 

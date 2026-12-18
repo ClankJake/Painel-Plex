@@ -33,6 +33,8 @@ def upgrade():
 
     # Completa primeiro a Prata. Assim o Bronze herda a data da primeira
     # medalha superior sem substituir nenhuma data ou disparar notificações.
+    # Em bases com a restrição antiga por nome, uma conta renomeada
+    # pode colidir com outra. A revisão seguinte completa esses casos por ID.
     for category in ('movie_marathon', 'series_binger', 'time_traveler',
                      'director_fan', 'night_owl', 'pioneer', 'permanent'):
         for higher, lower in [('gold', 'silver'), ('silver', 'bronze')]:
@@ -42,6 +44,7 @@ def upgrade():
                 FROM unlocked_achievements a WHERE a.achievement_id = :higher
                 AND NOT EXISTS (SELECT 1 FROM unlocked_achievements b
                                 WHERE b.media_user_id = a.media_user_id AND b.achievement_id = :lower)
+                ON CONFLICT DO NOTHING
             """), dict(lower=f'{category}_{lower}', higher=f'{category}_{higher}'))
 
 

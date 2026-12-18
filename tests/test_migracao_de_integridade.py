@@ -62,7 +62,10 @@ VALUES ('2', 'bruno', -3, 'estado-inventado', -5, 0, 0, -1, 0, 0);
 INSERT INTO unlocked_achievements (media_user_id, username, achievement_id, unlocked_at) VALUES
 ('1','ana','movie_marathon_gold','2026-01-03'),
 ('1','ana','movie_marathon_bronze','2025-01-01'),
-('2','bruno','night_owl_silver','2026-02-01');
+('2','bruno','night_owl_silver','2026-02-01'),
+('1','bruno','night_owl_bronze','2024-02-29'),
+('1','ana','weekend_warrior_bronze','2024-03-01'),
+('1','ana_antiga','weekend_warrior_bronze','2024-04-01');
 
 -- Órfãos: apontam para perfis que já não existem.
 INSERT INTO blocked_users (media_user_id, username, blocked_at)
@@ -117,8 +120,13 @@ with app.app_context():
     print('RESULTADO:' + json.dumps({
         'erro': erro,
         'entregas': uma('SELECT COUNT(*) FROM entregas_boletim'),
-        'medalhas': dict(db.session.execute(text("SELECT achievement_id, unlocked_at FROM unlocked_achievements")).all()),
+        'medalhas': dict(db.session.execute(text(
+            "SELECT achievement_id, unlocked_at FROM unlocked_achievements WHERE achievement_id LIKE 'movie_%' OR media_user_id='2'")).all()),
         'avisos': uma("SELECT COUNT(*) FROM notifications WHERE media_user_id IN ('1','2')"),
+        'eventos_medalhas': uma("SELECT COUNT(*) FROM xp_events WHERE event_type='achievement'"),
+        'datas_antigas': list(db.session.execute(text(
+            "SELECT unlocked_at FROM unlocked_achievements WHERE media_user_id='1' AND achievement_id NOT LIKE 'movie_%' ORDER BY unlocked_at")).scalars()),
+        'legadas': uma("SELECT COUNT(*) FROM unlocked_achievements WHERE scope='once' AND origin='legacy' AND xp_event_id IS NULL"),
         'xp_ana': uma("SELECT lifetime_xp FROM user_profiles WHERE media_user_id='1'"),
         'versao': uma('SELECT version_num FROM alembic_version'),
         'origem_legada': uma("SELECT origem_autoatendimento FROM invitations WHERE code='bot-antigo'"),
@@ -163,7 +171,7 @@ def test_as_migracoes_correm_ate_ao_fim(resultado):
     assert resultado['erro'] is None, resultado['erro']
     # A revisão de topo. Muda sempre que entra uma migração nova — e é isso
     # que garante que a nova também correu até ao fim, e não só as anteriores.
-    assert resultado['versao'] == 'b5e9af160c42'
+    assert resultado['versao'] == 'c6a12fa91d30'
     assert resultado['entregas'] == 0
     assert resultado['origem_legada'] == 'telegram:44'
     assert resultado['origem_manual'] is None
@@ -227,4 +235,6 @@ def test_reconciliacao_preserva_datas_e_nao_concede_xp_ou_avisos(resultado):
         'movie_marathon_bronze': '2025-01-01', 'movie_marathon_silver': '2026-01-03',
         'movie_marathon_gold': '2026-01-03', 'night_owl_bronze': '2026-02-01',
         'night_owl_silver': '2026-02-01'}
-    assert resultado['avisos'] == resultado['xp_ana'] == 0
+    assert resultado['datas_antigas'] == ['2024-02-29', '2024-03-01', '2024-04-01']
+    assert resultado['legadas'] == 6
+    assert resultado['avisos'] == resultado['xp_ana'] == resultado['eventos_medalhas'] == 0
