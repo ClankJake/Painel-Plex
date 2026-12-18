@@ -1769,7 +1769,8 @@ def xp_season_reset():
     utilizadores a zero e recomeça a contagem do período. O XP acumulado de
     sempre ('lifetime_xp') é preservado.
     """
-    from .xp import maintain
+    from .xp import maintain, same_origin
+    same_origin()
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or body.get('action') != 'close':
         return jsonify(success=False, message=_('Confirme a temporada a encerrar.')), 400

@@ -81,7 +81,9 @@ def batch(now, c):
 
 def overview(c, args, offset, now, permanent, seasonal):
     pending = select(Pending.media_user_id, func.count().label('n'),
-                     func.min(Pending.next_attempt).label('retry')).group_by(Pending.media_user_id).subquery()
+                     func.min(Pending.next_attempt).label('retry')).join(
+                         XPSeason, XPSeason.id == Pending.season_id
+                     ).where(XPSeason.status == 'closing').group_by(Pending.media_user_id).subquery()
     stale = (S.state == 'running') & (S.attempted_at < now-timedelta(hours=2))
     state = case((stale,'temporary'), (S.state.is_not(None),S.state),
                  (A.synced_at.is_not(None),'synced'), else_='waiting') if c.get('XP_ENABLED', True) else literal('disabled')
