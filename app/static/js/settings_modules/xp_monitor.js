@@ -1,11 +1,12 @@
 import {fetchAPI, formatarDataHora} from '../utils.js';
 
-function node(tag, text, classes='') {
-    const el = document.createElement(tag);
-    el.textContent = text ?? '—';
-    el.className = classes;
-    return el;
-}
+import {node, metric, badge, progress} from '../xp_ui.js';
+
+const statesUI = {
+    synced:['green','check'], warnings:['amber','alert'], running:['indigo','sync'],
+    disabled:['gray','off'], temporary:['amber','clock'], configuration:['red','alert'],
+    unavailable:['red','alert'], waiting:['gray','clock']
+};
 
 export function setupMonitor() {
     const root = document.getElementById('xp-monitor');
@@ -16,7 +17,7 @@ export function setupMonitor() {
     const states = Object.fromEntries([...find('[data-state]').options].map(o => [o.value,o.text]));
     const outbox = find('[data-outbox]');
     const date = t => t ? formatarDataHora(t) : '—';
-    const num = n => n?.toLocaleString(document.documentElement.lang || undefined);
+    const num = n => n?.toLocaleString(document.documentElement.lang || undefined) ?? '—';
     let page = 1, batch = 1, timer, debounce, revision = 0, active = false;
     const visible = () => root.open && !document.hidden && root.getClientRects().length;
     const onScreen = () => root.getBoundingClientRect().bottom > 0 && root.getBoundingClientRect().top < window.innerHeight;
@@ -32,6 +33,7 @@ export function setupMonitor() {
             report.focus();
             return;
         }
+        document.getElementById('xp-admin').open = true;
         if (![...user.options].some(o => o.value === row.id)) user.add(new window.Option(row.username,row.id));
         user.value = row.id;
         if (value === 'events' || value === 'adjustment') {
@@ -44,36 +46,48 @@ export function setupMonitor() {
     }
 
     function render(data) {
-        const stats = find('[data-stats]');
-        stats.replaceChildren();
-        const metrics = {...data.stats,season:data.season,last:date(data.schedule?.last),next:date(data.schedule?.next)};
-        for (const key of ['users','synced','running','errors','pending','day','week','month','processed','missions',
-            'duplicates','ignored','overlap','missing','limited','notices','closing','season','last','next']) {
-            const v = metrics[key];
-            const box = node('div',i[key],'rounded-xl p-3 text-xs bg-gray-50 dark:bg-gray-900 break-words');
-            box.append(node('strong',num(v),'block text-base mt-1'));
-            stats.append(box);
+        const values = {...data.stats, season:data.season, last:date(data.schedule?.last), next:date(data.schedule?.next)};
+        const section = (target, fields) => find(target).replaceChildren(...fields.map(([key,icon,tone]) =>
+            metric(i[key],num(values[key]),icon,tone)));
+        section('[data-stats]', [['users','users'],['synced','check','green'],['pending','clock',values.pending?'amber':'gray'],
+            ['errors','alert',values.errors?'red':'gray']]);
+        section('[data-performance]', [['day','day'],['week','week'],['month','month'],['missions','trophy','green']]);
+        const diagnostics = find('[data-diagnostics]');
+        diagnostics.replaceChildren();
+        for (const key of ['processed','duplicates','ignored','overlap','missing','limited','notices','closing','running','season','last','next']) {
+            const box = node('div','','flex flex-wrap justify-between items-center gap-2');
+            const alert = ['notices','missing','closing'].includes(key) && values[key];
+            box.append(node('span',i[key],'xp-caption'),badge(num(values[key]),alert?'amber':'gray',alert?'alert':null));
+            diagnostics.append(box);
         }
         const t = data.task;
-        const progress = find('[data-progress]');
-        progress.replaceChildren();
+        const task = find('[data-progress]');
+        task.replaceChildren();
         if (t) {
-            const bar = node('progress','','w-full accent-indigo-600');
-            bar.max = 100;
-            bar.value = t.percent;
-            bar.setAttribute('aria-label',i.last);
-            progress.append(node('p',[t.state === 'pending' ? i.queue : i[t.state],t.done+'/'+t.total,t.percent+'%',
-                i.success+' '+t.success,i.errors+' '+t.failed,i.elapsed+' '+t.elapsed+' s'].join(' · ')),bar);
+            const label = t.state === 'pending' ? i.queue : i[t.state];
+            task.append(progress(i.syncLabel,t.percent,label+' · '+num(t.done)+' / '+num(t.total)),
+                node('p',[i.success+' '+num(t.success),i.errors+' '+num(t.failed),i.elapsed+' '+num(t.elapsed)+' s'].join(' · '),'xp-caption mt-2'));
         }
+        const table = find('table');
+        table.classList.toggle('xp-no-season',!data.season);
+        const headers = [...root.querySelectorAll('th')].map(h=>h.textContent);
         const list = find('tbody');
         const focused = list.contains(document.activeElement) ? document.activeElement.closest('tr').rowIndex : null;
         list.replaceChildren();
         for (const row of data.rows) {
             const tr = node('tr','','border-t dark:border-gray-700');
-            for (const v of [row.username,row.level,num(row.xp),row.season_level,num(row.season_xp),date(row.synced),states[row.state],row.pending]) {
-                tr.append(node('td',v,'p-2'));
-            }
-            const cell = node('td','');
+            const state = badge(states[row.state],...(statesUI[row.state] || statesUI.waiting));
+            const pending = row.pending ? badge(num(row.pending),'amber','clock') : '0';
+            if (row.pending) pending.setAttribute('aria-label',i.pendingBadge+' · '+num(row.pending));
+            const values = [row.username,row.level,num(row.xp),row.season_level,num(row.season_xp),date(row.synced),state,pending];
+            values.forEach((value,index)=>{
+                const td = node('td','','p-2');
+                td.dataset.label = headers[index];
+                if (value instanceof window.Element) td.append(value);
+                else td.append(node('span',value));
+                tr.append(td);
+            });
+            const cell = node('td','','p-2');
             const select = find('template').content.firstElementChild.cloneNode(true);
             select.setAttribute('aria-label',i.action+' · '+row.username);
             select.onchange = () => {
@@ -97,6 +111,7 @@ export function setupMonitor() {
         if (!visible()) return;
         const id = ++revision;
         status.textContent = i.loading;
+        status.classList.add('motion-safe:animate-pulse');
         const params = new URLSearchParams({page,q:find('[data-search]').value,state:find('[data-state]').value,sort:find('[data-sort]').value});
         if (force) params.set('refresh','1');
         try {
@@ -107,7 +122,8 @@ export function setupMonitor() {
                 timer = null;
                 if (onScreen()) load();
             },15000);
-        } catch { if (revision === id) status.textContent = i.error; }
+         } catch { if (revision === id) status.textContent = i.error; }
+        finally { if (revision === id) status.classList.remove('motion-safe:animate-pulse'); }
     }
     async function deliveries() {
         if (!visible() || !outbox.open) return;

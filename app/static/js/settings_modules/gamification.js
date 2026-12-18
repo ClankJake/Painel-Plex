@@ -5,13 +5,9 @@
 // e a grade de seleção dos meses de reset periódico.
 
 import { i18n } from './config.js';
+import {progress, badge} from '../xp_ui.js';
 import {setupMonitor} from './xp_monitor.js';
 import { setButtonLoading, restoreButton, fetchAPI, showToast, formatarDataHora } from '../utils.js';
-
-const MONTH_NAMES_PT = [
-    'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
-    'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'
-];
 
 // Nível padrão de segurança, usado apenas se o editor ficar vazio
 // (nunca deixamos o admin salvar uma lista de níveis totalmente vazia).
@@ -63,15 +59,15 @@ function createLevelRow(level, index, isOnly) {
 
     row.innerHTML = `
         <span class="text-xs font-mono text-gray-400 w-6 text-center flex-shrink-0" data-role="level-number">${index + 1}</span>
-        <input type="text" data-role="icon" maxlength="16" aria-label="Ícone"
+        <input type="text" data-role="icon" maxlength="16" aria-label="${i18n.xpIcon}"
             class="w-14 text-center p-2 text-lg rounded-lg border border-gray-300 bg-white dark:bg-gray-900/50 dark:border-gray-600 flex-shrink-0">
-        <input type="text" data-role="name" aria-label="Nome" maxlength="80" placeholder="${i18n.levelName || 'Nome do nível'}"
+        <input type="text" data-role="name" aria-label="${i18n.levelName}" maxlength="80" placeholder="${i18n.levelName || 'Nome do nível'}"
             class="min-w-0 flex-1 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white">
         <div class="flex items-center gap-1 flex-shrink-0">
-            <input type="number" data-role="threshold" aria-label="XP" value="${level.threshold || 0}" min="0" ${isFirst ? 'disabled' : ''}
+            <input type="number" data-role="threshold" aria-label="XP"  min="0" ${isFirst ? 'disabled' : ''}
                 title="${isFirst ? (i18n.firstLevelAlwaysZero || 'O primeiro nível começa sempre em 0 XP') : ''}"
                 class="w-24 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white ${isFirst ? 'opacity-50 cursor-not-allowed' : ''}">
-            <span class="text-xs text-gray-400">XP</span>
+            <span class="text-xs text-gray-500 dark:text-gray-300 shrink-0 whitespace-nowrap">XP</span>
         </div>
         <button type="button" data-role="delete" ${isOnly ? 'disabled' : ''} title="${i18n.removeLevel || 'Remover nível'}"
             class="p-2 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex-shrink-0 ${isOnly ? 'opacity-30 cursor-not-allowed' : ''}">
@@ -79,6 +75,7 @@ function createLevelRow(level, index, isOnly) {
         </button>
     `;
 
+    row.querySelector('[data-role="threshold"]').value = level.threshold || 0;
     row.querySelector('[data-role="icon"]').value = level.icon || '🎬';
     row.querySelector('[data-role="name"]').value = level.name || '';
     row.querySelector('[data-role="delete"]')?.addEventListener('click', () => {
@@ -166,30 +163,19 @@ export function renderResetMonthsGrid(selectedMonths) {
 
     const selected = new Set((selectedMonths || []).map(m => parseInt(m, 10)));
 
-    MONTH_NAMES_PT.forEach((label, i) => {
+    const month = new Intl.DateTimeFormat(document.documentElement.lang, {month:'short'});
+    Array.from({length:12}, (_, i)=>month.format(new Date(2026,i,1))).forEach((label, i) => {
         const monthNumber = i + 1;
         const wrapper = document.createElement('label');
-        wrapper.className = 'flex items-center justify-center gap-1.5 p-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors select-none ' +
-            (selected.has(monthNumber)
-                ? 'bg-red-500 border-red-500 text-white'
-                : 'bg-white dark:bg-gray-900/50 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:border-red-400');
+        wrapper.className = 'xp-month';
         wrapper.dataset.month = String(monthNumber);
-        wrapper.innerHTML = `<input type="checkbox" class="hidden" data-role="reset-month" value="${monthNumber}" ${selected.has(monthNumber) ? 'checked' : ''}>${label}`;
-
-        wrapper.addEventListener('click', (e) => {
-            e.preventDefault();
-            const checkbox = wrapper.querySelector('input');
-            checkbox.checked = !checkbox.checked;
-            checkbox.dispatchEvent(new Event('change', { bubbles: true }));
-            wrapper.classList.toggle('bg-red-500', checkbox.checked);
-            wrapper.classList.toggle('border-red-500', checkbox.checked);
-            wrapper.classList.toggle('text-white', checkbox.checked);
-            wrapper.classList.toggle('bg-white', !checkbox.checked);
-            wrapper.classList.toggle('dark:bg-gray-900/50', !checkbox.checked);
-            wrapper.classList.toggle('text-gray-600', !checkbox.checked);
-            wrapper.classList.toggle('dark:text-gray-300', !checkbox.checked);
-        });
-
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'sr-only';
+        checkbox.dataset.role = 'reset-month';
+        checkbox.value = monthNumber;
+        checkbox.checked = selected.has(monthNumber);
+        wrapper.append(checkbox,label);
         grid.appendChild(wrapper);
     });
 }
@@ -354,7 +340,7 @@ export function setupXP(config, fields) {
             } catch (error) { showToast(error.message, 'error'); }
         };
     }
-    const user = panel.querySelector('select');
+    const user = document.getElementById('xp-user');
     let page = 1;
     function renderClosing(items) {
         const root = document.getElementById('xp-closing');
@@ -364,7 +350,7 @@ export function setupXP(config, fields) {
             const box = document.createElement('section');
             box.className = 'rounded-lg border p-3 space-y-2';
             const title = document.createElement('p');
-            title.textContent = [labels.title, item.name, formatarDataHora(item.end),
+            title.textContent = [item.name, formatarDataHora(item.end),
                 labels.due+' '+formatarDataHora(item.due), labels.list+' ('+item.pending+')',
                 panel.dataset.errors+' '+item.failed].join(' · ');
             const list = document.createElement('ul');
@@ -407,7 +393,7 @@ export function setupXP(config, fields) {
                 } catch (error) { showToast(error.message, 'error'); }
                 finally { force.disabled = false; }
             };
-            box.append(title, more, force, list);
+            box.append(badge(labels.title,'amber','clock'),title, more, force, list);
             root.append(box);
         }
     }
@@ -434,10 +420,15 @@ export function setupXP(config, fields) {
             panel.querySelector('[data-users="1"]').disabled = !data.more;
             const task = data.task;
             if (task) {
-                const r = task.result;
-                panel.querySelector('output').textContent = [panel.dataset[task.status], task.done+'/'+task.total,
-                    r.failed != null ? panel.dataset.errors+' '+r.failed+' · '+panel.dataset.changes+' '+r.changed : '',
+                const r = task.result || {};
+                const label = panel.dataset.progressLabel;
+                const body = document.createElement('p');
+                body.textContent = [
+                    r.failed != null ? panel.dataset.errors+' '+r.failed : '',
+                    r.changed != null ? panel.dataset.changes+' '+r.changed : '',
                     r.before != null ? r.before+' → '+r.after+' XP · '+r.previous_season+' → '+r.season+' XP' : ''].join(' ');
+                panel.querySelector('#xp-task').replaceChildren(progress(label,task.total ? Math.round(task.done*100/task.total) : 0,
+                    panel.dataset[task.status]+' · '+task.done+'/'+task.total),body);
             }
             changed(user);
         } catch (error) { showToast(error.message, 'error'); }

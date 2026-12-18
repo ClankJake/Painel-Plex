@@ -1,4 +1,4 @@
-<details id="xp-monitor" class="min-w-0 max-w-full rounded-xl border dark:border-gray-700 p-4 text-sm text-gray-900 dark:text-gray-100"
+<details id="xp-monitor" class="xp-box xp-group text-sm"
     data-url="{{ url_for('xp.monitor') }}" data-deliveries="{{ url_for('xp.deliveries') }}"
     data-labels='{{ dict(
         users=_("Participantes"), synced=_("Sincronizados"), errors=_("Com falhas"), pending=_("Pendências"), running=_("Sincronizando"),
@@ -12,10 +12,21 @@
         failed=_("Falhou"), uncertain=_("Indeterminado"), cancelled=_("Cancelado"), manual=_("Reenvio solicitado"),
         repeat=_("Repetir entrega"), cancel=_("Cancelar entrega"), attempts=_("Tentativas"), review=_("Diagnóstico"),
         completed=_("Concluída"), interrupted=_("Interrompida"), action=_("Escolha uma ação"), queue=_("Na fila"),
-        delivery=_("Enviando"), retrying=_("Nova tentativa agendada")
+        pendingBadge=_("Pendente"), syncLabel=_("Progresso da sincronização"), delivery=_("Enviando"), retrying=_("Nova tentativa agendada")
     )|tojson }}'>
-    <summary class="font-bold cursor-pointer py-2">{{ _('Monitoramento do XP') }}</summary>
+    <summary class="xp-heading">{{ _('Monitoramento do XP') }}</summary>
     <div class="mt-4 space-y-4">
+        <output data-status role="status"></output>
+        <div data-progress></div>
+        <h5 class="font-bold">{{ _('Visão geral') }}</h5>
+        <div data-stats class="xp-metrics"></div>
+        <h5 class="font-bold">{{ _('Desempenho') }}</h5>
+        <div data-performance class="xp-metrics"></div>
+        <details class="rounded-xl p-3 bg-gray-50 dark:bg-gray-900/50">
+            <summary class="cursor-pointer font-semibold">{{ _('Diagnóstico avançado') }}</summary>
+            <div data-diagnostics class="xp-grid my-3"></div>
+        <p class="text-xs">{{ _('Os eventos são do mês atual. Duplicados representam a última consulta de cada perfil. Pendências incluem sessões abertas e conferências de temporada.') }}</p>
+        </details>
         <div class="flex flex-wrap gap-2 items-center">
             <input type="search" data-search placeholder="{{ _('Pesquisar usuário') }}" aria-label="{{ _('Pesquisar usuário') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
             <select data-state aria-label="{{ _('Estado') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
@@ -30,12 +41,8 @@
             </select>
             <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-update>{{ _('Atualizar') }}</button>
         </div>
-        <output data-status role="status"></output>
-        <div data-progress></div>
-        <div data-stats class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2"></div>
-        <p class="text-xs">{{ _('Os eventos são do mês atual. Duplicados representam a última consulta de cada perfil. Pendências incluem sessões abertas e conferências de temporada.') }}</p>
-        <div class="overflow-x-auto max-w-full" tabindex="0" role="region" aria-label="{{ _('Usuários') }}">
-            <table class="text-left w-full">
+        <div class="max-w-full">
+            <table class="xp-table text-left w-full">
                 <thead><tr>
                     {% for label in [_('Usuário'),_('Nível permanente'),_('XP vitalício'),_('Nível da temporada'),_('XP da temporada'),_('Última sincronização'),_('Estado'),_('Pendências'),_('Ações')] %}
                     <th scope="col" class="p-2">{{ label }}</th>
@@ -44,12 +51,12 @@
                 <tbody></tbody>
             </table>
         </div>
-        <template><select class="w-48 p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg text-sm dark:bg-gray-900" aria-label="{{ _('Ações') }}">
+        <template><select class="w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg text-sm dark:bg-gray-900" aria-label="{{ _('Ações') }}">
             {% for id,label in [('',_('Escolha uma ação')),('events',_('Extrato de XP')),('review',_('Diagnóstico')),('sync',_('Sincronizar')),('pending',_('Reprocessar pendências')),('preview',_('Simular recálculo')),('recalculate',_('Recalcular saldos')),('adjust',_('Adicionar ou remover XP')),('adjustment',_('Histórico de ajustes'))] %}
             <option value="{{ id }}">{{ label }}</option>
             {% endfor %}
         </select></template>
-        <div class="flex gap-2 items-center">
+        <div class="flex flex-wrap gap-2 items-center">
             <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-prev>{{ _('Anterior') }}</button><span data-page></span>
             <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-next>{{ _('Próxima') }}</button>
         </div>

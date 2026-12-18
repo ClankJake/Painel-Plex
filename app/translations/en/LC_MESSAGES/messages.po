@@ -1001,3 +1001,156 @@ msgstr "Sync interrupted."
 
 msgid "Há sessões em andamento."
 msgstr "Some sessions are still active."
+
+msgid "Mesmo assistindo por poucos segundos, você acumula frações de XP. Elas são somadas automaticamente até completar o próximo ponto."
+msgstr "Even a few seconds of viewing earn you fractions of XP. They add up automatically until you earn the next point."
+
+msgid "Ativa"
+msgstr "Active"
+
+msgid "Encerrada"
+msgstr "Closed"
+
+msgid "Posição"
+msgstr "Rank"
+
+msgid "Encerramento"
+msgstr "Ends"
+
+msgid "Faltam {xp} XP"
+msgstr "{xp} XP to go"
+
+msgid "Prêmio previsto"
+msgstr "Potential reward"
+
+msgid "Meta atingida"
+msgstr "Goal reached"
+
+msgid "Você"
+msgstr "You"
+
+msgid "Tentar novamente"
+msgstr "Try again"
+
+msgid "Diárias"
+msgstr "Daily"
+
+msgid "Semanais"
+msgstr "Weekly"
+
+msgid "Mensais"
+msgstr "Monthly"
+
+msgid "Sequências de atividade"
+msgstr "Activity streaks"
+
+msgid "Assista por {n} minutos hoje."
+msgstr "Watch for {n} minutes today."
+
+msgid "Conclua episódios hoje."
+msgstr "Finish episodes today."
+
+msgid "Conclua filmes hoje."
+msgstr "Finish movies today."
+
+msgid "Assista por {n} minutos nesta semana."
+msgstr "Watch for {n} minutes this week."
+
+msgid "Conclua filmes nesta semana."
+msgstr "Finish movies this week."
+
+msgid "Conclua episódios nesta semana."
+msgstr "Finish episodes this week."
+
+msgid "Assista em dias diferentes da semana."
+msgstr "Watch on different days this week."
+
+msgid "Conclua temporadas de séries."
+msgstr "Finish full seasons of TV shows."
+
+msgid "Conclua filmes neste mês."
+msgstr "Finish movies this month."
+
+msgid "Assista em dias diferentes do mês."
+msgstr "Watch on different days this month."
+
+msgid "Assista por {n} dias seguidos."
+msgstr "Watch for {n} days in a row."
+
+msgid "Missões"
+msgstr "Missions"
+
+msgid "Limpar filtros"
+msgstr "Clear filters"
+
+msgid "Página"
+msgstr "Page"
+
+msgid "Pendente"
+msgstr "Pending"
+
+msgid "Progresso da sincronização"
+msgstr "Sync progress"
+
+msgid "Visão geral"
+msgstr "Overview"
+
+msgid "Desempenho"
+msgstr "Performance"
+
+msgid "Diagnóstico avançado"
+msgstr "Advanced diagnostics"
+
+msgid "Progresso da tarefa"
+msgstr "Task progress"
+
+msgid "Configurações gerais"
+msgstr "General settings"
+
+msgid "Pontuação e bônus"
+msgstr "Scoring and bonuses"
+
+msgid "Adicione, remova ou edite os níveis. O primeiro nível deve começar em 0 XP. Os demais devem estar em ordem crescente."
+msgstr "Add, remove or edit levels. Start at 0 XP and enter the remaining levels in ascending order."
+
+msgid "Temporadas"
+msgstr "Seasons"
+
+msgid "Reiniciar o XP por temporada"
+msgstr "Reset XP each season"
+
+msgid "Manual"
+msgstr "Manual"
+
+msgid "Meses de reinício do XP"
+msgstr "XP reset months"
+
+msgid "Ex: para resets de 6 em 6 meses, selecione Janeiro e Julho."
+msgstr "For a reset every six months, select January and July."
+
+msgid "Ícone"
+msgstr "Icon"
+
+msgid "Remover nível"
+msgstr "Remove level"
+
+msgid "O primeiro nível começa sempre em 0 XP"
+msgstr "The first level always starts at 0 XP"
+
+msgid "Atividade e conteúdo"
+msgstr "Activity and content"
+
+msgid "Data e hora"
+msgstr "Date and time"
+
+msgid "XP recebido"
+msgstr "XP earned"
+
+msgid "Progresso e níveis"
+msgstr "Progress and levels"
+
+msgid "Em conferência"
+msgstr "Under review"
+
+msgid "Descrição"
+msgstr "Description"
