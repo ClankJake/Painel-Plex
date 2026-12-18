@@ -344,7 +344,7 @@ class TestFiltros:
         fonte, servidor = _fonte(entradas=[_filme()])
         servidor.falhas.add('/status/sessions/history/all')
 
-        assert fonte.get_history() == {"data": [], "recordsFiltered": 0}
+        assert fonte.get_history() == {"data": [], "recordsFiltered": 0, "unavailable": True}
 
 
 class TestOutrasPerguntas:

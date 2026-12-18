@@ -702,6 +702,24 @@ def xp_calendar():
         reset(load_or_create_config())
 
 
+@single_instance_job('sync_achievements_job')
+def sync_achievements_job():
+    if not _app:
+        return
+    from . import extensions
+    from .services.achievements.service import run_batch
+    with _app.app_context():
+        api = extensions.stats_manager.api_client
+        if api.is_configured:
+            # Quem ainda não entrou no painel pode não ter perfil local.
+            try:
+                users = extensions.media_server.get_all_users() or []
+            except Exception:
+                logger.warning('Lista do servidor indisponível. Usando os perfis locais.')
+                users = []
+            run_batch(api, load_or_create_config(), users)
+
+
 @single_instance_job('sync_xp_job')
 def sync_xp_job():
     """
@@ -791,9 +809,10 @@ def setup_scheduler(app):
     with app.app_context():
         schema = inspect(db.engine)
         missing = set(db.metadata.tables) - set(schema.get_table_names())
-        # Uma revisão incremental também pode acrescentar só colunas de XP.
+        # Uma revisão incremental também pode acrescentar apenas colunas.
         if missing or any(set(table.columns.keys()) - {c['name'] for c in schema.get_columns(name)}
-                          for name, table in db.metadata.tables.items() if name.startswith('xp_')):
+                          for name, table in db.metadata.tables.items()
+                          if name.startswith(('xp_', 'achievement_', 'unlocked_achievements'))):
             raise RuntimeError("Esquema incompleto. Execute flask db upgrade antes de iniciar o agendador.")
 
     config = load_or_create_config()
@@ -863,6 +882,11 @@ def setup_scheduler(app):
         replace_existing=True, misfire_grace_time=3600
     )
 
+    from .services.achievements.definitions import number
+    minutes = number(config, 'SYNC_MINUTES', 30, high=1440)
+    extensions.scheduler.add_job(id='sync_achievements_job', func=sync_achievements_job,
+                                 trigger='interval', minutes=minutes, max_instances=1,
+                                 misfire_grace_time=minutes * 60, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_notices', func=xp_notices, trigger='interval',
                                  seconds=15, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',

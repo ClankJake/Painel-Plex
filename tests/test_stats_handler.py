@@ -384,93 +384,10 @@ class TestResetSeason:
         assert resultado["success"] is False
 
 
-class TestAchievements:
-    def _stats(self, **valores):
-        base = {
-            "movie_count": 0,
-            "episode_count": 0,
-            "weekly_activity_python": [0] * 7,
-            "unique_decades": set(),
-            "favorite_director_count": 0,
-            "night_owl_session_count": 0,
-            "pioneer_count": 0,
-        }
-        base.update(valores)
-        return base
-
-    @pytest.fixture()
-    def handler(self, app_context, configurar):
-        configurar(
-            ACHIEVEMENT_MOVIE_MARATHON_BRONZE=5,
-            ACHIEVEMENT_MOVIE_MARATHON_SILVER=10,
-            ACHIEVEMENT_MOVIE_MARATHON_GOLD=20,
-        )
-        return StatsHandler(FakeApiClient(), data_manager=FakeDataManager())
-
-    def test_desbloqueia_o_nivel_bronze(self, handler):
-        conquistas = handler._calculate_achievements(self._stats(movie_count=5), 7, 1, "ana")
-
-        assert "movie_marathon_bronze" in {c["id"] for c in conquistas}
-
-    def test_desbloqueia_sempre_o_nivel_mais_alto_atingido(self, handler):
-        conquistas = handler._calculate_achievements(self._stats(movie_count=25), 7, 1, "ana")
-        ids = {c["id"] for c in conquistas}
-
-        assert "movie_marathon_gold" in ids
-        assert "movie_marathon_bronze" not in ids
-
-    def test_abaixo_da_meta_nao_desbloqueia(self, handler):
-        conquistas = handler._calculate_achievements(self._stats(movie_count=4), 7, 1, "ana")
-
-        assert conquistas == []
-
-    def test_conquistas_ja_ganhas_sao_mantidas(self, handler):
-        handler._calculate_achievements(self._stats(movie_count=5), 7, 1, "ana")
-
-        # Numa segunda visita, sem filmes novos, a conquista continua a aparecer.
-        conquistas = handler._calculate_achievements(self._stats(), 7, 1, "ana")
-
-        assert {c["id"] for c in conquistas} == {"movie_marathon_bronze"}
-
-    def test_notifica_o_dono_da_conquista(self, handler):
-        handler._calculate_achievements(self._stats(movie_count=5), 7, 1, "ana")
-
-        assert len(handler.data_manager.notifications) == 1
-        assert handler.data_manager.notifications[0]["media_user_id"] == 1
-
-    def test_nao_notifica_duas_vezes_a_mesma_conquista(self, handler):
-        handler._calculate_achievements(self._stats(movie_count=5), 7, 1, "ana")
-        handler._calculate_achievements(self._stats(movie_count=6), 7, 1, "ana")
-
-        assert len(handler.data_manager.notifications) == 1
-
-    def test_guerreiro_de_fim_de_semana(self, handler):
-        # Índices 5 e 6 são sábado e domingo.
-        stats = self._stats(weekly_activity_python=[10, 0, 0, 0, 0, 100, 100])
-
-        ids = {c["id"] for c in handler._calculate_achievements(stats, 7, 1, "ana")}
-
-        assert "weekend_warrior_bronze" in ids
-
-    def test_sem_atividade_nao_ha_divisao_por_zero(self, handler):
-        assert handler._calculate_achievements(self._stats(), 7, 1, "ana") == []
-
-    def test_conquistas_variadas(self, handler):
-        stats = self._stats(
-            episode_count=20,
-            unique_decades={"1980s", "1990s", "2000s"},
-            night_owl_session_count=3,
-            pioneer_count=1,
-        )
-
-        ids = {c["id"] for c in handler._calculate_achievements(stats, 7, 1, "ana")}
-
-        assert {"series_binger_bronze", "time_traveler_bronze", "night_owl_bronze", "pioneer_bronze"} <= ids
-
-    def test_sem_data_manager(self, app_context, configurar):
-        configurar()
-
-        assert StatsHandler(FakeApiClient(), None)._calculate_achievements({}, 7, 1, "ana") == []
+def test_detalhes_sem_data_manager(app_context, configurar):
+    configurar()
+    result = StatsHandler(FakeApiClient(), None).get_user_watch_details('1', 'ana')
+    assert result['details']['achievements'] == []
 
 
 class TestProcessHistoryItem:

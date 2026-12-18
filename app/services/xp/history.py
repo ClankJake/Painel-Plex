@@ -59,7 +59,7 @@ def pages(api, uid, after, source, activity=None):
             data = api.get_history(**params, grouping=0, include_activity=0, order_column='date', order_dir='asc')
         else:
             data = api.xp_page(source, **params)
-        if not isinstance(data, dict) or not isinstance(data.get('data'), list):
+        if not isinstance(data, dict) or data.get('unavailable') or not isinstance(data.get('data'), list):
             raise ValueError('Histórico inválido')
         rows = data['data']
         count = data.get('recordsFiltered')
@@ -93,8 +93,7 @@ def pages(api, uid, after, source, activity=None):
     raise ValueError('Excesso de páginas')
 
 
-@contextmanager
-def history(api, uid, since, config, report=None):
+def select_source(api, config, report=None):
     # Congela a escolha durante a paginação, inclusive se o administrador
     # trocar a fonte no meio da leitura.
     plex = native = None
@@ -110,12 +109,10 @@ def history(api, uid, since, config, report=None):
     source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'
     if report:
         report.source = source
-    from .collections import catalog, Manifests
-    from .libraries import Libraries
-    from .mission_rules import Policies
-    policies = Policies(config)
-    libraries = Libraries(api, native, source, config)
-    fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
+    return api, source, native, plex
+
+
+def prepare_pages(api, uid, source, since, report=None):
     activity = Activity()
     activity.report = report
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
@@ -131,6 +128,19 @@ def history(api, uid, since, config, report=None):
     if since:
         # "after" pode ser exclusivo e usar o fuso da máquina remota.
         after = (datetime.fromtimestamp(since, timezone.utc) - timedelta(days=1)).date().isoformat()
+    return after, activity
+
+
+@contextmanager
+def history(api, uid, since, config, report=None):
+    api, source, native, plex = select_source(api, config, report)
+    from .collections import catalog, Manifests
+    from .libraries import Libraries
+    from .mission_rules import Policies
+    policies = Policies(config)
+    libraries = Libraries(api, native, source, config)
+    fetch = catalog(plex, api._conn.api if source == 'reporting' else None)
+    after, activity = prepare_pages(api, uid, source, since, report)
     # Arquivo temporário privado, removido ao fechar. A ordenação e a chave
     # única não precisam manter o histórico inteiro na memória do worker.
     with closing(sqlite3.connect('')) as stage:

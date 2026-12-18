@@ -203,6 +203,13 @@ def load_or_create_config():
             # recebe um aviso de vencimento tem sempre um link bom. 0 desliga a
             # validade e volta ao comportamento antigo (um token eterno).
             "PAYMENT_TOKEN_VALIDITY_DAYS": 30,
+            "ACHIEVEMENT_PERIOD_DAYS": 30,
+            "ACHIEVEMENT_SYNC_MINUTES": 30,
+            "ACHIEVEMENT_COMPLETION_PERCENT": 85,
+            "ACHIEVEMENT_SESSION_MINUTES": 15,
+            "ACHIEVEMENT_OWL_START": 2,
+            "ACHIEVEMENT_OWL_END": 5,
+            "ACHIEVEMENT_PERIODS": {},
             "ACHIEVEMENT_MOVIE_MARATHON_BRONZE": 5,
             "ACHIEVEMENT_MOVIE_MARATHON_SILVER": 10,
             "ACHIEVEMENT_MOVIE_MARATHON_GOLD": 20,
@@ -432,6 +439,13 @@ def load_or_create_config():
             _set_default("ENABLE_LINK_SHORTENER", True)
             _set_default("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7)
             _set_default("PAYMENT_TOKEN_VALIDITY_DAYS", 30)
+            _set_default("ACHIEVEMENT_PERIOD_DAYS", 30)
+            _set_default("ACHIEVEMENT_SYNC_MINUTES", 30)
+            _set_default("ACHIEVEMENT_COMPLETION_PERCENT", 85)
+            _set_default("ACHIEVEMENT_SESSION_MINUTES", 15)
+            _set_default("ACHIEVEMENT_OWL_START", 2)
+            _set_default("ACHIEVEMENT_OWL_END", 5)
+            _set_default("ACHIEVEMENT_PERIODS", {})
             _set_default("ACHIEVEMENT_MOVIE_MARATHON_BRONZE", 5)
             _set_default("ACHIEVEMENT_MOVIE_MARATHON_SILVER", 10)
             _set_default("ACHIEVEMENT_MOVIE_MARATHON_GOLD", 20)

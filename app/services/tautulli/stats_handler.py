@@ -186,151 +186,6 @@ class StatsHandler:
             logger.warning("Falha na temporada de XP (%s).", type(exc).__name__)
             return dict(success=False, message=_('Não foi possível reiniciar a temporada de XP.'))
 
-    def _get_achievement_definitions(self, days: int) -> Dict[str, Any]:
-        """Retorna as definições dinâmicas de conquistas baseadas nas configurações atuais."""
-        config = load_or_create_config()
-        return {
-            "movie_marathon": {
-                "title": _("Maratonista de Cinema"), 
-                "icon": "🎬", 
-                "levels": { 
-                    "bronze": {"goal": config.get("ACHIEVEMENT_MOVIE_MARATHON_BRONZE", 5), "description": _("Bronze: Assista a %(goal)d filmes nos últimos %(days)d dias.", goal=config.get("ACHIEVEMENT_MOVIE_MARATHON_BRONZE", 5), days=days)}, 
-                    "silver": {"goal": config.get("ACHIEVEMENT_MOVIE_MARATHON_SILVER", 10), "description": _("Prata: Assista a %(goal)d filmes nos últimos %(days)d dias.", goal=config.get("ACHIEVEMENT_MOVIE_MARATHON_SILVER", 10), days=days)}, 
-                    "gold": {"goal": config.get("ACHIEVEMENT_MOVIE_MARATHON_GOLD", 20), "description": _("Ouro: Assista a %(goal)d filmes nos últimos %(days)d dias.", goal=config.get("ACHIEVEMENT_MOVIE_MARATHON_GOLD", 20), days=days)} 
-                }, 
-                "check": lambda s: s.get("movie_count", 0) 
-            },
-            "series_binger": {
-                "title": _("Rei das Séries"), 
-                "icon": "📺", 
-                "levels": { 
-                    "bronze": {"goal": config.get("ACHIEVEMENT_SERIES_BINGER_BRONZE", 20), "description": _("Bronze: Assista a %(goal)d episódios nos últimos %(days)d dias.", goal=config.get("ACHIEVEMENT_SERIES_BINGER_BRONZE", 20), days=days)}, 
-                    "silver": {"goal": config.get("ACHIEVEMENT_SERIES_BINGER_SILVER", 50), "description": _("Prata: Assista a %(goal)d episódios nos últimos %(days)d dias.", goal=config.get("ACHIEVEMENT_SERIES_BINGER_SILVER", 50), days=days)}, 
-                    "gold": {"goal": config.get("ACHIEVEMENT_SERIES_BINGER_GOLD", 100), "description": _("Ouro: Assista a %(goal)d episódios nos últimos %(days)d dias.", goal=config.get("ACHIEVEMENT_SERIES_BINGER_GOLD", 100), days=days)} 
-                }, 
-                "check": lambda s: s.get("episode_count", 0) 
-            },
-            "weekend_warrior": {
-                "title": _("Guerreiro de Fim de Semana"), 
-                "icon": "🎉", 
-                "levels": { 
-                    "bronze": { "goal": 0.55, "description": _("Bronze: Mais de 55%% do seu tempo de visualização é no fim de semana.") } 
-                }, 
-                "check": lambda s: (s["weekly_activity_python"][5] + s["weekly_activity_python"][6]) / sum(s["weekly_activity_python"]) if sum(s["weekly_activity_python"]) > 0 else 0 
-            },
-            "time_traveler": {
-                "title": _("Viajante do Tempo"), 
-                "icon": "⏳", 
-                "levels": { 
-                    "bronze": {"goal": config.get("ACHIEVEMENT_TIME_TRAVELER_BRONZE", 3), "description": _("Bronze: Assista a filmes de %(goal)d décadas diferentes.", goal=config.get("ACHIEVEMENT_TIME_TRAVELER_BRONZE", 3))}, 
-                    "silver": {"goal": config.get("ACHIEVEMENT_TIME_TRAVELER_SILVER", 5), "description": _("Prata: Assista a filmes de %(goal)d décadas diferentes.", goal=config.get("ACHIEVEMENT_TIME_TRAVELER_SILVER", 5))}, 
-                    "gold": {"goal": config.get("ACHIEVEMENT_TIME_TRAVELER_GOLD", 7), "description": _("Ouro: Assista a filmes de %(goal)d décadas diferentes.", goal=config.get("ACHIEVEMENT_TIME_TRAVELER_GOLD", 7))} 
-                }, 
-                "check": lambda s: len(s.get("unique_decades", [])) 
-            },
-            "director_fan": {
-                "title": _("Fã do Diretor"), 
-                "icon": "🎥", 
-                "levels": { 
-                    "bronze": {"goal": config.get("ACHIEVEMENT_DIRECTOR_FAN_BRONZE", 3), "description": _("Bronze: Assista a %(goal)d filmes do seu diretor favorito.", goal=config.get("ACHIEVEMENT_DIRECTOR_FAN_BRONZE", 3))}, 
-                    "silver": {"goal": config.get("ACHIEVEMENT_DIRECTOR_FAN_SILVER", 5), "description": _("Prata: Assista a %(goal)d filmes do seu diretor favorito.", goal=config.get("ACHIEVEMENT_DIRECTOR_FAN_SILVER", 5))}, 
-                    "gold": {"goal": config.get("ACHIEVEMENT_DIRECTOR_FAN_GOLD", 7), "description": _("Ouro: Assista a %(goal)d filmes do seu diretor favorito.", goal=config.get("ACHIEVEMENT_DIRECTOR_FAN_GOLD", 7))} 
-                }, 
-                "check": lambda s: s.get("favorite_director_count", 0) 
-            },
-            "night_owl": {
-                "title": _("Coruja"), 
-                "icon": "🦉", 
-                "levels": { 
-                    "bronze": {"goal": config.get("ACHIEVEMENT_NIGHT_OWL_BRONZE", 3), "description": _("Bronze: Assista a %(goal)d sessões entre as 2h e as 5h da manhã.", goal=config.get("ACHIEVEMENT_NIGHT_OWL_BRONZE", 3))}, 
-                    "silver": {"goal": config.get("ACHIEVEMENT_NIGHT_OWL_SILVER", 10), "description": _("Prata: Assista a %(goal)d sessões entre as 2h e as 5h da manhã.", goal=config.get("ACHIEVEMENT_NIGHT_OWL_SILVER", 10))}, 
-                    "gold": {"goal": config.get("ACHIEVEMENT_NIGHT_OWL_GOLD", 25), "description": _("Ouro: Assista a %(goal)d sessões entre as 2h e as 5h da manhã.", goal=config.get("ACHIEVEMENT_NIGHT_OWL_GOLD", 25))} 
-                }, 
-                "check": lambda s: s.get("night_owl_session_count", 0) 
-            },
-            "pioneer": {
-                "title": _("Pioneiro"), 
-                "icon": "🚀", 
-                "levels": { 
-                    "bronze": {"goal": config.get("ACHIEVEMENT_PIONEER_BRONZE", 1), "description": _("Bronze: Seja um dos primeiros a assistir a %(goal)d lançamento(s) recente(s) do servidor (nas primeiras %(hours)dh após adicionado).", goal=config.get("ACHIEVEMENT_PIONEER_BRONZE", 1), hours=config.get("ACHIEVEMENT_PIONEER_WINDOW_HOURS", 48))}, 
-                    "silver": {"goal": config.get("ACHIEVEMENT_PIONEER_SILVER", 5), "description": _("Prata: Seja um dos primeiros a assistir a %(goal)d lançamentos recentes do servidor.", goal=config.get("ACHIEVEMENT_PIONEER_SILVER", 5))}, 
-                    "gold": {"goal": config.get("ACHIEVEMENT_PIONEER_GOLD", 15), "description": _("Ouro: Seja um dos primeiros a assistir a %(goal)d lançamentos recentes do servidor.", goal=config.get("ACHIEVEMENT_PIONEER_GOLD", 15))} 
-                }, 
-                "check": lambda s: s.get("pioneer_count", 0) 
-            }
-        }
-
-    def _calculate_achievements(self, stats: Dict[str, Any], days: int, media_user_id: str, username: str) -> List[Dict[str, Any]]:
-        if not self.data_manager: 
-            return []
-            
-        achievement_definitions = self._get_achievement_definitions(days)
-        if stats.get('permanent_level'):
-            achievement_definitions['permanent'] = dict(
-                title=_('Nível permanente'), icon='🏅', check=lambda data: data['permanent_level'],
-                levels={tier: dict(goal=goal, description=_('Alcance o nível %(n)s.', n=goal))
-                        for tier, goal in [('bronze', 2), ('silver', 5), ('gold', 8)]})
-        unlocked_in_db = self.data_manager.get_unlocked_achievements(media_user_id)
-        newly_unlocked = []
-
-        for key, definition in achievement_definitions.items():
-            current_value = definition["check"](stats)
-            unlocked_level = None
-            
-            # Testa as regras começando do Ouro e descendo para o Bronze
-            for level in ["gold", "silver", "bronze"]:
-                if level in definition["levels"] and current_value >= definition["levels"][level]["goal"]:
-                    unlocked_level = level
-                    break 
-            
-            if unlocked_level:
-                achievement_id = f"{key}_{unlocked_level}"
-                if achievement_id not in unlocked_in_db:
-                    newly_unlocked.append({
-                        "id": achievement_id, 
-                        "title": definition["title"], 
-                        "level": unlocked_level, 
-                        "icon": definition["icon"]
-                    })
-        
-        if newly_unlocked:
-            self.data_manager.add_unlocked_achievements(media_user_id, username, newly_unlocked)
-            # 🐛 CORREÇÃO: notifica sempre o verdadeiro dono da conquista (media_user_id),
-            # independentemente de quem tenha despoletado este cálculo (ex: um admin a
-            # navegar pelo leaderboard). Antes, a notificação só era enviada se quem
-            # estivesse a ver a página fosse o próprio dono — e como a deteção "newly
-            # unlocked" só acontece UMA vez (a conquista já fica marcada como
-            # desbloqueada na base de dados), se um admin (ou qualquer outra pessoa)
-            # visse a página antes do próprio dono, a notificação era perdida para sempre.
-            for ach in newly_unlocked:
-                # A notificação consolidada de nível já cobre esta conquista.
-                if ach['id'].startswith('permanent_'):
-                    continue
-                self.data_manager.create_notification(
-                    message=_("Nova conquista desbloqueada: %(title)s (%(level)s)!", title=ach['title'], level=ach['level']), 
-                    category='success', link="/statistics", media_user_id=media_user_id
-                )
-
-        final_achievements = []
-        all_unlocked_ever = self.data_manager.get_unlocked_achievements(media_user_id)
-        
-        for ach_id in all_unlocked_ever:
-            try:
-                base_key, level = ach_id.rsplit('_', 1)
-                if base_key in achievement_definitions and level in achievement_definitions[base_key]["levels"]:
-                    definition = achievement_definitions[base_key]
-                    final_achievements.append({
-                        "id": ach_id, 
-                        "title": definition["title"], 
-                        "description": definition["levels"][level]["description"], 
-                        "icon": definition["icon"], 
-                        "level": level
-                    })
-            except ValueError:
-                continue
-                
-        return final_achievements
-
     def get_watch_stats(self, days: int = 7, plex_users_info: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
         """Devolve o top visualizadores de todos os utilizadores (Estatística Global)."""
         try:
@@ -541,55 +396,40 @@ class StatsHandler:
         return {"title": str(_("Espectador Equilibrado")), "icon": "🎭", "description": str(_("Filmes, séries, um pouco de tudo — sem exageros, do jeito certo."))}
 
     def get_user_watch_details(self, media_user_id: str, username: str, days: int = 7) -> Dict[str, Any]:
-        """Devolve as métricas profundas de um utilizador específico."""
+        """Consulta o estado já confirmado. O filtro só afeta as métricas visuais."""
+        from ..achievements.progress import read
+        config = load_or_create_config()
+        stats = self._initialize_stats_dict()
+        status = 'unavailable'
         try:
-            days = int(days)
-            after_date_str = (datetime.now(timezone.utc) - timedelta(days=days)).strftime('%Y-%m-%d')
-            history_response = self.api.get_history(after=after_date_str, user_id=media_user_id)
-            history = history_response.get('data', [])
-
-            level_info = None
-            config = load_or_create_config()
-            if self.data_manager and config.get('XP_ENABLED', True):
-                from flask import has_request_context
-                from ..data_manager import DataManager
-                if has_request_context() and isinstance(self.data_manager, DataManager):
-                    from ..xp.maintenance import request_sync
-                    try:
-                        request_sync(media_user_id, username)
-                    except Exception:
-                        logger.warning("Não foi possível agendar a atualização de XP.")
-                else:
-                    self.sync_user_xp(media_user_id, username)
-                profile = self.data_manager.get_user_profile(media_user_id) or {}
-                level_table = normalize_level_table(config.get("XP_LEVEL_TABLE"))
-                level_info = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
-                level_info['lifetime_xp'] = profile.get('lifetime_xp') or 0
-                level_info['season'] = self.get_season_info()
-
-            if not history:
-                return {"success": True, "details": {"level_info": level_info} if level_info else {}}
-            
+            if getattr(self.api, 'is_configured', True):
+                after = (datetime.now(timezone.utc) - timedelta(days=int(days))).date().isoformat()
+                response = self.api.get_history(after=after, user_id=media_user_id)
+                history = response['data']
+                if not isinstance(history, list) or response.get('unavailable'):
+                    raise ValueError('Histórico indisponível')
+                status = 'available' if history else 'empty'
+                if history:
+                    genres = {}
+                    recent = self._get_recently_added_lookup()
+                    for item in history:
+                        self._process_history_item(item, stats, genres, recent)
+        except Exception as error:
+            logger.warning("Histórico indisponível nos detalhes (%s).", type(error).__name__)
             stats = self._initialize_stats_dict()
-            series_genre_cache = {}
-            recently_added_lookup = self._get_recently_added_lookup()
+            status = 'unavailable'
 
-            for item in history:
-                self._process_history_item(item, stats, series_genre_cache, recently_added_lookup)
-
-            self._finalize_stats(stats)
-            
-            if level_info:
-                stats['permanent_level'] = level_info['level_number']
-            stats["achievements"] = self._calculate_achievements(stats, days, media_user_id, username)
-            stats["level_info"] = level_info
-            
-            return {"success": True, "details": stats}
-        except RequestException as e:
-            return {"success": False, "message": str(e)}
-        except Exception as e:
-            logger.error(f"Erro inesperado ao processar detalhes do utilizador: {e}", exc_info=True)
-            return {"success": False, "message": str(e)}
+        self._finalize_stats(stats)
+        stats.update(read(media_user_id, config, self.data_manager))
+        stats.update(history_status=status, level_info=None)
+        if self.data_manager and config.get('XP_ENABLED', True):
+            profile = self.data_manager.get_user_profile(media_user_id) or {}
+            table = normalize_level_table(config.get('XP_LEVEL_TABLE'))
+            level = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), table)
+            level['lifetime_xp'] = profile.get('lifetime_xp') or 0
+            level['season'] = self.get_season_info()
+            stats.update(level_info=level, permanent_level=level['level_number'])
+        return {"success": True, "details": stats}
 
     def _get_recently_added_lookup(self) -> Dict[str, int]:
         """
@@ -668,11 +508,11 @@ class StatsHandler:
         if 0 <= dt.hour < 4: 
             stats["late_night_plays"] += 1
 
-        # 🦉 Conquista "Coruja": sessões assistidas entre as 2h e as 5h da manhã.
+        # Indicador histórico do Wrapped, independente da avaliação de medalhas.
         if 2 <= dt.hour < 5:
             stats["night_owl_session_count"] += 1
 
-        # 🚀 Conquista "Pioneiro": assistiu a algo pouco tempo depois de ser
+        # Indicador geral: assistiu a algo pouco tempo depois de ser
         # adicionado ao servidor (não confundir com data de lançamento/estreia).
         if recently_added_lookup:
             rating_key = str(item.get('rating_key') or '')

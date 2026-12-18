@@ -180,7 +180,7 @@ class PlexStatsApi:
             entradas, _total = self._history.entradas(conta, 0, LIMITE_DE_LINHAS)
         except Exception as e:
             logger.warning(f"O Plex não devolveu o histórico para as estatísticas: {describe(e)}")
-            return {"data": [], "recordsFiltered": 0}
+            return {"data": [], "recordsFiltered": 0, "unavailable": True}
 
         desde = self._para_instante(after)
         if desde is not None:
