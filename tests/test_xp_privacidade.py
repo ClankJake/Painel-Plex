@@ -1,5 +1,6 @@
 """O histórico público acompanha a privacidade sem regravar o pódio."""
 import json
+from unittest.mock import Mock
 
 import pytest
 from app.extensions import db
@@ -60,3 +61,80 @@ def test_privacidade_posterior_preserva_auditoria(setup,client,monkeypatch):
     monkeypatch.setattr(notices,'load_or_create_config',lambda:CONFIG)
     notices.deliver()
     assert Notification.query.one().media_user_id == '3'
+
+
+@pytest.mark.parametrize('source', ['plex_account:https://plex.tv/users/12345678/avatar',
+                                    'jellyfin:/Users/12345678/Images/Primary?tag=privado'])
+def test_foto_ranking_via_proxy_e_privacidade(setup, client, monkeypatch, tmp_path, source):
+    from app import extensions
+    from app.blueprints import image
+    from app.utils.image_proxy import proxied_image_url
+
+    for uid, nome in [('12345678','Ana'), ('3','Bia'), ('4','Clara'), ('5','email@exemplo.test')]:
+        setup.set_user_profile(uid, dict(username=nome, lifetime_xp=123))
+    hide(['4'])
+    _autenticar(client, 3, 'user')
+    server = Mock()
+    server.get_all_users.return_value = [
+        dict(id=12345678, thumb=proxied_image_url(source)),
+        dict(id=3, thumb=None), dict(id=4, thumb=proxied_image_url(source)),
+        dict(id=5, thumb=proxied_image_url(source))]
+    server.thumb_para_interface.side_effect = lambda thumb: thumb
+    monkeypatch.setattr(extensions, 'media_server', server)
+    monkeypatch.setattr(image, 'IMAGE_CACHE_DIR', tmp_path)
+    build = Mock(return_value=('https://exemplo.test/foto', {}))
+    monkeypatch.setattr(image, 'build_final_url', build)
+    photo = Mock(headers={'Content-Type':'image/png'})
+    photo.iter_content.return_value = [b'foto']
+    monkeypatch.setattr(image, '_fetch_url_safely', Mock(return_value=photo))
+    rows = client.get('/api/xp/ranking').json['rows']
+    server.get_all_users.assert_called_once_with()
+    assert [r['name'] for r in rows] == ['Ana','Bia','Participante']
+    assert all(r['thumb'] is None for r in rows[1:])
+    url = rows[0]['thumb']
+    assert url.startswith('/api/xp/avatar/') and '/12345678' not in url and 'source=' not in url
+    assert rows[0]['avatar'] == 'A'
+    response = client.get(url)
+    assert response.data == b'foto' and 'no-store' in response.headers['Cache-Control']
+    build.assert_called_once_with(*source.split(':',1))
+    assert client.get(url[:-1]+'9').status_code == 404
+    hide(['12345678'])
+    assert client.get(url).status_code == 404
+    build.assert_called_once()
+
+
+def test_ranking_sem_catalogo_de_fotos(setup, client, monkeypatch):
+    from app import extensions
+    setup.set_user_profile('2', dict(username='Ana', lifetime_xp=32))
+    _autenticar(client, 2, 'user')
+    server = Mock()
+    server.get_all_users.side_effect = TimeoutError()
+    monkeypatch.setattr(extensions, 'media_server', server)
+    row = client.get('/api/xp/ranking').json['rows'][0]
+    assert row['thumb'] is None and row['avatar'] == 'A' and row['xp'] == 32
+
+
+def test_avatar_dono_exige_login_e_recusa_redirecionamento(setup, client, monkeypatch):
+    from flask import g, redirect
+    from app import extensions
+    from app.blueprints import image
+    from app.utils.image_proxy import proxied_image_url
+
+    setup.set_user_profile('1', dict(username='Dono', lifetime_xp=40))
+    setup.set_user_profile('2', dict(username='Visitante'))
+    _autenticar(client, 2, 'user')
+    server = Mock()
+    server.get_all_users.return_value = []
+    server.get_owner_account.return_value.thumb = 'https://plex.tv/users/exemplo/avatar'
+    server.thumb_para_interface.side_effect = lambda raw: proxied_image_url('plex_account:' + raw)
+    monkeypatch.setattr(extensions, 'media_server', server)
+    monkeypatch.setattr(image, 'serve_image', Mock(return_value=redirect('https://exemplo.test/erro')))
+    url = client.get('/api/xp/ranking').json['rows'][0]['thumb']
+    assert url and 'plex.tv' not in url
+    assert client.get(url).status_code == 404
+    assert image.serve_image.call_count == 1
+    with client.session_transaction() as sess:
+        sess.clear()
+    g.pop('_login_user', None)
+    assert client.get(url).status_code in (302, 401, 403)
+    assert image.serve_image.call_count == 1

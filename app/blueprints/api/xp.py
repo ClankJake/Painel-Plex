@@ -1,15 +1,18 @@
 """Extrato pessoal e administração de XP."""
+import hmac
 import json
 import uuid
 from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
 from babel.numbers import format_decimal
 from flask_babel import get_locale
-from flask import Blueprint, request, jsonify, abort
+from flask import Blueprint, request, jsonify, abort, current_app, url_for, make_response
 from flask_login import current_user, login_required
 from flask_babel import gettext as _
 from sqlalchemy import select, func, case
 
 from ..auth import admin_required
+from ...utils.identity import normalize_user_id
 from ... import extensions
 from ...extensions import db
 from ...config import load_or_create_config
@@ -250,6 +253,72 @@ def progress():
                    estimated=bool(state and state.source in ('plex', 'jellyfin')))
 
 
+def _ranking_avatars(rows, config):
+    """Uma consulta ao catálogo em cache por página, sem publicar URLs ou IDs."""
+    ids = {r.media_user_id for r in rows if '@' not in r.username and r.username != r.media_user_id}
+    if not ids or not extensions.media_server:
+        return {}
+    server = extensions.media_server
+    try:
+        thumbs = {uid: u.get('thumb') for u in server.get_all_users() or []
+                  if (uid := normalize_user_id(u.get('id'))) in ids}
+    except Exception:
+        current_app.logger.debug('Catálogo de avatares indisponível no ranking de XP.')
+        return {}
+
+    owner = normalize_user_id(config.get('ADMIN_USER_ID'))
+    if owner in ids and not thumbs.get(owner):
+        try:
+            thumbs[owner] = getattr(server.get_owner_account(), 'thumb', None)
+        except Exception:
+            current_app.logger.debug('Avatar do administrador indisponível.')
+
+    # O parâmetro source do proxy é base64 reversível. Guardamos as fontes
+    # apenas no servidor, em uma entrada compartilhada pelos workers.
+    sources = []
+    for uid, thumb in sorted(thumbs.items()):
+        if not thumb:
+            continue
+        try:
+            url = urlsplit(server.thumb_para_interface(thumb) or '')
+            if url.path != url_for('image.proxy_image') or (url.netloc and url.netloc != request.host):
+                continue
+            source = parse_qs(url.query).get('source', [None])[0]
+            if source:
+                sources.append((uid, source))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if not sources:
+        return {}
+    secret = current_app.secret_key
+    key = hmac.digest(secret.encode() if isinstance(secret, str) else secret,
+                      b'xp:avatars:' + json.dumps(sources).encode(), 'sha256').hex()
+    extensions.cache.set('xp:avatars:' + key, sources, timeout=900)
+    return {uid: url_for('xp.avatar', key=key, slot=n) for n, (uid, _) in enumerate(sources)}
+
+
+@xp_bp.get('/avatar/<key>/<int:slot>')
+@extensions.limiter.exempt
+@login_required
+def avatar(key, slot):
+    from ..image import serve_image
+    sources = extensions.cache.get('xp:avatars:' + key) if len(key) == 64 else None
+    if not sources or slot >= len(sources) or not load_or_create_config().get('XP_ENABLED', True):
+        abort(404)
+    uid, source = sources[slot]
+    # O participante pode ter ativado o modo fantasma depois de abrir o ranking.
+    if not db.session.scalar(select(P.media_user_id).where(P.media_user_id == uid, seasons.public())):
+        abort(404)
+    response = make_response(serve_image(source))
+    # O proxy comum usa redirecionamentos para imagens de erro. Aqui o
+    # navegador deve manter a inicial em caso de falha.
+    if response.status_code != 200 or response.mimetype not in (
+            'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'):
+        response.close()
+        abort(404)
+    return response
+
+
 @xp_bp.get('/ranking')
 @login_required
 def ranking():
@@ -260,14 +329,15 @@ def ranking():
         abort(404)
     b = board(period, historic)
     rows = db.session.execute(select(b).order_by(b.c.position).offset(page()).limit(26)).all()
+    avatars = _ranking_avatars(rows[:25], c)
     levels = table(c, period == 'season')
     results = []
     for row in rows[:25]:
         xp = integer(row.units)
         level = row.level if historic else get_level_info(xp if period == 'season' else row.lifetime_xp, levels)
-        # O avatar usa iniciais. URLs externas podem conter tokens ou IDs da conta.
         name = row.username if '@' not in row.username and row.username != row.media_user_id else _('Participante')
-        results.append(dict(name=name, avatar=name[:1].upper(), position=row.position, xp=xp,
+        results.append(dict(name=name, avatar=name[:1].upper(), thumb=avatars.get(row.media_user_id),
+                            position=row.position, xp=xp,
                             level=level['level_number'], icon=level['level_icon'], level_name=level['level_name'],
                             mine=row.media_user_id == str(current_user.id)))
     return jsonify(success=True, rows=results, more=len(rows)>25)

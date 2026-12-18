@@ -66,6 +66,8 @@ def test_painel_visual(tela, admin, data_manager, monkeypatch, dark, width, heig
     from flask import g
     g.pop('_login_user', None)
     fixture = amostra()
+    for row in fixture['ranking']['rows'][:4]:
+        row['thumb'] = f"/api/xp/avatar/amostra/{row['position']}"
     pages = {path: admin.get(path).text for path in ['/account','/statistics']}
     respostas = {'/api/statistics': _ESTATISTICAS, '/api/statistics/recently-added': _NOVIDADES,
                  '/api/statistics/recommendations': _RECOMENDACOES, '/api/statistics/user': _analise()}
@@ -75,6 +77,17 @@ def test_painel_visual(tela, admin, data_manager, monkeypatch, dark, width, heig
             return route.fulfill(body=pages[path], content_type='text/html')
         if path.startswith('/api/notifications'):
             return route.fulfill(json=dict(success=True, notifications=[], unread_count=0))
+        if path.startswith('/api/xp/avatar/'):
+            pos = int(path.split('/')[-1])
+            if pos == 3:
+                return route.fulfill(status=404)
+            cor = ['#047857', '#4338ca', '#d97706', '#0369a1'][pos-1]
+            return route.fulfill(content_type='image/svg+xml', body=f'''
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+                  <rect width="64" height="64" fill="{cor}"/>
+                  <circle cx="32" cy="24" r="13" fill="white"/>
+                  <circle cx="32" cy="65" r="24" fill="white"/>
+                </svg>''')
         if path.startswith('/api/xp/'):
             return route.fulfill(json=dict(success=True, **fixture.get(path.split('/')[-1], {})))
         if path.startswith('/api/statistics'):
@@ -147,6 +160,14 @@ def test_painel_visual(tela, admin, data_manager, monkeypatch, dark, width, heig
     conferir('#xp-panel')
     page.click('[data-view=ranking]')
     page.wait_for_selector('[data-rows] strong')
+    if not ANTES:
+        page.wait_for_function('''() => {
+            const fotos = [...document.querySelectorAll('[data-rows] article img')];
+            return fotos.length === 3 && fotos.every(img => img.naturalWidth > 0);
+        }''')
+        assert page.locator('[data-podium] img').count() == 2
+        assert page.locator('[data-rows] article').nth(2).locator('[aria-hidden=true]').first.inner_text().startswith('C')
+        assert '🥇' in page.inner_text('[data-podium]')
     foto('09-ranking','#xp-panel')
     foto('10-podio','[data-rows]' if ANTES else '[data-podium]')
     conferir('#xp-panel')

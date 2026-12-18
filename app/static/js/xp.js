@@ -124,6 +124,14 @@ function ranking(list) {
         const avatar = node('span',r.avatar,'relative shrink-0 grid place-items-center bg-gray-100 dark:bg-gray-700 rounded-full font-bold '+(medal ?
             'w-12 h-12 sm:w-16 sm:h-16 mb-2 ring-2 '+medal.ring : 'w-9 h-9'));
         avatar.setAttribute('aria-hidden','true');
+        if (r.thumb && r.thumb.startsWith('/') && !r.thumb.startsWith('//')) {
+            const photo = node('img','','absolute inset-0 w-full h-full rounded-full object-cover');
+            photo.alt = '';
+            photo.loading = 'lazy';
+            photo.addEventListener('error', () => photo.remove(), {once:true});
+            photo.src = r.thumb;
+            avatar.append(photo);
+        }
         if (medal) avatar.append(node('span',['🥇','🥈','🥉'][r.position-1],'absolute -bottom-2 px-2 rounded-full shadow-sm '+medal.badge));
         const body = node('div','','min-w-0 w-full '+(medal?'sm:text-center':'flex-1'));
         body.append(node('strong','#'+r.position+' '+r.name+(r.mine?' ('+i.you+')':''),'block'),
