@@ -46,6 +46,16 @@ def get_default_level_table() -> List[Dict[str, Any]]:
     ]
 
 
+def extended_levels():
+    return get_default_level_table()[:5] + [
+        dict(threshold=xp, icon=icon, name=name) for xp, icon, name in [
+            (10000, "🎞️", _("Colecionador de Histórias")), (15000, "🔥", _("Maratonista")),
+            (22000, "🏆", _("Maratonista Lendário")), (30000, "🛋️", _("Mestre do Sofá")),
+            (40000, "👑", _("Lenda do Streaming")), (55000, "💎", _("Cinéfilo Diamante")),
+            (75000, "⚡", _("Mestre das Maratonas")), (100000, "🌟", _("Estrela de Hollywood")),
+            (150000, "🚀", _("Imperador do Streaming")), (250000, "🌌", _("Imortal do Cinema"))]]
+
+
 def normalize_level_table(raw_table: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """
     Sanitiza uma tabela de níveis vinda do config.json (potencialmente editada
@@ -129,6 +139,7 @@ def get_level_info(xp: int, level_table: Optional[List[Dict[str, Any]]] = None) 
         "progress_percent": progress_percent,
         "is_max_level": is_max_level,
         "total_levels": len(table),
+        "next_level": None if is_max_level else table[current_index+1],
     }
 
 
@@ -140,202 +151,40 @@ class StatsHandler:
         self.data_manager = data_manager
 
     def sync_user_xp(self, media_user_id: str, username: str) -> Optional[int]:
-        """
-        Sincroniza o XP de um utilizador com o histórico do Tautulli desde a
-        última sincronização (ou desde sempre, na primeira vez — o histórico
-        já assistido antes de este sistema existir também conta para o nível).
+        """Sincroniza com o extrato persistente ou com um adaptador de perfis."""
+        from ..data_manager import DataManager
+        from ..xp import compat, ledger
 
-        Só soma XP por histórico NOVO (após 'xp_last_sync_at'), nunca reprocessa
-        o mesmo período duas vezes — evita duplicar XP a cada visita à página
-        de estatísticas.
-
-        Devolve o novo total de XP, ou None se não foi possível sincronizar
-        (ex: Tautulli indisponível) — falha de forma segura, sem quebrar o
-        resto da página de estatísticas.
-        """
-        if not self.data_manager:
+        config = load_or_create_config()
+        if not self.data_manager or not config.get('XP_ENABLED', True):
             return None
-
+        persistent = isinstance(self.data_manager, DataManager)
         try:
-            config = load_or_create_config()
-            xp_per_minute = config.get("XP_PER_MINUTE_WATCHED", 1)
-            xp_bonus_completed = config.get("XP_BONUS_PER_COMPLETED_ITEM", 20)
-            completion_threshold = config.get("XP_COMPLETION_THRESHOLD_PERCENT", 90)
-
-            profile = self.data_manager.get_user_profile(media_user_id) or {}
-            last_sync_ts = profile.get('xp_last_sync_at')
-            current_xp = profile.get('xp', 0) or 0
-
-            # 🐛 Gravar o XP CRIA o perfil quando ele não existe — e um perfil
-            # sem `username` viola o NOT NULL da tabela. É o caso do
-            # ADMINISTRADOR, que nunca tem perfil local e passou a ter
-            # estatísticas: abrir a própria página dava um IntegrityError no log
-            # e nenhum XP. O nome só se escreve na CRIAÇÃO: sincronizar XP não é
-            # sítio para renomear quem já cá está.
-            ao_criar = {} if profile else {'username': username}
-            if not profile and not username:
-                logger.debug(f"Sem nome para o utilizador {media_user_id}: o XP não é gravado.")
-                return current_xp
-
-            if last_sync_ts:
-                after_date = datetime.fromtimestamp(last_sync_ts, tz=timezone.utc).strftime('%Y-%m-%d')
-            else:
-                # Primeira sincronização: conta todo o histórico disponível no Tautulli,
-                # para que o nível já reflita o uso passado do utilizador.
-                after_date = None
-
-            params = {"user_id": media_user_id}
-            if after_date:
-                params["after"] = after_date
-            history_response = self.api.get_history(**params)
-            history = history_response.get('data', []) if isinstance(history_response, dict) else []
-
-            if not history:
-                # Nada de novo para processar, mas ainda assim marca a sincronização
-                # como feita agora para não ficar sempre a tentar reprocessar o vazio.
-                self.data_manager.set_user_profile(media_user_id, {
-                    **ao_criar,
-                    'xp_last_sync_at': datetime.now(timezone.utc).timestamp(),
-                })
-                return current_xp
-
-            newest_ts = last_sync_ts or 0
-            xp_gained = 0
-            for item in history:
-                item_ts = item.get('date', 0)
-                # Proteção extra contra reprocessar o mesmo item duas vezes, caso a
-                # granularidade do filtro 'after' do Tautulli (por dia, não por segundo)
-                # devolva itens do próprio dia da última sincronização.
-                if last_sync_ts and item_ts <= last_sync_ts:
-                    continue
-
-                duration_minutes = (item.get('duration', 0) or 0) / 60
-                xp_gained += duration_minutes * xp_per_minute
-
-                percent_complete = _safe_int_float(item.get('percent_complete'), default=0)
-                if percent_complete >= completion_threshold:
-                    xp_gained += xp_bonus_completed
-
-                newest_ts = max(newest_ts, item_ts)
-
-            new_total_xp = int(current_xp + xp_gained)
-            current_lifetime = profile.get('lifetime_xp') or 0
-            new_lifetime_xp = int(current_lifetime + xp_gained)
-
-            self.data_manager.set_user_profile(media_user_id, {
-                **ao_criar,
-                'xp': new_total_xp,
-                'lifetime_xp': new_lifetime_xp,
-                'xp_last_sync_at': newest_ts or datetime.now(timezone.utc).timestamp(),
-            })
-
-            # Notifica o próprio utilizador se subiu de nível nesta sincronização.
-            if xp_gained > 0:
-                level_table = normalize_level_table(config.get("XP_LEVEL_TABLE"))
-                old_level = get_level_info(current_xp, level_table)
-                new_level = get_level_info(new_total_xp, level_table)
-                if new_level['level_number'] > old_level['level_number']:
-                    self.data_manager.create_notification(
-                        message=_("Você subiu de nível: %(icon)s %(name)s!", icon=new_level['level_icon'], name=new_level['level_name']),
-                        category='success', link="/statistics", media_user_id=media_user_id
-                    )
-
-            return new_total_xp
-        except RequestException as e:
-            logger.debug(f"Falha ao sincronizar XP para o utilizador {media_user_id} (Tautulli indisponível): {e}")
-            return None
-        except Exception as e:
-            logger.error(f"Erro inesperado ao sincronizar XP para o utilizador {media_user_id}: {e}", exc_info=True)
+            backend = ledger if persistent else compat
+            return backend.sync(self.api, self.data_manager, media_user_id, username, config)
+        except Exception as exc:
+            logger.warning("Sincronização de XP interrompida (%s).", type(exc).__name__)
             return None
 
     def get_season_info(self) -> Optional[Dict[str, Any]]:
-        """
-        Devolve informação sobre o ciclo de reset de XP ("temporada"), ou None se
-        estiver desativado. Não altera nada — é só leitura, seguro de chamar em
-        qualquer sítio.
-
-        O administrador escolhe MESES ESPECÍFICOS (ex: Janeiro e Julho, para um
-        ciclo de 6 em 6 meses). O reset acontece no dia 1 desses meses. Este
-        modelo é mais previsível do que um intervalo corrido, porque as temporadas
-        caem sempre em datas redondas e não "derivam" com o tempo.
-        """
+        from ..data_manager import DataManager
+        from ..xp import seasons
         config = load_or_create_config()
-        if not config.get("XP_RESET_ENABLED", False):
-            return None
-
-        months = config.get("XP_RESET_MONTHS") or []
-        months = sorted({int(m) for m in months if str(m).isdigit() and 1 <= int(m) <= 12})
-        if not months:
-            return None
-
-        now = datetime.now(timezone.utc)
-
-        # Procura o próximo mês de reset (este ano ou no início do próximo).
-        next_month = next((m for m in months if m > now.month), None)
-        if next_month:
-            next_reset = datetime(now.year, next_month, 1, tzinfo=timezone.utc)
-        else:
-            next_reset = datetime(now.year + 1, months[0], 1, tzinfo=timezone.utc)
-
-        return {
-            "enabled": True,
-            "months": months,
-            "next_reset_at": next_reset.isoformat(),
-            "next_reset_display": next_reset.strftime('%d/%m/%Y'),
-            "days_remaining": max(0, (next_reset - now).days),
-            "last_reset_at": config.get("XP_LAST_RESET_AT") or None,
-        }
+        active = seasons.current() if isinstance(self.data_manager, DataManager) and config.get('XP_RESET_ENABLED') else None
+        return seasons.info(config, active)
 
     def reset_season_if_due(self, force: bool = False) -> Dict[str, Any]:
-        """
-        Verifica se hoje é um dia de reset (dia 1 de um dos meses escolhidos pelo
-        administrador) e, em caso afirmativo, repõe o XP de todos a zero.
-
-        O 'lifetime_xp' (XP acumulado de sempre) NUNCA é reposto — só o 'xp' da
-        temporada corrente. Assim o histórico total de cada utilizador é preservado
-        para estatísticas, mesmo com o ranking a recomeçar do zero.
-
-        'force=True' força o reset imediato (botão manual do administrador).
-        """
-        from ...config import save_app_config
-
+        """Regulariza ciclos vencidos ou encerra o atual por decisão administrativa."""
+        from ..data_manager import DataManager
+        from ..xp import compat, seasons
         config = load_or_create_config()
-        now = datetime.now(timezone.utc)
-
-        if not force:
-            if not config.get("XP_RESET_ENABLED", False):
-                return {"success": True, "reset": False, "message": _("Reset periódico desativado.")}
-
-            months = [int(m) for m in (config.get("XP_RESET_MONTHS") or []) if str(m).isdigit()]
-            if now.month not in months:
-                return {"success": True, "reset": False, "message": _("Este mês não é um mês de reset.")}
-
-            # 🛡️ Só no dia 1, e no máximo uma vez por mês: guardamos a marca
-            # "AAAA-MM" do último reset para não zerar o XP repetidamente se o
-            # job correr várias vezes no mesmo dia/mês.
-            if now.day != 1:
-                return {"success": True, "reset": False, "message": _("O reset só ocorre no dia 1 do mês.")}
-
-            if (config.get("XP_LAST_RESET_PERIOD") or "") == now.strftime('%Y-%m'):
-                return {"success": True, "reset": False, "message": _("O reset deste mês já foi efetuado.")}
-
         try:
-            affected = self.data_manager.reset_all_users_xp()
-
-            config["XP_LAST_RESET_AT"] = now.isoformat()
-            config["XP_LAST_RESET_PERIOD"] = now.strftime('%Y-%m')
-            save_app_config(config)
-
-            logger.info(f"[XP] Nova temporada iniciada. XP de {affected} utilizador(es) reposto a zero.")
-            return {
-                "success": True,
-                "reset": True,
-                "affected_users": affected,
-                "message": _("Nova temporada iniciada: o XP de %(count)d usuário(es) foi reposto a zero.", count=affected)
-            }
-        except Exception as e:
-            logger.error(f"[XP] Falha ao repor o XP da temporada: {e}", exc_info=True)
-            return {"success": False, "message": _("Não foi possível reiniciar a temporada de XP.")}
+            if isinstance(self.data_manager, DataManager):
+                return seasons.reset(config, force)
+            return compat.reset(self.data_manager, config, force)
+        except Exception as exc:
+            logger.warning("Falha na temporada de XP (%s).", type(exc).__name__)
+            return dict(success=False, message=_('Não foi possível reiniciar a temporada de XP.'))
 
     def _get_achievement_definitions(self, days: int) -> Dict[str, Any]:
         """Retorna as definições dinâmicas de conquistas baseadas nas configurações atuais."""
@@ -416,6 +265,11 @@ class StatsHandler:
             return []
             
         achievement_definitions = self._get_achievement_definitions(days)
+        if stats.get('permanent_level'):
+            achievement_definitions['permanent'] = dict(
+                title=_('Nível permanente'), icon='🏅', check=lambda data: data['permanent_level'],
+                levels={tier: dict(goal=goal, description=_('Alcance o nível %(n)s.', n=goal))
+                        for tier, goal in [('bronze', 2), ('silver', 5), ('gold', 8)]})
         unlocked_in_db = self.data_manager.get_unlocked_achievements(media_user_id)
         newly_unlocked = []
 
@@ -449,6 +303,9 @@ class StatsHandler:
             # desbloqueada na base de dados), se um admin (ou qualquer outra pessoa)
             # visse a página antes do próprio dono, a notificação era perdida para sempre.
             for ach in newly_unlocked:
+                # A notificação consolidada de nível já cobre esta conquista.
+                if ach['id'].startswith('permanent_'):
+                    continue
                 self.data_manager.create_notification(
                     message=_("Nova conquista desbloqueada: %(title)s (%(level)s)!", title=ach['title'], level=ach['level']), 
                     category='success', link="/statistics", media_user_id=media_user_id
@@ -499,11 +356,11 @@ class StatsHandler:
             # 🎮 Nível/XP: busca em lote (1 única query) os perfis de todos os utilizadores
             # que aparecem no leaderboard, para anexar o ícone/nome do nível ao lado do nome.
             xp_by_user = {}
-            if self.data_manager and user_stats:
+            if self.data_manager and user_stats and load_or_create_config().get('XP_ENABLED', True):
                 level_table = normalize_level_table(load_or_create_config().get("XP_LEVEL_TABLE"))
                 profiles_by_id = self.data_manager.get_user_profiles_by_id(list(user_stats.keys()))
                 for uid, profile in profiles_by_id.items():
-                    xp_by_user[uid] = get_level_info(profile.get('xp', 0), level_table)
+                    xp_by_user[uid] = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
             
             formatted_stats = [
                 {
@@ -640,10 +497,10 @@ class StatsHandler:
             # alcançado e uma estimativa do XP gerado por este ano especificamente
             # (calculado com as mesmas regras da sincronização normal, para bater
             # com o que o utilizador vê na página de estatísticas).
-            if self.data_manager:
+            if self.data_manager and load_or_create_config().get('XP_ENABLED', True):
                 profile = self.data_manager.get_user_profile(media_user_id) or {}
                 level_table = normalize_level_table(config.get("XP_LEVEL_TABLE"))
-                wrapped_data["level_info"] = get_level_info(profile.get('xp', 0), level_table)
+                wrapped_data["level_info"] = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
                 wrapped_data["lifetime_xp"] = profile.get('lifetime_xp') or 0
 
                 xp_per_minute = config.get("XP_PER_MINUTE_WATCHED", 1)
@@ -691,19 +548,22 @@ class StatsHandler:
             history_response = self.api.get_history(after=after_date_str, user_id=media_user_id)
             history = history_response.get('data', [])
 
-            # 🎮 XP/Níveis: sincroniza sempre que as estatísticas são (re)calculadas.
-            # Como esta função já está protegida por 5 minutos de cache a montante
-            # (StatsManager.get_user_watch_details), isto nunca chama a API do
-            # Tautulli mais de uma vez a cada 5 minutos por utilizador, independentemente
-            # de quantas pessoas diferentes vejam a página nesse intervalo.
-            if self.data_manager:
-                self.sync_user_xp(media_user_id, username)
-
             level_info = None
-            if self.data_manager:
+            config = load_or_create_config()
+            if self.data_manager and config.get('XP_ENABLED', True):
+                from flask import has_request_context
+                from ..data_manager import DataManager
+                if has_request_context() and isinstance(self.data_manager, DataManager):
+                    from ..xp.maintenance import request_sync
+                    try:
+                        request_sync(media_user_id, username)
+                    except Exception:
+                        logger.warning("Não foi possível agendar a atualização de XP.")
+                else:
+                    self.sync_user_xp(media_user_id, username)
                 profile = self.data_manager.get_user_profile(media_user_id) or {}
-                level_table = normalize_level_table(load_or_create_config().get("XP_LEVEL_TABLE"))
-                level_info = get_level_info(profile.get('xp', 0), level_table)
+                level_table = normalize_level_table(config.get("XP_LEVEL_TABLE"))
+                level_info = get_level_info(profile.get('lifetime_xp', profile.get('xp', 0)), level_table)
                 level_info['lifetime_xp'] = profile.get('lifetime_xp') or 0
                 level_info['season'] = self.get_season_info()
 
@@ -719,6 +579,8 @@ class StatsHandler:
 
             self._finalize_stats(stats)
             
+            if level_info:
+                stats['permanent_level'] = level_info['level_number']
             stats["achievements"] = self._calculate_achievements(stats, days, media_user_id, username)
             stats["level_info"] = level_info
             

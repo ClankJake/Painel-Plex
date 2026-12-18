@@ -3,6 +3,103 @@
 @tailwind utilities;
 
 @layer components {
+    .xp-group { @apply !p-3 sm:!p-4; }
+    .xp-group > summary { @apply flex items-center min-h-10 gap-3 list-none; }
+    .xp-group > summary::after {
+        content: "";
+        @apply ml-auto mr-2 w-2 h-2 rotate-45 border-b-2 border-r-2 border-gray-500 shrink-0;
+    }
+    .xp-group[open] > summary::after { @apply -rotate-[135deg]; }
+    .xp-switch {
+        @apply relative appearance-none w-11 h-6 shrink-0 rounded-full bg-gray-300 dark:bg-gray-600 checked:bg-indigo-600 dark:checked:bg-indigo-500 cursor-pointer;
+    }
+    .xp-switch::after {
+        content: "";
+        @apply absolute left-0.5 top-0.5 w-5 h-5 rounded-full bg-white motion-safe:transition-transform;
+    }
+    .xp-switch:checked::after { transform:translateX(1.25rem); }
+    .xp-month { @apply rounded-lg border dark:border-gray-600 p-2 text-sm text-center capitalize cursor-pointer; }
+    .xp-month:has(:checked) { @apply bg-indigo-600 border-indigo-600 text-white; }
+    .xp-month:focus-within { @apply ring-2 ring-indigo-400; }
+    .xp-metrics { @apply grid gap-2 grid-cols-2 lg:grid-cols-4; }
+    .xp-table { table-layout:fixed; }
+    .xp-table th { @apply text-xs bg-gray-50 dark:bg-gray-900/50; }
+    .xp-table th:nth-child(6) { width:13%; }
+    .xp-table th:nth-child(7), .xp-table th:last-child { width:17%; }
+    .xp-table th:nth-child(8) { width:10%; }
+    .xp-table.xp-no-season :is(th,td):nth-child(4), .xp-table.xp-no-season :is(th,td):nth-child(5) { display:none; }
+    .xp-event { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.25rem; }
+    .xp-event > .xp-badge { grid-area:1 / 2 / 3 / 3; justify-self:end; }
+    .xp-event-head { display:none; }
+    @container (min-width: 36rem) {
+        .xp-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        .xp-event, .xp-event-head {
+            display:grid; grid-template-columns:minmax(0,1fr) 32% 20%; align-items:center; gap:.5rem;
+        }
+        .xp-event > .xp-badge { grid-area:auto; }
+        .xp-event-head { padding:.75rem 2rem .75rem .75rem; }
+    }
+    @container (min-width: 57rem) {
+        .xp-filters { grid-template-columns:repeat(5,minmax(0,1fr)); }
+    }
+    .xp-table td:first-child { @apply font-semibold; }
+    @container (max-width: 58rem) {
+        .xp-table { display:block; }
+        .xp-table thead { @apply sr-only; }
+        .xp-table tbody { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:.75rem; }
+        .xp-table tr { @apply grid grid-cols-1 p-3 gap-2 rounded-xl border dark:border-gray-600; }
+        .xp-table td { @apply min-w-0 flex justify-between gap-2 text-right items-center p-0; }
+        .xp-table td:first-child { @apply text-left text-base; }
+        .xp-table td:not(:first-child):not(:last-child)::before {
+            content:attr(data-label);
+            @apply text-left text-xs text-gray-600 dark:text-gray-300;
+        }
+    }
+    @container (max-width: 25rem) {
+        .xp-metrics .xp-box { @apply flex-col items-start; }
+        .xp-metrics .xp-box > div { @apply flex-none; }
+    }
+    .xp-hub [data-rows] summary { display:flex; align-items:center; gap:.5rem; }
+    .xp-hub [data-rows] summary > div { flex:1; min-width:0; }
+    .xp-hub [data-rows] summary::after {
+        content:"";
+        @apply w-2 h-2 mr-1 border-b-2 border-r-2 border-gray-500 rotate-45 shrink-0;
+    }
+    .xp-hub [data-rows] details[open] summary::after { @apply -rotate-[135deg]; }
+    /* XP usa os cartões, botões e abas do painel. As colunas respondem à
+       largura disponível, inclusive dentro do cartão de Minha Conta. */
+    .xp-hub, #gam-subtab-content-xp {
+        overflow-wrap: anywhere;
+        container-type: inline-size;
+    }
+    .xp-box {
+        @apply min-w-0 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800 p-4 sm:p-5;
+    }
+    .xp-heading {
+        @apply cursor-pointer font-bold text-base text-gray-900 dark:text-white;
+    }
+    .xp-caption { @apply text-xs text-gray-600 dark:text-gray-300; }
+    .xp-badge { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold; }
+    .xp-input, #gam-subtab-content-xp :is(select,input[type="text"],input[type="number"],input[type="datetime-local"]) {
+        @apply min-w-0 max-w-full p-2 min-h-10 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-600 dark:text-gray-100;
+    }
+    .xp-input { @apply block w-full mt-1; }
+    .xp-button, #gam-subtab-content-xp .btn:not([class*="bg-"]) {
+        @apply min-h-10 px-3 py-2 text-sm bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100 disabled:opacity-50;
+    }
+    :is(.xp-hub,#gam-subtab-content-xp) :focus-visible { @apply outline outline-2 outline-offset-2 outline-indigo-500; }
+    .xp-hub .tab-button { @apply mb-0 px-3 py-3 focus-visible:-outline-offset-2; }
+    .xp-hub .tab-button.active { @apply text-amber-800 dark:text-yellow-400; }
+    .xp-hub [hidden], #gam-subtab-content-xp [hidden] { display: none; }
+    .xp-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); }
+    .xp-cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,20rem),1fr)); }
+    .xp-totals { display: grid; gap: .75rem; grid-template-columns: repeat(3,minmax(0,1fr)); }
+    @container (max-width: 31rem) {
+        .xp-totals { gap: .375rem; }
+        .xp-totals > div { flex-direction: column; text-align: center; padding: .5rem !important; }
+        .xp-totals strong { font-size: .875rem; }
+        .xp-totals p { min-height: 2rem; }
+    }
     /* --- Estilos Globais --- */
     body {
         font-family: 'Inter', sans-serif;

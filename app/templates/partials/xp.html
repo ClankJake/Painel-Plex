@@ -1,0 +1,82 @@
+{% set maintenance = xp_maintenance|default(false) %}
+<section class="xp-hub min-w-0 space-y-4 text-gray-900 dark:text-gray-100 text-sm" aria-label="{{ _('Sistema de XP e Níveis') }}">
+{% if not maintenance %}<div data-personal class="space-y-3"></div>{% endif %}
+<details class="xp-box"
+         id="xp-panel" data-progress="{{ url_for('xp.progress') }}" data-events="{{ url_for('xp.events') }}"
+         data-ranking="{{ url_for('xp.ranking') }}" data-archive="{{ url_for('xp.archive') }}"
+         data-export="{{ url_for('xp.export') if current_user.is_admin() else '' }}"
+         data-detail="{{ _('Saldo detalhado') }}" data-fraction="{{ _('Fração acumulada') }}" data-missing="{{ _('Falta para o próximo ponto') }}"
+         data-hint="{{ _('Mesmo assistindo por poucos segundos, você acumula frações de XP. Elas são somadas automaticamente até completar o próximo ponto.') }}"
+         data-loading="{{ _('Carregando…') }}" data-forced="{{ _('Fechamento forçado. Pendências') }}"
+         data-base="{{ _('XP base') }}" data-bonus="{{ _('Bônus') }}" data-total="{{ _('Total') }}"
+         data-empty="{{ _('Ainda não há atividades neste período.') }}" data-error="{{ _('Não foi possível carregar o XP. Tente novamente.') }}"
+         data-earned="{{ _('Conquistado') }}" data-current="{{ _('Atual') }}" data-next="{{ _('Próximo') }}" data-locked="{{ _('Bloqueado') }}"
+         data-max="{{ _('Nível máximo atingido!') }}" data-days="{{ _('dias restantes') }}" data-estimate="{{ _('Estimativa') }}"
+         data-season="{{ _('Temporada') }}" data-participants="{{ _('participantes') }}" data-sync="{{ _('Última sincronização') }}"
+         data-active="{{ _('Ativa') }}" data-closed="{{ _('Encerrada') }}" data-position="{{ _('Posição') }}"
+         data-end="{{ _('Encerramento') }}" data-life="{{ _('XP vitalício') }}" data-season-xp="{{ _('XP da temporada') }}"
+         data-item="{{ _('Atividade e conteúdo') }}" data-date="{{ _('Data e hora') }}"
+         data-remaining="{{ _('Faltam {xp} XP') }}" data-units="{{ _('Unidades internas') }}" data-limited="{{ _('XP limitado pelas proteções') }}"
+         data-reward="{{ _('Prêmio previsto') }}" data-complete="{{ _('Meta atingida') }}" data-progressing="{{ _('Em andamento') }}"
+         data-you="{{ _('Você') }}" data-retry="{{ _('Tentar novamente') }}" data-goal="{{ _('Meta') }}"
+         data-groups='{{ [_("Diárias"), _("Semanais"), _("Mensais"), _("Sequências de atividade")]|tojson }}'
+         data-missions='{{ [
+            [_("Minutos por dia"),0,_("Assista por {n} minutos hoje.")], [_("Episódios por dia"),0,_("Conclua episódios hoje.")],
+            [_("Filmes por dia"),0,_("Conclua filmes hoje.")], [_("Minutos por semana"),1,_("Assista por {n} minutos nesta semana.")],
+            [_("Filmes por semana"),1,_("Conclua filmes nesta semana.")], [_("Episódios por semana"),1,_("Conclua episódios nesta semana.")],
+            [_("Dias ativos na semana"),1,_("Assista em dias diferentes da semana.")], [_("Temporadas completas no mês"),2,_("Conclua temporadas de séries.")],
+            [_("Filmes por mês"),2,_("Conclua filmes neste mês.")], [_("Dias ativos no mês"),2,_("Assista em dias diferentes do mês.")],
+            [_("Sequência curta"),3,_("Assista por {n} dias seguidos.")], [_("Sequência longa"),3,_("Assista por {n} dias seguidos.")]
+         ]|tojson }}'
+         data-level="{{ _('Nível') }}" data-permanent="{{ _('Nível permanente') }}">
+    <summary class="xp-heading">{{ _('Progresso, extrato e ranking de XP') }}</summary>
+    <div class="mt-3 space-y-4">
+        {% if maintenance %}<div data-personal class="space-y-3"></div>{% endif %}
+        <div role="tablist" aria-label="{{ _('Sistema de XP e Níveis') }}" class="flex overflow-x-auto border-b border-gray-200 dark:border-gray-700">
+            {% for id,label in [('levels',_('Todos os níveis')),('missions',_('Missões')),('events',_('Extrato de XP')),('ranking',_('Ranking de XP')),('archive',_('Temporadas anteriores'))] %}
+            <button type="button" id="xp-tab-{{ id }}" role="tab" aria-selected="false" aria-controls="xp-results" data-view="{{ id }}"
+                    class="tab-button shrink-0 min-h-11 text-sm" {% if id in ('missions','archive') %}hidden{% endif %}>{{ label }}</button>
+            {% endfor %}
+        </div>
+        <div id="xp-results" role="tabpanel" tabindex="0" class="space-y-3">
+        <div data-filters hidden>
+            <div class="xp-filters grid gap-2 items-end">
+                {% for key,label in [('start',_('De')),('end',_('Até'))] %}
+                <label>{{ label }} <input type="date" name="{{ key }}" class="xp-input"></label>
+                {% endfor %}
+                <select name="type" aria-label="{{ _('Atividade') }}" class="xp-input">
+                    {% for id,label in [('',_('Todas')),('opening',_('Saldo anterior à migração')),('play',_('Reprodução')),('ignored',_('Ignorada')),('adjustment',_('Ajuste')),('mission',_('Missão')),('streak',_('Sequência'))] %}
+                    <option value="{{ id }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <select name="source" class="xp-input" aria-label="{{ _('Fonte') }}">
+                    {% for id,label in [('',_('Todas as fontes')),('tautulli','Tautulli'),('plex','Plex'),('jellyfin','Jellyfin'),('reporting','Playback Reporting'),('admin',_('Administrador')),('xp','XP'),('migration',_('Migração'))] %}
+                    <option value="{{ id }}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <select name="season" class="xp-input" aria-label="{{ _('Temporada') }}"><option value="">{{ _('Todas as temporadas') }}</option></select>
+                <div class="flex flex-wrap items-center gap-3 col-span-full">
+                <label class="flex items-center gap-2 min-h-10"><input type="checkbox" name="limited" value="1"> {{ _('Com limitações') }}</label>
+                <label class="flex items-center gap-2 min-h-10"><input type="checkbox" name="bonus" value="1"> {{ _('Com bônus') }}</label>
+
+                <button type="button" class="btn xp-button" data-clear>{{ _('Limpar filtros') }}</button>
+                {% if current_user.is_admin() %}<a data-csv class="btn xp-button" href="#">{{ _('Exportar CSV') }}</a>{% endif %}
+                </div>
+            </div>
+        </div>
+        <select data-period hidden class="xp-input sm:max-w-xs" aria-label="{{ _('Período') }}">
+            {% for id,label in [('day',_('Hoje')),('week',_('Esta semana')),('month',_('Este mês')),('season',_('Temporada')),('lifetime',_('Vitalício'))] %}
+            <option value="{{ id }}">{{ label }}</option>
+            {% endfor %}
+        </select>
+        <div aria-live="polite" class="space-y-2" data-rows></div>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+            <button type="button" class="btn xp-button" data-prev hidden>{{ _('Anterior') }}</button>
+            <span data-page-label hidden>{{ _('Página') }} <span></span></span>
+            <button type="button" class="btn xp-button" data-next-page hidden>{{ _('Próxima') }}</button>
+        </div>
+        </div>
+    </div>
+</details>
+</section>
+<script type="module" src="{{ url_for('static', filename='js/xp.js') }}"></script>

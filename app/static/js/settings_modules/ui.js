@@ -10,7 +10,7 @@ import { i18n, fieldMap } from './config.js';
 import { trackSettings, trackOnlineMedia } from './changes.js';
 import { initSearch } from './navigation.js';
 import { showToast, escapeHTML, fetchAPI } from '../utils.js';
-import { renderLevelEditor, renderResetMonthsGrid, atualizarCamposDeRecompensa } from './gamification.js';
+import { setupXP, renderLevelEditor, renderResetMonthsGrid, atualizarCamposDeRecompensa } from './gamification.js';
 import { loadOnlineMediaSources } from './online_media.js';
 import { carregar as carregarAuditoria } from './audit.js';
 import { carregarSobre } from './about.js';
@@ -31,6 +31,7 @@ export async function loadSettings() {
         if (!config || typeof config.APP_TITLE !== 'string' || !config.SCREEN_PRICES) {
             throw new Error('A resposta do painel está incompleta.');
         }
+        setupXP(config, fieldMap);
         populateForm(config);
         populateTabsSelect();
         syncTabsSelect();

@@ -1,0 +1,3 @@
+# Exclusivo para os testes headless. A imagem do painel usa requirements.txt.
+-r requirements-dev.txt
+playwright==1.56.0

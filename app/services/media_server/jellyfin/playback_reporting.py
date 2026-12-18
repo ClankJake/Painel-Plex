@@ -198,7 +198,7 @@ class JellyfinPlaybackReporting:
         # por uma lista vazia — "este utilizador nunca viu nada".
         mensagem = str(resposta.get('message') or '')
         if mensagem and 'error' in mensagem.lower():
-            logger.warning("O Playback Reporting recusou a consulta: %s", mensagem)
+            logger.warning("O Playback Reporting recusou a consulta.")
             return None
 
         resultados = resposta.get('results')

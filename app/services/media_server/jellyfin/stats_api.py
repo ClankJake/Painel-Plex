@@ -146,6 +146,95 @@ class JellyfinStatsApi:
     # HISTÓRICO
     # =========================================================================
 
+    def xp_source(self):
+        if not self.is_configured:
+            raise ValueError("Jellyfin indisponível")
+        from .plugins import plugin_instalado
+        from .playback_reporting import ID_DO_PLUGIN, NOME_DO_PLUGIN
+        available = plugin_instalado(self._conn, ID_DO_PLUGIN, NOME_DO_PLUGIN,
+                                     'jellyfin_playback_reporting', incerto=None)
+        if available is None:
+            raise ValueError("Não foi possível confirmar o Playback Reporting")
+        return 'reporting' if available else 'jellyfin'
+
+    def xp_libraries(self, rows, folders):
+        """Uma consulta por bloco e pasta só para os itens sem raiz identificável."""
+        def path(value):
+            return (value or '').replace('\\', '/').rstrip('/') + '/'
+
+        roots = [(path(root), str(f['ItemId'])) for f in folders if f.get('ItemId')
+                 for root in f.get('Locations') or [] if root]
+        ids = {str(f['ItemId']) for f in folders if f.get('ItemId')}
+        missing = {}
+        for row in rows:
+            parent = str(row.pop('xp_parent', None) or '')
+            location = path(row.pop('xp_path', None))
+            matches = [(len(root), key) for root, key in roots if location.startswith(root)]
+            if parent in ids:
+                row['section_id'] = parent
+            elif matches:
+                longest = max(size for size, _ in matches)
+                keys = {key for size, key in matches if size == longest}
+                if len(keys) == 1:
+                    row['section_id'] = keys.pop()
+            if not row.get('section_id'):
+                key = chave_de(row['rating_key'])
+                if key and key.isalnum():
+                    missing.setdefault(key, []).append(row)
+        keys = list(missing)
+        for i in range(0, len(keys), 100):
+            block = keys[i:i+100]
+            found = {key: set() for key in block}
+            for folder in sorted(ids):
+                result = self._conn.api.get('/Items', params={
+                    'ParentId': folder, 'Recursive': 'true', 'Ids': ','.join(block),
+                    'IncludeItemTypes': ','.join(TIPOS), 'Limit': len(block),
+                    'EnableImages': 'false', 'EnableUserData': 'false'})
+                if not isinstance(result, dict) or not isinstance(result.get('Items'), list):
+                    raise ValueError('Identificação da biblioteca indisponível')
+                if int(result.get('TotalRecordCount', len(result['Items']))) != len(result['Items']):
+                    raise ValueError('Página de bibliotecas incompleta')
+                for item in result['Items']:
+                    key = chave_de(item['Id'])
+                    if key in found:
+                        found[key].add(folder)
+            for key, matches in found.items():
+                if len(matches) == 1:
+                    folder = matches.pop()
+                    for row in missing[key]:
+                        row['section_id'] = folder
+
+    def xp_page(self, source, user_id, start, length, after=None):
+        if source == 'reporting':
+            plays = self._do_plugin(self._para_data(after), user_id, page=(start, length))
+            if plays is None:
+                raise ValueError("Playback Reporting indisponível")
+            rows = self._traduzir(plays, strict=True)
+            for row in rows:
+                if not row['runtime']:
+                    row['percent_complete'] = 0
+            return {'data': rows}
+        data = self._conn.api.get('/Items', params={
+            'userId': user_id, 'Recursive': 'true', 'IncludeItemTypes': ','.join(TIPOS),
+            'Filters': 'IsPlayed', 'SortBy': 'DatePlayed,SortName', 'SortOrder': 'Descending',
+            'Fields': CAMPOS+',Path,ParentId', 'Limit': length, 'StartIndex': start})
+        rows = []
+        if not isinstance(data['Items'], list) or (len(data['Items']) < length and
+                start + len(data['Items']) < int(data.get('TotalRecordCount', 0))):
+            raise ValueError("Página do Jellyfin incompleta")
+        for item in data['Items']:
+            when = self._data_iso(item['UserData']['LastPlayedDate'])
+            if after and when < self._para_data(after):
+                break
+            if not when or not item.get('RunTimeTicks'):
+                raise ValueError('Item sem data ou duração')
+            rows.append(dict(date=_epoch(when), duration=int(item['RunTimeTicks']) // 10_000_000,
+                             media_type=item['Type'].lower(), title=item.get('Name'), rating_key=item['Id'],
+                             xp_path=item.get('Path'), xp_parent=item.get('ParentId'),
+                             percent_complete=100, estimated=True))
+        return {'data': rows, 'scanned': len(data['Items']), 'recordsFiltered': data.get('TotalRecordCount'),
+                'past_window': len(rows) < len(data['Items'])}
+
     def get_history(self, after: Optional[str] = None, user_id: Optional[Any] = None,
                     start: Optional[int] = None, length: Optional[int] = None,
                     search: str = "", **_ignorado) -> Dict[str, Any]:
@@ -199,7 +288,7 @@ class JellyfinStatsApi:
 
     # --- Fonte 1: o plugin -----------------------------------------------
 
-    def _do_plugin(self, desde: Optional[datetime], user_id: Optional[Any]) -> Optional[List[Dict[str, Any]]]:
+    def _do_plugin(self, desde: Optional[datetime], user_id: Optional[Any], page=None) -> Optional[List[Dict[str, Any]]]:
         """Uma linha por reprodução, com os segundos que foram mesmo vistos."""
         condicoes = [f"ItemType IN ({TIPOS_EM_SQL})"]
 
@@ -212,13 +301,18 @@ class JellyfinStatsApi:
             # e "zero linhas" aqui lê-se como "nunca viu nada".
             condicao = condicao_de_utilizador(user_id)
             if not condicao:
+                if page:
+                    raise ValueError("Identidade inválida")
                 return []
             condicoes.append(condicao)
 
+        ordem = f"DateCreated DESC LIMIT {LIMITE_DE_LINHAS}"
+        if page:
+            ordem = f"DateCreated ASC, rowid ASC LIMIT {int(page[1])} OFFSET {int(page[0])}"
         linhas = self.plugin._consultar(
-            "SELECT DateCreated, UserId, ItemId, ItemType, ItemName, ClientName, DeviceName, PlayDuration "
+            f"SELECT DateCreated, UserId, ItemId, ItemType, ItemName, ClientName, DeviceName, PlayDuration{', rowid' if page else ''} "
             f"FROM PlaybackActivity WHERE {' AND '.join(condicoes)} "
-            f"ORDER BY DateCreated DESC LIMIT {LIMITE_DE_LINHAS}"
+            f"ORDER BY {ordem}"
         )
         if linhas is None:
             return None
@@ -227,10 +321,14 @@ class JellyfinStatsApi:
         for linha in linhas:
             (data, dono, item_id, tipo, nome, cliente, aparelho, segundos) = (list(linha) + [None] * 8)[:8]
             quando = _data_do_plugin(data)
+            if page and (not str(segundos).isdigit() or not quando or not item_id or chave_de(dono) != chave_de(user_id) or segundos is None):
+                raise ValueError("Reprodução incompleta")
             if quando is None:
                 continue
             reproducoes.append({
                 'quando': quando,
+                # O SQLite pode reutilizar rowid ao eliminar o último registro.
+                'history_id': f'{linha[8]}:{item_id}:{data}' if page and len(linha) > 8 and linha[8] else None,
                 'user_id': chave_de(dono),
                 'item_id': str(item_id or ''),
                 'tipo': tipo,
@@ -318,13 +416,13 @@ class JellyfinStatsApi:
         alvo = chave_de(user_id)
         return {alvo: nomes.get(alvo, '')} if alvo else {}
 
-    def _traduzir(self, reproducoes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _traduzir(self, reproducoes: List[Dict[str, Any]], *, strict=False) -> List[Dict[str, Any]]:
         """As reproduções na forma que a agregação do painel consome."""
         if not reproducoes:
             return []
 
-        nomes = self._utilizadores()
-        detalhes = self._detalhes([r['item_id'] for r in reproducoes if not r.get('item')])
+        nomes = {} if strict else self._utilizadores()
+        detalhes = self._detalhes([r['item_id'] for r in reproducoes if not r.get('item')], strict=strict)
 
         linhas = []
         for reproducao in reproducoes:
@@ -335,6 +433,9 @@ class JellyfinStatsApi:
             linhas.append({
                 'date': _epoch(reproducao['quando']),
                 'duration': reproducao['segundos'],
+                **({'runtime': duracao_item, 'started': reproducao['quando'].isoformat(),
+                    'xp_path': item.get('Path'), 'xp_parent': item.get('ParentId'),
+                    'history_id': reproducao.get('history_id')} if strict else {}),
                 'media_type': 'episode' if episodio else 'movie',
                 'title': item.get('Name') or self._titulo_gravado(reproducao),
                 'grandparent_title': item.get('SeriesName') or '',
@@ -370,7 +471,7 @@ class JellyfinStatsApi:
             return texto.split(' - ', 1)[0]
         return texto
 
-    def _detalhes(self, ids: List[str], campos: str = CAMPOS) -> Dict[str, Dict[str, Any]]:
+    def _detalhes(self, ids: List[str], campos: str = CAMPOS, *, strict=False) -> Dict[str, Dict[str, Any]]:
         """Os metadados dos itens, numa chamada só.
 
         O plugin guarda o id e pouco mais: os géneros, o ano e a capa vêm daqui.
@@ -387,11 +488,15 @@ class JellyfinStatsApi:
         for bloco in (unicos[i:i + 200] for i in range(0, len(unicos), 200)):
             try:
                 resposta = self._conn.api.get('/Items', params={
-                    'ids': bloco, 'Fields': campos, 'Recursive': 'true',
+                    'ids': bloco, 'Fields': campos+',Path,ParentId' if strict else campos, 'Recursive': 'true',
                 }) or {}
             except Exception as e:
+                if strict:
+                    raise
                 logger.debug(f"Não foi possível obter os metadados de {len(bloco)} itens: {describe(e)}")
                 continue
+            if strict and not isinstance(resposta.get('Items'), list):
+                raise ValueError('Metadados incompletos')
             for item in (resposta.get('Items') or []):
                 detalhes[str(item.get('Id'))] = item
         return detalhes

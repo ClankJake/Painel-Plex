@@ -687,6 +687,92 @@ class ExclusaoDePerfil(db.Model):
     excluido_em = db.Column(db.DateTime, nullable=False)
 
 
+class XPAccount(db.Model):
+    """Estado incremental. Os saldos inteiros continuam no perfil."""
+    __tablename__ = 'xp_accounts'
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    remainder = db.Column(db.BigInteger, nullable=False, default=0)
+    lifetime_remainder = db.Column(db.BigInteger, nullable=False, default=0)
+    source = db.Column(db.String(32))
+    cutoff = db.Column(db.Float)
+    synced_at = db.Column(db.DateTime)
+    missions_through = db.Column(db.DateTime)
+    failure = db.Column(db.String(80))
+
+
+class XPEvent(db.Model):
+    """Valores em unidades inteiras de 1/60.000.000 XP."""
+    __tablename__ = 'xp_events'
+    id = db.Column(db.Integer, primary_key=True)
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), nullable=False)
+    source = db.Column(db.String(32), nullable=False)
+    event_id = db.Column(db.String(96), nullable=False)
+    event_type = db.Column(db.String(24), nullable=False)
+    rating_key = db.Column(db.String(128))
+    title = db.Column(db.String(240))
+    media_type = db.Column(db.String(24))
+    watch_seconds = db.Column(db.Integer, nullable=False, default=0)
+    completed = db.Column(db.Boolean, nullable=False, default=False)
+    estimated = db.Column(db.Boolean, nullable=False, default=False)
+    base_units = db.Column(db.BigInteger, nullable=False, default=0)
+    bonus_units = db.Column(db.BigInteger, nullable=False, default=0)
+    total_units = db.Column(db.BigInteger, nullable=False)
+    season_units = db.Column(db.BigInteger, nullable=False)
+    season_id = db.Column(db.Integer)
+    occurred_at = db.Column(db.DateTime, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
+    rule_version = db.Column(db.String(64), nullable=False)
+    reason = db.Column(db.String(300))
+    details = db.Column(db.JSON)
+    __table_args__ = (
+        db.UniqueConstraint('media_user_id', 'event_id', name='uq_xp_event'),
+        db.Index('ix_xp_user_date', 'media_user_id', 'occurred_at'),
+        db.Index('ix_xp_user_item', 'media_user_id', 'rating_key', 'occurred_at'),
+        db.Index('ix_xp_season_date', 'season_id', 'occurred_at'),
+        db.Index('ix_xp_date', 'occurred_at'),
+    )
+
+
+class XPSeason(db.Model):
+    __tablename__ = 'xp_seasons'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    start_date = db.Column(db.DateTime, nullable=False, unique=True)
+    end_date = db.Column(db.DateTime)
+    status = db.Column(db.String(16), nullable=False)
+    # Nulo nas encerradas. UNIQUE impede duas temporadas abertas.
+    active = db.Column(db.Integer, unique=True)
+    created_at = db.Column(db.DateTime, default=agora_utc, nullable=False)
+    closed_at = db.Column(db.DateTime)
+    final_sync_at = db.Column(db.DateTime)
+    forced_pending = db.Column(db.Integer)
+    closing_levels = db.Column(db.JSON)
+    participants = db.Column(db.Integer, default=0, nullable=False)
+    rewards_processed = db.Column(db.Boolean, default=False, nullable=False)
+
+
+class XPClosingSync(db.Model):
+    """Uma linha por perfil ainda não conferido. A reserva expira após uma interrupção."""
+    __tablename__ = 'xp_closing_sync'
+    season_id = db.Column(db.Integer, db.ForeignKey('xp_seasons.id'), primary_key=True)
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id',
+                              onupdate='CASCADE', ondelete='CASCADE'), primary_key=True)
+    next_attempt = db.Column(db.DateTime, nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    failure = db.Column(db.String(80))
+    __table_args__ = (db.Index('ix_xp_closing_due', 'next_attempt', 'season_id'),)
+
+
+class XPResult(db.Model):
+    __tablename__ = 'xp_results'
+    season_id = db.Column(db.Integer, db.ForeignKey('xp_seasons.id'), primary_key=True)
+    media_user_id = db.Column(UserId(), primary_key=True)
+    position = db.Column(db.Integer, nullable=False)
+    units = db.Column(db.BigInteger, nullable=False)
+    level = db.Column(db.JSON, nullable=False)
+    rewards = db.Column(db.JSON)
+    __table_args__ = (db.UniqueConstraint('season_id', 'position', name='uq_xp_position'),)
+
 class EntregaBoletim(db.Model):
     """Uma tentativa por edição e destino. Não guardar telefone, URL ou corpo do provedor."""
     __tablename__ = 'entregas_boletim'
@@ -695,3 +781,32 @@ class EntregaBoletim(db.Model):
     destino = db.Column(db.String(64), primary_key=True)
     estado = db.Column(db.String(12), nullable=False)
     criado_em = db.Column(db.DateTime, nullable=False, default=agora_utc)
+
+
+class XPSyncStatus(db.Model):
+    """Última tentativa por perfil, independente do marcador de crédito."""
+    __tablename__ = 'xp_sync_status'
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', onupdate='CASCADE', ondelete='CASCADE'), primary_key=True)
+    token = db.Column(db.String(32), nullable=False)
+    attempted_at = db.Column(db.DateTime, nullable=False)
+    state = db.Column(db.String(24), nullable=False, index=True)
+    source = db.Column(db.String(32))
+    code = db.Column(db.String(40))
+    failures = db.Column(db.Integer, nullable=False, default=0)
+    counters = db.Column(db.JSON)
+
+
+class XPDelivery(db.Model):
+    """O identificador combina evento, usuário e canal. Não persiste destinos."""
+    __tablename__ = 'xp_deliveries'
+    id = db.Column(db.String(64), primary_key=True)
+    media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', onupdate='CASCADE', ondelete='CASCADE'), nullable=False)
+    task_id = db.Column(db.String(36), nullable=False, index=True)
+    kind = db.Column(db.String(20), nullable=False)
+    channel = db.Column(db.String(16), nullable=False)
+    status = db.Column(db.String(16), nullable=False, default='pending')
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    last_attempt = db.Column(db.DateTime)
+    next_attempt = db.Column(db.DateTime)
+    message = db.Column(db.Text)
+    __table_args__ = (db.Index('ix_xp_delivery_due', 'status', 'next_attempt'),)

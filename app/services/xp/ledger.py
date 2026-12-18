@@ -1,0 +1,237 @@
+"""Escrita serializada. Chamadas externas ficam fora da transação."""
+import json
+import logging
+from decimal import Decimal
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
+
+from ... import extensions
+from ...models import XPAccount, XPEvent, UserProfile, ExclusaoDePerfil, agora_utc
+from ..data_manager import tipo_de_servidor_configurado
+from . import UNIT, seasons, closing
+from ...models import XPSeason
+from .diagnostics import Attempt, CACHE
+from .history import history, digest
+from .mission_rules import Policies
+from .rules import Rules
+
+log = logging.getLogger(__name__)
+
+
+@contextmanager
+def transaction():
+    with Session(extensions.db.engine, expire_on_commit=False) as session, session.begin():
+        # SQLite não implementa SELECT FOR UPDATE. Reserve a escrita ANTES
+        # de ler o saldo, inclusive em outro processo do Gunicorn.
+        if session.bind.dialect.name == 'sqlite':
+            session.connection().exec_driver_sql('BEGIN IMMEDIATE')
+        else:
+            session.execute(select(UserProfile.media_user_id).order_by(
+                UserProfile.media_user_id).limit(1).with_for_update())
+        yield session
+
+
+def account(session, profile, now):
+    uid = profile.media_user_id
+    state = session.get(XPAccount, uid)
+    if state is None:
+        state = XPAccount(media_user_id=uid, remainder=0, lifetime_remainder=0,
+                          cutoff=profile.xp_last_sync_at)
+        session.add(state)
+        if profile.xp or profile.lifetime_xp:
+            state.cutoff = state.cutoff or now.replace(tzinfo=timezone.utc).timestamp()
+            session.add(XPEvent(media_user_id=uid, source='migration', event_id='opening',
+                                event_type='opening', total_units=profile.lifetime_xp * UNIT,
+                                season_id=session.scalar(select(XPSeason.id).where(XPSeason.active == 1)),
+                                season_units=profile.xp * UNIT, occurred_at=now, rule_version='legacy'))
+        session.flush()
+    return state
+
+
+def credit(profile, state, total, seasonal):
+    lifetime = profile.lifetime_xp * UNIT + state.lifetime_remainder + total
+    current = profile.xp * UNIT + state.remainder + seasonal
+    if min(current, lifetime) < 0 or max(current, lifetime) >= 2**63:
+        raise ValueError('Saldo fora do intervalo')
+    profile.lifetime_xp, state.lifetime_remainder = divmod(lifetime, UNIT)
+    profile.xp, state.remainder = divmod(current, UNIT)
+
+
+def invalidate():
+    extensions.db.session.expire_all()
+    try:
+        extensions.cache.delete(CACHE)
+        if extensions.stats_manager:
+            cache = extensions.cache
+            cache.delete_memoized(extensions.stats_manager.get_user_watch_details)
+            cache.delete_memoized(extensions.stats_manager.get_watch_stats)
+    except Exception:
+        log.warning('Não foi possível invalidar o cache de XP.')
+
+
+def without_legacy_duplicates(session, uid, batch, report):
+    # As chaves antigas eram hashes que incluíam o nome editável do aparelho.
+    # Na ausência de historyKey, reconheça coincidências antigas sem reescrever
+    # o extrato. O índice por usuário e data restringe a consulta a este lote.
+    times = {at for at, key, _ in batch if key.startswith('plex-')}
+    if not times:
+        return batch
+    e = XPEvent
+    old = set(session.execute(select(e.occurred_at, e.rating_key, e.media_type).where(
+        e.media_user_id == uid, e.source == 'plex', e.occurred_at.in_(times),
+        ~e.event_id.startswith('plex-'))))
+    kept = [row for row in batch if not (row[1].startswith('plex-') and
+            (row[0], row[2]['rating_key'], row[2]['media_type']) in old)]
+    report.counts['duplicates'] += len(batch) - len(kept)
+    return kept
+
+
+def apply(session, profile, state, source, cursor, config, now, manifests, report):
+    uid = profile.media_user_id
+    active, _closed = seasons.reconcile(session, config, max(agora_utc(), now, state.synced_at or now))
+    custom = config.get('XP_RESET_ENABLED') and config.get('XP_SEASON_MODE') in ('manual', 'custom')
+    past = session.scalars(select(XPSeason).where(XPSeason.status.in_(['closing', 'closed']))).all()
+    last = profile.xp_last_sync_at or 0
+    if state.source and state.source != source:
+        previous = state.synced_at.replace(tzinfo=timezone.utc).timestamp() if state.synced_at else 0
+        state.cutoff = max(last, previous, state.cutoff or 0)
+    state.source = source
+    version = digest({k: v for k, v in config.items() if k.startswith('XP_')})
+    from .collections import Collections
+    rules = Rules(session, profile, config)
+    before = (profile.lifetime_xp, profile.xp)
+    policies = Policies(config)
+    touched = None
+    while batch := cursor.fetchmany(400):
+        known = set(session.scalars(select(XPEvent.event_id).where(
+            XPEvent.media_user_id == uid, XPEvent.event_id.in_([r[1] for r in batch]))))
+        report.counts['duplicates'] += len(known)
+        events = []
+        batch = [(datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None), key, json.loads(raw))
+                 for ts, key, raw in batch if key not in known and ts > (state.cutoff or 0)]
+        if source == "plex" and batch:
+            batch = without_legacy_duplicates(session, uid, batch, report)
+        if not batch:
+            continue
+        rules.prepare(batch)
+        rules.collections = Collections(session, uid, manifests)
+        for at, key, item in batch:
+            ts = float(item['date'])
+            if ts > now.replace(tzinfo=timezone.utc).timestamp():
+                raise ValueError('Data futura')
+            last = max(last, ts)
+            seconds, completed, base, bonus, reason, details = rules.evaluate(item, at)
+            report.counts['new'] += 1
+            report.counts['ignored'] += int(bool(reason))
+            if reason == 'removed' or not (item.get('title') and item.get('media_type')):
+                report.counts['missing'] += 1
+                report.warning = 'metadata'
+                details['missing'] = True
+            if reason == 'library_unknown':
+                report.warning = 'library'
+            policy = policies.at(ts)
+            if policy and not reason and not item.get('estimated'):
+                details['missions'] = True
+                # Mudanças futuras do percentual não reclassificam a missão.
+                eligible = max(1, details['original_seconds'], details['eligible_seconds'])
+                details['mission_completed'] = (Decimal(str(item.get('percent_complete') or 0)) * seconds
+                                                >= policy['XP_COMPLETION_THRESHOLD_PERCENT'] * eligible)
+                touched = min(touched or at, at)
+            total = base + bonus
+            season = seasons.season_at(at, active, past)
+            current = season is active and (active is not None or not custom)
+            credit(profile, state, total, total if current else 0)
+            events.append(dict(media_user_id=uid, event_id=key, source=source,
+                               event_type='ignored' if reason else 'play', reason=reason, details=details,
+                               occurred_at=at, created_at=now,
+                               rating_key=str(item.get('rating_key') or '')[:128],
+                               title=str(item.get('title') or '')[:240],
+                               media_type=str(item.get('media_type') or '')[:24],
+                               estimated=bool(item.get('estimated')), completed=completed,
+                               watch_seconds=seconds, base_units=base, bonus_units=bonus,
+                               total_units=total, season_units=total if current or (season and season.status == "closing") else 0,
+                               season_id=season.id if season else None, rule_version=version))
+        if events:
+            session.execute(insert(XPEvent.__table__), events)
+    if config.get('XP_MISSIONS') or config.get('XP_MISSION_HISTORY'):
+        from .missions import award
+        award(session, profile, state, config, now, active, touched, policies, past)
+    if state.synced_at or profile.xp_last_sync_at:
+        from .notices import levels
+        levels(session, config, profile, before, active)
+    state.synced_at, state.failure = max(state.synced_at or now, now), None
+    profile.xp_last_sync_at = max(last, now.replace(tzinfo=timezone.utc).timestamp())
+
+
+def sync(api, manager, uid, username, config):
+    uid = str(uid)
+    now = agora_utc()
+    report = Attempt(uid, now, config)
+    try:
+        with transaction() as s:
+            report.begin(s)
+        return _sync(api, uid, username, config, now, report)
+    except Exception as exc:
+        try:
+            with transaction() as s:
+                report.finish(s, exc)
+        except Exception:
+            log.warning('Não foi possível registrar a falha de XP.')
+        raise
+    finally:
+        extensions.db.session.expire_all()
+        try:
+            extensions.cache.delete(CACHE)
+        except Exception:
+            log.warning('Falha ao invalidar o monitor de XP.')
+
+
+def _sync(api, uid, username, config, now, report):
+    with Session(extensions.db.engine) as read:
+        profile = read.get(UserProfile, uid)
+        if profile and profile.media_server_type and config.get('MEDIA_SERVER_TYPE') and (
+                profile.media_server_type.lower() != config['MEDIA_SERVER_TYPE'].lower()):
+            with transaction() as s:
+                report.finish(s, ValueError('Usuário de outro servidor'))
+            return None
+        if not profile and (not username or read.get(ExclusaoDePerfil, uid)):
+            return None
+        last = profile.xp_last_sync_at if profile else None
+        if profile and not last and (profile.xp or profile.lifetime_xp):
+            # Um saldo sem marcador pode ser anterior à migração ou
+            # um ajuste feito antes de a pessoa assistir pela primeira vez.
+            existing = read.get(XPAccount, uid)
+            last = existing.cutoff if existing else now.replace(tzinfo=timezone.utc).timestamp()
+        checks = closing.due(read, uid, now)
+        existed = bool(profile)
+    since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
+    if checks:
+        since = min(since, min(start.replace(tzinfo=timezone.utc).timestamp() for _, start, _ in checks))
+    with history(api, uid, since, config, report) as (source, cursor, manifests, pending), transaction() as session:
+        profile = session.get(UserProfile, uid)
+        if not profile:
+            if existed or session.get(ExclusaoDePerfil, uid):
+                return None
+            profile = UserProfile(media_user_id=uid, username=username,
+                                  media_server_type=tipo_de_servidor_configurado())
+            session.add(profile)
+            session.flush()
+        state = account(session, profile, now)
+        if state.synced_at and state.synced_at > now and state.source != source:
+            report.finish(session)
+            return profile.xp
+        previous = profile.xp, profile.lifetime_xp
+        before = profile.lifetime_xp * UNIT + state.lifetime_remainder
+        apply(session, profile, state, source, cursor, config, now, manifests, report)
+        report.counts['units'] = profile.lifetime_xp * UNIT + state.lifetime_remainder - before
+        report.finish(session)
+        closing.confirm(session, uid, checks, pending)
+        if pending and state.synced_at == now:
+            profile.xp_last_sync_at = min(profile.xp_last_sync_at, pending)
+    if not existed or previous != (profile.xp, profile.lifetime_xp):
+        invalidate()
+    else:
+        extensions.db.session.expire_all()
+    return profile.xp

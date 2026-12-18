@@ -673,6 +673,35 @@ def recommendations_warmup_job():
         )
 
 
+@single_instance_job('xp_notices')
+def xp_notices():
+    with _app.test_request_context('/'):
+        from .services.xp.notices import deliver
+        deliver()
+
+
+@single_instance_job('xp_tasks')
+def xp_tasks():
+    with _app.app_context():
+        from .services.xp.maintenance import run_task
+        run_task()
+
+
+@single_instance_job('xp_closing')
+def xp_closing():
+    from . import extensions
+    from .services.xp.closing import process
+    with _app.app_context():
+        process(load_or_create_config(), extensions.stats_manager.stats.sync_user_xp)
+
+
+@single_instance_job('xp_calendar')
+def xp_calendar():
+    with _app.app_context():
+        from .services.xp.seasons import reset
+        reset(load_or_create_config())
+
+
 @single_instance_job('sync_xp_job')
 def sync_xp_job():
     """
@@ -697,18 +726,30 @@ def sync_xp_job():
             logger.debug("[XP] Sem estatísticas disponíveis: nada a sincronizar.")
             return
 
-        profiles = extensions.data_manager.get_all_user_profiles()
-        for profile in profiles:
-            media_user_id = profile.get('media_user_id')
-            username = profile.get('username')
-            if not media_user_id or not username:
-                continue
-            # 🛡️ ISOLAMENTO DE FALHA: um utilizador com histórico problemático no
-            # Tautulli não pode impedir a sincronização dos demais.
-            _execute_with_retry(
-                action=lambda pid=media_user_id, u=username: extensions.stats_manager.stats.sync_user_xp(pid, u),
-                description=f"sincronizar XP para '{username}'"
-            )
+        import json
+        from .models import agora_utc
+        if not load_or_create_config().get('XP_ENABLED', True):
+            return
+        manager = extensions.data_manager
+        profiles = manager.get_all_user_profiles()
+        task = manager.create_task('xp_batch', {})
+        job = extensions.scheduler.get_job('sync_xp_job') if extensions.scheduler else None
+        upcoming = getattr(job, 'next_run_time', None)
+        info = dict(failed=0, next=upcoming.isoformat() if upcoming else None)
+        manager.update_task(task['id'], dict(status='running', started_at=agora_utc(),
+            progress_total=len(profiles), result=json.dumps(info)))
+        for i, profile in enumerate(profiles, 1):
+            uid, name = profile.get('media_user_id'), profile.get('username')
+            try:
+                if not uid or not name or extensions.stats_manager.stats.sync_user_xp(uid, name) is None:
+                    info['failed'] += 1
+            except Exception as error:
+                logger.warning('Falha individual no lote de XP (%s).', type(error).__name__)
+                info['failed'] += 1
+            if i % 5 == 0:
+                manager.update_task(task['id'], dict(progress_current=i, result=json.dumps(info)))
+        manager.update_task(task['id'], dict(progress_current=len(profiles), completed_at=agora_utc(),
+            status='failed' if info['failed'] else 'completed', result=json.dumps(info)))
 
         try:
             result = extensions.stats_manager.reset_season_if_due()
@@ -721,6 +762,12 @@ def sync_xp_job():
 # ==========================================
 # INICIALIZAÇÃO DO SCHEDULER (MASTER)
 # ==========================================
+
+def xp_trigger(config, tz):
+    from apscheduler.triggers.interval import IntervalTrigger
+    hours = config.get('XP_SYNC_HOURS', 24)
+    return CronTrigger(hour=4, minute=30, timezone=tz) if hours == 24 else IntervalTrigger(hours=hours, timezone=tz)
+
 
 def setup_scheduler(app):
     """Configura e inicia o agendador com as tarefas recorrentes da aplicação."""
@@ -740,8 +787,17 @@ def setup_scheduler(app):
         return 
 
     from . import extensions
+    from sqlalchemy import inspect
+    with app.app_context():
+        schema = inspect(db.engine)
+        missing = set(db.metadata.tables) - set(schema.get_table_names())
+        # Uma revisão incremental também pode acrescentar só colunas de XP.
+        if missing or any(set(table.columns.keys()) - {c['name'] for c in schema.get_columns(name)}
+                          for name, table in db.metadata.tables.items() if name.startswith('xp_')):
+            raise RuntimeError("Esquema incompleto. Execute flask db upgrade antes de iniciar o agendador.")
+
     config = load_or_create_config()
-    
+
     tz_str = get_app_timezone()
     logger.info(f"O agendador iniciará no fuso horário: {tz_str}")
 
@@ -807,13 +863,23 @@ def setup_scheduler(app):
         replace_existing=True, misfire_grace_time=3600
     )
 
+    extensions.scheduler.add_job(id='xp_notices', func=xp_notices, trigger='interval',
+                                 seconds=15, replace_existing=True, coalesce=True)
+    extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',
+                                 seconds=10, replace_existing=True, coalesce=True)
+    extensions.scheduler.add_job(id='xp_closing', func=xp_closing, trigger='interval',
+                                 seconds=30, replace_existing=True, coalesce=True, misfire_grace_time=300)
+    extensions.scheduler.add_job(id='xp_calendar', func=xp_calendar, trigger='interval',
+                                 minutes=15, misfire_grace_time=900, max_instances=1,
+                                 replace_existing=True, coalesce=True)
+
     # Sincronização de XP/Nível: roda todos os dias de madrugada, atualizando o
     # progresso de todos os utilizadores (mesmo os que não visitam a página de
     # estatísticas com frequência). É sempre ativa (sem toggle próprio) porque
     # faz parte do núcleo do sistema de gamificação, junto às conquistas.
     extensions.scheduler.add_job(
         id='sync_xp_job', func=sync_xp_job,
-        trigger=CronTrigger(hour=4, minute=30, timezone=tz_str),
+        trigger=xp_trigger(config, tz_str),
         replace_existing=True, misfire_grace_time=3600
     )
 
@@ -854,5 +920,11 @@ def setup_scheduler(app):
     )
 
     if not extensions.scheduler.running:
+        # O dono do lock reconcilia o calendário antes de liberar a fila.
+        # next_run_time=agora podia vencer no próprio registro dos jobs.
+        try:
+            xp_calendar()
+        except Exception:
+            logger.exception("Calendário de XP pendente. O agendador tentará novamente.")
         extensions.scheduler.start()
         logger.info(f"Agendador de tarefas iniciado com PID: {os.getpid()}")

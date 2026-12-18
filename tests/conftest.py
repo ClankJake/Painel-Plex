@@ -361,3 +361,15 @@ class FakeDataManager:
 def fake_data_manager():
     """Fábrica do DataManager falso (ver `FakeDataManager`)."""
     return FakeDataManager
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    result = (yield).get_result()
+    if result.failed and getattr(item, 'xp_page', None) and not item.xp_page.is_closed():
+        # Apenas páginas de XP com respostas locais, sem cookies do navegador do usuário.
+        from pathlib import Path
+        folder = Path('xp-browser-failures')
+        folder.mkdir(exist_ok=True)
+        item.xp_page.screenshot(path=folder / (item.name+'.png'))
+        item.xp_page.context.tracing.stop(path=folder / (item.name+'.zip'))

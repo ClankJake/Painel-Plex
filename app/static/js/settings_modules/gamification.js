@@ -5,12 +5,9 @@
 // e a grade de seleção dos meses de reset periódico.
 
 import { i18n } from './config.js';
-import { setButtonLoading, restoreButton } from '../utils.js';
-
-const MONTH_NAMES_PT = [
-    'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
-    'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'
-];
+import {progress, badge} from '../xp_ui.js';
+import {setupMonitor} from './xp_monitor.js';
+import { setButtonLoading, restoreButton, fetchAPI, showToast, formatarDataHora } from '../utils.js';
 
 // Nível padrão de segurança, usado apenas se o editor ficar vazio
 // (nunca deixamos o admin salvar uma lista de níveis totalmente vazia).
@@ -62,15 +59,15 @@ function createLevelRow(level, index, isOnly) {
 
     row.innerHTML = `
         <span class="text-xs font-mono text-gray-400 w-6 text-center flex-shrink-0" data-role="level-number">${index + 1}</span>
-        <input type="text" data-role="icon" maxlength="4"
+        <input type="text" data-role="icon" maxlength="16" aria-label="${i18n.xpIcon}"
             class="w-14 text-center p-2 text-lg rounded-lg border border-gray-300 bg-white dark:bg-gray-900/50 dark:border-gray-600 flex-shrink-0">
-        <input type="text" data-role="name" placeholder="${i18n.levelName || 'Nome do nível'}"
-            class="flex-1 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white">
+        <input type="text" data-role="name" aria-label="${i18n.levelName}" maxlength="80" placeholder="${i18n.levelName || 'Nome do nível'}"
+            class="min-w-0 flex-1 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white">
         <div class="flex items-center gap-1 flex-shrink-0">
-            <input type="number" data-role="threshold" value="${level.threshold || 0}" min="0" ${isFirst ? 'disabled' : ''}
+            <input type="number" data-role="threshold" aria-label="XP"  min="0" ${isFirst ? 'disabled' : ''}
                 title="${isFirst ? (i18n.firstLevelAlwaysZero || 'O primeiro nível começa sempre em 0 XP') : ''}"
                 class="w-24 p-2 text-sm rounded-lg border border-gray-300 bg-white text-gray-900 dark:bg-gray-900/50 dark:border-gray-600 dark:text-white ${isFirst ? 'opacity-50 cursor-not-allowed' : ''}">
-            <span class="text-xs text-gray-400">XP</span>
+            <span class="text-xs text-gray-500 dark:text-gray-300 shrink-0 whitespace-nowrap">XP</span>
         </div>
         <button type="button" data-role="delete" ${isOnly ? 'disabled' : ''} title="${i18n.removeLevel || 'Remover nível'}"
             class="p-2 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex-shrink-0 ${isOnly ? 'opacity-30 cursor-not-allowed' : ''}">
@@ -78,13 +75,14 @@ function createLevelRow(level, index, isOnly) {
         </button>
     `;
 
+    row.querySelector('[data-role="threshold"]').value = level.threshold || 0;
     row.querySelector('[data-role="icon"]').value = level.icon || '🎬';
     row.querySelector('[data-role="name"]').value = level.name || '';
     row.querySelector('[data-role="delete"]')?.addEventListener('click', () => {
-        const container = document.getElementById('xp-level-editor-rows');
+        const container = row.parentElement;
         if (container && container.children.length > 1) {
             row.remove();
-            renumberLevelRows();
+            renumberLevelRows(container);
             container.dispatchEvent(new Event('change', { bubbles: true }));
         }
     });
@@ -92,8 +90,7 @@ function createLevelRow(level, index, isOnly) {
     return row;
 }
 
-function renumberLevelRows() {
-    const container = document.getElementById('xp-level-editor-rows');
+function renumberLevelRows(container) {
     if (!container) return;
     const rows = Array.from(container.children);
     rows.forEach((row, index) => {
@@ -112,8 +109,8 @@ function renumberLevelRows() {
     });
 }
 
-export function renderLevelEditor(levels) {
-    const container = document.getElementById('xp-level-editor-rows');
+export function renderLevelEditor(levels, seasonal = false) {
+    const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
     if (!container) return;
     container.innerHTML = '';
 
@@ -122,63 +119,39 @@ export function renderLevelEditor(levels) {
     const sorted = [...safeLevels].sort((a, b) => (a.threshold || 0) - (b.threshold || 0));
 
     sorted.forEach((level, index) => {
-        container.appendChild(createLevelRow(level, index, sorted.length === 1));
+        const row = createLevelRow(level, index, sorted.length === 1);
+        if (seasonal) row.classList.replace('xp-level-row', 'season-level-row');
+        container.appendChild(row);
     });
 }
 
-export function addLevelRow() {
-    const container = document.getElementById('xp-level-editor-rows');
+export function addLevelRow(seasonal = false) {
+    const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
     if (!container) return;
     const rowCount = container.children.length;
     // Sugere um XP maior que o último nível, para facilitar o preenchimento.
-    const lastThresholdInput = container.querySelector('.xp-level-row:last-child [data-role="threshold"]');
-    const suggestedThreshold = lastThresholdInput ? (parseInt(lastThresholdInput.value, 10) || 0) + 1000 : 1000;
+    const lastThresholdInput = container.querySelector(':scope > div:last-child [data-role="threshold"]');
+    const suggestedThreshold = lastThresholdInput ? (Number(lastThresholdInput.value) || 0) + 1000 : 1000;
 
     container.appendChild(createLevelRow(
-        { threshold: suggestedThreshold, name: '', icon: '⭐' },
+        { threshold: suggestedThreshold, name: (i18n.level || 'Nível') + ' ' + (rowCount+1), icon: '⭐' },
         rowCount,
         false
     ));
-    renumberLevelRows();
+    if (seasonal === true) container.lastElementChild.classList.replace('xp-level-row', 'season-level-row');
+    renumberLevelRows(container);
     container.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-export function collectLevelsFromEditor() {
-    const container = document.getElementById('xp-level-editor-rows');
-    const msgEl = document.getElementById('xp-level-validation-msg');
-    if (!container) return [FALLBACK_LEVEL];
-
-    const rows = Array.from(container.children);
-    let levels = rows.map(row => ({
-        threshold: parseInt(row.querySelector('[data-role="threshold"]').value, 10) || 0,
-        name: (row.querySelector('[data-role="name"]').value || '').trim() || (i18n.unnamedLevel || 'Nível sem nome'),
-        icon: (row.querySelector('[data-role="icon"]').value || '⭐').trim() || '⭐'
-    }));
-
-    // Nunca deixa a lista vazia, e o primeiro nível é sempre fixado em 0 XP.
-    if (levels.length === 0) levels = [FALLBACK_LEVEL];
-    levels.sort((a, b) => a.threshold - b.threshold);
-    levels[0].threshold = 0;
-
-    // Remove XPs duplicados (mantém o primeiro), para não gerar níveis ambíguos.
-    const seenThresholds = new Set();
-    const deduped = [];
-    for (const lvl of levels) {
-        if (seenThresholds.has(lvl.threshold)) continue;
-        seenThresholds.add(lvl.threshold);
-        deduped.push(lvl);
-    }
-
-    if (msgEl) {
-        if (deduped.length < levels.length) {
-            msgEl.textContent = i18n.duplicateLevelXpWarning || 'Níveis com o mesmo XP mínimo foram combinados automaticamente.';
-            msgEl.classList.remove('hidden');
-        } else {
-            msgEl.classList.add('hidden');
-        }
-    }
-
-    return deduped;
+export function collectLevelsFromEditor(seasonal = false) {
+    const container = document.getElementById(seasonal === true ? 'season-level-editor-rows' : 'xp-level-editor-rows');
+    // A simulação e o salvamento enviam a mesma tabela. O backend precisa
+    // receber também os erros, como um requisito repetido ou um nome vazio.
+    return Array.from(container.children, row => ({
+        threshold: row.querySelector('[data-role="threshold"]').valueAsNumber,
+        name: row.querySelector('[data-role="name"]').value.trim(),
+        icon: row.querySelector('[data-role="icon"]').value.trim()
+    })).sort((a, b) => a.threshold - b.threshold);
 }
 
 // --- Grade de meses de reset ---
@@ -190,30 +163,19 @@ export function renderResetMonthsGrid(selectedMonths) {
 
     const selected = new Set((selectedMonths || []).map(m => parseInt(m, 10)));
 
-    MONTH_NAMES_PT.forEach((label, i) => {
+    const month = new Intl.DateTimeFormat(document.documentElement.lang, {month:'short'});
+    Array.from({length:12}, (_, i)=>month.format(new Date(2026,i,1))).forEach((label, i) => {
         const monthNumber = i + 1;
         const wrapper = document.createElement('label');
-        wrapper.className = 'flex items-center justify-center gap-1.5 p-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors select-none ' +
-            (selected.has(monthNumber)
-                ? 'bg-red-500 border-red-500 text-white'
-                : 'bg-white dark:bg-gray-900/50 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:border-red-400');
+        wrapper.className = 'xp-month';
         wrapper.dataset.month = String(monthNumber);
-        wrapper.innerHTML = `<input type="checkbox" class="hidden" data-role="reset-month" value="${monthNumber}" ${selected.has(monthNumber) ? 'checked' : ''}>${label}`;
-
-        wrapper.addEventListener('click', (e) => {
-            e.preventDefault();
-            const checkbox = wrapper.querySelector('input');
-            checkbox.checked = !checkbox.checked;
-            checkbox.dispatchEvent(new Event('change', { bubbles: true }));
-            wrapper.classList.toggle('bg-red-500', checkbox.checked);
-            wrapper.classList.toggle('border-red-500', checkbox.checked);
-            wrapper.classList.toggle('text-white', checkbox.checked);
-            wrapper.classList.toggle('bg-white', !checkbox.checked);
-            wrapper.classList.toggle('dark:bg-gray-900/50', !checkbox.checked);
-            wrapper.classList.toggle('text-gray-600', !checkbox.checked);
-            wrapper.classList.toggle('dark:text-gray-300', !checkbox.checked);
-        });
-
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'sr-only';
+        checkbox.dataset.role = 'reset-month';
+        checkbox.value = monthNumber;
+        checkbox.checked = selected.has(monthNumber);
+        wrapper.append(checkbox,label);
         grid.appendChild(wrapper);
     });
 }
@@ -236,6 +198,10 @@ export async function loadSeasonStatus(urls, fetchAPI) {
             el.textContent = i18n.seasonDisabled || 'Reset periódico desativado — o XP acumula indefinidamente.';
             return;
         }
+        if (season.days_remaining == null) {
+            el.textContent = season.name+' · '+season.next_reset_display;
+            return;
+        }
         const template = i18n.seasonNextReset || 'Próximo reset: {date} (em {days} dias).';
         el.textContent = template.replace('{date}', season.next_reset_display).replace('{days}', season.days_remaining);
     } catch {
@@ -245,6 +211,10 @@ export async function loadSeasonStatus(urls, fetchAPI) {
 
 export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     // ⚠️ Ação destrutiva: dupla confirmação, tal como no restauro de backups.
+    let active;
+    try {
+        ({active} = await fetchAPI(document.getElementById('xp-admin').dataset.url));
+    } catch (error) { showToast(error.message, 'error'); return; }
     const msg = i18n.confirmSeasonReset ||
         'ATENÇÃO: isto vai zerar o XP da temporada atual de TODOS os usuários e reiniciar o ranking.\n\nO XP acumulado de sempre (vitalício) será preservado.\n\nDeseja continuar?';
     if (!confirm(msg)) return;
@@ -260,7 +230,7 @@ export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     setButtonLoading(btn, i18n.resetting || 'Zerando...');
 
     try {
-        const result = await fetchAPI(urls.xpSeasonReset, 'POST');
+        const result = await fetchAPI(urls.xpSeasonReset, 'POST', { action:'close', confirm:true, expected:active });
         showToast(result.message || (i18n.seasonResetDone || 'XP reposto com sucesso.'), 'success');
         await loadSeasonStatus(urls, fetchAPI);
     } catch (error) {
@@ -268,4 +238,232 @@ export async function handleManualSeasonReset(urls, fetchAPI, showToast) {
     } finally {
         restoreButton(btn);
     }
+}
+
+function setupLibraries() {
+    const root = document.getElementById('xp-libraries');
+    const warning = root.querySelector('[role="status"]');
+    const groups = [...root.querySelectorAll('[data-field]')];
+    const field = group => document.getElementById(group.dataset.field);
+    const tokens = input => input.value.split(',').map(x => x.trim()).filter(Boolean);
+    const fold = s => s.normalize('NFC').toLowerCase();
+    const matches = (row, token) => [fold(row.id), fold(row.name)].includes(fold(token));
+    let libraries = [];
+    function update() {
+        const missing = new Set();
+        for (const group of groups) {
+            const current = tokens(field(group));
+            for (const value of current) {
+                if (!libraries.some(row => matches(row, value))) missing.add(value);
+            }
+            group.querySelectorAll('input').forEach((box, i) => {
+                box.checked = current.some(v => matches(libraries[i], v));
+            });
+        }
+        warning.textContent = !libraries.length ? root.dataset.unavailable :
+            missing.size ? root.dataset.unknown+' · '+[...missing].join(', ') : '';
+    }
+    for (const group of groups) field(group).addEventListener('input', update);
+    document.querySelector('[data-subtab="xp"]').addEventListener('click', async () => {
+        try {
+            libraries = (await fetchAPI(root.dataset.url)).rows || [];
+        } catch { libraries = []; }
+        for (const group of groups) {
+            const input = field(group);
+            group.replaceChildren();
+            for (const row of libraries) {
+                const label = document.createElement('label');
+                label.className = 'block break-words text-sm py-1';
+                const box = document.createElement('input');
+                box.type = 'checkbox';
+                box.onchange = () => {
+                    const values = tokens(input).filter(v => !matches(row, v));
+                    if (box.checked) values.push(row.id);
+                    input.value = values.join(', ');
+                    input.dispatchEvent(new Event('input', {bubbles:true}));
+                };
+                label.append(box, ' '+row.name+' ('+row.id+')');
+                group.append(label);
+            }
+        }
+        update();
+    });
+}
+
+export function setupXP(config, fields) {
+    const panel = document.getElementById('xp-admin');
+    if (!panel) return;
+    for (const el of document.querySelectorAll('[data-xp-field]')) {
+        fields[el.id] = {type: el.type, default: el.type === 'checkbox' ? false : ''};
+    }
+    setupLibraries();
+    setupMonitor();
+    document.getElementById('saveButton').addEventListener('click', event => {
+        for (const el of document.querySelectorAll('[data-xp-field][max]')) {
+            if (!el.checkValidity() || el.value === '') {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                el.closest('details')?.setAttribute('open', '');
+                el.required = true;
+                el.reportValidity();
+                return;
+            }
+        }
+    }, true);
+    renderLevelEditor(config.XP_SEASON_LEVEL_TABLE, true);
+    document.getElementById('season-level-add').onclick = () => addLevelRow(true);
+    const changed = el => el.dispatchEvent(new Event('change', {bubbles:true}));
+    for (const button of document.querySelectorAll('[data-cycle]')) {
+        button.onclick = () => {
+            document.getElementById('XP_SEASON_MODE').value = 'months';
+            renderResetMonthsGrid(Array.from({length:12/Number(button.dataset.cycle)}, (_, i) => 1+i*Number(button.dataset.cycle)));
+            changed(button);
+        };
+    }
+    for (const editor of document.querySelectorAll('[data-editor]')) {
+        const seasonal = editor.dataset.editor === 'season';
+        for (const button of editor.querySelectorAll('[data-model]')) {
+            button.onclick = () => {
+                if (!confirm(panel.dataset.confirm)) return;
+                renderLevelEditor(config.xp_presets[button.dataset.model], seasonal);
+                changed(button);
+            };
+        }
+        editor.querySelector('[data-simulate]').onclick = async () => {
+            try {
+                const result = await fetchAPI(panel.dataset.impact, 'POST', {
+                    xp: editor.querySelector('input').value, seasonal, levels: collectLevelsFromEditor(seasonal)
+                });
+                const l = result.level;
+                editor.querySelector('output').textContent = [l.level_icon, l.level_name, l.progress_percent+'%',
+                    '·', panel.dataset.impactLabel, result.changed].join(' ');
+            } catch (error) { showToast(error.message, 'error'); }
+        };
+    }
+    const user = document.getElementById('xp-user');
+    let page = 1;
+    function renderClosing(items) {
+        const root = document.getElementById('xp-closing');
+        const labels = root.dataset;
+        root.replaceChildren();
+        for (const item of items) {
+            const box = document.createElement('section');
+            box.className = 'rounded-lg border p-3 space-y-2';
+            const title = document.createElement('p');
+            title.textContent = [item.name, formatarDataHora(item.end),
+                labels.due+' '+formatarDataHora(item.due), labels.list+' ('+item.pending+')',
+                panel.dataset.errors+' '+item.failed].join(' · ');
+            const list = document.createElement('ul');
+            const more = document.createElement('button');
+            const force = document.createElement('button');
+            more.type = force.type = 'button';
+            more.className = 'btn';
+            more.textContent = labels.list;
+            more.hidden = !item.pending;
+            let current = 1;
+            more.onclick = async () => {
+                more.disabled = true;
+                try {
+                    const url = labels.url.replace(/0$/, String(item.id));
+                    const data = await fetchAPI(url+'?page='+current);
+                    for (const row of data.rows) {
+                        const li = document.createElement('li');
+                        li.textContent = [row.name, labels.attempts+' '+row.attempts,
+                            row.failure === 'active' ? labels.active : row.failure && panel.dataset.failed,
+                            labels.retry+' '+formatarDataHora(row.retry)].filter(Boolean).join(' · ');
+                        list.append(li);
+                    }
+                    current++;
+                    more.hidden = !data.more;
+                    more.textContent = labels.more;
+                } catch (error) { showToast(error.message, 'error'); }
+                finally { more.disabled = false; }
+            };
+            force.className = 'btn bg-red-700 text-white ml-2';
+            force.textContent = labels.force;
+            force.onclick = async () => {
+                if (!confirm(labels.warning+'\n'+title.textContent)) return;
+                force.disabled = true;
+                try {
+                    const result = await fetchAPI(panel.dataset.url, 'POST', {
+                        action:'finalize', season:item.id, pending:item.pending, force:true, confirm:true
+                    });
+                    showToast(result.message, 'success');
+                    await refresh();
+                } catch (error) { showToast(error.message, 'error'); }
+                finally { force.disabled = false; }
+            };
+            box.append(badge(labels.title,'amber','clock'),title, more, force, list);
+            root.append(box);
+        }
+    }
+    async function refresh() {
+        try {
+            const data = await fetchAPI(panel.dataset.url+'?page='+page);
+            renderClosing(data.closing || []);
+            const selected = user.value;
+            const previous = user.selectedOptions[0];
+            user.replaceChildren(user.firstElementChild);
+            for (const row of data.users || []) {
+                const label = [row.username, row.xp+' XP', row.synced && formatarDataHora(row.synced), row.failure].filter(Boolean);
+                const option = document.createElement('option');
+                option.textContent = label.join(' · ');
+                option.value = row.id;
+                user.append(option);
+            }
+            user.value = selected;
+            if (user.selectedIndex < 0 && previous && selected) {
+                user.append(previous);
+                user.value = selected;
+            }
+            panel.querySelector('[data-users="-1"]').disabled = page === 1;
+            panel.querySelector('[data-users="1"]').disabled = !data.more;
+            const task = data.task;
+            if (task) {
+                const r = task.result || {};
+                const label = panel.dataset.progressLabel;
+                const body = document.createElement('p');
+                body.textContent = [
+                    r.failed != null ? panel.dataset.errors+' '+r.failed : '',
+                    r.changed != null ? panel.dataset.changes+' '+r.changed : '',
+                    r.before != null ? r.before+' → '+r.after+' XP · '+r.previous_season+' → '+r.season+' XP' : ''].join(' ');
+                panel.querySelector('#xp-task').replaceChildren(progress(label,task.total ? Math.round(task.done*100/task.total) : 0,
+                    panel.dataset[task.status]+' · '+task.done+'/'+task.total),body);
+            }
+            changed(user);
+        } catch (error) { showToast(error.message, 'error'); }
+    }
+    panel.querySelector('[data-refresh]').onclick = refresh;
+    for (const button of panel.querySelectorAll('[data-users]')) {
+        button.onclick = () => { page += Number(button.dataset.users); refresh(); };
+    }
+    let token, lastPayload;
+    for (const button of panel.querySelectorAll('[data-job]')) {
+        button.onclick = async () => {
+            const action = button.dataset.job;
+            const reason = document.getElementById('xp-reason');
+            const amount = document.getElementById('xp-delta');
+            if (action === 'adjust' && (!user.value || !reason.value.trim() || !Number.isInteger(Number(amount.value)) || !Number(amount.value))) {
+                showToast(reason.placeholder, 'error');
+                return;
+            }
+            if (!confirm(panel.dataset.confirm+' '+button.textContent+' · '+user.selectedOptions[0].textContent)) return;
+            button.disabled = true;
+            try {
+                const payload = JSON.stringify([action,user.value,amount.value,reason.value]);
+                if (lastPayload !== payload) token = null;
+                lastPayload = payload;
+                token ||= Array.from(window.crypto.getRandomValues(new Uint8Array(16)), n=>n.toString(16).padStart(2,'0')).join('');
+                const result = await fetchAPI(panel.dataset.url, 'POST', {action, user:user.value, confirm:true,
+                    amount:Number(amount.value), reason:reason.value, token});
+                token = null;
+                if (action === 'adjust') amount.value = reason.value = '';
+                document.getElementById("xp-monitor").dispatchEvent(new Event("xp:update"));
+                showToast(result.message, 'success');
+                await refresh();
+            } catch (error) { showToast(error.message, 'error'); }
+            finally { button.disabled = false; }
+        };
+    }
+    document.querySelector('[data-subtab="xp"]').addEventListener('click', refresh);
 }

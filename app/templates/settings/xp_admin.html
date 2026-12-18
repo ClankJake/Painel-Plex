@@ -1,0 +1,84 @@
+<details class="xp-box xp-group">
+<summary class="xp-heading">{{ _('Missões e sequência de atividade') }}</summary>
+{{ xp.fields([('MISSIONS', _('Ativar missões'), 'checkbox'),
+    ('ACTIVE_MINUTES', _('Minutos por dia ativo'), 'number'),
+    ('MISSIONS_CAPPED', _('Incluir prêmios nos limites diários'), 'checkbox')]) }}
+{% for key, label in xp_missions.items() %}
+<div class="mt-3 grid grid-cols-2 sm:grid-cols-3 items-end gap-2 text-sm">
+    <span class="col-span-2 sm:col-span-1">{{ label }}</span>
+    <label>{{ _('Meta') }}<input data-xp-field id="XP_GOAL_{{ key }}" type="number" min="0" class="block w-full rounded-lg dark:bg-gray-900"></label>
+    <label>{{ _('XP de prêmio') }}<input data-xp-field id="XP_REWARD_{{ key }}" type="number" min="0" class="block w-full rounded-lg dark:bg-gray-900"></label>
+</div>
+{% endfor %}
+</details>
+<details class="xp-box xp-group" id="xp-protection">
+<summary class="xp-heading">{{ _('Proteção contra Abuso') }}</summary>
+<p class="text-xs mt-2">{{ _('Zero desativa o limite. As suspeitas são registradas para análise, sem mudar o acesso.') }}</p>
+{{ xp.fields([
+    ('PROTECT', _('Ativar proteções'), 'checkbox'), ('REWATCH', _('Pontuar ao reassistir'), 'checkbox'),
+    ('REPEAT_BONUS', _('Permitir bônus repetido'), 'checkbox'), ('COOLDOWN_DAYS', _('Intervalo entre bônus em dias'), 'number'),
+    ('DAILY', _('Limite diário de XP'), 'number'), ('DAILY_BONUS', _('Limite diário de bônus'), 'number'),
+    ('MINUTES', _('Minutos mínimos'), 'number'), ('OVERLAP', _('Descontar tempo sobreposto'), 'checkbox'),
+    ('OVERLAP_TOLERANCE_SECONDS', _('Tolerância de sobreposição em segundos (0 a 300)'), 'number'),
+    ('PAUSES', _('Descontar pausas'), 'checkbox'), ('SKIP_LIBRARIES', _('Excluir bibliotecas por nome ou código'), 'text'),
+    ('SKIP_TESTS', _('Excluir contas em teste'), 'checkbox'), ('SKIP_ADMIN', _('Excluir administrador'), 'checkbox'),
+    ('FLAG', _('Sinalizar atividades anormais'), 'checkbox')]) }}
+<p class="mt-3 text-sm">{{ _('A tolerância reduz alertas na troca de aparelho. Com o desconto ativo, cada segundo conta uma só vez, mesmo dentro da tolerância.') }}</p>
+</details>
+
+<details class="xp-box xp-group">
+<summary class="xp-heading">{{ _('Notificações de XP') }}</summary>
+{{ xp.fields([('NOTICE_MAX_ATTEMPTS', _('Máximo de tentativas por canal'), 'number')]) }}
+<p class="text-xs my-3">{{ _('Variáveis disponíveis') }} · {% for v in xp_variables %}{{ '{' ~ v ~ '}' }} {% endfor %}</p>
+{% for key,label in [('LEVEL',_('Nível permanente')),('SEASON_LEVEL',_('Nível da temporada')),('MISSION',_('Missão concluída')),
+('STREAK',_('Sequência alcançada')),('START',_('Início da temporada')),('END',_('Fim da temporada')),
+('RANK',_('Classificação final')),('ADJUST',_('Ajuste de XP'))] %}
+<fieldset class="text-sm py-3">
+    <legend class="font-semibold">{{ label }}</legend>
+    {% for channel,name in [('INTERNAL',_('Interna')),('TELEGRAM','Telegram'),('WHATSAPP','WhatsApp'),('PUSH','Web Push')] %}
+    <label class="inline-flex items-center gap-2 mr-3 mb-2"><input data-xp-field type="checkbox" id="XP_NOTIFY_{{ key }}_{{ channel }}">{{ name }}</label>
+    {% endfor %}
+    <input data-xp-field aria-label="{{ label }}" id="XP_TEMPLATE_{{ key }}" type="text" maxlength="1000" class="w-full text-sm rounded-lg dark:bg-gray-900">
+</fieldset>
+{% endfor %}
+</details>
+
+{% include "settings/xp_monitor.html" %}
+<details class="xp-box xp-group text-sm" id="xp-admin"
+    data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"
+    data-pending="{{ _('Na fila') }}" data-running="{{ _('Em andamento') }}" data-completed="{{ _('Concluída') }}"
+    data-progress-label="{{ _('Progresso da tarefa') }}" data-failed="{{ _('Falhou') }}" data-errors="{{ _('Falhas') }}" data-changes="{{ _('Alterações') }}"
+    data-confirm="{{ _('Confirma esta operação de XP?') }}" data-impact-label="{{ _('Usuários que mudariam de nível') }}">
+<summary class="xp-heading">{{ _('Manutenção') }}</summary>
+<div class="space-y-4 mt-4">
+<div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+    <button type="button" data-users="-1" class="btn">{{ _('Anterior') }}</button>
+    <select id="xp-user" aria-label="{{ _('Usuário') }}" class="col-span-2 order-first sm:order-none rounded-lg max-w-full dark:bg-gray-900"><option value="">{{ _('Todos os usuários') }}</option></select>
+    <button type="button" data-users="1" class="btn">{{ _('Próxima') }}</button>
+</div>
+<div class="flex flex-wrap gap-2">
+    <button type="button" class="btn bg-indigo-600 text-white" data-job="sync">{{ _('Sincronizar') }}</button>
+    <button type="button" class="btn" data-job="preview">{{ _('Simular recálculo') }}</button>
+</div>
+<div class="border-t dark:border-gray-700 pt-3 space-y-3">
+    <button type="button" class="btn bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" data-job="recalculate">{{ _('Recalcular saldos') }}</button>
+</div>
+<p>{{ _('Selecione um usuário para ver o extrato e registrar um ajuste. Use um valor negativo para remover XP.') }}</p>
+<div class="grid gap-2 md:grid-cols-[7rem_1fr_auto]">
+    <input type="number" placeholder="± XP" aria-label="{{ _('Ajuste de XP') }}" id="xp-delta" class="w-full rounded-lg dark:bg-gray-900">
+    <input type="text" maxlength="300" aria-label="{{ _('Justificativa obrigatória') }}" id="xp-reason" class="min-w-0 flex-1 rounded-lg dark:bg-gray-900" placeholder="{{ _('Justificativa obrigatória') }}">
+    <button type="button" class="btn bg-indigo-600 text-white" data-job="adjust">{{ _('Registrar ajuste') }}</button>
+</div>
+<div id="xp-closing" class="space-y-3" aria-live="polite"
+    data-url="{{ url_for('xp.pending_sync', sid=0) }}"
+    data-title="{{ _('Temporada em conferência') }}" data-due="{{ _('Conferência a partir de') }}"
+    data-list="{{ _('Ver pendências') }}" data-force="{{ _('Forçar fechamento') }}"
+    data-warning="{{ _('Congelar a classificação agora? As pendências abaixo podem mudar o resultado e não serão processadas para esta classificação.') }}"
+    data-active="{{ _('Sessão em andamento') }}" data-retry="{{ _('Próxima tentativa') }}"
+    data-attempts="{{ _('Tentativas') }}" data-more="{{ _('Carregar mais') }}"></div>
+<output class="block" aria-live="polite" id="xp-task"></output>
+<button type="button" class="btn" data-refresh>{{ _('Atualizar tarefas e falhas') }}</button>
+{% with xp_maintenance=true %}{% include 'partials/xp.html' %}{% endwith %}
+
+</div>
+</details>

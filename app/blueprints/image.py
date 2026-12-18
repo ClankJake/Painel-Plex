@@ -409,6 +409,11 @@ def proxy_image():
     """
     b64_payload = request.args.get('source')
 
+    return serve_image(b64_payload)
+
+
+def serve_image(b64_payload):
+    """Serve uma fonte do proxy, inclusive quando resolvida internamente pelo painel."""
     if not b64_payload:
         abort(400, "Parâmetro 'source' é obrigatório.")
 

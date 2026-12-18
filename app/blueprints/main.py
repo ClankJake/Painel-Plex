@@ -164,7 +164,7 @@ def statistics_page():
     """Página de estatísticas de consumo do utilizador e globais."""
     if not _tem_estatisticas():
         return redirect(url_for('main.account_page'))
-    return render_template('statistics.html')
+    return render_template('statistics.html', xp_enabled=load_or_create_config().get('XP_ENABLED', True))
 
 @main_bp.route('/wrapped')
 @login_required
@@ -213,16 +213,19 @@ def settings_page():
         caminho = f'js/settings_modules/{modulo}.js'
         versao = sha256(Path(current_app.static_folder, caminho).read_bytes()).hexdigest()[:16]
         importacoes[url_for('static', filename=caminho)] = url_for('static', filename=caminho, v=versao)
-    return render_template('settings.html', mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
+    from ..services.xp.missions import labels
+    from ..xp_settings import VARIABLES
+    return render_template('settings.html', xp_missions=labels(), xp_variables=VARIABLES, mensagens_bot=MENSAGENS, mensagens_whatsapp=mensagens_whatsapp,
                            variaveis_bot=VARIAVEL.findall, importacoes=importacoes)
 
 @main_bp.route('/account')
 @login_required
 def account_page():
     """Página de gestão da conta, onde o utilizador logado vê o seu status."""
-    autoatendimento = load_or_create_config().get('AUTO_BOT_ENABLED', False) and not current_user.is_admin()
+    settings = load_or_create_config()
+    autoatendimento = settings.get('AUTO_BOT_ENABLED', False) and not current_user.is_admin()
     vinculo = extensions.db.session.get(TelegramVinculo, current_user.id) if autoatendimento else None
-    return render_template('account.html', autoatendimento=autoatendimento,
+    return render_template('account.html', xp_enabled=settings.get('XP_ENABLED', True), autoatendimento=autoatendimento,
                            telegram_vinculado=vinculo.chat_id if vinculo else None)
 
 @main_bp.route('/password/forgot')

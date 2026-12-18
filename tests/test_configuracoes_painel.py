@@ -232,6 +232,7 @@ def test_editor_de_xp_nao_descarta_niveis_repetidos(tela):
     abrir()
     p.select_option('#main-tabs-select', 'gamificacao')
     p.click('[data-subtab="xp"]')
+    p.click('#xp-permanent > summary')
     p.click('#xp-level-add-btn')
     ultimo = p.locator('.xp-level-row [data-role="threshold"]').last
     sugerido = ultimo.input_value()
