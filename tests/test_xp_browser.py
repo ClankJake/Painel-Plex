@@ -78,8 +78,17 @@ def captura(request):
 
 def capture(page,selector,name):
     if folder := os.environ.get('XP_SCREENSHOTS'):
-        page.locator(selector).evaluate("el=>el.scrollIntoView({block:'center'})")
-        page.locator(selector).screenshot(path=Path(folder)/(name+'.png'),animations='disabled')
+        # Reserve espaço para a barra fixa fora da captura de componentes altos.
+        target = page.locator(selector)
+        previous = page.viewport_size
+        height = int(target.bounding_box()['height']) + 240
+        if height > previous['height']:
+            page.set_viewport_size(dict(width=previous['width'], height=height))
+        try:
+            target.evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
+            target.screenshot(path=Path(folder)/(name+'.png'),animations='disabled')
+        finally:
+            page.set_viewport_size(previous)
 
 
 def api(route,client):
