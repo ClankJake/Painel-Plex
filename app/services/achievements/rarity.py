@@ -9,7 +9,7 @@ from ...extensions import cache, db
 from ...models import AchievementState as State, UnlockedAchievement as Medal, UserProfile as Profile
 from ..xp.history import digest
 from ..xp.rules import choices
-from .definitions import definitions, server_key
+from .definitions import definitions, number, server_key
 
 GENERATION = 'achievements:rarity:version'
 SYSTEM_IDS = ('0', '-1', 'system')
@@ -79,6 +79,8 @@ def report(config):
         return dict(enabled=False, medals={})
     filters = [config.get(key) for key in ('XP_PROTECT', 'XP_SKIP_USERS', 'XP_SKIP_ADMIN',
                                         'XP_SKIP_TESTS', 'ADMIN_USER_ID', 'ACHIEVEMENT_DISABLED')]
+    minimum = number(config, 'RARITY_MIN_USERS', 5)
+    filters.append(minimum)
     generation = cache.get(GENERATION)
     if not generation:
         generation = uuid4().hex
@@ -99,7 +101,7 @@ def report(config):
             count = counts.get(identifier, 0)
             medals[identifier] = dict(eligible=total, holders=count,
                                      percent=round(100 * count / total, 2) if total else 0,
-                                     rarity=classification(count, total))
+                                     rarity=classification(count, total) if total >= minimum and count else None)
     result = dict(enabled=True, medals=medals)
     cache.set(key, result, timeout=300)
     return result

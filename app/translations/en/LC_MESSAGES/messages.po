@@ -2114,3 +2114,39 @@ msgstr "Unknown runtime (seconds)"
 
 msgid "Exige esse tempo líquido e um percentual de conclusão compatível."
 msgstr "Requires this much net watch time and a consistent completion percentage."
+
+msgid "Dados insuficientes"
+msgstr "Insufficient data"
+
+msgid "Amostra insuficiente"
+msgstr "Insufficient sample"
+
+msgid "Ainda não conquistada"
+msgstr "Not yet earned"
+
+msgid "Progresso atual"
+msgstr "Current progress"
+
+msgid "Meta informativa, sem novo prêmio."
+msgstr "For reference only. No new reward."
+
+msgid "Coleção de medalhas"
+msgstr "Medal collection"
+
+msgid "Indisponíveis"
+msgstr "Unavailable"
+
+msgid "Nenhuma categoria indisponível."
+msgstr "No unavailable categories."
+
+msgid "Todas as medalhas do ciclo conquistadas."
+msgstr "All medals earned this cycle."
+
+msgid "Melhor resultado em ciclo anterior"
+msgstr "Best result in a previous cycle"
+
+msgid "Amostra mínima de usuários"
+msgstr "Minimum number of users"
+
+msgid "A raridade considera apenas contas elegíveis e medalhas com pelo menos um titular."
+msgstr "Rarity requires eligible accounts and at least one holder of the medal."

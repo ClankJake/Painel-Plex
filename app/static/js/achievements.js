@@ -6,7 +6,7 @@ const content = hub.querySelector('[data-achievement-content]');
 const status = hub.querySelector('[data-center-status]');
 const retry = status.querySelector('button');
 let loading = false;
-let loaded = false;
+let refreshTimer;
 let opener;
 
 function filter(select) {
@@ -14,15 +14,25 @@ function filter(select) {
     const grid = content.querySelector('[data-cards]');
     const cards = [...grid.children];
     const recent = (a,b) => b.recent.localeCompare(a.recent);
+    const rarity = d => d.rare ? Number(d.rare) : Infinity;
     cards.sort(({ dataset:a }, { dataset:b }) =>
-        (mode === 'rare' && a.rare-b.rare) || (mode === 'recent' && recent(a,b)) ||
+        (mode === 'rare' && rarity(a)-rarity(b)) || (mode === 'recent' && recent(a,b)) ||
         b.fresh-a.fresh || (a.fresh==='1' && recent(a,b)) || b.progress-a.progress ||
         b.rank-a.rank || a.cardOpen.localeCompare(b.cardOpen));
     for (const card of cards) {
         const d = card.dataset;
-        card.hidden = !({all:true, won:+d.rank>0, locked:+d.rank===0, complete:d.status==='complete',
-            progress:d.status==='progress'||(+d.progress>0 && d.status==='earned'),
-            rare:d.rare!=='', recent:!!d.recent})[mode];
+        const available = d.available === '1';
+        const visible = {
+            all: true,
+            won: Number(d.rank) > 0,
+            locked: available && d.locked === '1',
+            complete: d.recurring === '1' ? d.completed === '1' : d.historicalCompleted === '1',
+            progress: available && d.started === '1',
+            unavailable: !available,
+            rare: Number.isFinite(rarity(d)),
+            recent: !!d.recent
+        };
+        card.hidden = !visible[mode];
         grid.append(card);
     }
     const empty = content.querySelector('[data-no-results]');
@@ -46,8 +56,18 @@ function deepLink() {
     if (button) details(button);
 }
 
+function scheduleRefresh(seconds) {
+    clearTimeout(refreshTimer);
+    if (hub.open) refreshTimer = setTimeout(() => {
+        if (content.querySelector('dialog[open], [data-pref]:focus') || document.hidden) scheduleRefresh(30);
+        else load();
+    }, seconds*1000);
+}
+
 async function load() {
-    if (!hub.open || loading || loaded) return;
+    if (!hub.open || loading) return;
+    const previous = content.querySelector('[data-filter]')?.value;
+    const focus = document.activeElement?.hasAttribute('data-refresh-medals');
     loading = true;
     retry.hidden = true;
     content.setAttribute('aria-busy', 'true');
@@ -59,12 +79,15 @@ async function load() {
         content.innerHTML = data.html;
         renderAchievementIcons(content);
         const select = content.querySelector('[data-filter]');
+        if ([...select.options].some(o => o.value === previous)) select.value = previous;
         select.onchange = () => filter(select);
         filter(select);
-        loaded = true;
         status.hidden = true;
-        deepLink();
+        scheduleRefresh(Number(content.querySelector('[data-cards]').dataset.refreshSeconds));
+        if (focus) content.querySelector('[data-refresh-medals]').focus({preventScroll:true});
+        if (!previous) deepLink();
     } catch {
+        status.hidden = false;
         status.querySelector('span').textContent = hub.dataset.error;
         retry.hidden = false;
     } finally {
@@ -76,6 +99,7 @@ async function load() {
 content.addEventListener('click', async event => {
     const button = event.target.closest('button');
     if (!button) return;
+    if (button.hasAttribute('data-refresh-medals')) return load();
     if (button.hasAttribute('data-close')) button.closest('dialog').close();
     if (button.dataset.cardOpen) details(button);
     if (button.dataset.occurrences) {
@@ -109,7 +133,7 @@ content.addEventListener('click', async event => {
         finally { button.disabled = false; }
     }
 });
-hub.addEventListener('toggle', load);
+hub.addEventListener('toggle', () => hub.open ? load() : clearTimeout(refreshTimer));
 window.addEventListener('hashchange', deepLink);
 retry.onclick = load;
 deepLink();

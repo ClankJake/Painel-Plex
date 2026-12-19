@@ -218,6 +218,7 @@ def load_or_create_config():
             "ACHIEVEMENT_XP_SEASONAL": False,
             "ACHIEVEMENT_RECURRING": [],
             "ACHIEVEMENT_RARITY_ENABLED": True,
+            "ACHIEVEMENT_RARITY_MIN_USERS": 5,
             "ACHIEVEMENT_NOTIFY_INTERNAL": True,
             "ACHIEVEMENT_NOTIFY_WHATSAPP": False,
             "ACHIEVEMENT_NOTIFY_WEBHOOK": False,
@@ -481,6 +482,7 @@ def load_or_create_config():
             _set_default("ACHIEVEMENT_XP_SEASONAL", False)
             _set_default("ACHIEVEMENT_RECURRING", [])
             _set_default("ACHIEVEMENT_RARITY_ENABLED", True)
+            _set_default("ACHIEVEMENT_RARITY_MIN_USERS", 5)
             _set_default("ACHIEVEMENT_NOTIFY_INTERNAL", True)
             _set_default("ACHIEVEMENT_NOTIFY_WHATSAPP", False)
             _set_default("ACHIEVEMENT_NOTIFY_WEBHOOK", False)

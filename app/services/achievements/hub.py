@@ -178,6 +178,10 @@ def summary(uid, config):
             unavailable = not config.get('XP_ENABLED', True)
             value = get_level_info(owner.lifetime_xp if owner else 0,
                                    normalize_level_table(config.get('XP_LEVEL_TABLE')))['level_number']
+        elif (d['recurring'] and data.get('period') == period and period in periods
+              and data.get('start') != rules[key]['start']):
+            # O ciclo pode ter virado antes do próximo lote do agendador.
+            value = seconds = 0
         elif data and (data.get('period') != period or (period == 'season' and
                        (not cycle or data.get('season_id') != cycle.id))):
             unavailable = True
@@ -207,10 +211,13 @@ def summary(uid, config):
             reward = number(config, 'XP_'+tier.upper(), dict(bronze=25, silver=75, gold=150)[tier],
                             low=0) if grants and key != 'permanent' and not excluded else 0
             pair = current_pair or latest_pair
+            saved = (pair[0].criteria or {}) if pair else {}
+            original = saved.get('goal')
             medals.append(dict(code=code, tier=tier, name=tier_name(tier), won=won,
                 historical=historical, times=occurrences.get(code, 0),
                 at=date_text(pair[0].unlocked_at if pair else None),
-                original=(pair[0].criteria or {}).get('goal') if pair else None,
+                original=original, original_text=goal_text(key, original, saved.get('minimum_hours'))
+                if original is not None else None,
                 details=details(*pair, catalog) if pair else [],
                 revoked=suspended, blocked=code in blocked, reward=reward,
                 rarity=rare['medals'].get(code), hours=hours,
@@ -230,11 +237,20 @@ def summary(uid, config):
         complete = len(won) == len(medals)
         unavailable |= not target and not complete
         label, ratio, remaining = progress_text(key, value, focus['goal'], focus['hours'], seconds)
-        percent = 100 if complete else min(100, int(ratio*100))
+        percent = min(100, int(ratio*100))
+        best_rank = TIERS.index(best['tier'])+1 if best else 0
+        current_rank = TIERS.index(current['tier'])+1 if current else 0
+        activity = bool(value or seconds)
+        in_progress = not unavailable and bool(target) and activity
+        finished = all(m['historical'] for m in medals)
+        earlier = recurring and bool(best) and best_rank > current_rank
         grade = (best or focus)['rarity']
         status = ('complete' if complete else 'unavailable' if unavailable else 'earned' if won
-                  else 'progress' if value or seconds else 'locked')
-        cards.append(dict(key=key, title=d['title'], icon=d['icon'], status=status, medals=medals,
+                  else 'progress' if activity else 'locked')
+        cards.append(dict(key=key, title=d['title'], status=status, medals=medals,
+            best_rank=best_rank, current_rank=current_rank, historical_completed=finished,
+            current_completed=complete, available=not unavailable, in_progress=in_progress,
+            previous_cycle=earlier, current_progress=percent, locked=status == 'locked',
             current=current, best=best, last=date_text(last), target=target,
             occurrences=sum(m['times'] for m in medals),
             has_history=any(m['details'] for m in medals),
@@ -243,10 +259,14 @@ def summary(uid, config):
             renewal=date_text(periods[period][1]) if recurring and period in periods and periods[period][1] else None,
             focus=focus, rarity=grade, progress=label, remaining=remaining,
             percent=percent, visible=show and not unavailable, paid=xp_text(sum(earned.get(m['code'], (None, revoked.get(m['code'], 0)))[1]
-            for m in medals)), recent=last.isoformat() if last else '', rank=TIERS.index(best['tier'])+1 if best else 0,
+            for m in medals)), recent=last.isoformat() if last else '', rank=best_rank,
             fresh=bool(last and last >= now-timedelta(days=7)), recurring=d['recurring']))
     count = sum(counts.values())
     return dict(cards=cards, occurrences=sum(c['occurrences'] for c in cards), total=total, eligible=eligible, count=count, locked=locked, counts=counts,
                 percent=int(100*count/eligible) if eligible else 0, recent=recent, show=show,
                 xp=xp_text(total_units), rare=rare['enabled'], synced=date_text(state.through if state and state.source != 'manual' else None),
-                prefs=(owner.achievement_preferences or {}) if owner else None, failed=failed)
+                prefs=(owner.achievement_preferences or {}) if owner else None, failed=failed,
+                has_unavailable=any(not c['available'] for c in cards),
+                rarity_minimum=number(config, 'RARITY_MIN_USERS', 5),
+                refresh_seconds=min([max(1, int((bounds[1]-now).total_seconds())+1)
+                                     for bounds in periods.values() if bounds[1]], default=86400))

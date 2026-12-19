@@ -41,6 +41,7 @@
         <summary class="xp-heading">{{ _('Exibição e privacidade') }}</summary>
         <div class="xp-grid mt-4">
             {{ field('SHOW_LOCKED', _('Exibir bloqueadas'), _('Mostra categorias sem medalhas conquistadas.')) }}
+            {{ field('RARITY_MIN_USERS', _('Amostra mínima de usuários'), _('A raridade considera apenas contas elegíveis e medalhas com pelo menos um titular.')) }}
             {{ field('RARITY_ENABLED', _('Exibir raridade'), _('Usa totais anônimos das contas elegíveis.')) }}
             {{ field('SHOW_PROGRESS', _('Exibir progresso'), _('Mostra o avanço até a próxima medalha.')) }}
             {{ field('PUBLIC', _('Permitir visualização pública'), _('Apenas medalhas de perfis visíveis aos demais usuários do painel.')) }}

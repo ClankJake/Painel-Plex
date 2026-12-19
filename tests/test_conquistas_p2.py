@@ -191,7 +191,8 @@ def test_agregacao_cache_invalida_ao_desbloquear_ou_excluir(setup):
         return rarity.report(config)['medals'][BRONZE]
     assert count()['holders'] == 0
     sync(films(5))
-    assert count() == dict(eligible=1, holders=1, percent=100, rarity='common')
+    assert count() == dict(eligible=1, holders=1, percent=100, rarity=None)
+    assert count(ACHIEVEMENT_RARITY_MIN_USERS=1) == dict(eligible=1, holders=1, percent=100, rarity='common')
     setup.set_user_profile('3', dict(username='bia'))
     assert count()['percent'] == 50
     assert count(XP_SKIP_USERS='ana,bia') == dict(eligible=0, holders=0, percent=0, rarity=None)
