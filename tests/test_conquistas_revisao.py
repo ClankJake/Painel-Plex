@@ -36,6 +36,7 @@ def test_duracao_comprovada_e_fallback():
     assert not evaluate(play(duration=30, runtime=7200, percent_complete=100, view_offset=7200000))['movie_marathon']
     assert evaluate(play(duration=30, runtime=30, percent_complete=100, media_type='episode'))['series_binger']
     assert evaluate(play(duration=850, runtime=1000))['movie_marathon']
+    assert not evaluate(play(duration=8499, runtime=10000, percent_complete=100, date=TS-10000))['movie_marathon']
     assert not evaluate(play(duration=850, runtime=1000, percent_complete=84.99))['movie_marathon']
     assert not evaluate(play(duration=1200, percent_complete=None))['movie_marathon']
     assert not evaluate(play(), ACHIEVEMENT_UNKNOWN_SECONDS=901)['movie_marathon']
@@ -139,11 +140,26 @@ def test_retencao_simulada_e_real(setup):
     assert retention.inspect(cfg, now)['eligible'] == 0
     sync([], now, **cfg)
     assert retention.inspect(cfg, now)['eligible'] == 5
+    from app.models import XPClosingSync
+    season = XPSeason(name='A', start_date=NOW-DAY, end_date=NOW+DAY, status='closed')
+    db.session.add(season)
+    db.session.flush()
+    pending = XPClosingSync(season_id=season.id, media_user_id='2', next_attempt=now)
+    db.session.add(pending)
+    db.session.commit()
+    assert retention.maintain(cfg, now) == 0
+    db.session.delete(pending)
+    db.session.commit()
     assert retention.inspect(cfg, now)['eligible'] == 5
     assert retention.maintain({}, now) == 0
     assert retention.maintain(cfg, now) == 5
     assert retention.maintain(cfg, now) == 0
-    sync(films(5), now+DAY, **cfg)
+    sync(films(5)+[play(6, date=epoch(now)-1000)], now+DAY, **cfg)
+    assert AchievementPlay.query.filter_by(archived=True).count() == 5
+    admin.recalculate(db.session, db.session.get(UserProfile, '2'), cfg, now+DAY,
+                      dict(action='recalculate', pay=True), dict(issues=0, existing=0, units=0, eligible=0, added=0))
+    db.session.commit()
+    assert AchievementState.query.one().progress['movie_marathon']['value'] == 1
     assert Medal.query.count() == XPEvent.query.count() == 1
 
 
