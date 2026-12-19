@@ -34,7 +34,7 @@ def validate(data, old):
                 raise ValueError(_('Informe um número inteiro entre %(min)d e %(max)d.', min=low, max=high))
             value = int(value)
         elif field in ('ENABLED', 'SHOW_LOCKED', 'SHOW_PROGRESS', 'PUBLIC', 'REWARDS_ENABLED',
-                       'XP_SEASONAL', 'RARITY_ENABLED', 'NOTIFY_INTERNAL', 'NOTIFY_WHATSAPP', 'NOTIFY_WEBHOOK'):
+                       'STRICT_COMPLETION', 'XP_SEASONAL', 'RARITY_ENABLED', 'NOTIFY_INTERNAL', 'NOTIFY_WHATSAPP', 'NOTIFY_WEBHOOK'):
             valid = isinstance(value, bool)
         elif field in ('DISABLED', 'RECURRING'):
             valid = isinstance(value, list) and all(isinstance(k, str) and k in (

@@ -60,9 +60,9 @@ def normalize(item, source):
         # O histórico pode zerar o marcador de retomada ao concluir. Só
         # reconstruímos o extremo da mídia com confirmação e duração real.
         # O tempo líquido e a união de trechos continuam obrigatórios.
-        if (source in ('tautulli', 'reporting') and runtime and position == 0
-                and integer(offset) == 0 and percent == 100
-                and item.get('watched_status') in (1, '1')):
+        reset = (source in ('tautulli', 'reporting') and position == 0
+                 and integer(offset) == 0 and percent == 100 and item.get('watched_status') in (1, '1'))
+        if reset and runtime:
             position = runtime
         eid = event_key(source, item)
     except (KeyError, ValueError, TypeError, OverflowError):
@@ -71,7 +71,8 @@ def normalize(item, source):
     directors = item.get('directors')
     added = str(item.get('added_at'))
     return dict(id=eid, media=str(key).strip(), kind=kind, start=start, seconds=seconds,
-                runtime=runtime, percent=percent, position=position, stop=stop, source=source,
+                runtime=runtime, **({'reset_confirmed': True} if reset and not runtime else {}),
+                percent=percent, position=position, stop=stop, source=source,
                 reference=str(item.get('reference_id') or item.get('session_key') or eid),
                 year=int(year) if year.isdecimal() and len(year) == 4 else None,
                 directors=[d.strip() for d in directors if isinstance(d, str) and d.strip()]
@@ -88,7 +89,7 @@ def split_days(start, end, zone):
         start = stop
 
 
-def completion(row, spans, threshold, safety, positions, elapsed, upper):
+def completion(row, spans, threshold, safety, positions, elapsed, upper, strict=False):
     """Segundo efetivamente assistido que completou a meta, ou o último confirmado."""
     ts, seconds, runtime = row['start'], row['seconds'], row['runtime']
     stop = row.get('stop', ts + seconds)
@@ -97,6 +98,9 @@ def completion(row, spans, threshold, safety, positions, elapsed, upper):
     net = sum(b-a for a, b in spans)
     position = row['position']
     if not runtime:
+        # Relaxar a regra não transforma pendências antigas em novos créditos.
+        if strict or row.get('requires_runtime'):
+            return None
         # Percentual e posição são indícios, não tempo medido. Uma posição
         # incompatível com o tempo líquido exige recuperar a duração real.
         # No Playback Reporting a porcentagem depende do próprio runtime.
@@ -148,6 +152,7 @@ def completion(row, spans, threshold, safety, positions, elapsed, upper):
 def metrics(rows, start, end, config, zone):
     """A sessão pertence ao início local. A conclusão pertence ao instante da meta."""
     threshold = number(config, 'COMPLETION_PERCENT', 85, high=100)
+    strict = config.get('ACHIEVEMENT_STRICT_COMPLETION') is True
     safety = number(config, 'UNKNOWN_SECONDS', 900, low=60, high=86400)
     minimum = number(config, 'SESSION_MINUTES', 15, high=1440) * 60
     opening = number(config, 'OWL_START', 2, low=0, high=23)
@@ -178,7 +183,7 @@ def metrics(rows, start, end, config, zone):
         session = media, row['reference']
         if last > lower:
             sessions[session].extend(spans)
-        at = completion(row, spans, threshold, safety, positions, elapsed, upper)
+        at = completion(row, spans, threshold, safety, positions, elapsed, upper, strict)
         if at is None or not lower <= at < upper:
             continue
         if row['added'] and 0 < row['added'] <= ts <= row['added'] + hours * 3600:

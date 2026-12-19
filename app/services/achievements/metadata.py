@@ -19,7 +19,7 @@ def projection(item):
     return data
 
 
-def lookup(config, now, keys, load):
+def lookup(config, now, keys, load, *, retry=False):
     keys = list(dict.fromkeys(str(k) for k in keys if k and len(str(k)) <= 128))
     if not keys:
         return {}
@@ -34,6 +34,8 @@ def lookup(config, now, keys, load):
         for key in missing:
             data = found[key] = projection(items.get(key, {}))
             ttl = timedelta(days=1) if (data.get('adicionado') or data.get('DateCreated')) and (data.get('duracao') or data.get('RunTimeTicks')) else timedelta(minutes=15)
+            if retry and not (data.get('duracao') or data.get('RunTimeTicks')):
+                ttl = timedelta(hours=6)
             rows.append(dict(server_key=server, media_key=key, data=data, expires_at=now+ttl))
         stmt = insert(Metadata.__table__)
         with db.engine.begin() as conn:

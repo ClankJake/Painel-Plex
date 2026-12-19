@@ -21,6 +21,7 @@
             {{ field('SESSION_MINUTES', _('Sessão mínima (minutos)'), _('Vale para Coruja e Guerreiro de Fim de Semana.')) }}
             {{ field('IDLE_MINUTES', _('Contas inativas (minutos)'), _('Intervalo de consulta após dois dias sem atividade. A revisão diária continua ativa.')) }}
             {{ field('RETENTION_DAYS', _('Retenção de evidências (dias)'), _('Zero desativa a limpeza. Janelas, retomadas e temporadas abertas são protegidas. Simule antes de salvar.')) }}
+            {{ field('STRICT_COMPLETION', _('Validação rigorosa de reproduções'), _('Exige a duração total confiável do conteúdo para confirmar o percentual realmente assistido. Reproduções com informações incompletas poderão permanecer pendentes até a recuperação dos metadados.')) }}
             {{ field('UNKNOWN_SECONDS', _('Duração desconhecida (segundos)'), _('Exige esse tempo líquido e um percentual de conclusão compatível.')) }}
             {{ field('SYNC_MINUTES', _('Processar a cada (minutos)'), _('De 1 a 1.440 minutos. Intervalos menores aumentam as consultas.')) }}
             {{ field('PIONEER_WINDOW_HOURS', _('Janela de Pioneiro (horas)'), _('Contada a partir da inclusão no servidor.')) }}

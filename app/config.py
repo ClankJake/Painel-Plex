@@ -230,6 +230,7 @@ def load_or_create_config():
             "ACHIEVEMENT_WEEKEND_GOLD_HOURS": 10,
             "ACHIEVEMENT_RETENTION_DAYS": 0,
             "ACHIEVEMENT_IDLE_MINUTES": 360,
+            "ACHIEVEMENT_STRICT_COMPLETION": False,
             "ACHIEVEMENT_UNKNOWN_SECONDS": 900,
             "ACHIEVEMENT_PERIOD_DAYS": 30,
             "ACHIEVEMENT_SYNC_MINUTES": 30,
@@ -494,6 +495,7 @@ def load_or_create_config():
             _set_default("ACHIEVEMENT_WEEKEND_GOLD_HOURS", 10)
             _set_default("ACHIEVEMENT_RETENTION_DAYS", 0)
             _set_default("ACHIEVEMENT_IDLE_MINUTES", 360)
+            _set_default("ACHIEVEMENT_STRICT_COMPLETION", False)
             _set_default("ACHIEVEMENT_UNKNOWN_SECONDS", 900)
             _set_default("ACHIEVEMENT_PERIOD_DAYS", 30)
             _set_default("ACHIEVEMENT_SYNC_MINUTES", 30)

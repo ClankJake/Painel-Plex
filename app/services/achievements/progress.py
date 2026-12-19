@@ -21,6 +21,7 @@ def snapshot(key, definition, bounds, config, zone):
     if key in ('night_owl', 'weekend_warrior'):
         data['session_minutes'] = number(config, 'SESSION_MINUTES', 15, high=1440)
     else:
+        data['strict_completion'] = config.get('ACHIEVEMENT_STRICT_COMPLETION') is True
         data['unknown_seconds'] = number(config, 'UNKNOWN_SECONDS', 900, low=60, high=86400)
         data['completion_percent'] = number(config, 'COMPLETION_PERCENT', 85, high=100)
     if key == 'night_owl':

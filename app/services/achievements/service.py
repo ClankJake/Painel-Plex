@@ -62,7 +62,61 @@ def invalidation(item, source):
                 original_start=item.get('started') or item.get('date'))
 
 
-def fetch(api, uid, since, now, config, stage, stats, shared):
+def recover_pending(uid, source, first, stage, lookup, provider):
+    """Recupera em lotes mesmo se a página remota já não contiver o evento."""
+    # Só evidências locais do servidor e da fonte atuais. A página recém-lida
+    # tem precedência, inclusive nas invalidações. A leitura termina antes da rede.
+    last = ''
+    while True:
+        query = select(Play.event_id, Play.evidence).where(
+            Play.media_user_id == uid, Play.event_id > last, Play.archived.is_(False),
+            Play.started >= epoch(first), Play.evidence['source'].as_string() == source,
+            Play.evidence['runtime'].as_integer() == 0).order_by(Play.event_id).limit(400)
+        with extensions.db.engine.connect() as conn:
+            block = dict(conn.execute(query).all())
+        if not block:
+            break
+        last = next(reversed(block))
+        final = len(block) < 400
+        marks = ','.join('?' for _ in block)
+        for eid, in stage.execute(f'SELECT id FROM events WHERE id IN ({marks})', tuple(block)):
+            del block[eid]
+        rows = [r for r in block.values() if source == 'reporting' or
+                (r['media'].isascii() and r['media'].isdigit())]
+        details = lookup([r['media'] for r in rows], provider._detalhes, retry=True)
+        changes = []
+        for row in rows:
+            item = details.get(row['media'], {})
+            if item.get('extra') or item.get('ExtraType') or item.get('Type') in ('Trailer', 'Clip'):
+                row = dict(id=row['id'], source=source, invalid='extra')
+            else:
+                if source == 'reporting':
+                    runtime = provider._inteiro(item.get('RunTimeTicks')) // 10_000_000
+                    row.update(percent=provider._percentagem(row['seconds'], runtime, item),
+                               directors=provider._realizadores(item),
+                               year=provider._inteiro(item.get('ProductionYear')) or row['year'])
+                    added = provider._data_iso(item.get('DateCreated'))
+                    if added:
+                        row['added'] = int(added.timestamp())
+                else:
+                    runtime = item.get('duracao')
+                    for target, key in [('added','adicionado'), ('year','ano'), ('directors','realizadores')]:
+                        row[target] = item.get(key) or row[target]
+                if type(runtime) is not int or not 0 < runtime <= 86400:
+                    continue
+                row['runtime'] = runtime
+                row.pop('requires_runtime', None)
+                if row.pop('reset_confirmed', False):
+                    row['position'] = runtime
+                if (row['position'] or 0) > runtime:
+                    row = dict(id=row['id'], source=source, invalid='invalid')
+            changes.append((row['id'], json.dumps(row)))
+        stage.executemany('INSERT INTO events VALUES (?, ?)', changes)
+        if final:
+            break
+
+
+def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None):
     api, source, native, plex = select_source(api, config)
     snapshot = None
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
@@ -76,12 +130,12 @@ def fetch(api, uid, since, now, config, stage, stats, shared):
             shared['activity'] = snapshot
     after, activity = prepare_pages(api, uid, source, epoch(since), snapshot=snapshot)
 
-    def lookup(keys, load):
+    def lookup(keys, load, *, retry=False):
         def measured(missing, **kwargs):
             size = 200 if source == 'reporting' else 100
             stats['queries'] += (len(missing)+size-1)//size
             return load(missing, **kwargs)
-        return metadata.lookup(config, now, keys, measured)
+        return metadata.lookup(config, now, keys, measured, retry=retry)
     resolver = lookup if source == 'reporting' and isinstance(api, JellyfinStatsApi) else None
     stage.execute('CREATE TABLE events (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
     lower, upper = epoch(since), epoch(now)
@@ -118,6 +172,8 @@ def fetch(api, uid, since, now, config, stage, stats, shared):
                 if bad:
                     current_page.setdefault(bad['id'], bad)
                 continue
+            if not row['runtime'] and config.get('ACHIEVEMENT_STRICT_COMPLETION') is True:
+                row['requires_runtime'] = True
             if row['stop'] <= lower:
                 row['existing_only'] = True
             if row['stop'] > upper:
@@ -139,6 +195,8 @@ def fetch(api, uid, since, now, config, stage, stats, shared):
         except sqlite3.IntegrityError as exc:
             # Uma página deslocada pode ocultar registros. Não avance o marcador.
             raise ValueError('Páginas de histórico sobrepostas') from exc
+    if pending_since is not None and (resolver or (source == 'tautulli' and plex)):
+        recover_pending(uid, source, pending_since, stage, lookup, api if resolver else native)
     through = now
     if activity.earliest:
         through = min(now, datetime.fromtimestamp(activity.earliest, timezone.utc).replace(tzinfo=None))
@@ -214,6 +272,8 @@ def store(session, uid, stage, stats):
             if old and not old.get('invalid'):
                 old.setdefault('stop', old['start'] + old['seconds'])
                 old.setdefault('source', row['source'])
+                if old.get('requires_runtime') and not row.get('invalid') and not row['runtime']:
+                    row['requires_runtime'] = True
             if old == row:
                 continue
             stats['invalidated' if row.get('invalid') else 'corrected' if old else 'new'] += 1
@@ -287,7 +347,8 @@ def _sync(api, uid, name, config, now, stage, counts, local, shared):
             return
         source, through = state.source, checkpoint
     else:
-        source, through = fetch(api, uid, since, now, config, stage, counts, shared)
+        source, through = fetch(api, uid, since, now, config, stage, counts, shared,
+                                first - lookback(config) if checkpoint else None)
     delta = Counter()
     with transaction() as session:
         owner = session.get(UserProfile, uid)
