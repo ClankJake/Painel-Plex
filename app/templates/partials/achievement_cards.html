@@ -4,7 +4,7 @@
 {% set rarityNames = {'common': _('Comum'), 'uncommon': _('Incomum'), 'rare': _('Rara'), 'epic': _('Épica'), 'legendary': _('Lendária')} %}
 {% macro rarity(r) %}
 {% if r and r.rarity %}<span class="text-xs font-semibold {{ styles[r.rarity] }}">{{ rarityNames[r.rarity] }} · {{ _('%(n)d de 1 usuário', n=r.holders) if r.eligible == 1 else _('%(n)d de %(total)d usuários', n=r.holders, total=r.eligible) }} ({{ r.percent|format_achievement }}%)</span>
-{% elif r %}<span class="block xp-caption">{{ _('Dados insuficientes') if not r.eligible else _('Amostra insuficiente') if r.eligible < rarity_minimum else _('Ainda não conquistada') }}</span>{% endif %}
+{% elif r and not insufficient %}<span class="block xp-caption">{{ _('Dados insuficientes') if not r.eligible else _('Amostra insuficiente') if r.eligible < rarity_minimum else _('Ainda não conquistada') }}</span>{% endif %}
 {% endmacro %}
 {% macro meter(value) %}
 <span class="block rounded-full h-2 bg-gray-200 dark:bg-gray-700 overflow-hidden" aria-hidden="true">
@@ -47,22 +47,28 @@
         <p class="xp-caption">{{ recent.at }}</p>
         {% else %}<p class="font-semibold mt-1">{{ _('Você ainda não desbloqueou medalhas.') }}</p>{% endif %}
     </div>
+    {% if insufficient %}
+    <p class="xp-caption col-span-full" data-sample>
+        {{ _('Amostra insuficiente') if sample else _('Dados insuficientes') }} ·
+        {{ _('A classificação de raridade estará disponível quando houver pelo menos um usuário elegível.') if rarity_minimum == 1 else _('A classificação de raridade estará disponível quando houver pelo menos %(n)d usuários elegíveis.', n=rarity_minimum) }}
+    </p>
+    {% endif %}
 </div>
 {% if failed %}<p role="status" class="xp-caption">{{ _('Fonte indisponível') }} · {{ _('Algumas informações estão temporariamente indisponíveis. Exibindo os últimos dados sincronizados.') }}</p>{% endif %}
 <div class="flex flex-wrap items-center justify-between gap-3">
     <div><h3 class="font-bold text-base">{{ _('Minhas conquistas') }}</h3>
         <p class="xp-caption">{{ _('Última sincronização') }} · {{ synced }}</p>
     </div>
-    <div class="flex items-center gap-2 flex-wrap">
+    <div class="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
     <button class="btn xp-button" type="button" data-refresh-medals>{{ _('Atualizar') }}</button>
-    <select data-filter aria-label="{{ _('Filtrar conquistas') }}" class="xp-input sm:!w-auto !mt-0">
+    <select data-filter aria-label="{{ _('Filtrar conquistas') }}" class="xp-input sm:!w-auto !mt-0 max-w-full">
     {% for k,label,empty in [
         ('all', _('Todas'), _('Nenhuma categoria disponível.')),
-        ('won', _('Desbloqueadas'), _('Ainda não há medalhas desbloqueadas.')),
-        ('locked', _('Bloqueadas'), _('Não há categorias bloqueadas para exibir.')),
+        ('won', _('Já conquistadas'), _('Ainda não há medalhas desbloqueadas.')),
+        ('locked', _('Bloqueadas no período atual'), _('Não há categorias bloqueadas para exibir.')),
         ('progress', _('Em progresso'), _('Nenhuma conquista em andamento.')),
-        ('complete', _('Concluídas'), _('Nenhuma categoria concluída.')),
-        ('unavailable', _('Indisponíveis'), _('Nenhuma categoria indisponível.')),
+        ('complete', _('Concluídas no período'), _('Nenhuma categoria concluída.')),
+        ('unavailable', _('Temporariamente indisponíveis'), _('Nenhuma categoria indisponível.')),
         ('rare', _('Mais raras'), _('Ainda não há dados de raridade.')),
         ('recent', _('Mais recentes'), _('Ainda não há conquistas recentes.'))] %}
         {% if (k != 'rare' or rare) and (k != 'progress' or show) and (k != 'unavailable' or has_unavailable) %}
@@ -158,7 +164,7 @@
 </dialog>
 {% endfor %}
 {% if prefs is not none and channels %}
-<details class="xp-group border-t border-gray-200 dark:border-gray-700">
+<details data-preferences class="xp-group border-t border-gray-200 dark:border-gray-700">
     <summary class="xp-heading">{{ _('Avisos de conquistas') }}</summary>
     <div class="flex flex-wrap gap-4 items-center mt-2">
         {% for key in channels %}

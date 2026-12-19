@@ -66,8 +66,6 @@ function scheduleRefresh(seconds) {
 
 async function load() {
     if (!hub.open || loading) return;
-    const previous = content.querySelector('[data-filter]')?.value;
-    const focus = document.activeElement?.hasAttribute('data-refresh-medals');
     loading = true;
     retry.hidden = true;
     content.setAttribute('aria-busy', 'true');
@@ -75,9 +73,26 @@ async function load() {
         const response = await fetch(hub.dataset.url);
         const data = await response.json();
         if (!response.ok || !data.html) throw new Error();
+        // A seleção ou as preferências podem mudar durante a requisição.
+        const previous = content.querySelector('[data-filter]')?.value;
+        const focus = document.activeElement;
+        const prefs = content.querySelector('[data-preferences]');
+        if (content.querySelector('dialog[open], [data-save-prefs]:disabled')) {
+            scheduleRefresh(30);
+            return;
+        }
+        const draft = new Map([...content.querySelectorAll('[data-pref]')]
+            .filter(el => el.checked !== el.defaultChecked).map(el => [el.dataset.pref, el.checked]));
         // Fragmento Jinja autenticado do próprio painel, com autoescape.
         content.innerHTML = data.html;
         renderAchievementIcons(content);
+        const next = content.querySelector('[data-preferences]');
+        if (prefs && next) {
+            next.open = prefs.open;
+            for (const el of next.querySelectorAll('[data-pref]')) {
+                if (draft.has(el.dataset.pref)) el.checked = draft.get(el.dataset.pref);
+            }
+        }
         const select = content.querySelector('[data-filter]');
         const preferred = previous ?? history.state?.achievementFilter;
         if ([...select.options].some(o => o.value === preferred)) select.value = preferred;
@@ -88,7 +103,10 @@ async function load() {
         filter(select);
         status.hidden = true;
         scheduleRefresh(Number(content.querySelector('[data-cards]').dataset.refreshSeconds));
-        if (focus) content.querySelector('[data-refresh-medals]').focus({preventScroll:true});
+        if (focus?.matches('[data-refresh-medals], [data-filter]')) {
+            (focus.hasAttribute('data-filter') ? select : content.querySelector('[data-refresh-medals]'))
+                .focus({preventScroll:true});
+        }
         if (!previous) deepLink();
     } catch {
         status.hidden = false;
@@ -132,6 +150,7 @@ content.addEventListener('click', async event => {
         try {
             const response = await fetch(hub.dataset.prefs, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(prefs)});
             if (!response.ok || !(await response.json()).preferences) throw new Error();
+            for (const el of content.querySelectorAll('[data-pref]')) el.defaultChecked = prefs[el.dataset.pref];
             msg.textContent = hub.dataset.saved;
         } catch { msg.textContent = hub.dataset.failed; }
         finally { button.disabled = false; }

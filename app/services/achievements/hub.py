@@ -156,6 +156,9 @@ def summary(uid, config):
     total_units = db.session.scalar(select(func.sum(XPEvent.total_units)).where(
         XPEvent.media_user_id == uid, XPEvent.event_type == 'achievement'))
     rare = report(config)
+    minimum = number(config, 'RARITY_MIN_USERS', 5)
+    sample = max((m['eligible'] for m in rare['medals'].values()), default=0)
+    insufficient = rare['enabled'] and bool(rare['medals']) and sample < minimum
     auto = db.session.scalar(select(Task).where(Task.name == 'achievement_auto',
         Task.payload == server_key(config), Task.status.in_(('completed', 'failed')))
         .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
@@ -276,9 +279,9 @@ def summary(uid, config):
                 disabled=len(definitions(config, include_disabled=True).keys() - catalog.keys()),
                 occurrences=sum(c['occurrences'] for c in cards), total=total, eligible=eligible, count=count, locked=locked, counts=counts,
                 percent=int(100*count/eligible) if eligible else 0, recent=recent, show=show,
-                xp=xp_text(total_units), rare=rare['enabled'], synced=date_text(state.through if state and state.source != 'manual' else None),
+                xp=xp_text(total_units), rare=rare['enabled'] and not insufficient, synced=date_text(state.through if state and state.source != 'manual' else None),
                 prefs=(owner.achievement_preferences or {}) if owner else None, failed=failed,
                 has_unavailable=any(not c['available'] for c in cards),
-                rarity_minimum=number(config, 'RARITY_MIN_USERS', 5),
+                rarity_minimum=minimum, insufficient=insufficient, sample=sample,
                 refresh_seconds=min([max(1, int((bounds[1]-now).total_seconds())+1)
                                      for bounds in periods.values() if bounds[1]], default=86400))
