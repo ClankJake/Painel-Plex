@@ -157,7 +157,8 @@ def summary(uid, config):
         XPEvent.media_user_id == uid, XPEvent.event_type == 'achievement'))
     rare = report(config)
     auto = db.session.scalar(select(Task).where(Task.name == 'achievement_auto',
-        Task.payload == server_key(config)).order_by(Task.created_at.desc()).limit(1))
+        Task.payload == server_key(config), Task.status.in_(('completed', 'failed')))
+        .order_by(Task.created_at.desc(), Task.id.desc()).limit(1))
     outcome = json.loads(auto.result or '{}') if auto else {}
     failed = bool(auto and auto.status == 'failed' and (
         outcome.get('offline') or digest(uid) in outcome.get('failures', [])
@@ -166,16 +167,18 @@ def summary(uid, config):
     show = config.get('ACHIEVEMENT_SHOW_PROGRESS', True)
     cards = []
     counts = dict.fromkeys(TIERS, 0)
-    total = eligible = locked = 0
+    total = eligible = locked = temporary = 0
     recent = None
     for key, d in catalog.items():
         period = d['period']
-        unavailable = period not in periods or failed
+        # Elegibilidade depende das regras. A última sincronização só afeta
+        # a atualidade da projeção, nunca o tamanho da coleção.
+        applicable = (config.get('XP_ENABLED', True) if key == 'permanent' else period in periods)
+        unavailable = not applicable
         data = (state.progress if state else {}).get(key, {})
         value = safe(data.get('value'))
         seconds = int(safe(data.get('weekend_seconds')))
         if key == 'permanent':
-            unavailable = not config.get('XP_ENABLED', True)
             value = get_level_info(owner.lifetime_xp if owner else 0,
                                    normalize_level_table(config.get('XP_LEVEL_TABLE')))['level_number']
         elif (d['recurring'] and data.get('period') == period and period in periods
@@ -187,6 +190,9 @@ def summary(uid, config):
             unavailable = True
         elif data.get('end') and datetime.fromisoformat(data['end'].rstrip('Z')) <= now:
             unavailable = True
+        stale = applicable and key != 'permanent' and (failed or unavailable)
+        show_last = stale and bool(data) and not unavailable
+        unavailable |= stale
         rule = rules[key]
         scope = _scoped(rule, d)
         recurring = d['recurring']
@@ -205,8 +211,12 @@ def summary(uid, config):
             excluded = code in blocked or suspended
             total += 1
             counts[tier] += historical
-            eligible += historical or (not unavailable and not excluded)
-            locked += not historical and not unavailable and not excluded
+            eligible += historical or (applicable and not excluded)
+            if not historical and applicable and not excluded:
+                if stale:
+                    temporary += 1
+                else:
+                    locked += 1
             hours = d.get('hours', {}).get(tier)
             reward = number(config, 'XP_'+tier.upper(), dict(bronze=25, silver=75, gold=150)[tier],
                             low=0) if grants and key != 'permanent' and not excluded else 0
@@ -258,11 +268,13 @@ def summary(uid, config):
                   else _('Permanente') if period == 'permanent' else _('Periódica')),
             renewal=date_text(periods[period][1]) if recurring and period in periods and periods[period][1] else None,
             focus=focus, rarity=grade, progress=label, remaining=remaining,
-            percent=percent, visible=show and not unavailable, paid=xp_text(sum(earned.get(m['code'], (None, revoked.get(m['code'], 0)))[1]
+            percent=percent, visible=show and (not unavailable or show_last), paid=xp_text(sum(earned.get(m['code'], (None, revoked.get(m['code'], 0)))[1]
             for m in medals)), recent=last.isoformat() if last else '', rank=best_rank,
             fresh=bool(last and last >= now-timedelta(days=7)), recurring=d['recurring']))
     count = sum(counts.values())
-    return dict(cards=cards, occurrences=sum(c['occurrences'] for c in cards), total=total, eligible=eligible, count=count, locked=locked, counts=counts,
+    return dict(cards=cards, temporary=temporary,
+                disabled=len(definitions(config, include_disabled=True).keys() - catalog.keys()),
+                occurrences=sum(c['occurrences'] for c in cards), total=total, eligible=eligible, count=count, locked=locked, counts=counts,
                 percent=int(100*count/eligible) if eligible else 0, recent=recent, show=show,
                 xp=xp_text(total_units), rare=rare['enabled'], synced=date_text(state.through if state and state.source != 'manual' else None),
                 prefs=(owner.achievement_preferences or {}) if owner else None, failed=failed,
