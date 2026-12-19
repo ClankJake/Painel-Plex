@@ -133,8 +133,10 @@ def get_user_statistics(media_user_id):
             if not config.get('ACHIEVEMENT_PUBLIC', True) or not config.get('ACHIEVEMENT_ENABLED', True):
                 details.pop('achievements', None)
             if 'achievements' in details:
-                details['achievements'] = [{k: v for k, v in medal.items() if k != 'criteria'}
-                                           for medal in details['achievements']]
+                # O cache dos gráficos pode ser anterior a uma revogação.
+                from ...services.achievements.progress import public_medals, read
+                medals = read(media_user_id, config, data_manager)['achievements']
+                details['achievements'] = public_medals(medals)
         return jsonify(result)
     else:
         logger.warning(f"Acesso negado para '{current_user.username}' ao tentar ver as estatísticas privadas do utilizador ID '{media_user_id}'.")

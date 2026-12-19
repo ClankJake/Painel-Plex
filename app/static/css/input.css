@@ -72,6 +72,19 @@
         overflow-wrap: anywhere;
         container-type: inline-size;
     }
+    .xp-inner-card {
+        @apply min-w-0 rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-900 dark:text-gray-100 motion-safe:transition-colors;
+        overflow-wrap: anywhere;
+    }
+    .ach-action { @apply hover:border-amber-600 dark:hover:border-yellow-400; }
+    .ach-action:disabled { @apply opacity-50 cursor-not-allowed; }
+    .ach-trigger { @apply flex items-center gap-3 min-h-11 cursor-pointer list-none; }
+    .ach-trigger::after {
+        content: "";
+        @apply w-2 h-2 mr-1 rotate-45 border-b-2 border-r-2 border-gray-500 shrink-0;
+    }
+    details[open] > .ach-trigger::after { @apply -rotate-[135deg]; }
+    .ach-emblem { @apply inline-flex items-center justify-center shrink-0 p-2 rounded-xl bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-100; }
     .ach-bronze { @apply bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200; }
     .ach-silver { @apply bg-slate-200 text-slate-800 dark:bg-slate-600 dark:text-white; }
     .ach-gold { @apply bg-amber-100 text-amber-900 dark:bg-yellow-900/60 dark:text-yellow-200; }

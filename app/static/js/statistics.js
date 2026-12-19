@@ -1,5 +1,5 @@
 import {medals} from './medals.js';
-import {levelCard} from './xp_ui.js';
+import {levelCard, node} from './xp_ui.js';
 import { renderRecommendationCard, setupRecommendations } from './recommendations.js';
 import { fetchAPI, showToast, createModal, escapeHTML, lerConfiguracaoDoScript } from './utils.js';
 
@@ -608,6 +608,37 @@ document.addEventListener('DOMContentLoaded', () => {
     // RENDERIZADOR DE ESTATÍSTICAS PESSOAIS (COMPLETO)
     // ==========================================
 
+    function publicMedals(section, username, medals) {
+        // O administrador também pode consultar o perfil pelo ranking.
+        // A resposta dele contém todos os níveis, mas o resumo é o mesmo.
+        const colors = new Map([['bronze','ach-bronze'],['silver','ach-silver'],['gold','ach-gold']]);
+        const tiers = [...colors.keys()];
+        const best = new Map();
+        for (const medal of medals) {
+            if (!colors.has(medal.level)) continue;
+            const key = medal.id?.replace(/_(bronze|silver|gold)$/, '') || medal.title;
+            if (tiers.indexOf(medal.level) > tiers.indexOf(best.get(key)?.level)) best.set(key,medal);
+        }
+        if (!best.size) return;
+        section.className = 'xp-hub pt-6 border-t border-gray-200 dark:border-gray-700';
+        const grid = node('div','','xp-grid items-start mt-3');
+        for (const [key,medal] of best) {
+            const card = node('details','','xp-inner-card ach-action');
+            card.dataset.achievementId = medal.id || '';
+            const trigger = node('summary','','ach-trigger');
+            const emblem = node('span',medal.icon,'ach-emblem');
+            emblem.setAttribute('aria-hidden','true');
+            const info = node('span','','flex-1 min-w-0 space-y-1');
+            info.append(node('strong',medal.title,'block'),
+                node('span',medal.tier_name || i18n[medal.level],'xp-badge '+colors.get(medal.level)));
+            trigger.append(emblem,info);
+            card.append(trigger,node('p',medal.description,'xp-caption mt-3'));
+            grid.append(card);
+        }
+        section.append(node('h4',i18n.userAchievements.replace('{username}',()=>username),'font-bold text-base'),grid);
+        section.hidden = false;
+    }
+
     const renderUserAnalysis = async (userId, username, days, containerElement, contexto) => {
         try {
             const url = urls.userStatsUrl.replace('/0', `/${userId}`);
@@ -632,25 +663,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }).join('');
             }
             
-            // Renderização de Conquistas
-            let achievementsHtmlForContainer = '';
-            if (!isOwnerViewing && details.achievements && details.achievements.length > 0) {
-                const achievementsTitle = i18n.userAchievements.replace('{username}', `<strong>${escapeHTML(username)}</strong>`);
-                achievementsHtmlForContainer = `
-                    <div class="pt-6 border-t border-gray-200 dark:border-gray-700">
-                        <h4 class="text-xl font-semibold mb-4 text-gray-900 dark:text-gray-100">${achievementsTitle}</h4>
-                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4" role="list">
-                            ${details.achievements.map(ach => `
-                                <div data-achievement-id="${escapeHTML(ach.id || '')}" class="achievement-badge unlocked-${escapeHTML(ach.level)}" role="listitem" tabindex="0">
-                                    <span class="icon" aria-hidden="true">${escapeHTML(ach.icon)}</span><span class="title">${escapeHTML(ach.title)}${ach.tier_name ? ' · ' + escapeHTML(ach.tier_name) : ''}</span>
-                                    <div class="tooltip" role="tooltip">${escapeHTML(ach.description)}</div>
-                                </div>
-                            `).join('')}
-                        </div>
-                    </div>
-                `;
-            }
-
             const totalDuration = Number(details.total_duration) || Number(details.total_movie_duration || 0) + Number(details.total_episode_duration || 0);
             const plays = Number(details.plays) || Number(details.movie_count || 0) + Number(details.episode_count || 0);
             const week = (details.weekly_activity_js || []).map(Number);
@@ -704,9 +716,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     ${chartsAndRecentHtml}
                     <div data-profile-level hidden></div>
-                    ${achievementsHtmlForContainer}
+                    <div data-public-medals hidden></div>
                 </div>
             `;
+
+            if (!isOwnerViewing && details.achievements?.length) {
+                publicMedals(containerElement.querySelector('[data-public-medals]'), username, details.achievements);
+            }
 
             // O painel pessoal já mostra o progresso do titular. O modal usa
             // só os dados públicos devolvidos para o perfil consultado.

@@ -5,7 +5,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from ...extensions import db
 from ...models import AchievementBlock, AchievementState, UnlockedAchievement, UserProfile
-from .definitions import definitions, description, number, tier_name, server_key
+from .definitions import TIERS, definitions, description, number, tier_name, server_key
 
 
 def iso(at):
@@ -180,6 +180,18 @@ def award(session, profile, catalog, evaluations, now, config, source, *, previe
     if not preview and source != 'recalculation':
         notify(session, profile, grants, catalog, config)
     return bool(session.info.get('achievement_changed'))
+
+
+def public_medals(medals):
+    """Projeta apenas o melhor resultado válido de cada categoria."""
+    best = {}
+    for medal in medals:
+        category, _, tier = medal.get('id', '').rpartition('_')
+        if not category or tier not in TIERS:
+            continue
+        if category not in best or TIERS.index(tier) > TIERS.index(best[category]['level']):
+            best[category] = {k: medal[k] for k in ('id', 'title', 'level', 'tier_name', 'description')}
+    return list(best.values())
 
 
 def read(uid, config, manager):

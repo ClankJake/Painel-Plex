@@ -71,7 +71,7 @@
 <button type="button" data-card-open="{{ c.key }}" data-status="{{ c.status }}" data-rank="{{ c.rank }}"
         data-recent="{{ c.recent }}" data-fresh="{{ c.fresh|int }}" data-progress="{{ c.percent if c.visible and c.target else 0 }}"
         data-rare="{{ c.rarity.percent if c.rarity and c.rarity.rarity else '' }}" aria-haspopup="dialog"
-        class="ach-card flex flex-col gap-3 text-left rounded-xl p-4 min-w-0 border border-gray-200 dark:border-gray-600 hover:border-amber-500 dark:hover:border-yellow-500 transition-colors">
+        class="ach-card xp-inner-card ach-action flex flex-col gap-3 text-left">
     <span class="flex items-center gap-3 w-full">
         <span class="text-2xl rounded-xl p-2 bg-gray-100 dark:bg-gray-700" aria-hidden="true">{{ c.icon }}</span>
         <span class="flex-1"><strong class="block text-base">{{ c.title }}</strong>
