@@ -365,9 +365,15 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
             return route.fulfill(json={'success':False})
         route.abort()
 
-    def show():
+    def show(*, expect_locked_empty=False):
         page.goto('http://127.0.0.1/statistics', wait_until='domcontentloaded')
         page.tap('#achievement-center > summary')
+        if expect_locked_empty:
+            page.wait_for_selector('[data-no-results]')
+            assert page.locator('[data-filter]').input_value() == 'locked'
+            assert not page.locator('.ach-card:visible').count()
+            page.select_option('[data-filter]', 'all')
+            assert page.locator('.ach-card:visible').count() == 8
         page.wait_for_selector('.ach-card')
         layout(page)
 
@@ -417,7 +423,7 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
                                                reason='Cenário completo')).status_code == 200
         login(admin)
         content = admin.get(BASE+'mine').get_json()
-        show()
+        show(expect_locked_empty=True)
         assert page.locator('.ach-card[data-status=complete]').count() == 8
         assert '24 / 24' in page.locator('#achievement-center').inner_text()
         page.select_option('[data-filter]', 'locked')
