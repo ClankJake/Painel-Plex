@@ -79,8 +79,12 @@ async function load() {
         content.innerHTML = data.html;
         renderAchievementIcons(content);
         const select = content.querySelector('[data-filter]');
-        if ([...select.options].some(o => o.value === previous)) select.value = previous;
-        select.onchange = () => filter(select);
+        const preferred = previous ?? history.state?.achievementFilter;
+        if ([...select.options].some(o => o.value === preferred)) select.value = preferred;
+        select.onchange = () => {
+            filter(select);
+            history.replaceState({...history.state, achievementFilter: select.value}, '');
+        };
         filter(select);
         status.hidden = true;
         scheduleRefresh(Number(content.querySelector('[data-cards]').dataset.refreshSeconds));
