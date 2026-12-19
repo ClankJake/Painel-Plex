@@ -57,6 +57,13 @@ def normalize(item, source):
         position = integer(offset) // 1000 if offset is not None else None
         if position is not None and (position < 0 or runtime and position > runtime):
             return None
+        # O histórico pode zerar o marcador de retomada ao concluir. Só
+        # reconstruímos o extremo da mídia com confirmação e duração real.
+        # O tempo líquido e a união de trechos continuam obrigatórios.
+        if (source in ('tautulli', 'reporting') and runtime and position == 0
+                and integer(offset) == 0 and percent == 100
+                and item.get('watched_status') in (1, '1')):
+            position = runtime
         eid = event_key(source, item)
     except (KeyError, ValueError, TypeError, OverflowError):
         return None
@@ -92,8 +99,13 @@ def completion(row, spans, threshold, safety, positions, elapsed, upper):
     if not runtime:
         # Percentual e posição são indícios, não tempo medido. Uma posição
         # incompatível com o tempo líquido exige recuperar a duração real.
-        if (stop > upper or net < safety or percent is None or percent * net < threshold * seconds
-                or (position is not None and position * threshold > net * 100)):
+        # No Playback Reporting a porcentagem depende do próprio runtime.
+        # No Tautulli a posição pode estar ausente. Quando presente, rejeita
+        # tanto um salto para a frente quanto um marcador muito recuado.
+        if (row.get('source', 'tautulli') != 'tautulli' or stop > upper or net < safety
+                or percent is None or percent * net < threshold * seconds
+                or (position is not None and (position * threshold > net * 100
+                                              or net * threshold > position * 100))):
             return None
         return stop - 1
 
