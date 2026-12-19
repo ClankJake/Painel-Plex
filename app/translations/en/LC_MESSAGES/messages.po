@@ -1872,3 +1872,245 @@ msgstr "1 eligible minute on the weekend."
 
 msgid "A cada minuto"
 msgstr "Every minute"
+
+msgid "Ocorrência inválida."
+msgstr "Invalid occurrence."
+
+msgid "Confirme a alteração de todas as ocorrências."
+msgstr "Confirm the change to all occurrences."
+
+msgid "Meta na época"
+msgstr "Original goal"
+
+msgid "Resultado alcançado"
+msgstr "Result achieved"
+
+msgid "Critérios originais indisponíveis."
+msgstr "Original criteria unavailable."
+
+msgid "Meta atual"
+msgstr "Current goal"
+
+msgid "XP limitado"
+msgstr "XP withheld"
+
+msgid "Prêmio configurado em zero."
+msgstr "Reward set to zero."
+
+msgid "Concessão manual sem recompensa."
+msgstr "Manual grant without a reward."
+
+msgid "Medalha de nível sem recompensa."
+msgstr "Level medal without a reward."
+
+msgid "Recompensa desativada no desbloqueio."
+msgstr "Reward disabled at unlock."
+
+msgid "Recálculo sem crédito de XP."
+msgstr "Recalculation without XP."
+
+msgid "Sem registro de recompensa."
+msgstr "No reward record."
+
+msgid "Sazonal"
+msgstr "Seasonal"
+
+msgid "Recorrente"
+msgstr "Recurring"
+
+msgid "Permanente"
+msgstr "Permanent"
+
+msgid "Periódica"
+msgstr "Periodic"
+
+#, python-format
+msgid "Prêmio previsto de %(expected)s XP. XP limitado em %(limited)s."
+msgstr "Expected reward of %(expected)s XP. %(limited)s XP withheld."
+
+msgid "Nenhum XP creditado."
+msgstr "No XP credited."
+
+msgid "O limite diário de XP foi atingido."
+msgstr "The daily XP limit was reached."
+
+msgid "O limite diário de bônus foi atingido."
+msgstr "The daily bonus limit was reached."
+
+msgid "Os limites diários de XP e bônus foram atingidos."
+msgstr "The daily XP and bonus limits were reached."
+
+msgid "O extrato não identifica qual limite foi atingido."
+msgstr "The ledger does not identify the applicable limit."
+
+msgid "Ocorrências válidas"
+msgstr "Valid occurrences"
+
+msgid "Melhor resultado"
+msgstr "Personal best"
+
+msgid "Período atual"
+msgstr "Current period"
+
+msgid "Sem medalha"
+msgstr "No medal"
+
+msgid "Renovação"
+msgstr "Renews"
+
+msgid "Última conquista"
+msgstr "Last achievement"
+
+msgid "XP histórico"
+msgstr "Lifetime achievement XP"
+
+msgid "Novas concessões bloqueadas"
+msgstr "New awards blocked"
+
+msgid "Último registro"
+msgstr "Last record"
+
+msgid "Data do desbloqueio"
+msgstr "Unlock date"
+
+msgid "Histórico de ocorrências"
+msgstr "Occurrence history"
+
+msgid "Finalizado com pendências"
+msgstr "Finished with pending accounts"
+
+msgid "Relatório da última execução"
+msgstr "Last run report"
+
+msgid "Encontradas"
+msgstr "Accounts found"
+
+msgid "Com alterações"
+msgstr "Changed"
+
+msgid "Sem alterações"
+msgstr "Unchanged"
+
+msgid "Inativas"
+msgstr "Inactive"
+
+msgid "Fora da configuração"
+msgstr "Excluded by settings"
+
+msgid "Adiadas por concorrência"
+msgstr "Deferred due to concurrent processing"
+
+msgid "Tempo de resposta excedido"
+msgstr "Request timed out"
+
+msgid "Falhas temporárias"
+msgstr "Temporary failures"
+
+msgid "Falhas definitivas"
+msgstr "Permanent failures"
+
+msgid "Novas tentativas"
+msgstr "Retries"
+
+msgid "Duração"
+msgstr "Duration"
+
+msgid "Consultas à fonte"
+msgstr "Source queries"
+
+msgid "Eventos recebidos"
+msgstr "Events received"
+
+msgid "Corrigidos"
+msgstr "Corrected"
+
+msgid "Invalidados"
+msgstr "Invalidated"
+
+msgid "Medalhas concedidas"
+msgstr "Medals awarded"
+
+msgid "XP creditado"
+msgstr "XP credited"
+
+msgid "Evidências compactadas"
+msgstr "Compacted records"
+
+msgid "Evidências armazenadas"
+msgstr "Stored records"
+
+msgid "Mais antiga"
+msgstr "Oldest record"
+
+msgid "Última manutenção"
+msgstr "Last maintenance"
+
+msgid "Tamanho dos dados"
+msgstr "Data size"
+
+msgid "Elegíveis para limpeza"
+msgstr "Eligible for cleanup"
+
+msgid "Limpeza desativada. A estimativa considera apenas o prazo mínimo de proteção."
+msgstr "Cleanup disabled. The estimate uses the minimum protection period only."
+
+msgid "Revogar esta ocorrência"
+msgstr "Revoke this occurrence"
+
+msgid "Restaurar esta ocorrência"
+msgstr "Restore this occurrence"
+
+msgid "Confirmar a alteração de todas as ocorrências desta medalha?"
+msgstr "Confirm the change to all occurrences of this medal?"
+
+msgid "Retenção de evidências"
+msgstr "Evidence retention"
+
+msgid ""
+"A simulação usa o número de dias informado acima e preserva os dados. Ao salvar um valor positivo, o "
+"processamento automático compacta até 200 eventos antigos por lote e mantém seus identificadores."
+msgstr ""
+"The preview uses the days entered above and preserves the data. Saving a positive value enables automatic "
+"compaction of up to 200 old events per batch while retaining their identifiers."
+
+msgid "Simular limpeza"
+msgstr "Preview cleanup"
+
+msgid ""
+"A concessão inclui medalhas inferiores. Use o histórico para alterar uma ocorrência. Bloquear novas "
+"concessões preserva as anteriores. Nenhuma dessas ações altera o XP."
+msgstr ""
+"Granting includes lower medals. Use history to change a single occurrence. Blocking future awards preserves"
+" past ones. These actions keep XP unchanged."
+
+msgid "Restaurar todas"
+msgstr "Restore all"
+
+msgid "Revogar todas"
+msgstr "Revoke all"
+
+msgid "Bloquear novas"
+msgstr "Block future awards"
+
+msgid "Desbloquear novas"
+msgstr "Allow future awards"
+
+msgid "Contas inativas (minutos)"
+msgstr "Inactive accounts (minutes)"
+
+msgid "Intervalo de consulta após dois dias sem atividade. A revisão diária continua ativa."
+msgstr "Polling interval after two days of inactivity. Daily reconciliation remains active."
+
+msgid "Retenção de evidências (dias)"
+msgstr "Evidence retention (days)"
+
+msgid "Zero desativa a limpeza. Janelas, retomadas e temporadas abertas são protegidas. Simule antes de salvar."
+msgstr ""
+"Zero disables cleanup. Evaluation periods, resumed sessions and open seasons are protected. Preview before "
+"saving."
+
+msgid "Duração desconhecida (segundos)"
+msgstr "Unknown runtime (seconds)"
+
+msgid "Exige esse tempo líquido e um percentual de conclusão compatível."
+msgstr "Requires this much net watch time and a consistent completion percentage."

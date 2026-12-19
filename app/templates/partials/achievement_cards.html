@@ -36,6 +36,7 @@
     </div>
     <div class="flex flex-wrap gap-2 items-center">
         {% for t, name in tiers.items() %}<span class="xp-badge {{ styles[t] }}">{{ name }} <strong>{{ counts[t] }}</strong></span>{% endfor %}
+        <p class="w-full xp-caption">{{ _('Ocorrências válidas') }} · {{ occurrences|format_achievement }}</p>
         <div class="w-full font-semibold">{{ _('XP recebido') }} · {{ xp }} XP</div>
     </div>
     <div class="min-w-0 md:col-span-2 xl:col-span-1">
@@ -74,10 +75,11 @@
     <span class="flex items-center gap-3 w-full">
         <span class="text-2xl rounded-xl p-2 bg-gray-100 dark:bg-gray-700" aria-hidden="true">{{ c.icon }}</span>
         <span class="flex-1"><strong class="block text-base">{{ c.title }}</strong>
-            <span class="xp-caption">{{ states[c.status] }}{% if c.current %} · {{ c.current.name }}{% endif %}</span></span>
+            <span class="xp-caption">{{ c.kind }} · {{ states[c.status] }}{% if c.current %} · {{ c.current.name }}{% endif %}</span></span>
         <svg aria-hidden="true" class="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m9 5 7 7-7 7"/></svg>
     </span>
     <span class="text-gray-600 dark:text-gray-300">{{ c.focus.description.split('. ')[0] |trim('.') }}.{% if c.focus.hours %} {{ c.focus.hours }} h{% endif %}</span>
+    {% if c.recurring and c.best %}<span class="xp-caption">{{ _('Melhor resultado') }} · {{ c.best.name }} × {{ c.best.times }}</span>{% endif %}
     <span class="flex gap-2 flex-wrap mt-auto">
         {% for m in c.medals %}<span class="xp-badge {{ styles[m.tier] if m.won else 'ach-muted' }}">{{ '✓ ' if m.won else '' }}{{ m.name }}{% if m.revoked %} · {{ _('Revogada') }}{% endif %}</span>{% endfor %}
     </span>
@@ -95,7 +97,7 @@
 <p data-no-results role="status" class="text-center py-5 text-gray-600 dark:text-gray-300" hidden></p>
 {% for c in cards %}
 <dialog class="xp-box w-full max-w-lg max-h-[85vh] text-gray-900 dark:text-gray-100 backdrop:bg-gray-900/70" id="medal-{{ c.key }}" aria-labelledby="medal-title-{{ c.key }}">
-    <div class="flex items-center gap-2 mb-3">
+    <div class="flex items-center gap-2 mb-3 sticky -top-4 sm:-top-5 z-10 bg-white dark:bg-gray-800 pt-3 pb-2 -mt-3">
         <h3 class="text-lg font-bold flex-1" id="medal-title-{{ c.key }}">{{ c.icon }} {{ c.title }}</h3>
         <button type="button" autofocus data-close class="btn xp-button">{{ _('Fechar') }}</button>
     </div>
@@ -103,17 +105,37 @@
         <p>{{ c.focus.description }}</p>
         <p class="font-semibold">{{ states[c.status] }}{% if c.target %} · {{ _('Próxima medalha') }} · {{ c.target.name }}{% endif %}</p>
         {{ progress(c) }}
-        {% if c.recurring %}<p class="xp-caption">{{ _('Medalhas recorrentes. Cada período pode render um novo crédito.') }}</p>{% endif %}
+        {% if c.recurring %}
+        <div class="rounded-xl p-3 space-y-1 bg-gray-50 dark:bg-gray-900/60">
+            <strong>{{ _('Período atual') }} · {{ c.current.name if c.current else _('Sem medalha') }}</strong>
+            {% if c.renewal %}<p>{{ _('Renovação') }} · {{ c.renewal }}</p>{% endif %}
+            {% if c.best %}<p>{{ _('Melhor resultado') }} · {{ c.best.name }} × {{ c.best.times }}</p>
+            <p>{{ _('Última conquista') }} · {{ c.last }}</p>{% endif %}
+            <p>{{ _('Ocorrências válidas') }} · {{ c.occurrences }} · {{ _('XP histórico') }} · {{ c.paid }} XP</p>
+        </div>
+        {% endif %}
         {% for m in c.medals %}
-        <div class="rounded-xl bg-gray-50 dark:bg-gray-900/60 p-3 space-y-1">
+        <div class="ach-tier rounded-xl bg-gray-50 dark:bg-gray-900/60 p-3 space-y-1">
             <div class="flex flex-wrap items-center justify-between gap-2"><span class="xp-badge {{ styles[m.tier] }}">{{ m.name }}</span><strong>{{ m.target }}</strong></div>
-            <p>{{ _('Desbloqueada') ~ ' · ' ~ m.at if m.won else _('Revogada') if m.revoked else _('Bloqueada') }}</p>
-            <p class="xp-caption">{{ _('XP recebido') }} · {{ m.paid }} XP
-                {% if m.reward and (not m.won or c.recurring) %} · {{ _('Prêmio previsto') }} +{{ m.reward|format_achievement }} XP{% endif %}
-            </p>
+            <p>{{ _('Desbloqueada') if m.won else _('Revogada') if m.revoked else _('Bloqueada') }}</p>
+            {% if m.blocked %}<p class="xp-caption">{{ _('Novas concessões bloqueadas') }}</p>{% endif %}
+            {% if m.reward and not m.won %}<p class="xp-caption">{{ _('Prêmio previsto') }} +{{ m.reward|format_achievement }} XP</p>{% endif %}
+            {% if m.details %}
+            <div class="xp-caption space-y-1">
+                <strong>{{ _('Último registro') if c.recurring else _('Data do desbloqueio') }} · {{ m.at }}</strong>
+                {% for line in m.details %}<p>{{ line }}</p>{% endfor %}
+            </div>
+            {% endif %}
             {{ rarity(m.rarity) }}
         </div>
         {% endfor %}
+        {% if c.has_history %}
+        <div class="space-y-2">
+            <div data-entries class="space-y-2" aria-live="polite"></div>
+            <button type="button" class="btn xp-button" data-occurrences="{{ url_for('achievements.my_history', category=c.key) }}"
+                data-more-label="{{ _('Carregar mais') }}">{{ _('Histórico de ocorrências') }}</button>
+        </div>
+        {% endif %}
         <p class="xp-caption">{{ _('Os limites diários de XP e bônus podem reduzir o prêmio.') }}</p>
     </div>
 </dialog>

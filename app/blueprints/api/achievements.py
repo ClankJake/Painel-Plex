@@ -11,7 +11,7 @@ from sqlalchemy import select
 from ..auth import admin_required
 from ...config import load_or_create_config
 from ...extensions import db
-from ...models import AchievementBlock, Task, UnlockedAchievement as Medal, UserProfile
+from ...models import AchievementBlock, Task, XPEvent, UnlockedAchievement as Medal, UserProfile
 from ...services.achievements import admin, hub
 from ...services.achievements.definitions import definitions, server_key, tier_name, TIERS
 from ...services.xp import ledger
@@ -101,25 +101,48 @@ def retention_preview():
         since=hub.date_text(oldest), maintained=hub.date_text(data['last']), days=days))
 
 
+@achievements_bp.get('/mine/history')
+@login_required
+def my_history():
+    from .stats import _check_server
+    uid = str(current_user.id)
+    owner = db.session.get(UserProfile, uid)
+    if not owner:
+        abort(404)
+    config = _check_server(uid, dict(media_server_type=owner.media_server_type))
+    catalog = definitions(config)
+    key = request.args.get('category')
+    if key not in catalog:
+        abort(404)
+    page = max(0, min(100000, request.args.get('page', 0, type=int)))
+    query = select(Medal, XPEvent).outerjoin(XPEvent, hub.event_join()).where(
+        Medal.media_user_id == uid, Medal.achievement_id.in_([key+'_'+t for t in TIERS])
+    ).order_by(Medal.unlocked_at.desc(), Medal.id.desc()).offset(page*10).limit(11)
+    rows = [dict(name=tier_name(m.achievement_id.rpartition('_')[2]), at=hub.date_text(m.unlocked_at),
+                 revoked=bool(m.revoked_at), details=hub.details(m, event, catalog))
+            for m, event in db.session.execute(query)]
+    return jsonify(html=render_template('partials/achievement_history.html', rows=rows[:10]), more=len(rows)>10)
+
+
 @achievements_bp.get('/history')
 @login_required
 @admin_required
 def history():
     config = load_or_create_config()
     users = admin.accounts(config).with_only_columns(UserProfile.media_user_id, UserProfile.username).subquery()
-    query = select(Medal, users.c.username, AchievementBlock.achievement_id).join(
+    query = select(Medal, users.c.username, AchievementBlock.achievement_id, XPEvent).join(
         users, users.c.media_user_id == Medal.media_user_id).outerjoin(AchievementBlock,
         (AchievementBlock.media_user_id == Medal.media_user_id) &
-        (AchievementBlock.achievement_id == Medal.achievement_id))
+        (AchievementBlock.achievement_id == Medal.achievement_id)).outerjoin(XPEvent, hub.event_join())
     if uid := request.args.get('uid'):
         query = query.where(Medal.media_user_id == user_id(uid))
     page = max(0, min(100000, request.args.get('page', 0, type=int)))
     catalog = definitions(config, include_disabled=True)
     rows = []
-    for medal, name, blocked in db.session.execute(query.order_by(Medal.unlocked_at.desc(), Medal.id.desc())
+    for medal, name, blocked, event in db.session.execute(query.order_by(Medal.unlocked_at.desc(), Medal.id.desc())
                                          .offset(page*20).limit(21)):
         category, separator, tier = medal.achievement_id.rpartition('_')
-        rows.append(dict(uid=medal.media_user_id, occurrence=medal.id, scope=medal.scope,
+        rows.append(dict(details=hub.details(medal, event, catalog), uid=medal.media_user_id, occurrence=medal.id, scope=medal.scope,
                          medal=medal.achievement_id, blocked=bool(blocked), name=name, date=hub.date_text(medal.unlocked_at), manual=medal.origin == 'manual',
                          title=catalog[category]['title']+' · '+tier_name(tier)
                          if category in catalog and tier in TIERS else _('Medalha anterior'),

@@ -248,14 +248,18 @@ def achievement_rewards_allowed(profile, config):
         or (config.get('XP_SKIP_TESTS') and profile.trial_end_date and not profile.expiration_date)))
 
 
-def achievement_budget(session, profile, config, now, units):
+def achievement_budget(session, profile, config, now, units, limits=None):
     from .rules import cap
     if not config.get('XP_PROTECT'):
         return units
     rules = Rules(session, profile, config)
     rules.start_day(now)
-    return cap(cap(units, config.get('XP_DAILY', 600), rules.used),
-               config.get('XP_DAILY_BONUS'), rules.bonus)
+    daily = cap(units, config.get('XP_DAILY', 600), rules.used)
+    bonus = cap(units, config.get('XP_DAILY_BONUS'), rules.bonus)
+    if limits is not None:
+        limits.extend(name for name, value in [('daily', daily), ('bonus', bonus)]
+                      if value == min(daily, bonus) and value < units)
+    return min(daily, bonus)
 
 
 def reward_achievements(session, profile, grants, config, now):
@@ -274,7 +278,8 @@ def reward_achievements(session, profile, grants, config, now):
                        (active.end_date and now >= active.end_date)):
             active = None
     before = profile.lifetime_xp, profile.xp
-    available = achievement_budget(session, profile, config, now, sum(g['reward'] for g in grants)*UNIT)
+    limits = []
+    available = achievement_budget(session, profile, config, now, sum(g['reward'] for g in grants)*UNIT, limits)
     for grant in grants:
         rule = grant['criteria']
         requested = grant['reward'] * UNIT
@@ -289,6 +294,7 @@ def reward_achievements(session, profile, grants, config, now):
                     season_id=active.id if competitive else None, season_units=units if competitive else 0,
                     details=dict(achievement=grant['id'], scope=grant['scope'], goal=rule['goal'],
                                  limit=units < requested, limited_units=requested-units,
+                                 limits=limits if units < requested else [],
                                  components=dict(achievement_bonus=units)))
         result = session.execute(sqlite_insert(XPEvent.__table__).values(**data).on_conflict_do_nothing(
             index_elements=['media_user_id', 'event_id']))
@@ -298,4 +304,6 @@ def reward_achievements(session, profile, grants, config, now):
         credit(profile, state, units, units if competitive else 0)
         available -= units
         grant['paid'] = units
+        grant['limited'] = requested-units
+        grant['limits'] = limits
     notices.levels(session, config, profile, before, active)

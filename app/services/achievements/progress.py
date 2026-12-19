@@ -139,6 +139,8 @@ def award(session, profile, catalog, evaluations, now, config, source, *, previe
                     continue
                 seen.add((identifier, scope))
                 criteria['category'] = key
+                if key != 'permanent' and not ledger.achievement_rewards_allowed(profile, config):
+                    criteria['reward_state'] = ('unpaid' if source == 'recalculation' else 'disabled')
                 row_id = save(identifier, scope, now, 'level' if key == 'permanent' else source, criteria)
                 if row_id:
                     yield dict(id=identifier, row_id=row_id, scope=scope, criteria=criteria,

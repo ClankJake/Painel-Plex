@@ -74,6 +74,24 @@ content.addEventListener('click', async event => {
     if (!button) return;
     if (button.hasAttribute('data-close')) button.closest('dialog').close();
     if (button.dataset.cardOpen) details(button);
+    if (button.dataset.occurrences) {
+        const entries = button.parentElement.querySelector('[data-entries]');
+        button.disabled = true;
+        const page = Number(button.dataset.page || 0);
+        try {
+            const response = await fetch(button.dataset.occurrences+'&page='+page);
+            const data = await response.json();
+            if (!response.ok || !data.html) throw new Error();
+            entries.insertAdjacentHTML('beforeend', data.html);
+            const first = entries.children[page*10];
+            button.dataset.page = String(page+1);
+            button.textContent = button.dataset.moreLabel;
+            button.hidden = !data.more;
+            first?.focus({preventScroll:true});
+            first?.scrollIntoView({block:'center',behavior:'instant'});
+        } catch { button.textContent = hub.dataset.error; }
+        finally { button.disabled = false; }
+    }
     if (button.hasAttribute('data-save-prefs')) {
         button.disabled = true;
         const prefs = Object.fromEntries([...content.querySelectorAll('[data-pref]')].map(el=>[el.dataset.pref,el.checked]));

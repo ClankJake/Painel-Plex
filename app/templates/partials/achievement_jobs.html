@@ -7,7 +7,7 @@
 {% if r.found is defined %}
 <details class="mt-2">
     <summary class="cursor-pointer font-semibold">{{ _('Relatório da última execução') }}</summary>
-    <div class="xp-grid mt-2" data-report>
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-2" data-report>
         {% for label,value in [
             (_('Encontradas'),r.found), (_('Com alterações'),r.changed), (_('Sem alterações'),r.unchanged),
             (_('Inativas'),r.inactive), (_('Fora da configuração'),r.excluded), (_('Adiadas por concorrência'),r.deferred),

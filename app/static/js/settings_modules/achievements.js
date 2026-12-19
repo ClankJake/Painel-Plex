@@ -98,10 +98,16 @@ function tools(panel) {
             if (seq !== historyRequest) return;
             if (!data.rows.length && !page) records.textContent = labels.empty;
             for (const row of data.rows) {
-                const line = document.createElement('p');
+                const line = document.createElement('div');
                 line.className = 'p-3 rounded-lg bg-gray-50 dark:bg-gray-900/50';
                 line.textContent = [row.name,row.title,row.date,row.manual && labels.manualLabel,
                     row.revoked && labels.revoked,row.reason].filter(Boolean).join(' · ');
+                for (const value of row.details || []) {
+                    const detail = document.createElement('p');
+                    detail.className = 'xp-caption mt-1';
+                    detail.textContent = value;
+                    line.append(detail);
+                }
                 if (row.blocked) line.append(' · '+labels.blocked);
                 if (account.value && row.uid === account.value) {
                     const button = document.createElement('button');
