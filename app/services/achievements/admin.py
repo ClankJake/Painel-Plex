@@ -1,6 +1,5 @@
 """Fila de manutenção. A simulação lê apenas evidências locais confirmadas."""
 import json
-from datetime import timedelta
 
 from flask_babel import gettext as _
 from sqlalchemy import select, func
@@ -13,7 +12,7 @@ from ..xp.intervals import epoch
 from .definitions import definitions, server_key, windows, TIERS
 from .progress import award
 from .rarity import SYSTEM_IDS
-from .service import evaluate
+from .service import evaluate, lookback
 
 JOB = 'achievement_review'
 AUTO = 'achievement_auto'
@@ -112,7 +111,7 @@ def recalculate(s, profile, config, now, payload, report):
     first = min((periods[d['period']][0] for d in catalog.values()
                  if d['period'] != 'permanent' and d['period'] in periods), default=now)
     rows = s.scalars(select(Play.evidence).where(Play.media_user_id == uid,
-        Play.started >= epoch(first - timedelta(days=1)), Play.started < epoch(now))
+        Play.started >= epoch(first - lookback(config)), Play.started < epoch(now))
         .order_by(Play.started, Play.event_id)).all()
     progress = evaluate(rows, catalog, config, cycles, now, seasons.zone())
     preview = payload['action'] == 'simulate'

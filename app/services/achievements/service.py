@@ -33,6 +33,13 @@ log = logging.getLogger(__name__)
 DAY = timedelta(days=1)
 
 
+def lookback(config):
+    # Mantém o contexto de retomadas inclusive na troca de dia ou temporada.
+    from .definitions import number
+    return DAY * max(2, number(config, 'PERIOD_DAYS', 30, high=3650))
+
+
+
 def fetch(api, uid, since, now, config, stage):
     api, source, native, plex = select_source(api, config)
     after, activity = prepare_pages(api, uid, source, epoch(since))
@@ -60,9 +67,9 @@ def fetch(api, uid, since, now, config, stage):
                             directors=meta.get('realizadores') or item.get('directors'),
                             added_at=meta.get('adicionado') or item.get('added_at'))
             row = normalize(item, source)
-            if not row or row['start'] + row['seconds'] <= lower:
+            if not row or row['stop'] <= lower:
                 continue
-            if row['start'] + row['seconds'] > upper:
+            if row['stop'] > upper:
                 activity.observe(dict(started=row['start']))
                 continue
             previous = current_page.setdefault(row['id'], row)
@@ -90,9 +97,7 @@ def evaluate(rows, catalog, config, cycles, at, zone):
         start, end = periods[period]
         if period not in results:
             stop = min(end or at, at)
-            # Cada sessão dura no máximo um dia. Restrinja também a recuperação
-            # de janelas fechadas ao trecho relevante das evidências ordenadas.
-            first = bisect_left(rows, epoch(start - DAY), key=itemgetter('start'))
+            first = bisect_left(rows, epoch(start - lookback(config)), key=itemgetter('start'))
             last = bisect_left(rows, epoch(stop) + bool(stop.microsecond), key=itemgetter('start'))
             results[period] = metrics(rows[first:last], start, stop, config, zone)
         values = results[period]
@@ -165,7 +170,7 @@ def _sync(api, uid, name, config, now, stage):
         current = windows(config, now, cycles)
         first = min((current[k][0] for k in periods & current.keys()), default=now)
         review = not checkpoint or now - state.reviewed_at >= DAY
-        since = checkpoint - 2*DAY if checkpoint else first
+        since = checkpoint - 2*DAY if checkpoint else first - lookback(config)
         if review and checkpoint:
             # Após uma parada longa a primeira janela perdida começa ANTES
             # do marcador, inclusive para registros que chegaram com atraso.
@@ -216,8 +221,12 @@ def _sync(api, uid, name, config, now, stage):
             # O dia de uma sessão atrasada e os dias seguintes que já têm
             # atividade podem ser os primeiros a atingir uma meta.
             if changed:
-                days = {datetime.fromtimestamp(ts, zone).date() for ts in session.scalars(
-                    select(Play.started).where(Play.media_user_id == uid, Play.started >= changed))}
+                days = set()
+                for data in session.scalars(select(Play.evidence).where(
+                        Play.media_user_id == uid, Play.started >= changed)):
+                    if not data.get('invalid'):
+                        for ts in (data['start'], data.get('stop', data['start'] + data['seconds'])-1):
+                            days.add(datetime.fromtimestamp(ts, zone).date())
                 for day in days:
                     midnight = seasons.midnight(day + DAY)
                     if midnight <= now:
@@ -229,7 +238,7 @@ def _sync(api, uid, name, config, now, stage):
         lower = min([first] + [earliest[k][0] for k in periods & earliest.keys()]
                     + [cycle.start_date for cycle in cycles])
         rows = session.scalars(select(Play.evidence).where(Play.media_user_id == uid,
-            Play.started >= epoch(lower - DAY), Play.started < epoch(now))
+            Play.started >= epoch(lower - lookback(config)), Play.started < epoch(now))
             .order_by(Play.started, Play.event_id)).all()
         evaluations = [evaluate(rows, catalog, config, cycles, at, zone) for at in sorted(times)]
         progress = evaluations[-1]

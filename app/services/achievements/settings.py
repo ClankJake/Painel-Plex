@@ -4,7 +4,7 @@ from .definitions import definitions, TIERS
 
 
 def limits(catalog):
-    fields = dict(PERIOD_DAYS=(1, 3650), SESSION_MINUTES=(1, 1440), SYNC_MINUTES=(1, 1440),
+    fields = dict(UNKNOWN_SECONDS=(60, 86400), PERIOD_DAYS=(1, 3650), SESSION_MINUTES=(1, 1440), SYNC_MINUTES=(1, 1440),
                   COMPLETION_PERCENT=(1, 100), PIONEER_WINDOW_HOURS=(1, 87600),
                   OWL_START=(0, 23), OWL_END=(0, 24))
     for tier in TIERS:

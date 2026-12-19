@@ -64,7 +64,7 @@ def normalize(item, source):
     directors = item.get('directors')
     added = str(item.get('added_at'))
     return dict(id=eid, media=str(key).strip(), kind=kind, start=start, seconds=seconds,
-                runtime=runtime, percent=percent, position=position,
+                runtime=runtime, percent=percent, position=position, stop=stop, source=source,
                 reference=str(item.get('reference_id') or item.get('session_key') or eid),
                 year=int(year) if year.isdecimal() and len(year) == 4 else None,
                 directors=[d.strip() for d in directors if isinstance(d, str) and d.strip()]
@@ -81,15 +81,66 @@ def split_days(start, end, zone):
         start = stop
 
 
+def completion(row, spans, threshold, safety, positions, elapsed, upper):
+    """Segundo efetivamente assistido que completou a meta, ou o último confirmado."""
+    ts, seconds, runtime = row['start'], row['seconds'], row['runtime']
+    stop = row.get('stop', ts + seconds)
+    media = row['kind'], row['media']
+    percent = row['percent']
+    net = sum(b-a for a, b in spans)
+    position = row['position']
+    if not runtime:
+        # Percentual e posição são indícios, não tempo medido. Uma posição
+        # incompatível com o tempo líquido exige recuperar a duração real.
+        if (stop > upper or net < safety or percent is None or percent * net < threshold * seconds
+                or (position is not None and position * threshold > net * 100)):
+            return None
+        return stop - 1
+
+    needed = (threshold * runtime + 99) // 100
+    key = media, runtime
+    reference = key, row['reference']
+    reached = None
+    if position is not None:
+        offset = position - stop
+        coverage = positions[key]
+        watched = sum(b-a for a, b in coverage.spans)
+        for a, b in spans:
+            lo, hi = max(0, a+offset), min(runtime, b+offset)
+            if hi <= lo:
+                continue
+            for first, last in coverage.free(lo, hi, hi-lo):
+                if watched < needed <= watched + last-first:
+                    reached = first - offset + needed-watched - 1
+                watched += last-first
+            coverage.add(lo, hi)
+    else:
+        watched = elapsed[reference]
+        for a, b in spans:
+            if watched < needed <= watched + b-a:
+                reached = a + needed-watched - 1
+            watched += b-a
+        elapsed[reference] = watched
+    if watched < needed or (percent is not None and percent < threshold):
+        return None
+    if reached is None or stop != ts + seconds:
+        if stop > upper:
+            return None
+        reached = stop - 1
+    # Uma nova reprodução integral pode concluir o mesmo título em outro ciclo.
+    positions.pop(key, None)
+    elapsed.pop(reference, None)
+    return reached
+
+
 def metrics(rows, start, end, config, zone):
-    """A sessão pertence ao início local. O tempo é dividido à meia-noite."""
+    """A sessão pertence ao início local. A conclusão pertence ao instante da meta."""
     threshold = number(config, 'COMPLETION_PERCENT', 85, high=100)
+    safety = number(config, 'UNKNOWN_SECONDS', 900, low=60, high=86400)
     minimum = number(config, 'SESSION_MINUTES', 15, high=1440) * 60
     opening = number(config, 'OWL_START', 2, low=0, high=23)
     closing = number(config, 'OWL_END', 5, low=0, high=24)
     hours = number(config, 'PIONEER_WINDOW_HOURS', 48)
-    # Evidências têm precisão de segundos. A avaliação no último instante
-    # de um dia ainda inclui o segundo que começa às 23h59min59s.
     lower, upper = epoch(start), epoch(end) + bool(end.microsecond)
     timeline = Timeline()
     sessions = defaultdict(list)
@@ -98,39 +149,25 @@ def metrics(rows, start, end, config, zone):
     positions = defaultdict(Timeline)
     owls = 0
     for row in rows:
-        ts, seconds = row['start'], row['seconds']
-        if ts >= upper or ts + seconds <= lower:
+        if row.get('invalid'):
             continue
-        spans = list(timeline.free(ts, ts + seconds, seconds))
-        timeline.add(ts, ts + seconds)
-        net = sum(b - a for a, b in spans)
-        if not net:
+        ts, seconds = row['start'], row['seconds']
+        stop = row.get('stop', ts + seconds)
+        # Pausas sem posição temporal confiável ficam no início, nunca
+        # antecipamos tempo assistido para uma janela encerrada.
+        first, last = stop-seconds, min(stop, upper)
+        if first >= last:
+            continue
+        spans = list(timeline.free(first, last, seconds))
+        timeline.add(first, last)
+        if not spans:
             continue
         media = row['kind'], row['media']
         session = media, row['reference']
-        sessions[session].extend(spans)
-        if ts < lower or (media in completed and media in pioneers):
-            continue
-        # Sem duração total confiável, percentuais de duas sessões não se somam.
-        percent = row['percent']
-        runtime = row['runtime']
-        if runtime:
-            if row['position'] is not None:
-                # O Tautulli informa a posição final em milissegundos. Trechos
-                # repetidos do mesmo conteúdo não comprovam uma retomada.
-                coverage = positions[media, runtime]
-                for a, b in spans:
-                    offset = row['position'] - seconds - ts
-                    if b + offset > 0:
-                        coverage.add(max(0, a + offset), b + offset)
-                watched = sum(b-a for a, b in coverage.spans)
-            else:
-                # Sem posição, só consolidamos trechos da mesma reprodução.
-                elapsed[session, runtime] += net
-                watched = elapsed[session, runtime]
-            if watched * 100 < threshold * runtime or (percent is not None and percent < threshold):
-                continue
-        elif percent is None or percent * net < threshold * seconds:
+        if last > lower:
+            sessions[session].extend(spans)
+        at = completion(row, spans, threshold, safety, positions, elapsed, upper)
+        if at is None or not lower <= at < upper:
             continue
         if row['added'] and 0 < row['added'] <= ts <= row['added'] + hours * 3600:
             pioneers.add(media)
@@ -138,7 +175,7 @@ def metrics(rows, start, end, config, zone):
             continue
         completed.add(media)
         if row['kind'] == 'movie':
-            if row['year'] and 1888 <= row['year'] <= datetime.fromtimestamp(ts, zone).year:
+            if row['year'] and 1888 <= row['year'] <= datetime.fromtimestamp(at, zone).year:
                 decades.add(row['year'] // 10)
             directors.update({director_name(d) for d in row['directors']} - {None})
     for spans in sessions.values():
