@@ -51,7 +51,8 @@ def test_tempo_liquido_e_sessoes():
     assert evaluate(play(date=local('2026-06-08T02:05')), **STRICT)['night_owl'] == 1
 
 
-def test_recupera_fora_da_sobreposicao_sem_historico(setup):
+@pytest.mark.parametrize('dias_parado', [0, 70])
+def test_recupera_fora_da_sobreposicao_sem_historico(setup, dias_parado):
     from app.services.media_server.plex.stats_api import FonteDeEstatisticasDoPlex
     from tests.test_plex_estatisticas import _fonte
 
@@ -77,7 +78,7 @@ def test_recupera_fora_da_sobreposicao_sem_historico(setup):
     assert not XPEvent.query.count()
     history.fail = None
     for minutes in (30, 60, 90):
-        service.sync(api, '2', 'ana', STRICT, NOW+timedelta(minutes=minutes))
+        service.sync(api, '2', 'ana', STRICT, NOW+timedelta(days=dias_parado, minutes=minutes))
     assert len(server.pedidos) == 2
     assert Medal.query.one().criteria['strict_completion'] is True
     assert XPEvent.query.count() == 1

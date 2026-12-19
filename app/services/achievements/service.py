@@ -328,12 +328,15 @@ def _sync(api, uid, name, config, now, stage, counts, local, shared):
         first = min((current[k][0] for k in periods & current.keys()), default=now)
         review = not checkpoint or now - state.reviewed_at >= DAY or state.policy_hash != policy(config)
         since = checkpoint - 2*DAY if checkpoint else first - lookback(config)
-        if review and checkpoint:
-            # Após uma parada longa a primeira janela perdida começa ANTES
-            # do marcador, inclusive para registros que chegaram com atraso.
-            previous = windows(config, checkpoint, cycles)
-            since = min(since, first, *(previous[k][0] for k in periods & previous.keys()))
+        pending_since = None
         if checkpoint:
+            # A primeira janela perdida pode começar antes do marcador.
+            # Inclui suas retomadas mesmo quando a fonte já expirou o histórico.
+            previous = windows(config, checkpoint, cycles)
+            earliest = min([first] + [previous[k][0] for k in periods & previous.keys()])
+            pending_since = earliest - lookback(config)
+            if review:
+                since = min(since, earliest)
             # Uma sincronização de XP pode ter encontrado uma sessão mais antiga.
             late = read.scalar(select(func.min(XPEvent.occurred_at)).where(
                 XPEvent.media_user_id == uid, XPEvent.created_at >= checkpoint,
@@ -347,8 +350,7 @@ def _sync(api, uid, name, config, now, stage, counts, local, shared):
             return
         source, through = state.source, checkpoint
     else:
-        source, through = fetch(api, uid, since, now, config, stage, counts, shared,
-                                first - lookback(config) if checkpoint else None)
+        source, through = fetch(api, uid, since, now, config, stage, counts, shared, pending_since)
     delta = Counter()
     with transaction() as session:
         owner = session.get(UserProfile, uid)
