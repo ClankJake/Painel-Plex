@@ -8,7 +8,7 @@ from flask_babel import format_datetime, format_decimal, gettext as _, ngettext
 from sqlalchemy import func, select
 
 from ...extensions import db
-from ...models import (AchievementState, UnlockedAchievement as Medal, UserProfile,
+from ...models import (AchievementBlock, AchievementState, UnlockedAchievement as Medal, UserProfile,
                        XPEvent, XPSeason, agora_utc, Task)
 from ..tautulli.stats_handler import normalize_level_table, get_level_info
 from ..xp import UNIT, ledger, seasons
@@ -73,11 +73,15 @@ def summary(uid, config):
     cycle = db.session.scalar(select(XPSeason).where(XPSeason.active == 1, XPSeason.status == 'active'))
     periods = windows(config, now, [cycle] if cycle else [])
     # Uma consulta por conjunto, mesmo com várias temporadas e recorrências.
-    rows = db.session.execute(select(Medal.achievement_id, func.max(Medal.unlocked_at),
-        func.sum(XPEvent.total_units), func.max(Medal.revoked_at)).outerjoin(XPEvent, (XPEvent.media_user_id == uid) &
-            (XPEvent.event_id == Medal.xp_event_id)).where(Medal.media_user_id == uid).group_by(Medal.achievement_id)).all()
-    earned = {key: (date, units or 0) for key, date, units, revoked in rows if not revoked}
-    blocked = {key: units or 0 for key, _, units, revoked in rows if revoked}
+    active = Medal.revoked_at.is_(None)
+    rows = db.session.execute(select(Medal.achievement_id, func.max(Medal.unlocked_at).filter(active),
+        func.sum(XPEvent.total_units), func.count(Medal.id).filter(active)).outerjoin(
+            XPEvent, (XPEvent.media_user_id == uid) & (XPEvent.event_id == Medal.xp_event_id)
+        ).where(Medal.media_user_id == uid).group_by(Medal.achievement_id)).all()
+    earned = {key: (date, units or 0) for key, date, units, n in rows if n}
+    occurrences = {key: n for key, date, units, n in rows}
+    revoked = {key: units or 0 for key, date, units, n in rows if not n}
+    blocked = set(db.session.scalars(select(AchievementBlock.achievement_id).where(AchievementBlock.media_user_id == uid)))
     total_units = db.session.scalar(select(func.sum(XPEvent.total_units)).where(
         XPEvent.media_user_id == uid, XPEvent.event_type == 'achievement'))
     rare = report(config)
@@ -115,15 +119,16 @@ def summary(uid, config):
             code = key+'_'+tier
             at, units = earned.get(code, (None, 0))
             won = code in earned
+            excluded = code in blocked or code in revoked
             total += 1
             counts[tier] += won
-            eligible += won or (not unavailable and code not in blocked)
-            locked += not won and not unavailable and code not in blocked
+            eligible += won or (not unavailable and not excluded)
+            locked += not won and not unavailable and not excluded
             hours = d.get('hours', {}).get(tier)
             reward = number(config, 'XP_'+tier.upper(), dict(bronze=25, silver=75, gold=150)[tier],
-                            low=0) if grants and key != 'permanent' and code not in blocked else 0
+                            low=0) if grants and key != 'permanent' and not excluded else 0
             medals.append(dict(code=code, tier=tier, name=tier_name(tier), won=won, at=date_text(at),
-                paid=xp_text(blocked.get(code, units)), revoked=code in blocked, reward=reward, rarity=rare['medals'].get(code), hours=hours,
+                paid=xp_text(revoked.get(code, units)), revoked=code in revoked, blocked=code in blocked, reward=reward, rarity=rare['medals'].get(code), hours=hours,
                 target=goal_text(key, goal, hours), goal=goal,
                 description=description(key, dict(rule, goal=goal, minimum_hours=hours))))
             if at and (not last or at > last):
@@ -133,7 +138,7 @@ def summary(uid, config):
         won = [m for m in medals if m['won']]
         if not won and not config.get('ACHIEVEMENT_SHOW_LOCKED', True):
             continue
-        target = next((m for m in medals if not m['won'] and not m['revoked']), None)
+        target = next((m for m in medals if not m['won'] and not m['revoked'] and not m['blocked']), None)
         current = won[-1] if won else None
         focus = target or current or medals[0]
         complete = len(won) == len(medals)
@@ -145,7 +150,7 @@ def summary(uid, config):
                   else 'progress' if value or seconds else 'locked')
         cards.append(dict(key=key, title=d['title'], icon=d['icon'], status=status, medals=medals,
             current=current, target=target, focus=focus, rarity=grade, progress=label, remaining=remaining,
-            percent=percent, visible=show and not unavailable, paid=xp_text(sum(earned.get(m['code'], (None, blocked.get(m['code'], 0)))[1]
+            percent=percent, visible=show and not unavailable, paid=xp_text(sum(earned.get(m['code'], (None, revoked.get(m['code'], 0)))[1]
             for m in medals)), recent=last.isoformat() if last else '', rank=TIERS.index(current['tier'])+1 if won else 0,
             fresh=bool(last and last >= now-timedelta(days=7)), recurring=d['recurring']))
     count = sum(counts.values())

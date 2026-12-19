@@ -5,6 +5,8 @@
          data-manual="{{ _('Confirmar a alteração desta medalha sem alterar o XP?') }}"
          data-missing="{{ _('Selecione uma conta e informe uma justificativa para alterações manuais.') }}"
          data-empty="{{ _('Nenhum desbloqueio encontrado.') }}" data-revoked="{{ _('Revogada') }}"
+         data-revoke-one="{{ _('Revogar esta ocorrência') }}" data-restore-one="{{ _('Restaurar esta ocorrência') }}"
+         data-blocked="{{ _('Novas concessões bloqueadas') }}" data-confirm-all="{{ _('Confirmar a alteração de todas as ocorrências desta medalha?') }}"
          data-manual-label="{{ _('Manual') }}" data-loading="{{ _('Carregando…') }}">
     <summary class="xp-heading">{{ _('Ferramentas e processamento') }}</summary>
     <div class="space-y-4 mt-4">
@@ -32,7 +34,7 @@
         </section>
         <section class="space-y-3 border-t dark:border-gray-700 pt-3">
             <h4 class="font-bold">{{ _('Ajustar medalha da conta selecionada') }}</h4>
-            <p class="xp-caption">{{ _('A concessão inclui medalhas inferiores. A revogação bloqueia a medalha em todos os períodos até a restauração explícita. Nenhuma dessas ações altera o XP.') }}</p>
+            <p class="xp-caption">{{ _('A concessão inclui medalhas inferiores. Use o histórico para alterar uma ocorrência. Bloquear novas concessões preserva as anteriores. Nenhuma dessas ações altera o XP.') }}</p>
             <label class="block">{{ _('Medalha') }}
                 <select data-medal class="xp-input">
                     {% for key,d in achievement_catalog.items() %}{% for t,name in tiers %}<option value="{{ key }}_{{ t }}">{{ d.title }} · {{ name }}</option>{% endfor %}{% endfor %}
@@ -41,8 +43,10 @@
             <label class="block">{{ _('Justificativa') }}<input data-reason class="xp-input" maxlength="500"></label>
             <div class="flex flex-wrap gap-2">
                 <button type="button" class="btn xp-button" data-operation="grant">{{ _('Conceder') }}</button>
-                <button type="button" class="btn xp-button" data-operation="restore">{{ _('Restaurar') }}</button>
-                <button type="button" class="btn bg-red-700 hover:bg-red-800 text-white px-3 min-h-10" data-operation="revoke">{{ _('Revogar') }}</button>
+                <button type="button" class="btn xp-button" data-operation="restore_all">{{ _('Restaurar todas') }}</button>
+                <button type="button" class="btn bg-red-700 hover:bg-red-800 text-white px-3 min-h-10" data-operation="revoke_all">{{ _('Revogar todas') }}</button>
+                <button type="button" class="btn xp-button" data-operation="block">{{ _('Bloquear novas') }}</button>
+                <button type="button" class="btn xp-button" data-operation="unblock">{{ _('Desbloquear novas') }}</button>
             </div>
         </section>
         <p role="status" data-message class="font-semibold"></p>

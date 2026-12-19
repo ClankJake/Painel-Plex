@@ -595,6 +595,13 @@ class UnlockedAchievement(db.Model):
     )
 
 
+class AchievementBlock(db.Model):
+    __tablename__ = 'achievement_blocks'
+    media_user_id = db.Column(UserId(), db.ForeignKey(
+        'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    achievement_id = db.Column(db.String, primary_key=True)
+
+
 class AchievementMetadata(db.Model):
     __tablename__ = 'achievement_metadata'
     server_key = db.Column(db.String(64), primary_key=True)

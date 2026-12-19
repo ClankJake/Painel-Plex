@@ -3,7 +3,7 @@ from sqlalchemy import select, bindparam, func
 from sqlalchemy.dialects.sqlite import insert
 
 from ...extensions import db
-from ...models import AchievementState, UnlockedAchievement, UserProfile
+from ...models import AchievementBlock, AchievementState, UnlockedAchievement, UserProfile
 from .definitions import definitions, description, number, tier_name, server_key
 
 
@@ -38,6 +38,8 @@ def _scoped(rule, definition):
 
 def _overlaps(medal, rule):
     previous = medal.criteria or {}
+    if previous.get('season_id') and rule.get('season_id'):
+        return previous['season_id'] == rule['season_id']
     start = previous.get('start') or iso(medal.unlocked_at)
     end = previous.get('end')
     if not start:
@@ -74,7 +76,8 @@ def award(session, profile, catalog, evaluations, now, config, source, *, previe
             UnlockedAchievement.media_user_id == uid).order_by(UnlockedAchievement.id)):
         known.setdefault(medal.achievement_id, {})[medal.scope] = medal
 
-    blocked = {key for key, scopes in known.items() if any(m.revoked_at for m in scopes.values())}
+    blocked = set(session.scalars(select(AchievementBlock.achievement_id).where(
+        AchievementBlock.media_user_id == uid)))
 
     if report is not None:
         report['existing'] += sum(1 for key, scopes in known.items()

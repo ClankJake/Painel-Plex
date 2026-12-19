@@ -1288,6 +1288,7 @@ class DataManager:
         ('blocked_users', 'media_user_id'),
         ('pix_payments', 'media_user_id'),
         ('notifications', 'media_user_id'),
+        ('achievement_blocks', 'media_user_id'),
         ('achievement_states', 'media_user_id'),
         ('achievement_plays', 'media_user_id'),
         ('unlocked_achievements', 'media_user_id'),

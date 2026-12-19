@@ -102,6 +102,19 @@ function tools(panel) {
                 line.className = 'p-3 rounded-lg bg-gray-50 dark:bg-gray-900/50';
                 line.textContent = [row.name,row.title,row.date,row.manual && labels.manualLabel,
                     row.revoked && labels.revoked,row.reason].filter(Boolean).join(' · ');
+                if (row.blocked) line.append(' · '+labels.blocked);
+                if (account.value && row.uid === account.value) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn xp-button mt-2 block';
+                    button.dataset.operation = row.revoked ? 'restore_one' : 'revoke_one';
+                    button.dataset.uid = row.uid;
+                    button.dataset.occurrence = row.occurrence;
+                    button.dataset.scope = row.scope;
+                    button.dataset.code = row.medal;
+                    button.textContent = row.revoked ? labels.restoreOne : labels.revokeOne;
+                    line.append(button);
+                }
                 records.append(line);
             }
             page++;
@@ -126,12 +139,16 @@ function tools(panel) {
         }
         if (all && !window.confirm(labels.confirm)) return;
         if (pay && !window.confirm(labels.pay)) return;
-        if (manual && !window.confirm(labels.manual)) return;
+        const every = action.endsWith('_all');
+        const single = action.endsWith('_one');
+        if (single && button.dataset.uid !== uid) return;
+        if (manual && !window.confirm(every ? labels.confirmAll : labels.manual)) return;
         button.disabled = true;
         msg.textContent = labels.loading;
         try {
-            const data = await api(labels.url, {action,all,confirm:all,uid,pay,confirmXP:pay,
-                ...(manual ? {reason,medal:find('[data-medal]').value} : {})});
+            const data = await api(labels.url, {action,all,confirm:all || every,uid,pay,confirmXP:pay,
+                ...(single ? {occurrence:Number(button.dataset.occurrence),scope:button.dataset.scope} : {}),
+                ...(manual ? {reason,medal:button.dataset.code || find('[data-medal]').value} : {})});
             msg.textContent = data.message;
             find('[data-pay-xp]').checked = false;
             clear();

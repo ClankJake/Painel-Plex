@@ -17,6 +17,18 @@ def upgrade():
         if column.name not in {c['name'] for c in inspector.get_columns(table)}:
             op.add_column(table, column)
 
+    if not inspector.has_table('achievement_blocks'):
+        op.create_table('achievement_blocks',
+            sa.Column('media_user_id', sa.String(64), sa.ForeignKey(
+                'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True),
+            sa.Column('achievement_id', sa.String(), primary_key=True))
+    # Antes desta revisão, revogar também proibia novas ocorrências.
+    op.get_bind().execute(sa.text("""
+        INSERT OR IGNORE INTO achievement_blocks (media_user_id, achievement_id)
+        SELECT DISTINCT media_user_id, achievement_id FROM unlocked_achievements
+        WHERE revoked_at IS NOT NULL
+    """))
+
 
 def downgrade():
     raise RuntimeError('Restaure o backup para preservar os bloqueios e as evidências.')

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from ..auth import admin_required
 from ...config import load_or_create_config
 from ...extensions import db
-from ...models import Task, UnlockedAchievement as Medal, UserProfile
+from ...models import AchievementBlock, Task, UnlockedAchievement as Medal, UserProfile
 from ...services.achievements import admin, hub
 from ...services.achievements.definitions import definitions, server_key, tier_name, TIERS
 from ...services.xp import ledger
@@ -107,16 +107,20 @@ def retention_preview():
 def history():
     config = load_or_create_config()
     users = admin.accounts(config).with_only_columns(UserProfile.media_user_id, UserProfile.username).subquery()
-    query = select(Medal, users.c.username).join(users, users.c.media_user_id == Medal.media_user_id)
+    query = select(Medal, users.c.username, AchievementBlock.achievement_id).join(
+        users, users.c.media_user_id == Medal.media_user_id).outerjoin(AchievementBlock,
+        (AchievementBlock.media_user_id == Medal.media_user_id) &
+        (AchievementBlock.achievement_id == Medal.achievement_id))
     if uid := request.args.get('uid'):
         query = query.where(Medal.media_user_id == user_id(uid))
     page = max(0, min(100000, request.args.get('page', 0, type=int)))
     catalog = definitions(config, include_disabled=True)
     rows = []
-    for medal, name in db.session.execute(query.order_by(Medal.unlocked_at.desc(), Medal.id.desc())
+    for medal, name, blocked in db.session.execute(query.order_by(Medal.unlocked_at.desc(), Medal.id.desc())
                                          .offset(page*20).limit(21)):
         category, separator, tier = medal.achievement_id.rpartition('_')
-        rows.append(dict(name=name, date=hub.date_text(medal.unlocked_at), manual=medal.origin == 'manual',
+        rows.append(dict(uid=medal.media_user_id, occurrence=medal.id, scope=medal.scope,
+                         medal=medal.achievement_id, blocked=bool(blocked), name=name, date=hub.date_text(medal.unlocked_at), manual=medal.origin == 'manual',
                          title=catalog[category]['title']+' · '+tier_name(tier)
                          if category in catalog and tier in TIERS else _('Medalha anterior'),
                          revoked=bool(medal.revoked_at), reason=medal.revocation_reason if medal.revoked_at else None))
@@ -138,7 +142,8 @@ def change():
     uid = None if bulk else user_id(data.get('uid'))
     if bulk and (data.get('confirm') is not True or action not in ('simulate', 'recalculate')):
         abort(400)
-    if action not in ('simulate', 'recalculate', 'grant', 'revoke', 'restore'):
+    if action not in ('simulate', 'recalculate', 'grant', 'revoke', 'restore', 'block', 'unblock',
+                      'revoke_all', 'restore_all', 'revoke_one', 'restore_one'):
         abort(400)
     pay = data.get('pay') is True
     if pay and (action != 'recalculate' or data.get('confirmXP') is not True):
@@ -156,7 +161,7 @@ def change():
                 reason, code = data.get('reason'), data.get('medal')
                 if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500 or not isinstance(code, str):
                     raise ValueError(_('Informe uma justificativa de até 500 caracteres.'))
-                admin.manual(s, profile, current_user, action, code, reason.strip(), config)
+                admin.manual(s, profile, current_user, action, code, reason.strip(), config, data)
                 message = _('Medalha atualizada. O saldo de XP foi preservado.')
     except ValueError as exc:
         return jsonify(message=str(exc)), 400

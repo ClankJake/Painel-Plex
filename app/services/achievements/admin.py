@@ -4,7 +4,7 @@ import json
 from flask_babel import gettext as _
 from sqlalchemy import select, func
 
-from ...models import (AchievementPlay as Play, AchievementState as State, AuditLog, Task,
+from ...models import (AchievementBlock, AchievementPlay as Play, AchievementState as State, AuditLog, Task,
                        UnlockedAchievement as Medal, UserProfile, XPSeason, agora_utc)
 from ..xp import ledger, seasons
 from ..xp.history import digest
@@ -31,35 +31,54 @@ def audit(s, actor, action, target, **details):
                    alvo_tipo='conquista', alvo_id=target, detalhes=json.dumps(details, ensure_ascii=False)))
 
 
-def manual(s, profile, actor, action, identifier, reason, config):
+def manual(s, profile, actor, action, identifier, reason, config, data):
     key, separator, tier = identifier.rpartition('_')
-    catalog = definitions(config, include_disabled=True)
-    if key not in catalog or tier not in TIERS:
+    if key not in definitions(config, include_disabled=True) or tier not in TIERS:
         raise ValueError(_('Medalha inválida.'))
     uid = profile.media_user_id
     bind(s, uid, config)
-    rows = s.scalars(select(Medal).where(Medal.media_user_id == uid, Medal.achievement_id == identifier)).all()
+    query = select(Medal).where(Medal.media_user_id == uid, Medal.achievement_id == identifier)
+    block = s.get(AchievementBlock, (uid, identifier))
+    single = action in ('revoke_one', 'restore_one')
+    if single:
+        occurrence, scope = data.get('occurrence'), data.get('scope')
+        if type(occurrence) is not int or not 0 < occurrence < 2**63 or not isinstance(scope, str):
+            raise ValueError(_('Ocorrência inválida.'))
+        query = query.where(Medal.id == occurrence, Medal.scope == scope)
+    rows = s.scalars(query).all()
+    if single and len(rows) != 1:
+        raise ValueError(_('Ocorrência inválida.'))
+    legacy = action in ('revoke', 'restore')
+    if (action.endswith('_all') or legacy and (len(rows) != 1 or rows[0].scope != 'once')) and data.get('confirm') is not True:
+        raise ValueError(_('Confirme a alteração de todas as ocorrências.'))
     now = agora_utc()
-    if action == 'revoke':
-        if not rows or all(row.revoked_at for row in rows):
+    if action in ('revoke_one', 'revoke_all', 'revoke'):
+        if not any(not row.revoked_at for row in rows):
             raise ValueError(_('Essa medalha não está ativa.'))
         for row in rows:
-            row.revoked_at, row.revocation_reason = now, reason
-    elif action == 'restore':
+            if not row.revoked_at:
+                row.revoked_at, row.revocation_reason = now, reason
+    elif action in ('restore_one', 'restore_all', 'restore'):
         if not any(row.revoked_at for row in rows):
             raise ValueError(_('Essa medalha não está revogada.'))
         for row in rows:
             row.revoked_at = None
-    else:
-        if rows or key not in definitions(config):
+    elif action == 'grant':
+        if rows or block or key not in definitions(config):
             raise ValueError(_('Medalha desativada, já registrada ou aguardando restauração.'))
         for t in TIERS[:TIERS.index(tier)+1]:
             code = key+'_'+t
             previous = s.scalar(select(Medal).where(Medal.media_user_id == uid, Medal.achievement_id == code))
-            if not previous:
+            if not previous and not s.get(AchievementBlock, (uid, code)):
                 s.add(Medal(media_user_id=uid, username=profile.username, achievement_id=code,
                             unlocked_at=now, origin='manual', scope='once'))
-    audit(s, actor, action, uid, medal=identifier, reason=reason)
+    if action in ('revoke', 'block') and not block:
+        s.add(AchievementBlock(media_user_id=uid, achievement_id=identifier))
+    if action in ('restore', 'unblock') and block:
+        s.delete(block)
+    audit(s, actor, action, uid, medal=identifier, reason=reason,
+          scope=rows[0].scope if single else 'future' if action in ('block','unblock') else 'once' if action == 'grant' else 'all',
+          occurrence=rows[0].id if single else None)
 
 
 def bind(s, uid, config):
