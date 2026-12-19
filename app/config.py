@@ -227,6 +227,8 @@ def load_or_create_config():
             "ACHIEVEMENT_WEEKEND_BRONZE_HOURS": 3,
             "ACHIEVEMENT_WEEKEND_SILVER_HOURS": 6,
             "ACHIEVEMENT_WEEKEND_GOLD_HOURS": 10,
+            "ACHIEVEMENT_RETENTION_DAYS": 0,
+            "ACHIEVEMENT_IDLE_MINUTES": 360,
             "ACHIEVEMENT_UNKNOWN_SECONDS": 900,
             "ACHIEVEMENT_PERIOD_DAYS": 30,
             "ACHIEVEMENT_SYNC_MINUTES": 30,
@@ -488,6 +490,8 @@ def load_or_create_config():
             _set_default("ACHIEVEMENT_WEEKEND_BRONZE_HOURS", 3)
             _set_default("ACHIEVEMENT_WEEKEND_SILVER_HOURS", 6)
             _set_default("ACHIEVEMENT_WEEKEND_GOLD_HOURS", 10)
+            _set_default("ACHIEVEMENT_RETENTION_DAYS", 0)
+            _set_default("ACHIEVEMENT_IDLE_MINUTES", 360)
             _set_default("ACHIEVEMENT_UNKNOWN_SECONDS", 900)
             _set_default("ACHIEVEMENT_PERIOD_DAYS", 30)
             _set_default("ACHIEVEMENT_SYNC_MINUTES", 30)

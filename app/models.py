@@ -611,6 +611,8 @@ class AchievementState(db.Model):
     source = db.Column(db.String(32), nullable=False)
     through = db.Column(db.DateTime, nullable=False)
     reviewed_at = db.Column(db.DateTime, nullable=False)
+    checked_at = db.Column(db.DateTime)
+    policy_hash = db.Column(db.String(64))
     progress = db.Column(db.JSON, nullable=False)
 
 
@@ -621,6 +623,7 @@ class AchievementPlay(db.Model):
         'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
     event_id = db.Column(db.String(96), primary_key=True)
     started = db.Column(db.BigInteger, nullable=False)
+    archived = db.Column(db.Boolean, nullable=False, server_default=db.false())
     evidence = db.Column(db.JSON, nullable=False)
     __table_args__ = (db.Index('ix_achievement_user_start', 'media_user_id', 'started'),)
 

@@ -33,7 +33,7 @@ def lookup(config, now, keys, load):
         rows = []
         for key in missing:
             data = found[key] = projection(items.get(key, {}))
-            ttl = timedelta(days=1) if data.get('adicionado') or data.get('DateCreated') else timedelta(minutes=15)
+            ttl = timedelta(days=1) if (data.get('adicionado') or data.get('DateCreated')) and (data.get('duracao') or data.get('RunTimeTicks')) else timedelta(minutes=15)
             rows.append(dict(server_key=server, media_key=key, data=data, expires_at=now+ttl))
         stmt = insert(Metadata.__table__)
         with db.engine.begin() as conn:

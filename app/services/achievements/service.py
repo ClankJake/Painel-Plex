@@ -2,9 +2,12 @@
 import json
 import logging
 import sqlite3
+from collections import Counter
+from time import monotonic
+
+from requests import exceptions as http
 from bisect import bisect_left
 from contextlib import closing
-from functools import partial
 from operator import itemgetter
 from datetime import datetime, timedelta, timezone
 
@@ -20,7 +23,7 @@ from ...models import (AchievementPlay as Play, AchievementState as State, Exclu
 from ...utils.identity import normalize_user_id
 from ..media_server.jellyfin.stats_api import JellyfinStatsApi
 from ..xp import seasons
-from ..xp.history import digest, pages, prepare_pages, select_source
+from ..xp.history import digest, event_key, pages, prepare_pages, select_source
 from ..xp.intervals import epoch
 from ..xp.ledger import transaction
 from .definitions import definitions, server_key, windows
@@ -40,14 +43,48 @@ def lookback(config):
 
 
 
-def fetch(api, uid, since, now, config, stage):
+def invalidation(item, source):
+    # A ausência numa página nunca equivale a exclusão. Só a própria
+    # fonte pode corrigir a identidade previamente observada.
+    if item.get('removed'):
+        reason = 'removed'
+    elif any(item.get(k) for k in ('is_extra', 'extra_type', 'extraType', 'is_trailer', 'trailer')):
+        reason = 'extra'
+    elif item.get('media_type') and item['media_type'] not in ('movie', 'episode'):
+        reason = 'type'
+    elif item.get('estimated'):
+        reason = 'estimated'
+    elif any(item.get(k) is not None for k in ('duration', 'runtime', 'percent_complete', 'view_offset')):
+        reason = 'invalid'
+    else:
+        return None
+    return dict(id=event_key(source, item), source=source, invalid=reason,
+                original_start=item.get('started') or item.get('date'))
+
+
+def fetch(api, uid, since, now, config, stage, stats):
     api, source, native, plex = select_source(api, config)
+    if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
+        stats['queries'] += 1
     after, activity = prepare_pages(api, uid, source, epoch(since))
-    lookup = partial(metadata.lookup, config, now)
+    def lookup(keys, load):
+        def measured(missing, **kwargs):
+            size = 200 if source == 'reporting' else 100
+            stats['queries'] += (len(missing)+size-1)//size
+            return load(missing, **kwargs)
+        return metadata.lookup(config, now, keys, measured)
     resolver = lookup if source == 'reporting' and isinstance(api, JellyfinStatsApi) else None
     stage.execute('CREATE TABLE events (id TEXT PRIMARY KEY, data TEXT NOT NULL)')
     lower, upper = epoch(since), epoch(now)
-    for batch in pages(api, uid, after, source, activity, metadata=resolver):
+    batches = pages(api, uid, after, source, activity, metadata=resolver)
+    while True:
+        stats['queries'] += 1
+        try:
+            batch = next(batches)
+        except StopIteration:
+            stats['queries'] -= 1
+            break
+        stats['received'] += len(batch)
         details = {}
         current_page = {}
         if source == 'tautulli' and plex:
@@ -67,15 +104,27 @@ def fetch(api, uid, since, now, config, stage):
                             directors=meta.get('realizadores') or item.get('directors'),
                             added_at=meta.get('adicionado') or item.get('added_at'))
             row = normalize(item, source)
-            if not row or row['stop'] <= lower:
+            if not row:
+                bad = invalidation(item, source)
+                if bad:
+                    current_page.setdefault(bad['id'], bad)
                 continue
+            if row['stop'] <= lower:
+                row['existing_only'] = True
             if row['stop'] > upper:
                 activity.observe(dict(started=row['start']))
                 continue
             previous = current_page.setdefault(row['id'], row)
+            if previous.get('invalid'):
+                current_page[row['id']] = row
+                continue
             if previous != row:
                 raise ValueError('Identificador de reprodução conflitante')
         try:
+            # Um registro malformado sem data utilizável não deve impedir
+            # a versão íntegra desse mesmo ID de entrar na página seguinte.
+            stage.executemany("DELETE FROM events WHERE id=? AND json_extract(data,'$.invalid')='invalid'",
+                              ((eid,) for eid, row in current_page.items() if not row.get('invalid')))
             stage.executemany('INSERT INTO events VALUES (?, ?)',
                               ((key, json.dumps(row)) for key, row in current_page.items()))
         except sqlite3.IntegrityError as exc:
@@ -110,7 +159,7 @@ def evaluate(rows, catalog, config, cycles, at, zone):
     return progress
 
 
-def store(session, uid, stage):
+def store(session, uid, stage, stats):
     earliest = None
     cursor = stage.execute('SELECT id, data FROM events')
     while block := cursor.fetchmany(400):
@@ -119,9 +168,23 @@ def store(session, uid, stage):
             Play.media_user_id == uid, Play.event_id.in_(list(events)))).all())
         changes = []
         for eid, row in events.items():
-            if known.get(eid) == row:
+            old = known.get(eid)
+            if row.pop('existing_only', False) and not old:
                 continue
-            earliest = min(earliest or row['start'], row['start'])
+            if old and old.get('archived'):
+                continue
+            if row.get('invalid'):
+                if not old:
+                    continue
+                start = row.pop('original_start', None)
+                if row['invalid'] == 'invalid' and start is not None and str(start) != str(old['start']):
+                    # Dado malformado e início contraditório não confirmam remoção.
+                    continue
+                row['start'] = old['start']
+            if old == row:
+                continue
+            stats['invalidated' if row.get('invalid') else 'corrected' if old else 'new'] += 1
+            earliest = min(earliest or row['start'], row['start'], old['start'] if old else row['start'])
             changes.append(dict(media_user_id=uid, event_id=eid, started=row['start'], evidence=row))
         if changes:
             stmt = insert(Play.__table__)
@@ -130,20 +193,21 @@ def store(session, uid, stage):
     return earliest
 
 
-def sync(api, uid, name, config, now=None):
+def sync(api, uid, name, config, now=None, *, stats=None, local=False):
     uid = normalize_user_id(uid)
     if not uid or not name or uid in SYSTEM_IDS:
         return
     with trava_por_chave('achievements', uid, timeout=0), closing(sqlite3.connect('')) as stage:
-        changed = _sync(api, uid, name, config, now or agora_utc(), stage)
+        counts = stats if stats is not None else Counter()
+        changed = _sync(api, uid, name, config, now or agora_utc(), stage, counts, local)
     extensions.db.session.expire_all()
-    if not changed:
-        return
-    from ..xp.ledger import invalidate
-    invalidate()
+    if changed:
+        from ..xp.ledger import invalidate
+        invalidate()
+    return changed
 
 
-def _sync(api, uid, name, config, now, stage):
+def _sync(api, uid, name, config, now, stage, counts, local):
     catalog = definitions(config)
     if not catalog:
         return
@@ -185,11 +249,18 @@ def _sync(api, uid, name, config, now, stage):
                 since = min(since, late)
 
     # Nenhum acesso externo dentro da reserva de escrita do SQLite.
-    source, through = fetch(api, uid, since, now, config, stage)
+    if local:
+        if not checkpoint:
+            return
+        source, through = state.source, checkpoint
+    else:
+        source, through = fetch(api, uid, since, now, config, stage, counts)
+    delta = Counter()
     with transaction() as session:
         owner = session.get(UserProfile, uid)
         if not owner:
-            if profile or session.get(ExclusaoDePerfil, uid) or not stage.execute('SELECT 1 FROM events LIMIT 1').fetchone():
+            if profile or session.get(ExclusaoDePerfil, uid) or not stage.execute(
+                    "SELECT 1 FROM events WHERE json_extract(data,'$.invalid') IS NULL AND json_extract(data,'$.existing_only') IS NULL LIMIT 1").fetchone():
                 return
             owner = UserProfile(media_user_id=uid, username=name, media_server_type=server)
             session.add(owner)
@@ -208,12 +279,15 @@ def _sync(api, uid, name, config, now, stage):
             session.info['achievement_changed'] = True
         state.server_key = server_key(config)
         state.source, state.through = source, through
-        if review:
+        if review and not local:
             state.reviewed_at = now
+        if not local:
+            state.checked_at = now
+            state.policy_hash = policy(config)
         previous = state.progress
         if previous is None:
             state.progress = {}
-        changed = store(session, uid, stage)
+        changed = None if local else store(session, uid, stage, delta)
         # Reconstitui as janelas que fecharam enquanto o servidor ficou fora.
         # Um registro atrasado também pode completar uma janela já encerrada.
         times = {now}
@@ -224,7 +298,7 @@ def _sync(api, uid, name, config, now, stage):
                 days = set()
                 for data in session.scalars(select(Play.evidence).where(
                         Play.media_user_id == uid, Play.started >= changed)):
-                    if not data.get('invalid'):
+                    if not data.get('invalid') and not data.get('archived'):
                         for ts in (data['start'], data.get('stop', data['start'] + data['seconds'])-1):
                             days.add(datetime.fromtimestamp(ts, zone).date())
                 for day in days:
@@ -238,77 +312,133 @@ def _sync(api, uid, name, config, now, stage):
         lower = min([first] + [earliest[k][0] for k in periods & earliest.keys()]
                     + [cycle.start_date for cycle in cycles])
         rows = session.scalars(select(Play.evidence).where(Play.media_user_id == uid,
-            Play.started >= epoch(lower - lookback(config)), Play.started < epoch(now))
+            Play.archived.is_(False), Play.started >= epoch(lower - lookback(config)), Play.started < epoch(now))
             .order_by(Play.started, Play.event_id)).all()
         evaluations = [evaluate(rows, catalog, config, cycles, at, zone) for at in sorted(times)]
         progress = evaluations[-1]
+        session.info['achievement_metrics'] = delta
         awarded = award(session, owner, catalog, evaluations, now, config, source)
         state.progress = progress
-    return awarded or previous != progress
+    counts.update(delta)
+    return bool(awarded or changed or previous != progress)
+
+
+def policy(config):
+    return digest([{k: v for k, v in config.items() if k.startswith('ACHIEVEMENT_')
+                    or k in ('XP_ENABLED', 'XP_SOURCE', 'XP_LEVEL_TABLE')}, str(seasons.zone())])
 
 
 def run_batch(api, config, users=()):
-    """Prioriza novas reproduções já detectadas pelo XP, mesmo com saldo limitado."""
+    """Os totais de sucesso só avançam depois do commit da conta."""
+    from . import retention
     if not definitions(config):
         return
-    now = agora_utc()
+    now, started = agora_utc(), monotonic()
     with transaction() as session:
+        previous = session.scalar(select(Task).where(Task.name == 'achievement_auto',
+            Task.payload == server_key(config)).order_by(Task.created_at.desc()).limit(1))
+        last = json.loads(previous.result or '{}') if previous else {}
+        retry = set(last.get('failures', []) + last.get('postponed', []))
+        resume = bool(previous and (previous.status == 'running' or last.get('offline')))
         task = Task(name='achievement_auto', status='running', started_at=now, payload=server_key(config))
         session.add(task)
-    if not api or not api.is_configured:
-        with transaction() as session:
-            row = session.get(Task, task.id)
-            row.status, row.completed_at = 'failed', agora_utc()
-            row.result = json.dumps(dict(offline=True))
-        return
-    failures = []
+    counts = Counter(dict.fromkeys(('found','changed','unchanged','inactive','excluded','deferred',
+        'timeouts','temporary','permanent','retries','queries','received','new','corrected','invalidated',
+        'medals','units','archived'), 0))
+    failures, postponed = [], []
+    offline = False
     try:
-        done = _process_profiles(api, config, users, failures)
+        offline = not api or not api.is_configured
+        if not offline:
+            _process_profiles(api, config, users, failures, postponed, counts, retry, resume, now)
+            if not failures and not postponed:
+                counts['archived'] = retention.maintain(config, now)
     except Exception:
+        offline = True
+        raise
+    finally:
+        counts['elapsed_ms'] = round((monotonic()-started)*1000)
+        counts['failed'] = len(failures)
+        counts['processed'] = counts['changed'] + counts['unchanged']
         with transaction() as session:
             row = session.get(Task, task.id)
-            row.status, row.completed_at = 'failed', agora_utc()
-        raise
-    with transaction() as session:
-        row = session.get(Task, task.id)
-        row.progress_total = row.progress_current = done
-        row.result = json.dumps(dict(failures=failures, failed=len(failures)))
-        row.status = 'failed' if failures else 'completed'
-        row.completed_at = agora_utc()
+            row.progress_total, row.progress_current = counts['found'], counts['processed']
+            row.result = json.dumps(dict(counts, failures=failures, postponed=postponed, offline=offline,
+                                         pending=bool(failures or postponed)))
+            row.status = 'failed' if offline or failures or postponed else 'completed'
+            row.completed_at = agora_utc()
+    return counts
 
 
-def _process_profiles(api, config, users, failures):
-    metadata.expire(agora_utc())
+def _process_profiles(api, config, users, failures, postponed, counts, retry, resume, now):
+    from .definitions import number
+    metadata.expire(now)
     with Session(extensions.db.engine) as read:
+        uid = UserProfile.media_user_id
         recent = select(XPEvent.id).where(
-            XPEvent.media_user_id == UserProfile.media_user_id,
-            XPEvent.occurred_at >= agora_utc() - 2*DAY, XPEvent.event_type == 'play',
+            XPEvent.media_user_id == uid, XPEvent.event_type == 'play',
             (State.through.is_(None)) | (XPEvent.created_at >= State.through)).exists()
-        profiles = dict(read.execute(select(UserProfile.media_user_id, UserProfile.username)
-            .outerjoin(State, State.media_user_id == UserProfile.media_user_id)
-            .order_by(recent.desc(), State.through, UserProfile.media_user_id)).all())
+        last = select(func.max(Play.started)).where(Play.media_user_id == uid).scalar_subquery()
+        rows = read.execute(select(uid, UserProfile.username, recent, last, State.checked_at,
+            State.reviewed_at, State.through, State.policy_hash, UserProfile.status, State.server_key,
+            UserProfile.media_server_type).outerjoin(State, State.media_user_id == uid)
+            .order_by(recent.desc(), State.through, uid))
+        profiles = {row[0]: (row[1], row) for row in rows}
     for user in users:
-        if not isinstance(user, dict):
-            continue
-        uid = normalize_user_id(user.get('id'))
-        if uid and user.get('username'):
-            profiles.setdefault(uid, user['username'])
+        if isinstance(user, dict):
+            uid = normalize_user_id(user.get('id'))
+            if uid and user.get('username'):
+                profiles.setdefault(uid, (user['username'], None))
     admin = normalize_user_id(config.get('ADMIN_USER_ID'))
     if admin and config.get('ADMIN_USER'):
-        profiles.setdefault(admin, config['ADMIN_USER'])
-    retry = []
-    for uid, name in profiles.items():
+        profiles.setdefault(admin, (config['ADMIN_USER'], None))
+    counts['found'] = len(profiles)
+    delay = timedelta(minutes=number(config, 'IDLE_MINUTES', 360, low=30, high=1440))
+    signature = policy(config)
+    server = config.get('MEDIA_SERVER_TYPE', 'plex').lower()
+    queue = []
+
+    def process(uid, name, local, second=False):
         try:
-            sync(api, uid, name, config)
+            result = sync(api, uid, name, config, now, stats=counts, local=local)
+            counts['excluded' if result is None else 'changed' if result else 'unchanged'] += 1
+            return
         except Timeout:
-            continue
-        except Exception as exc:
-            log.warning('Falha ao avaliar conquistas (%s). Nova tentativa ao fim do lote.', type(exc).__name__)
-            retry.append((uid, name))
-    for uid, name in retry:
-        try:
-            sync(api, uid, name, config)
-        except Exception as exc:
+            counts['deferred'] += 1
+            postponed.append(digest(uid))
+            return
+        except (TimeoutError, http.Timeout):
+            error = 'timeouts'
+        except (ValueError, http.RequestException, OSError, RuntimeError):
+            error = 'temporary'
+        except Exception:
+            error = 'permanent'
+        log.warning('Processamento de conquistas interrompido (%s).', error)
+        if not second and error != 'permanent':
+            queue.append((uid, name, local))
+            counts['retries'] += 1
+        else:
+            counts[error] += 1
             failures.append(digest(uid))
-            log.warning('Conquistas adiadas até o próximo ciclo (%s).', type(exc).__name__)
-    return len(profiles)
+
+    for uid, (name, info) in profiles.items():
+        if uid in SYSTEM_IDS or not name:
+            counts['excluded'] += 1
+            continue
+        local = False
+        if info:
+            _, _, recent, latest, checked, reviewed, through, fingerprint, status, key, kind = info
+            if status != 'active' or key and key != server_key(config) or kind and kind.lower() != server:
+                counts['excluded'] += 1
+                continue
+            if (not resume and not recent and digest(uid) not in retry and signature == fingerprint
+                    and checked and through == checked and timedelta() < now-checked < delay
+                    and now-reviewed < DAY and (not latest or latest < epoch(now-2*DAY))):
+                # Uma virada de dia ainda exige atualizar a projeção local.
+                if seasons.local(checked).date() == seasons.local(now).date():
+                    counts['inactive'] += 1
+                    continue
+                local = True
+        process(uid, name, local)
+    for uid, name, local in queue:
+        process(uid, name, local, True)

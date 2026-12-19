@@ -1,5 +1,5 @@
 <details id="achievement-tools" class="xp-box xp-group" data-url="{{ url_for('achievements.monitor') }}"
-         data-history="{{ url_for('achievements.history') }}" data-error="{{ _('Não foi possível concluir a operação.') }}"
+         data-storage="{{ url_for('achievements.retention_preview') }}" data-history="{{ url_for('achievements.history') }}" data-error="{{ _('Não foi possível concluir a operação.') }}"
          data-confirm="{{ _('Confirmar a operação para todas as contas elegíveis?') }}"
          data-pay="{{ _('Autorizar crédito retroativo de XP em todos os novos desbloqueios deste recálculo?') }}"
          data-manual="{{ _('Confirmar a alteração desta medalha sem alterar o XP?') }}"
@@ -10,6 +10,12 @@
     <div class="space-y-4 mt-4">
         <div data-jobs role="status">{{ _('Carregando…') }}</div>
         <button class="btn xp-button" type="button" data-refresh>{{ _('Atualizar estado') }}</button>
+        <details class="space-y-3 border-t dark:border-gray-700 pt-3">
+            <summary class="cursor-pointer font-semibold">{{ _('Retenção de evidências') }}</summary>
+            <p class="xp-caption">{{ _('A simulação usa o número de dias informado acima e preserva os dados. Ao salvar um valor positivo, o processamento automático compacta até 200 eventos antigos por lote e mantém seus identificadores.') }}</p>
+            <button type="button" class="btn xp-button" data-preview>{{ _('Simular limpeza') }}</button>
+            <div role="status" data-volume></div>
+        </details>
         <div class="xp-grid">
             <label>{{ _('Buscar pelo nome') }}<input class="xp-input" type="search" maxlength="80" data-search-user placeholder="{{ _('Até 50 resultados') }}"></label>
             <label>{{ _('Conta') }}<select class="xp-input" data-account><option value="">{{ _('Selecione uma conta') }}</option></select></label>

@@ -72,6 +72,16 @@ function tools(panel) {
     }
     panel.ontoggle = () => panel.open ? refresh() : clearTimeout(poll);
     find('[data-refresh]').onclick = refresh;
+    find('[data-preview]').onclick = async () => {
+        const days = document.getElementById('ACHIEVEMENT_RETENTION_DAYS');
+        if (!days.reportValidity()) return;
+        const volume = find('[data-volume]');
+        volume.textContent = labels.loading;
+        try {
+            const data = await api(labels.storage+'?days='+encodeURIComponent(days.value));
+            volume.innerHTML = data.html;
+        } catch { volume.textContent = labels.error; }
+    };
     find('[data-search-user]').oninput = () => {
         clear();
         clearTimeout(timer);

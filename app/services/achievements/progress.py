@@ -20,6 +20,7 @@ def snapshot(key, definition, bounds, config, zone):
     if key in ('night_owl', 'weekend_warrior'):
         data['session_minutes'] = number(config, 'SESSION_MINUTES', 15, high=1440)
     else:
+        data['unknown_seconds'] = number(config, 'UNKNOWN_SECONDS', 900, low=60, high=86400)
         data['completion_percent'] = number(config, 'COMPLETION_PERCENT', 85, high=100)
     if key == 'night_owl':
         data.update(owl_start=number(config, 'OWL_START', 2, low=0, high=23),
@@ -95,6 +96,8 @@ def award(session, profile, catalog, evaluations, now, config, source, *, previe
         result = session.execute(statement)
         if result.rowcount:
             session.info['achievement_changed'] = True
+            if 'achievement_metrics' in session.info:
+                session.info['achievement_metrics']['medals'] += 1
             return result.lastrowid
 
     def collect(key, definition, windows):
@@ -154,6 +157,8 @@ def award(session, profile, catalog, evaluations, now, config, source, *, previe
         ledger.reward_achievements(session, profile, grants, config, now)
         if report is not None:
             report['units'] += sum(g.get('paid', 0) for g in grants)
+    if 'achievement_metrics' in session.info:
+        session.info['achievement_metrics']['units'] += sum(g.get('paid', 0) for g in grants)
     links = [dict(row=g['row_id'], ref=g['event_id']) for g in grants if g.get('event_id')]
     if links:
         session.execute(table.update().where(table.c.id == bindparam('row')).values(

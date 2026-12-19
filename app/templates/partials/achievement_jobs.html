@@ -2,7 +2,26 @@
 <h4 class="font-bold">{{ _('Processamento automático') }}</h4>
 <p class="xp-caption">{{ (_('A cada minuto') if interval == 1 else _('A cada %(n)d minutos', n=interval)) if enabled else _('Desativado') }}</p>
 {% if auto %}
-<p>{{ states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
+{% set r = auto.result %}
+<p>{{ _('Finalizado com pendências') if r.pending and auto.done else states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
+{% if r.found is defined %}
+<details class="mt-2">
+    <summary class="cursor-pointer font-semibold">{{ _('Relatório da última execução') }}</summary>
+    <div class="xp-grid mt-2" data-report>
+        {% for label,value in [
+            (_('Encontradas'),r.found), (_('Com alterações'),r.changed), (_('Sem alterações'),r.unchanged),
+            (_('Inativas'),r.inactive), (_('Fora da configuração'),r.excluded), (_('Adiadas por concorrência'),r.deferred),
+            (_('Tempo de resposta excedido'),r.timeouts), (_('Falhas temporárias'),r.temporary),
+            (_('Falhas definitivas'),r.permanent), (_('Novas tentativas'),r.retries),
+            (_('Duração'),(r.elapsed_ms|format_achievement) ~ ' ms'), (_('Consultas à fonte'),r.queries),
+            (_('Eventos recebidos'),r.received), (_('Novos'),r.new), (_('Corrigidos'),r.corrected),
+            (_('Invalidados'),r.invalidated), (_('Medalhas concedidas'),r.medals),
+            (_('XP creditado'),auto.xp), (_('Evidências compactadas'),r.archived)] %}
+            <div class="rounded-lg p-3 bg-gray-50 dark:bg-gray-900/60">{{ label }} <strong>{{ value }}</strong></div>
+        {% endfor %}
+    </div>
+</details>
+{% endif %}
 {% if auto.result.offline %}<p>{{ _('Fonte indisponível. Mostramos as últimas medalhas confirmadas.') }}</p>{% endif %}
 {% else %}<p>{{ _('Ainda não houve execução.') }}</p>{% endif %}
 {% if task %}

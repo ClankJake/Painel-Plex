@@ -111,7 +111,7 @@ def recalculate(s, profile, config, now, payload, report):
     first = min((periods[d['period']][0] for d in catalog.values()
                  if d['period'] != 'permanent' and d['period'] in periods), default=now)
     rows = s.scalars(select(Play.evidence).where(Play.media_user_id == uid,
-        Play.started >= epoch(first - lookback(config)), Play.started < epoch(now))
+        Play.archived.is_(False), Play.started >= epoch(first - lookback(config)), Play.started < epoch(now))
         .order_by(Play.started, Play.event_id)).all()
     progress = evaluate(rows, catalog, config, cycles, now, seasons.zone())
     preview = payload['action'] == 'simulate'

@@ -85,7 +85,8 @@ def summary(uid, config):
         Task.payload == server_key(config)).order_by(Task.created_at.desc()).limit(1))
     outcome = json.loads(auto.result or '{}') if auto else {}
     failed = bool(auto and auto.status == 'failed' and (
-        not outcome.get('failures') or digest(uid) in outcome['failures']))
+        outcome.get('offline') or digest(uid) in outcome.get('failures', [])
+        or digest(uid) in outcome.get('postponed', [])))
     grants = owner and ledger.achievement_rewards_allowed(owner, config)
     show = config.get('ACHIEVEMENT_SHOW_PROGRESS', True)
     cards = []

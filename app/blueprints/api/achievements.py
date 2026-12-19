@@ -1,6 +1,7 @@
 """Central pessoal e operações administrativas de conquistas."""
 import json
 import re
+from datetime import datetime, timezone
 
 from flask import Blueprint, abort, jsonify, render_template, request
 from flask_babel import gettext as _
@@ -82,6 +83,22 @@ def monitor():
         html=render_template('partials/achievement_jobs.html', auto=job_data(auto, key),
             task=job_data(job, key), enabled=config.get('ACHIEVEMENT_ENABLED', True),
             interval=config.get('ACHIEVEMENT_SYNC_MINUTES', 30)))
+
+
+@achievements_bp.get('/retention')
+@login_required
+@admin_required
+def retention_preview():
+    from ...services.achievements import retention
+    from ...models import agora_utc
+    days = request.args.get('days', type=int)
+    if days is None or not 0 <= days <= 36500:
+        abort(400)
+    config = dict(load_or_create_config(), ACHIEVEMENT_RETENTION_DAYS=days)
+    data = retention.inspect(config, agora_utc())
+    oldest = datetime.fromtimestamp(data['oldest'], timezone.utc).replace(tzinfo=None) if data['oldest'] else None
+    return jsonify(html=render_template('partials/achievement_storage.html', **data,
+        since=hub.date_text(oldest), maintained=hub.date_text(data['last']), days=days))
 
 
 @achievements_bp.get('/history')
