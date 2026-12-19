@@ -121,7 +121,7 @@ def my_history():
     rows = [dict(name=tier_name(m.achievement_id.rpartition('_')[2]), at=hub.date_text(m.unlocked_at),
                  revoked=bool(m.revoked_at), details=hub.details(m, event, catalog))
             for m, event in db.session.execute(query)]
-    return jsonify(html=render_template('partials/achievement_history.html', rows=rows[:10]), more=len(rows)>10)
+    return jsonify(html=render_template('partials/achievement_history.html', category=key, rows=rows[:10]), more=len(rows)>10)
 
 
 @achievements_bp.get('/history')

@@ -1,6 +1,6 @@
 {% for row in rows %}
-<article tabindex="-1" class="rounded-xl border border-gray-200 dark:border-gray-600 p-3 space-y-1">
-    <strong>{{ row.name }} · {{ row.at }}{% if row.revoked %} · {{ _('Revogada') }}{% endif %}</strong>
+<article tabindex="-1" class="xp-inner-card space-y-1">
+    <strong class="flex items-center gap-2"><span data-ach-icon="{{ category }}"></span>{{ row.name }} · {{ row.at }}{% if row.revoked %} · {{ _('Revogada') }}{% endif %}</strong>
     {% for line in row.details %}<p class="xp-caption">{{ line }}</p>{% endfor %}
 </article>
 {% endfor %}

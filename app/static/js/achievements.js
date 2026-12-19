@@ -1,4 +1,7 @@
+import {renderAchievementIcons} from './xp_ui.js';
+
 const hub = document.getElementById('achievement-center');
+renderAchievementIcons(hub);
 const content = hub.querySelector('[data-achievement-content]');
 const status = hub.querySelector('[data-center-status]');
 const retry = status.querySelector('button');
@@ -54,6 +57,7 @@ async function load() {
         if (!response.ok || !data.html) throw new Error();
         // Fragmento Jinja autenticado do próprio painel, com autoescape.
         content.innerHTML = data.html;
+        renderAchievementIcons(content);
         const select = content.querySelector('[data-filter]');
         select.onchange = () => filter(select);
         filter(select);
@@ -83,6 +87,7 @@ content.addEventListener('click', async event => {
             const data = await response.json();
             if (!response.ok || !data.html) throw new Error();
             entries.insertAdjacentHTML('beforeend', data.html);
+            renderAchievementIcons(entries);
             const first = entries.children[page*10];
             button.dataset.page = String(page+1);
             button.textContent = button.dataset.moreLabel;

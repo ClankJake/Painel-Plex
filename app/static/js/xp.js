@@ -1,5 +1,5 @@
 import {fetchAPI, formatarDataHora} from './utils.js';
-import {node, number, badge, metric, progress, levelCard} from './xp_ui.js';
+import {node, number, badge, metric, progress, levelCard, achievementIcon} from './xp_ui.js';
 import {medals} from './medals.js';
 
 const root = document.getElementById('xp-panel');
@@ -90,7 +90,12 @@ function statement(r) {
     const line = node('div','','xp-event');
     const info = node('div','','flex-1 min-w-[7rem] space-y-1');
     const extras = node('div','','flex flex-wrap gap-1');
-    info.append(node('strong',r.title || label,'block'));
+    const title = node('strong',r.title || label,'block');
+    if (r.type === 'achievement') {
+        title.className = 'flex gap-2 items-center';
+        title.prepend(achievementIcon(r.category));
+    }
+    info.append(title);
     if (r.title) info.append(node('p',label,'xp-caption'));
     const date = node('p',formatarDataHora(r.date),'xp-caption');
     if (r.season) date.append(node('span',r.season,'block'));

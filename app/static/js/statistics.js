@@ -1,5 +1,5 @@
 import {medals} from './medals.js';
-import {levelCard, node} from './xp_ui.js';
+import {levelCard, node, achievementIcon} from './xp_ui.js';
 import { renderRecommendationCard, setupRecommendations } from './recommendations.js';
 import { fetchAPI, showToast, createModal, escapeHTML, lerConfiguracaoDoScript } from './utils.js';
 
@@ -626,7 +626,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const card = node('details','','xp-inner-card ach-action');
             card.dataset.achievementId = medal.id || '';
             const trigger = node('summary','','ach-trigger');
-            const emblem = node('span',medal.icon,'ach-emblem');
+            const emblem = node('span','','ach-emblem');
+            emblem.append(achievementIcon(key));
             emblem.setAttribute('aria-hidden','true');
             const info = node('span','','flex-1 min-w-0 space-y-1');
             info.append(node('strong',medal.title,'block'),

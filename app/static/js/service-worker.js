@@ -11,7 +11,7 @@
 // oferecer instalar o painel e impedia uma notificação clicada de encontrar a
 // aba já aberta. A rota `serve_sw` existe precisamente para isto.
 
-const CACHE_NAME = 'painel-estaticos-v4';
+const CACHE_NAME = 'painel-estaticos-v5';
 
 // ⚠️ **Só se trata do que está em '/static/'.** Quando o alcance passou a ser
 // a raiz, a estratégia antiga — procurar TUDO no cache primeiro — passaria a

@@ -1,3 +1,5 @@
+import {achievementIcon, renderAchievementIcons, node} from '../xp_ui.js';
+
 // O formulário geral continua responsável por detectar e salvar apenas as alterações.
 export function initAchievements(config, fields) {
     for (const input of document.querySelectorAll('[data-ach-field]')) {
@@ -12,6 +14,7 @@ export function initAchievements(config, fields) {
     for (const input of document.querySelectorAll('[data-ach-period]')) {
         input.value = config.ACHIEVEMENT_PERIODS?.[input.dataset.achPeriod] || 'periodic';
     }
+    renderAchievementIcons(document);
     const panel = document.getElementById('achievement-tools');
     if (panel && !panel.dataset.ready) tools(panel);
 }
@@ -98,10 +101,12 @@ function tools(panel) {
             if (seq !== historyRequest) return;
             if (!data.rows.length && !page) records.textContent = labels.empty;
             for (const row of data.rows) {
-                const line = document.createElement('div');
-                line.className = 'p-3 rounded-lg bg-gray-50 dark:bg-gray-900/50';
-                line.textContent = [row.name,row.title,row.date,row.manual && labels.manualLabel,
-                    row.revoked && labels.revoked,row.reason].filter(Boolean).join(' · ');
+                const line = node('div','','xp-inner-card bg-gray-50 dark:bg-gray-900/50');
+                const heading = node('div','','flex gap-2 font-semibold');
+                heading.append(achievementIcon(row.medal.replace(/_(bronze|silver|gold)$/, '')),
+                    node('span',[row.name,row.title,row.date,row.manual && labels.manualLabel,
+                        row.revoked && labels.revoked,row.reason].filter(Boolean).join(' · ')));
+                line.append(heading);
                 for (const value of row.details || []) {
                     const detail = document.createElement('p');
                     detail.className = 'xp-caption mt-1';

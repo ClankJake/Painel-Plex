@@ -59,8 +59,8 @@
         <p class="xp-caption my-3">{{ _('Use metas crescentes de Bronze, Prata e Ouro. Desativar uma categoria preserva suas medalhas. A recorrência permite um prêmio por período e usa ciclos fixos no período padrão.') }}</p>
         <div class="xp-cards">
         {% for key,d in achievement_catalog.items() %}
-            <fieldset class="min-w-0 rounded-xl border dark:border-gray-600 p-3 space-y-3">
-                <legend class="font-bold px-1">{{ d.icon }} {{ d.title }}</legend>
+            <fieldset class="xp-inner-card space-y-3">
+                <legend class="font-bold px-1"><span class="inline-block align-middle mr-1" data-ach-icon="{{ key }}"></span> {{ d.title }}</legend>
                 <label class="flex items-center gap-2"><input type="checkbox" class="xp-switch" data-ach-enabled="{{ key }}" data-search-field>{{ _('Ativar categoria') }}</label>
                 {% if key != 'permanent' %}
                 <label class="block">{{ _('Período de avaliação') }}
