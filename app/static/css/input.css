@@ -72,6 +72,25 @@
         overflow-wrap: anywhere;
         container-type: inline-size;
     }
+    .ach-bronze { @apply bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200; }
+    .ach-silver { @apply bg-slate-200 text-slate-800 dark:bg-slate-600 dark:text-white; }
+    .ach-gold { @apply bg-amber-100 text-amber-900 dark:bg-yellow-900/60 dark:text-yellow-200; }
+    .ach-muted { @apply bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300; }
+    .ach-common { @apply text-gray-600 dark:text-gray-300; }
+    .ach-uncommon { @apply text-green-800 dark:text-green-300; }
+    .ach-rare { @apply text-blue-700 dark:text-blue-300; }
+    .ach-epic { @apply text-purple-700 dark:text-purple-300; }
+    .ach-legendary { @apply text-amber-800 dark:text-yellow-400; }
+    #achievement-tools progress {
+        @apply block mt-2 h-2 rounded-full overflow-hidden bg-gray-200 dark:bg-gray-700 appearance-none;
+    }
+    #achievement-tools progress::-webkit-progress-bar { background:transparent; }
+    #achievement-tools progress::-webkit-progress-value { @apply bg-indigo-600 dark:bg-indigo-400 rounded-full; }
+    #achievement-tools progress::-moz-progress-bar { @apply bg-indigo-600 dark:bg-indigo-400 rounded-full; }
+    #achievement-center dialog { margin:auto; width:min(32rem,94vw); overflow:auto; }
+    #achievement-center dialog:not([open]), #gam-subtab-content-achievements [hidden] { display:none; }
+    #gam-subtab-content-achievements { overflow-wrap:anywhere; }
+    #gam-subtab-content-achievements :focus-visible { @apply outline outline-2 outline-offset-2 outline-indigo-500; }
     .xp-box {
         @apply min-w-0 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800 p-4 sm:p-5;
     }

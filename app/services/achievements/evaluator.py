@@ -1,0 +1,197 @@
+"""Métricas exclusivas das conquistas. Nunca altera as linhas de estatísticas."""
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from math import isfinite
+from unicodedata import normalize as unicode_normalize
+
+from ..xp.history import event_key
+from ..xp.intervals import Timeline, epoch, instant
+from .definitions import number
+
+
+def integer(value):
+    if isinstance(value, bool) or not float(value).is_integer():
+        raise ValueError
+    return int(float(value))
+
+
+def director_name(value):
+    if not isinstance(value, str):
+        return None
+    name = ' '.join(unicode_normalize('NFKC', value).casefold().split())
+    if name in ('unknown', 'n/a', 'n/d', 'null', 'none', 'desconhecido', 'sem diretor'):
+        return None
+    return name if any(ch.isalpha() for ch in name) else None
+
+
+def normalize(item, source):
+    kind = item.get('media_type')
+    key = item.get('rating_key')
+    if (kind not in ('movie', 'episode') or not isinstance(key, (str, int)) or isinstance(key, bool)
+            or str(key).strip().lower() in ('', '0', 'none', 'null', '-1')
+            or len(str(key)) > 128
+            or any(item.get(k) for k in ('removed', 'estimated', 'is_extra', 'extra_type',
+                                         'is_trailer', 'extraType', 'trailer'))
+            or item.get('state') in ('playing', 'paused', 'buffering')):
+        return None
+    try:
+        raw_start = item.get('started') or item['date']
+        if isinstance(raw_start, bool):
+            return None
+        start = instant(raw_start)
+        seconds = integer(item['duration'])
+        stop = instant(item['stopped']) if item.get('stopped') is not None else start + seconds
+        if not (0 < seconds <= 86400 and 0 < start < stop < 253402214400 and seconds <= stop - start):
+            return None
+        runtime = integer(item.get('runtime') or item.get('media_duration') or 0)
+        percent = item.get('percent_complete')
+        if isinstance(percent, bool):
+            return None
+        if percent is not None:
+            percent = float(percent)
+            if not isfinite(percent) or not 0 <= percent <= 100:
+                return None
+        if runtime < 0 or runtime > 86400:
+            return None
+        offset = item.get('view_offset')
+        position = integer(offset) // 1000 if offset is not None else None
+        if position is not None and (position < 0 or runtime and position > runtime):
+            return None
+        eid = event_key(source, item)
+    except (KeyError, ValueError, TypeError, OverflowError):
+        return None
+    year = str(item.get('year'))
+    directors = item.get('directors')
+    added = str(item.get('added_at'))
+    return dict(id=eid, media=str(key).strip(), kind=kind, start=start, seconds=seconds,
+                runtime=runtime, percent=percent, position=position, stop=stop, source=source,
+                reference=str(item.get('reference_id') or item.get('session_key') or eid),
+                year=int(year) if year.isdecimal() and len(year) == 4 else None,
+                directors=[d.strip() for d in directors if isinstance(d, str) and d.strip()]
+                if isinstance(directors, list) else [],
+                added=int(added) if added.isdecimal() and len(added) <= 12 else None)
+
+
+def split_days(start, end, zone):
+    while start < end:
+        local = datetime.fromtimestamp(start, zone)
+        midnight = datetime.combine(local.date() + timedelta(days=1), datetime.min.time(), zone)
+        stop = min(end, int(midnight.timestamp()))
+        yield local.date(), stop - start
+        start = stop
+
+
+def completion(row, spans, threshold, safety, positions, elapsed, upper):
+    """Segundo efetivamente assistido que completou a meta, ou o último confirmado."""
+    ts, seconds, runtime = row['start'], row['seconds'], row['runtime']
+    stop = row.get('stop', ts + seconds)
+    media = row['kind'], row['media']
+    percent = row['percent']
+    net = sum(b-a for a, b in spans)
+    position = row['position']
+    if not runtime:
+        # Percentual e posição são indícios, não tempo medido. Uma posição
+        # incompatível com o tempo líquido exige recuperar a duração real.
+        if (stop > upper or net < safety or percent is None or percent * net < threshold * seconds
+                or (position is not None and position * threshold > net * 100)):
+            return None
+        return stop - 1
+
+    needed = (threshold * runtime + 99) // 100
+    key = media, runtime
+    reference = key, row['reference']
+    reached = None
+    if position is not None:
+        offset = position - stop
+        coverage = positions[key]
+        watched = sum(b-a for a, b in coverage.spans)
+        for a, b in spans:
+            lo, hi = max(0, a+offset), min(runtime, b+offset)
+            if hi <= lo:
+                continue
+            for first, last in coverage.free(lo, hi, hi-lo):
+                if watched < needed <= watched + last-first:
+                    reached = first - offset + needed-watched - 1
+                watched += last-first
+            coverage.add(lo, hi)
+    else:
+        watched = elapsed[reference]
+        for a, b in spans:
+            if watched < needed <= watched + b-a:
+                reached = a + needed-watched - 1
+            watched += b-a
+        elapsed[reference] = watched
+    if watched < needed or (percent is not None and percent < threshold):
+        return None
+    if reached is None or stop != ts + seconds:
+        if stop > upper:
+            return None
+        reached = stop - 1
+    # Uma nova reprodução integral pode concluir o mesmo título em outro ciclo.
+    positions.pop(key, None)
+    elapsed.pop(reference, None)
+    return reached
+
+
+def metrics(rows, start, end, config, zone):
+    """A sessão pertence ao início local. A conclusão pertence ao instante da meta."""
+    threshold = number(config, 'COMPLETION_PERCENT', 85, high=100)
+    safety = number(config, 'UNKNOWN_SECONDS', 900, low=60, high=86400)
+    minimum = number(config, 'SESSION_MINUTES', 15, high=1440) * 60
+    opening = number(config, 'OWL_START', 2, low=0, high=23)
+    closing = number(config, 'OWL_END', 5, low=0, high=24)
+    hours = number(config, 'PIONEER_WINDOW_HOURS', 48)
+    lower, upper = epoch(start), epoch(end) + bool(end.microsecond)
+    timeline = Timeline()
+    sessions = defaultdict(list)
+    completed, decades, pioneers = set(), set(), set()
+    daily, directors, elapsed = Counter(), Counter(), Counter()
+    positions = defaultdict(Timeline)
+    owls = 0
+    for row in rows:
+        if row.get('invalid'):
+            continue
+        ts, seconds = row['start'], row['seconds']
+        stop = row.get('stop', ts + seconds)
+        # Pausas sem posição temporal confiável ficam no início, nunca
+        # antecipamos tempo assistido para uma janela encerrada.
+        first, last = stop-seconds, min(stop, upper)
+        if first >= last:
+            continue
+        spans = list(timeline.free(first, last, seconds))
+        timeline.add(first, last)
+        if not spans:
+            continue
+        media = row['kind'], row['media']
+        session = media, row['reference']
+        if last > lower:
+            sessions[session].extend(spans)
+        at = completion(row, spans, threshold, safety, positions, elapsed, upper)
+        if at is None or not lower <= at < upper:
+            continue
+        if row['added'] and 0 < row['added'] <= ts <= row['added'] + hours * 3600:
+            pioneers.add(media)
+        if media in completed:
+            continue
+        completed.add(media)
+        if row['kind'] == 'movie':
+            if row['year'] and 1888 <= row['year'] <= datetime.fromtimestamp(at, zone).year:
+                decades.add(row['year'] // 10)
+            directors.update({director_name(d) for d in row['directors']} - {None})
+    for spans in sessions.values():
+        if sum(b - a for a, b in spans) < minimum:
+            continue
+        for a, b in spans:
+            for day, duration in split_days(max(a, lower), min(b, upper), zone):
+                daily[day] += duration
+        first = spans[0][0]
+        hour = datetime.fromtimestamp(first, zone).hour
+        inside = opening <= hour < closing if opening <= closing else hour >= opening or hour < closing
+        if first >= lower and inside:
+            owls += 1
+    weekend = sum(seconds for day, seconds in daily.items() if day.weekday() >= 5)
+    movies = sum(kind == 'movie' for kind, _ in completed)
+    return dict(weekend_seconds=weekend, movie_marathon=movies, series_binger=len(completed) - movies,
+                time_traveler=len(decades), director_fan=max(directors.values(), default=0),
+                pioneer=len(pioneers), night_owl=owls, active_days=len(daily),
+                weekend_warrior=weekend / sum(daily.values()) if daily else 0)

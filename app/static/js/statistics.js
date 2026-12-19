@@ -634,15 +634,15 @@ document.addEventListener('DOMContentLoaded', () => {
             
             // Renderização de Conquistas
             let achievementsHtmlForContainer = '';
-            if (details.achievements && details.achievements.length > 0) {
-                const achievementsTitle = isOwnerViewing ? i18n.myAchievements : i18n.userAchievements.replace('{username}', `<strong>${escapeHTML(username)}</strong>`);
+            if (!isOwnerViewing && details.achievements && details.achievements.length > 0) {
+                const achievementsTitle = i18n.userAchievements.replace('{username}', `<strong>${escapeHTML(username)}</strong>`);
                 achievementsHtmlForContainer = `
                     <div class="pt-6 border-t border-gray-200 dark:border-gray-700">
                         <h4 class="text-xl font-semibold mb-4 text-gray-900 dark:text-gray-100">${achievementsTitle}</h4>
                         <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4" role="list">
                             ${details.achievements.map(ach => `
-                                <div class="achievement-badge unlocked-${escapeHTML(ach.level)}" role="listitem" tabindex="0">
-                                    <span class="icon" aria-hidden="true">${escapeHTML(ach.icon)}</span><span class="title">${escapeHTML(ach.title)}</span>
+                                <div data-achievement-id="${escapeHTML(ach.id || '')}" class="achievement-badge unlocked-${escapeHTML(ach.level)}" role="listitem" tabindex="0">
+                                    <span class="icon" aria-hidden="true">${escapeHTML(ach.icon)}</span><span class="title">${escapeHTML(ach.title)}${ach.tier_name ? ' · ' + escapeHTML(ach.tier_name) : ''}</span>
                                     <div class="tooltip" role="tooltip">${escapeHTML(ach.description)}</div>
                                 </div>
                             `).join('')}

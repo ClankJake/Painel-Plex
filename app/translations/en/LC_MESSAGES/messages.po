@@ -6,9 +6,12 @@
 msgid ""
 msgstr ""
 "Project-Id-Version: Painel Plex 23\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
 "POT-Creation-Date: 2026-12-17 12:13-0300\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Painel Plex\n"
 "Language: en\n"
+"Language-Team: en <LL@li.org>\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
@@ -49,11 +52,9 @@ msgid "Anual"
 msgstr "Yearly"
 
 msgid ""
-"As visitas às estatísticas também agendam uma atualização. As novas "
-"regras valem para reproduções ainda sem lançamento."
-msgstr ""
-"Opening statistics also schedules an update. New rules apply to "
-"previously unrecorded plays."
+"As visitas às estatísticas também agendam uma atualização. As novas regras valem para reproduções ainda sem"
+" lançamento."
+msgstr "Opening statistics also schedules an update. New rules apply to previously unrecorded plays."
 
 msgid "Ativar XP"
 msgstr "Enable XP"
@@ -355,12 +356,8 @@ msgstr "Maximum level reached!"
 msgid "Nível permanente"
 msgstr "Lifetime level"
 
-msgid ""
-"O encerramento salva a classificação e preserva o XP vitalício. Os "
-"períodos usam o fuso horário do painel."
-msgstr ""
-"Closing a season saves the standings and preserves lifetime XP. Periods "
-"use the dashboard time zone."
+msgid "O encerramento salva a classificação e preserva o XP vitalício. Os períodos usam o fuso horário do painel."
+msgstr "Closing a season saves the standings and preserves lifetime XP. Periods use the dashboard time zone."
 
 msgid "Os ciclos mensais começam à meia-noite do dia 1."
 msgstr "Monthly cycles start at midnight on the first day."
@@ -428,12 +425,8 @@ msgstr "Restore defaults"
 msgid "Saldo anterior à migração"
 msgstr "Pre-migration balance"
 
-msgid ""
-"Selecione um usuário para ver o extrato e registrar um ajuste. Use um "
-"valor negativo para remover XP."
-msgstr ""
-"Select a user to view their history and record an adjustment. Use a "
-"negative value to remove XP."
+msgid "Selecione um usuário para ver o extrato e registrar um ajuste. Use um valor negativo para remover XP."
+msgstr "Select a user to view their history and record an adjustment. Use a negative value to remove XP."
 
 msgid "Sem tempo assistido"
 msgstr "No watch time"
@@ -441,9 +434,7 @@ msgstr "No watch time"
 msgid "Semestral"
 msgstr "Every six months"
 
-msgid ""
-"Separe nomes ou códigos por vírgulas. Deixe as bibliotecas em branco para"
-" incluir todas."
+msgid "Separe nomes ou códigos por vírgulas. Deixe as bibliotecas em branco para incluir todas."
 msgstr "Separate names or codes with commas. Leave libraries blank to include all."
 
 msgid "Sequência"
@@ -545,12 +536,8 @@ msgstr "XP reward"
 msgid "XP por minuto assistido"
 msgstr "XP per minute watched"
 
-msgid ""
-"Zero desativa o limite. As suspeitas são registradas para análise, sem "
-"mudar o acesso."
-msgstr ""
-"Zero disables a limit. Suspicious activity is logged for review without "
-"changing access."
+msgid "Zero desativa o limite. As suspeitas são registradas para análise, sem mudar o acesso."
+msgstr "Zero disables a limit. Suspicious activity is logged for review without changing access."
 
 msgid "dias restantes"
 msgstr "days remaining"
@@ -570,8 +557,12 @@ msgstr "Forced season closure"
 msgid "Tolerância antes da conferência final em horas (0 a 720)"
 msgstr "Grace period before final sync in hours (0 to 720)"
 
-msgid "A nova temporada começa na virada. A classificação anterior aguarda a tolerância e a sincronização final de cada perfil."
-msgstr "The new season starts immediately. The previous standings await the end of the grace period and a final sync for each profile."
+msgid ""
+"A nova temporada começa na virada. A classificação anterior aguarda a tolerância e a sincronização final de"
+" cada perfil."
+msgstr ""
+"The new season starts immediately. The previous standings await the end of the grace period and a final "
+"sync for each profile."
 
 msgid "Temporada em conferência"
 msgstr "Season awaiting final checks"
@@ -585,7 +576,9 @@ msgstr "View pending checks"
 msgid "Forçar fechamento"
 msgstr "Force closure"
 
-msgid "Congelar a classificação agora? As pendências abaixo podem mudar o resultado e não serão processadas para esta classificação."
+msgid ""
+"Congelar a classificação agora? As pendências abaixo podem mudar o resultado e não serão processadas para "
+"esta classificação."
 msgstr "Freeze the standings now? Pending checks could change the results and will be excluded from these standings."
 
 msgid "Sessão em andamento"
@@ -813,8 +806,12 @@ msgstr "Season XP"
 msgid "Atualizar"
 msgstr "Refresh"
 
-msgid "Os eventos são do mês atual. Duplicados representam a última consulta de cada perfil. Pendências incluem sessões abertas e conferências de temporada."
-msgstr "Events are for this month. Duplicate counts refer to each profile’s last query. Pending items include open sessions and season checks."
+msgid ""
+"Os eventos são do mês atual. Duplicados representam a última consulta de cada perfil. Pendências incluem "
+"sessões abertas e conferências de temporada."
+msgstr ""
+"Events are for this month. Duplicate counts refer to each profile’s last query. Pending items include open "
+"sessions and season checks."
 
 msgid "Usuários"
 msgstr "Users"
@@ -843,8 +840,12 @@ msgstr "Deduct overlapping time"
 msgid "Tolerância de sobreposição em segundos (0 a 300)"
 msgstr "Overlap tolerance in seconds (0 to 300)"
 
-msgid "A tolerância reduz alertas na troca de aparelho. Com o desconto ativo, cada segundo conta uma só vez, mesmo dentro da tolerância."
-msgstr "Tolerance reduces alerts when switching devices. With deductions enabled, each second counts only once, even within the tolerance."
+msgid ""
+"A tolerância reduz alertas na troca de aparelho. Com o desconto ativo, cada segundo conta uma só vez, mesmo"
+" dentro da tolerância."
+msgstr ""
+"Tolerance reduces alerts when switching devices. With deductions enabled, each second counts only once, "
+"even within the tolerance."
 
 msgid "Máximo de tentativas por canal"
 msgstr "Maximum attempts per channel"
@@ -879,8 +880,12 @@ msgstr "Accumulated fraction"
 msgid "Falta para o próximo ponto"
 msgstr "Needed for the next point"
 
-msgid "Mesmo com 0 XP inteiro, uma reprodução curta pode somar frações. Cada ponto vale 60 milhões de unidades. Os decimais são arredondados apenas para exibição."
-msgstr "Short plays may add fractions even when they show 0 whole XP. Each point is worth 60 million units. Decimals are rounded for display only."
+msgid ""
+"Mesmo com 0 XP inteiro, uma reprodução curta pode somar frações. Cada ponto vale 60 milhões de unidades. Os"
+" decimais são arredondados apenas para exibição."
+msgstr ""
+"Short plays may add fractions even when they show 0 whole XP. Each point is worth 60 million units. "
+"Decimals are rounded for display only."
 
 msgid "Total"
 msgstr "Total"
@@ -1002,8 +1007,12 @@ msgstr "Sync interrupted."
 msgid "Há sessões em andamento."
 msgstr "Some sessions are still active."
 
-msgid "Mesmo assistindo por poucos segundos, você acumula frações de XP. Elas são somadas automaticamente até completar o próximo ponto."
-msgstr "Even a few seconds of viewing earn you fractions of XP. They add up automatically until you earn the next point."
+msgid ""
+"Mesmo assistindo por poucos segundos, você acumula frações de XP. Elas são somadas automaticamente até "
+"completar o próximo ponto."
+msgstr ""
+"Even a few seconds of viewing earn you fractions of XP. They add up automatically until you earn the next "
+"point."
 
 msgid "Ativa"
 msgstr "Active"
@@ -1017,6 +1026,7 @@ msgstr "Rank"
 msgid "Encerramento"
 msgstr "Ends"
 
+#, python-brace-format
 msgid "Faltam {xp} XP"
 msgstr "{xp} XP to go"
 
@@ -1044,6 +1054,7 @@ msgstr "Monthly"
 msgid "Sequências de atividade"
 msgstr "Activity streaks"
 
+#, python-brace-format
 msgid "Assista por {n} minutos hoje."
 msgstr "Watch for {n} minutes today."
 
@@ -1053,6 +1064,7 @@ msgstr "Finish episodes today."
 msgid "Conclua filmes hoje."
 msgstr "Finish movies today."
 
+#, python-brace-format
 msgid "Assista por {n} minutos nesta semana."
 msgstr "Watch for {n} minutes this week."
 
@@ -1074,6 +1086,7 @@ msgstr "Finish movies this month."
 msgid "Assista em dias diferentes do mês."
 msgstr "Watch on different days this month."
 
+#, python-brace-format
 msgid "Assista por {n} dias seguidos."
 msgstr "Watch for {n} days in a row."
 
@@ -1110,7 +1123,9 @@ msgstr "General settings"
 msgid "Pontuação e bônus"
 msgstr "Scoring and bonuses"
 
-msgid "Adicione, remova ou edite os níveis. O primeiro nível deve começar em 0 XP. Os demais devem estar em ordem crescente."
+msgid ""
+"Adicione, remova ou edite os níveis. O primeiro nível deve começar em 0 XP. Os demais devem estar em ordem "
+"crescente."
 msgstr "Add, remove or edit levels. Start at 0 XP and enter the remaining levels in ascending order."
 
 msgid "Temporadas"
@@ -1154,3 +1169,948 @@ msgstr "Under review"
 
 msgid "Descrição"
 msgstr "Description"
+
+msgid "Medalha inválida."
+msgstr "Invalid medal."
+
+msgid "Essa medalha não está ativa."
+msgstr "This medal is not active."
+
+msgid "Essa medalha não está revogada."
+msgstr "This medal has not been revoked."
+
+msgid "Medalha desativada, já registrada ou aguardando restauração."
+msgstr "This medal is disabled, already recorded or awaiting restoration."
+
+msgid "Ative as conquistas e pelo menos uma categoria antes de recalcular."
+msgstr "Enable achievements and at least one category before recalculating."
+
+msgid "Já existe um processamento em andamento."
+msgstr "A job is already running."
+
+msgid "Nenhuma conta elegível."
+msgstr "No eligible account."
+
+msgid "Maratonista de Cinema"
+msgstr "Movie Marathoner"
+
+msgid "Rei das Séries"
+msgstr "Series Champion"
+
+msgid "Guerreiro de Fim de Semana"
+msgstr "Weekend Warrior"
+
+msgid "Viajante do Tempo"
+msgstr "Time Traveler"
+
+msgid "Fã do Diretor"
+msgstr "Director Fan"
+
+msgid "Coruja"
+msgstr "Night Owl"
+
+msgid "Pioneiro"
+msgstr "Pioneer"
+
+msgid "Bronze"
+msgstr "Bronze"
+
+msgid "Prata"
+msgstr "Silver"
+
+msgid "Ouro"
+msgstr "Gold"
+
+#, python-format
+msgid "Assista a pelo menos %(percent)d%% do tempo elegível aos sábados e domingos."
+msgstr "Watch at least %(percent)d%% of your eligible time on Saturdays and Sundays."
+
+#, python-format
+msgid "Mínimo de %(hours)d horas no fim de semana."
+msgstr "At least %(hours)d hours on the weekend."
+
+#, python-format
+msgid "Assista a %(goal)d sessões entre %(start)02dh e %(end)02dh."
+msgstr "Watch %(goal)d sessions between %(start)02d:00 and %(end)02d:00."
+
+#, python-format
+msgid "Assista a um conteúdo nas primeiras %(hours)d horas após a inclusão no servidor."
+msgstr "Watch a title within %(hours)d hours of its addition to the server."
+
+#, python-format
+msgid "Assista a %(goal)d conteúdos diferentes nas primeiras %(hours)d horas após a inclusão no servidor."
+msgstr "Watch %(goal)d different titles within %(hours)d hours of their addition to the server."
+
+#, python-format
+msgid "Assista a %(goal)d filmes diferentes."
+msgstr "Watch %(goal)d different movies."
+
+#, python-format
+msgid "Assista a %(goal)d episódios diferentes."
+msgstr "Watch %(goal)d different episodes."
+
+#, python-format
+msgid "Assista a filmes de %(goal)d décadas diferentes."
+msgstr "Watch movies from %(goal)d different decades."
+
+#, python-format
+msgid "Assista a %(goal)d filmes diferentes do mesmo diretor."
+msgstr "Watch %(goal)d different movies by the same director."
+
+#, python-format
+msgid "Alcance o nível permanente %(goal)d."
+msgstr "Reach lifetime level %(goal)d."
+
+#, python-format
+msgid "Sessões de pelo menos %(n)d minutos."
+msgstr "Sessions of at least %(n)d minutes."
+
+#, python-format
+msgid "Conclusão mínima de %(n)d%%."
+msgstr "Minimum completion of %(n)d%%."
+
+#, python-format
+msgid "%(text)s Período de %(days)d dias."
+msgstr "%(text)s Period of %(days)d days."
+
+msgid "No dia."
+msgstr "During the day."
+
+msgid "Na semana."
+msgstr "During the week."
+
+msgid "No mês."
+msgstr "During the month."
+
+msgid "Na temporada."
+msgstr "During the season."
+
+#, python-format
+msgid "%(n)d filme"
+msgid_plural "%(n)d filmes"
+msgstr[0] "%(n)d movie"
+msgstr[1] "%(n)d movies"
+
+#, python-format
+msgid "%(n)d episódio"
+msgid_plural "%(n)d episódios"
+msgstr[0] "%(n)d episode"
+msgstr[1] "%(n)d episodes"
+
+#, python-format
+msgid "%(n)d sessão"
+msgid_plural "%(n)d sessões"
+msgstr[0] "%(n)d session"
+msgstr[1] "%(n)d sessions"
+
+#, python-format
+msgid "%(n)d década"
+msgid_plural "%(n)d décadas"
+msgstr[0] "%(n)d decade"
+msgstr[1] "%(n)d decades"
+
+#, python-format
+msgid "%(n)d nível"
+msgid_plural "%(n)d níveis"
+msgstr[0] "%(n)d level"
+msgstr[1] "%(n)d levels"
+
+#, python-format
+msgid "%(n)d conteúdo"
+msgid_plural "%(n)d conteúdos"
+msgstr[0] "%(n)d title"
+msgstr[1] "%(n)d titles"
+
+#, python-format
+msgid "%(gap)s p.p. e %(minutes)d min restantes"
+msgstr "%(gap)s percentage points and %(minutes)d min left"
+
+#, python-format
+msgid "%(current)d de %(target)s"
+msgstr "%(current)d of %(target)s"
+
+#, python-format
+msgid "Restante · %(value)s"
+msgstr "Remaining · %(value)s"
+
+#, python-format
+msgid "🏆 Nova conquista desbloqueada! %(title)s · %(tier)s."
+msgstr "🏆 New achievement unlocked! %(title)s · %(tier)s."
+
+#, python-format
+msgid "%(n)d minutos elegíveis no fim de semana."
+msgstr "%(n)d eligible minutes on the weekend."
+
+#, python-format
+msgid "Filmes elegíveis assistidos: %(value)d."
+msgstr "You watched %(value)d eligible movies."
+
+#, python-format
+msgid "Progresso de %(value)d para a meta de %(goal)d."
+msgstr "Progress of %(value)d toward a goal of %(goal)d."
+
+#, python-format
+msgid "Recompensa recebida: +%(xp)s XP."
+msgstr "You earned +%(xp)s XP."
+
+#, python-format
+msgid "Informe um número inteiro entre %(min)d e %(max)d."
+msgstr "Enter a whole number between %(min)d and %(max)d."
+
+msgid "Confira as opções e os períodos das conquistas."
+msgstr "Check the achievement options and periods."
+
+msgid "Escolha horários diferentes para o início e o fim da madrugada."
+msgstr "Choose different start and end times for Night Owl."
+
+#, python-format
+msgid "%(name)s exige metas crescentes de Bronze, Prata e Ouro."
+msgstr "%(name)s requires increasing goals for Bronze, Silver and Gold."
+
+msgid "Medalha anterior"
+msgstr "Legacy medal"
+
+msgid "Operação agendada."
+msgstr "Job scheduled."
+
+msgid "Informe uma justificativa de até 500 caracteres."
+msgstr "Enter a reason of up to 500 characters."
+
+msgid "Medalha atualizada. O saldo de XP foi preservado."
+msgstr "Medal updated. XP balance preserved."
+
+msgid "Bloqueada"
+msgstr "Locked"
+
+msgid "Desbloqueada"
+msgstr "Unlocked"
+
+msgid "Em progresso"
+msgstr "In progress"
+
+msgid "Temporariamente indisponível"
+msgstr "Temporarily unavailable"
+
+msgid "Comum"
+msgstr "Common"
+
+msgid "Incomum"
+msgstr "Uncommon"
+
+msgid "Rara"
+msgstr "Rare"
+
+msgid "Épica"
+msgstr "Epic"
+
+msgid "Lendária"
+msgstr "Legendary"
+
+#, python-format
+msgid "%(n)d de 1 usuário"
+msgstr "%(n)d of 1 user"
+
+#, python-format
+msgid "%(n)d de %(total)d usuários"
+msgstr "%(n)d of %(total)d users"
+
+msgid "Todas as medalhas conquistadas"
+msgstr "All medals earned"
+
+msgid "Meta atingida, aguardando processamento."
+msgstr "Goal reached, awaiting processing."
+
+msgid "Janela atual"
+msgstr "Current window"
+
+msgid "Medalhas elegíveis"
+msgstr "Eligible medals"
+
+msgid "Disponíveis"
+msgstr "Available"
+
+msgid "Bloqueadas"
+msgstr "Locked"
+
+msgid "Conquista mais recente"
+msgstr "Latest achievement"
+
+msgid "Você ainda não desbloqueou medalhas."
+msgstr "You have not unlocked any medals yet."
+
+msgid "Fonte indisponível. Mostramos as últimas medalhas confirmadas."
+msgstr "Source unavailable. Showing your last confirmed medals."
+
+msgid "Minhas conquistas"
+msgstr "My achievements"
+
+msgid "Filtrar conquistas"
+msgstr "Filter achievements"
+
+msgid "Nenhuma categoria disponível."
+msgstr "No categories available."
+
+msgid "Desbloqueadas"
+msgstr "Unlocked"
+
+msgid "Ainda não há medalhas desbloqueadas."
+msgstr "No medals unlocked yet."
+
+msgid "Não há categorias bloqueadas para exibir."
+msgstr "No locked categories to show."
+
+msgid "Nenhuma conquista em andamento."
+msgstr "No achievements in progress."
+
+msgid "Concluídas"
+msgstr "Completed"
+
+msgid "Nenhuma categoria concluída."
+msgstr "No completed categories."
+
+msgid "Mais raras"
+msgstr "Rarest"
+
+msgid "Ainda não há dados de raridade."
+msgstr "No rarity data yet."
+
+msgid "Mais recentes"
+msgstr "Most recent"
+
+msgid "Ainda não há conquistas recentes."
+msgstr "No recent achievements yet."
+
+msgid "Próxima medalha"
+msgstr "Next medal"
+
+msgid "Fechar"
+msgstr "Close"
+
+msgid "Medalhas recorrentes. Cada período pode render um novo crédito."
+msgstr "Recurring medals. Each period can earn a new reward."
+
+msgid "Os limites diários de XP e bônus podem reduzir o prêmio."
+msgstr "Daily XP and bonus limits may reduce the reward."
+
+msgid "Avisos de conquistas"
+msgstr "Achievement notifications"
+
+msgid "No painel"
+msgstr "In the dashboard"
+
+msgid "Webhook do administrador"
+msgstr "Administrator webhook"
+
+msgid "Salvar preferências"
+msgstr "Save preferences"
+
+msgid "Finalizado"
+msgstr "Finished"
+
+msgid "Falha no processamento"
+msgstr "Processing failed"
+
+msgid "Processamento automático"
+msgstr "Automatic processing"
+
+#, python-format
+msgid "A cada %(n)d minutos"
+msgstr "Every %(n)d minutes"
+
+msgid "Contas analisadas"
+msgstr "Accounts reviewed"
+
+msgid "Ainda não houve execução."
+msgstr "No runs yet."
+
+msgid "Simulação"
+msgstr "Simulation"
+
+msgid "Recálculo"
+msgstr "Recalculation"
+
+msgid "Já existentes"
+msgstr "Already recorded"
+
+msgid "Novas medalhas"
+msgstr "To add"
+
+msgid "Adicionadas"
+msgstr "Added"
+
+msgid "XP potencial"
+msgstr "Potential XP"
+
+msgid "Inconsistências"
+msgstr "Inconsistencies"
+
+msgid "Verifique contas sem sincronização, medalhas revogadas ou lacunas entre medalhas."
+msgstr "Check accounts with no sync, revoked medals or missing lower tiers."
+
+msgid "Não foi possível carregar as conquistas."
+msgstr "Could not load achievements."
+
+msgid "Preferências salvas."
+msgstr "Preferences saved."
+
+msgid "Não foi possível salvar as preferências."
+msgstr "Could not save preferences."
+
+msgid "Central de conquistas"
+msgstr "Achievement center"
+
+msgid "Não foi possível concluir a operação."
+msgstr "Could not complete the operation."
+
+msgid "Confirmar a operação para todas as contas elegíveis?"
+msgstr "Confirm this operation for all eligible accounts?"
+
+msgid "Autorizar crédito retroativo de XP em todos os novos desbloqueios deste recálculo?"
+msgstr "Authorize retroactive XP for all new unlocks in this recalculation?"
+
+msgid "Confirmar a alteração desta medalha sem alterar o XP?"
+msgstr "Confirm this medal change without changing XP?"
+
+msgid "Selecione uma conta e informe uma justificativa para alterações manuais."
+msgstr "Select an account and provide a reason for manual changes."
+
+msgid "Nenhum desbloqueio encontrado."
+msgstr "No unlocks found."
+
+msgid "Revogada"
+msgstr "Revoked"
+
+msgid "Ferramentas e processamento"
+msgstr "Tools and processing"
+
+msgid "Atualizar estado"
+msgstr "Refresh status"
+
+msgid "Buscar pelo nome"
+msgstr "Search by name"
+
+msgid "Até 50 resultados"
+msgstr "Up to 50 results"
+
+msgid "Conta"
+msgstr "Account"
+
+msgid "Selecione uma conta"
+msgstr "Select an account"
+
+msgid "Revisar conquistas"
+msgstr "Review achievements"
+
+msgid ""
+"Usa as reproduções já sincronizadas na janela atual. A simulação não modifica saldos, medalhas, avisos ou "
+"marcadores. O XP potencial está sujeito aos limites no momento do crédito."
+msgstr ""
+"Uses previously synced plays in the current window. Simulating leaves balances, medals, alerts and "
+"checkpoints unchanged. Potential XP is subject to limits at the time of credit."
+
+msgid "Analisar todas as contas elegíveis"
+msgstr "Review all eligible accounts"
+
+msgid "Autorizar XP retroativo nas novas medalhas do recálculo"
+msgstr "Allow retroactive XP for new medals in this recalculation"
+
+msgid "Simular"
+msgstr "Simulate"
+
+msgid "Recalcular"
+msgstr "Recalculate"
+
+msgid "Ajustar medalha da conta selecionada"
+msgstr "Adjust a medal for the selected account"
+
+msgid ""
+"A concessão inclui medalhas inferiores. A revogação bloqueia a medalha em todos os períodos até a "
+"restauração explícita. Nenhuma dessas ações altera o XP."
+msgstr ""
+"Granting includes lower tiers. Revoking blocks the medal for every period until explicitly restored. These "
+"actions leave XP unchanged."
+
+msgid "Medalha"
+msgstr "Medal"
+
+msgid "Justificativa"
+msgstr "Reason"
+
+msgid "Conceder"
+msgstr "Grant"
+
+msgid "Restaurar"
+msgstr "Restore"
+
+msgid "Revogar"
+msgstr "Revoke"
+
+msgid "Histórico de desbloqueios"
+msgstr "Unlock history"
+
+msgid "Sem conta selecionada, o histórico inclui todas as contas elegíveis."
+msgstr "Without a selected account, history includes all eligible accounts."
+
+msgid "Use metas crescentes de Bronze, Prata e Ouro."
+msgstr "Use increasing goals for Bronze, Silver and Gold."
+
+msgid "Ativar conquistas"
+msgstr "Enable achievements"
+
+msgid "Desativar pausa a avaliação e oculta a central, preservando o histórico."
+msgstr "Disabling pauses evaluation and hides the center while preserving history."
+
+msgid "Período padrão (dias)"
+msgstr "Default period (days)"
+
+msgid "Inclui o dia de hoje no fuso do painel."
+msgstr "Includes today in the dashboard time zone."
+
+#, python-format
+msgid "Conclusão mínima (%%)"
+msgstr "Minimum completion (%%)"
+
+msgid "Percentual assistido para contar um conteúdo."
+msgstr "Percentage watched for a title to count."
+
+msgid "Sessão mínima (minutos)"
+msgstr "Minimum session (minutes)"
+
+msgid "Vale para Coruja e Guerreiro de Fim de Semana."
+msgstr "Applies to Night Owl and Weekend Warrior."
+
+msgid "Processar a cada (minutos)"
+msgstr "Process every (minutes)"
+
+msgid "De 1 a 1.440 minutos. Intervalos menores aumentam as consultas."
+msgstr "From 1 to 1,440 minutes. Shorter intervals increase requests."
+
+msgid "Janela de Pioneiro (horas)"
+msgstr "Pioneer window (hours)"
+
+msgid "Contada a partir da inclusão no servidor."
+msgstr "Starts when the title is added to the server."
+
+msgid "Coruja · início"
+msgstr "Night Owl · start"
+
+msgid "Hora local de 0 a 23, inclusive."
+msgstr "Local hour from 0 through 23, inclusive."
+
+msgid "Coruja · fim"
+msgstr "Night Owl · end"
+
+msgid "Hora final exclusiva. Pode atravessar a meia-noite."
+msgstr "Exclusive end time. May cross midnight."
+
+msgid "Recompensas de XP"
+msgstr "XP rewards"
+
+msgid "Ouro direto soma as medalhas pendentes. Os tetos diários continuam valendo. Medalhas de nível não pagam XP."
+msgstr "Reaching Gold directly includes all pending medals. Daily limits still apply. Level medals award no XP."
+
+msgid "Ativar recompensas"
+msgstr "Enable rewards"
+
+msgid "Somente novos desbloqueios com XP ativo."
+msgstr "Only new unlocks while XP is active."
+
+msgid "Incluir na temporada"
+msgstr "Include in season"
+
+msgid "Também credita no ciclo ativo."
+msgstr "Also credits the active season."
+
+msgid "Use zero para desativar esse prêmio."
+msgstr "Use zero to disable this reward."
+
+msgid "Exibição e privacidade"
+msgstr "Display and privacy"
+
+msgid "Exibir bloqueadas"
+msgstr "Show locked achievements"
+
+msgid "Mostra categorias sem medalhas conquistadas."
+msgstr "Show categories with no medals earned."
+
+msgid "Exibir raridade"
+msgstr "Show rarity"
+
+msgid "Usa totais anônimos das contas elegíveis."
+msgstr "Uses anonymous totals for eligible accounts."
+
+msgid "Exibir progresso"
+msgstr "Show progress"
+
+msgid "Mostra o avanço até a próxima medalha."
+msgstr "Show progress toward the next medal."
+
+msgid "Permitir visualização pública"
+msgstr "Allow public viewing"
+
+msgid "Apenas medalhas de perfis visíveis aos demais usuários do painel."
+msgstr "Only medals from profiles visible to other dashboard users."
+
+msgid "Um aviso por categoria para o proprietário."
+msgstr "One notification per category for the owner."
+
+msgid "Exige canal ativo, telefone e autorização do usuário."
+msgstr "Requires an active channel, phone number and user consent."
+
+msgid "Envia o ID da conta e o aviso apenas com autorização do usuário."
+msgstr "Sends the account ID and notification only with user consent."
+
+msgid "Categorias e metas"
+msgstr "Categories and goals"
+
+msgid ""
+"Use metas crescentes de Bronze, Prata e Ouro. Desativar uma categoria preserva suas medalhas. A recorrência"
+" permite um prêmio por período e usa ciclos fixos no período padrão."
+msgstr ""
+"Use increasing goals for Bronze, Silver and Gold. Disabling a category preserves medals. Recurrence allows "
+"one reward per period and uses fixed cycles for the default period."
+
+msgid "Ativar categoria"
+msgstr "Enable category"
+
+msgid "Período de avaliação"
+msgstr "Evaluation period"
+
+msgid "Período padrão"
+msgstr "Default period"
+
+msgid "Dia"
+msgstr "Day"
+
+msgid "Semana"
+msgstr "Week"
+
+msgid "Mês"
+msgstr "Month"
+
+msgid "Repetir a cada período"
+msgstr "Repeat each period"
+
+msgid "Usa o nível vitalício. As medalhas são permanentes e não geram XP."
+msgstr "Uses lifetime level. Medals are permanent and award no XP."
+
+#, python-format
+msgid "Tempo no fim de semana (%%)"
+msgstr "Weekend time (%%)"
+
+msgid "Horas mínimas no fim de semana"
+msgstr "Minimum weekend hours"
+
+msgid "Filmes diferentes"
+msgstr "Different movies"
+
+msgid "Episódios diferentes"
+msgstr "Different episodes"
+
+msgid "Décadas diferentes"
+msgstr "Different decades"
+
+msgid "Filmes diferentes do mesmo diretor"
+msgstr "Different movies by the same director"
+
+msgid "Sessões na madrugada"
+msgstr "Late-night sessions"
+
+msgid "Conteúdos diferentes dentro da janela"
+msgstr "Different titles within the window"
+
+msgid "Conquista"
+msgstr "Achievement"
+
+msgid "Número de filmes diferentes assistidos de um mesmo diretor."
+msgstr "Number of different movies watched by the same director."
+
+msgid "A sincronização é automática. As novas regras valem para reproduções ainda sem lançamento."
+msgstr "Sync is automatic. New rules apply to plays not yet recorded."
+
+msgid "Conquistas"
+msgstr "Achievements"
+
+msgid "Configuração alterada. Confira as regras e agende uma nova operação."
+msgstr "Settings changed. Review the rules and schedule a new operation."
+
+msgid "Mínimo de 1 hora no fim de semana."
+msgstr "At least 1 hour on the weekend."
+
+#, python-format
+msgid "Assista a uma sessão entre %(start)02dh e %(end)02dh."
+msgstr "Watch one session between %(start)02d:00 and %(end)02d:00."
+
+msgid "Assista a um conteúdo na primeira hora após a inclusão no servidor."
+msgstr "Watch one title within the first hour of its addition to the server."
+
+#, python-format
+msgid "Assista a %(goal)d conteúdos diferentes na primeira hora após a inclusão no servidor."
+msgstr "Watch %(goal)d different titles within the first hour of their addition to the server."
+
+msgid "Assista a um filme."
+msgstr "Watch one movie."
+
+msgid "Assista a um episódio."
+msgstr "Watch one episode."
+
+msgid "Assista a um filme de uma década identificada."
+msgstr "Watch a movie from a known decade."
+
+msgid "Assista a um filme com diretor identificado."
+msgstr "Watch a movie with a known director."
+
+msgid "Sessões de pelo menos 1 minuto."
+msgstr "Sessions of at least 1 minute."
+
+#, python-format
+msgid "%(text)s Período de 1 dia."
+msgstr "%(text)s Period of 1 day."
+
+msgid "1 minuto elegível no fim de semana."
+msgstr "1 eligible minute on the weekend."
+
+msgid "A cada minuto"
+msgstr "Every minute"
+
+msgid "Ocorrência inválida."
+msgstr "Invalid occurrence."
+
+msgid "Confirme a alteração de todas as ocorrências."
+msgstr "Confirm the change to all occurrences."
+
+msgid "Meta na época"
+msgstr "Original goal"
+
+msgid "Resultado alcançado"
+msgstr "Result achieved"
+
+msgid "Critérios originais indisponíveis."
+msgstr "Original criteria unavailable."
+
+msgid "Meta atual"
+msgstr "Current goal"
+
+msgid "XP limitado"
+msgstr "XP withheld"
+
+msgid "Prêmio configurado em zero."
+msgstr "Reward set to zero."
+
+msgid "Concessão manual sem recompensa."
+msgstr "Manual grant without a reward."
+
+msgid "Medalha de nível sem recompensa."
+msgstr "Level medal without a reward."
+
+msgid "Recompensa desativada no desbloqueio."
+msgstr "Reward disabled at unlock."
+
+msgid "Recálculo sem crédito de XP."
+msgstr "Recalculation without XP."
+
+msgid "Sem registro de recompensa."
+msgstr "No reward record."
+
+msgid "Sazonal"
+msgstr "Seasonal"
+
+msgid "Recorrente"
+msgstr "Recurring"
+
+msgid "Permanente"
+msgstr "Permanent"
+
+msgid "Periódica"
+msgstr "Periodic"
+
+#, python-format
+msgid "Prêmio previsto de %(expected)s XP. XP limitado em %(limited)s."
+msgstr "Expected reward of %(expected)s XP. %(limited)s XP withheld."
+
+msgid "Nenhum XP creditado."
+msgstr "No XP credited."
+
+msgid "O limite diário de XP foi atingido."
+msgstr "The daily XP limit was reached."
+
+msgid "O limite diário de bônus foi atingido."
+msgstr "The daily bonus limit was reached."
+
+msgid "Os limites diários de XP e bônus foram atingidos."
+msgstr "The daily XP and bonus limits were reached."
+
+msgid "O extrato não identifica qual limite foi atingido."
+msgstr "The ledger does not identify the applicable limit."
+
+msgid "Ocorrências válidas"
+msgstr "Valid occurrences"
+
+msgid "Melhor resultado"
+msgstr "Personal best"
+
+msgid "Período atual"
+msgstr "Current period"
+
+msgid "Sem medalha"
+msgstr "No medal"
+
+msgid "Renovação"
+msgstr "Renews"
+
+msgid "Última conquista"
+msgstr "Last achievement"
+
+msgid "XP histórico"
+msgstr "Lifetime achievement XP"
+
+msgid "Novas concessões bloqueadas"
+msgstr "New awards blocked"
+
+msgid "Último registro"
+msgstr "Last record"
+
+msgid "Data do desbloqueio"
+msgstr "Unlock date"
+
+msgid "Histórico de ocorrências"
+msgstr "Occurrence history"
+
+msgid "Finalizado com pendências"
+msgstr "Finished with pending accounts"
+
+msgid "Relatório da última execução"
+msgstr "Last run report"
+
+msgid "Encontradas"
+msgstr "Accounts found"
+
+msgid "Com alterações"
+msgstr "Changed"
+
+msgid "Sem alterações"
+msgstr "Unchanged"
+
+msgid "Inativas"
+msgstr "Inactive"
+
+msgid "Fora da configuração"
+msgstr "Excluded by settings"
+
+msgid "Adiadas por concorrência"
+msgstr "Deferred due to concurrent processing"
+
+msgid "Tempo de resposta excedido"
+msgstr "Request timed out"
+
+msgid "Falhas temporárias"
+msgstr "Temporary failures"
+
+msgid "Falhas definitivas"
+msgstr "Permanent failures"
+
+msgid "Novas tentativas"
+msgstr "Retries"
+
+msgid "Duração"
+msgstr "Duration"
+
+msgid "Consultas à fonte"
+msgstr "Source queries"
+
+msgid "Eventos recebidos"
+msgstr "Events received"
+
+msgid "Corrigidos"
+msgstr "Corrected"
+
+msgid "Invalidados"
+msgstr "Invalidated"
+
+msgid "Medalhas concedidas"
+msgstr "Medals awarded"
+
+msgid "XP creditado"
+msgstr "XP credited"
+
+msgid "Evidências compactadas"
+msgstr "Compacted records"
+
+msgid "Evidências armazenadas"
+msgstr "Stored records"
+
+msgid "Mais antiga"
+msgstr "Oldest record"
+
+msgid "Última manutenção"
+msgstr "Last maintenance"
+
+msgid "Tamanho dos dados"
+msgstr "Data size"
+
+msgid "Elegíveis para limpeza"
+msgstr "Eligible for cleanup"
+
+msgid "Limpeza desativada. A estimativa considera apenas o prazo mínimo de proteção."
+msgstr "Cleanup disabled. The estimate uses the minimum protection period only."
+
+msgid "Revogar esta ocorrência"
+msgstr "Revoke this occurrence"
+
+msgid "Restaurar esta ocorrência"
+msgstr "Restore this occurrence"
+
+msgid "Confirmar a alteração de todas as ocorrências desta medalha?"
+msgstr "Confirm the change to all occurrences of this medal?"
+
+msgid "Retenção de evidências"
+msgstr "Evidence retention"
+
+msgid ""
+"A simulação usa o número de dias informado acima e preserva os dados. Ao salvar um valor positivo, o "
+"processamento automático compacta até 200 eventos antigos por lote e mantém seus identificadores."
+msgstr ""
+"The preview uses the days entered above and preserves the data. Saving a positive value enables automatic "
+"compaction of up to 200 old events per batch while retaining their identifiers."
+
+msgid "Simular limpeza"
+msgstr "Preview cleanup"
+
+msgid ""
+"A concessão inclui medalhas inferiores. Use o histórico para alterar uma ocorrência. Bloquear novas "
+"concessões preserva as anteriores. Nenhuma dessas ações altera o XP."
+msgstr ""
+"Granting includes lower medals. Use history to change a single occurrence. Blocking future awards preserves"
+" past ones. These actions keep XP unchanged."
+
+msgid "Restaurar todas"
+msgstr "Restore all"
+
+msgid "Revogar todas"
+msgstr "Revoke all"
+
+msgid "Bloquear novas"
+msgstr "Block future awards"
+
+msgid "Desbloquear novas"
+msgstr "Allow future awards"
+
+msgid "Contas inativas (minutos)"
+msgstr "Inactive accounts (minutes)"
+
+msgid "Intervalo de consulta após dois dias sem atividade. A revisão diária continua ativa."
+msgstr "Polling interval after two days of inactivity. Daily reconciliation remains active."
+
+msgid "Retenção de evidências (dias)"
+msgstr "Evidence retention (days)"
+
+msgid "Zero desativa a limpeza. Janelas, retomadas e temporadas abertas são protegidas. Simule antes de salvar."
+msgstr ""
+"Zero disables cleanup. Evaluation periods, resumed sessions and open seasons are protected. Preview before "
+"saving."
+
+msgid "Duração desconhecida (segundos)"
+msgstr "Unknown runtime (seconds)"
+
+msgid "Exige esse tempo líquido e um percentual de conclusão compatível."
+msgstr "Requires this much net watch time and a consistent completion percentage."

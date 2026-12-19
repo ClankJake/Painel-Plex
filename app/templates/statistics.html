@@ -266,6 +266,8 @@
     </div>
 </noscript>
 
+{% if achievements_enabled|default(false) %}{% include 'partials/achievements.html' %}{% endif %}
+
 <!-- Indicador de Carregamento -->
 <div id="loadingIndicator" class="flex flex-col items-center justify-center py-24" role="status" aria-live="polite">
     <div class="relative w-16 h-16" aria-hidden="true">

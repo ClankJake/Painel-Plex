@@ -49,6 +49,9 @@ scheduler.start = inicio_lento
 from run import app, extensions
 from app.models import XPSeason
 assert extensions.scheduler.running
+conquistas = extensions.scheduler.get_job("sync_achievements_job")
+assert conquistas.trigger.interval.total_seconds() == 1800
+assert conquistas.coalesce and conquistas.max_instances == 1
 assert extensions.scheduler.get_job("xp_calendar")
 assert extensions.scheduler.get_job("xp_calendar").misfire_grace_time == 900
 fim = time.monotonic() + 10

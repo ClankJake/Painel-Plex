@@ -1,0 +1,151 @@
+# Conquistas
+
+A página de estatísticas e os perfis consultam as medalhas salvas. O filtro de dias só muda os indicadores visuais. Abrir um perfil também deixou de agendar a sincronização do XP. O nível mostrado usa o saldo vitalício confirmado.
+
+## Central de conquistas
+
+Abra **Estatísticas → Central de conquistas**. O resumo conta medalhas distintas nas categorias ativas. Cada cartão representa uma categoria. O total disponível inclui todas as metas dessas categorias. A conclusão divide as medalhas já obtidas pelas elegíveis, excluindo metas ainda inacessíveis, como as de uma temporada ausente. Uma recorrência pode somar XP novamente sem aumentar a quantidade de medalhas distintas. O XP recebido soma os lançamentos de conquista do extrato, inclusive de categorias posteriormente desativadas.
+
+O cartão mostra o avanço na janela atual até a próxima medalha. Em uma categoria completa, a barra fica em 100% e a atividade da janela aparece separadamente. Toque no cartão ou use Enter para consultar as regras, as datas e os valores por medalha. Escape fecha os detalhes e devolve o foco. Use os filtros para localizar medalhas raras, recentes e categorias por estado. A ordenação padrão prioriza os últimos sete dias, a proximidade da meta e a medalha mais alta.
+
+Em uma categoria recorrente, o cartão separa a medalha do período atual do melhor resultado histórico. Ao renovar o período, o progresso volta a acompanhar a nova janela. A central conta uma vez cada combinação de categoria e medalha. O total de ocorrências válidas mostra as repetições, incluindo os níveis inferiores recebidos no mesmo desbloqueio.
+
+Os detalhes mostram a data, o período, a meta salva, o resultado, a meta atual e o prêmio por ocorrência. O histórico pessoal carrega dez registros por página. Uma revogação retira a ocorrência da contagem válida e conserva o XP já pago. Se faltarem os critérios originais ou o motivo de um limite antigo, o painel indica a ausência. O extrato distingue crédito integral, parcial ou zero e registra o teto de XP, o de bônus ou ambos quando aplicáveis.
+
+A central é pessoal. O perfil público respeita a privacidade do ranking e a configuração de exibição pública. Apenas o titular e administradores têm acesso aos critérios registrados e ao progresso individual. Uma falha de sincronização mantém as medalhas confirmadas e sinaliza a indisponibilidade do progresso.
+
+## Regras de avaliação
+
+- A janela padrão inclui hoje e os 29 dias anteriores no fuso do painel (`TZ`, por exemplo `America/Sao_Paulo`). O início é inclusivo e o fim é exclusivo. A semana começa na segunda-feira.
+- Cada filme e episódio concluído conta uma vez por janela, pelo tipo e identificador de mídia. Décadas, diretores e lançamentos dependem também dos metadados correspondentes. Pioneiro considera o início da reprodução entre a inclusão no servidor e o fim da janela de 48 horas, inclusive. Reproduções anteriores à inclusão e datas ausentes ou inválidas não contam. A ordem entre espectadores é irrelevante.
+- Viajante do Tempo considera anos de 1888 até o ano local da reprodução. Fã do Diretor normaliza Unicode, maiúsculas e espaços, descartando nomes inválidos e repetidos no mesmo filme. Cada diretor pode receber um crédito por filme.
+- A conclusão exige 85%. Se a duração total é conhecida, o tempo medido também precisa alcançar esse limite. A posição final permite unir trechos do conteúdo. Sem posição, só se somam durações da mesma reprodução identificada. Percentuais isolados nunca são somados. Sem duração total, exigimos pelo menos 900 segundos líquidos por padrão, percentual suficiente após o desconto de sobreposições e coerência com a posição quando informada. A duração mínima de segurança só se aplica quando falta a duração total. Episódios curtos com duração conhecida seguem o mesmo percentual dos demais.
+- O cálculo desconta intervalos concomitantes e trechos repetidos. A conclusão fica na janela do segundo assistido que atingiu a meta. Se as pausas ou a falta de duração impedirem localizar esse segundo, usamos o fim confirmado. Uma sessão atravessando meia-noite pode contribuir com tempo nos dois dias. O contexto de retomadas inclui até um período configurado antes da janela, com mínimo de dois dias. As datas internas são UTC.
+- Coruja usa o início local da sessão, das 02h inclusive às 05h exclusive. Guerreiro de Fim de Semana exige a porcentagem e o mínimo de horas da tabela abaixo, somando sábado e domingo. O tempo é dividido à meia-noite local. Ambas as categorias exigem sessões de pelo menos 15 minutos, descontadas as sobreposições.
+- O nível permanente usa os níveis 2, 5 e 8 da tabela vitalícia. Quando uma categoria usa temporada, a avaliação respeita os limites persistidos do XP. Sem uma temporada aplicável, essa categoria aguarda.
+- As medalhas são cumulativas. Ouro direto registra Bronze, Prata e Ouro e gera um aviso de Ouro por categoria. O aviso de nível continua a cargo do XP. Uma queda no progresso ou o encerramento da janela não remove medalhas. Por padrão cada medalha é permanente, inclusive na troca de temporada.
+
+| Medalha | Tempo elegível no fim de semana | Mínimo no fim de semana | Recompensa padrão |
+| --- | --- | --- | --- |
+| Bronze | 55% | 3 h | 25 XP |
+| Prata | 65% | 6 h | 75 XP |
+| Ouro | 75% | 10 h | 150 XP |
+
+## Configuração
+
+Abra **Configurações → Gamificação → Conquistas** como administrador. Salve os ajustes antes de usar as ferramentas. Se editar o `config.json` diretamente, reinicie o painel para aplicar o intervalo do agendador. As metas existentes de Bronze, Prata e Ouro mantêm as mesmas chaves.
+
+| Chave | Padrão | Valores |
+| --- | --- | --- |
+| `ACHIEVEMENT_ENABLED` | `true` | Pausar o sistema conserva o histórico |
+| `ACHIEVEMENT_DISABLED` | `[]` | Categorias desativadas |
+| `ACHIEVEMENT_PUBLIC` | `true` | Permite mostrar medalhas nos perfis visíveis a outros usuários autenticados |
+| `ACHIEVEMENT_SHOW_LOCKED`, `ACHIEVEMENT_SHOW_PROGRESS` | `true` | Exibem categorias bloqueadas e o progresso por categoria |
+| `ACHIEVEMENT_PERMANENT_<MEDALHA>` | 2, 5, 8 | Níveis da tabela vitalícia |
+| `ACHIEVEMENT_SYNC_MINUTES` | 30 | 1 a 1440 minutos |
+| `ACHIEVEMENT_IDLE_MINUTES` | 360 | 30 a 1440 minutos entre consultas a contas inativas |
+| `ACHIEVEMENT_UNKNOWN_SECONDS` | 900 | 60 a 86400 segundos de segurança quando falta a duração total |
+| `ACHIEVEMENT_RETENTION_DAYS` | 0 | 0 desativa a compactação. De 1 a 36500 dias, sujeito às proteções abaixo |
+| `ACHIEVEMENT_PERIOD_DAYS` | 30 | 1 a 3650 dias |
+| `ACHIEVEMENT_COMPLETION_PERCENT` | 85 | 1 a 100 |
+| `ACHIEVEMENT_SESSION_MINUTES` | 15 | 1 a 1440 minutos |
+| `ACHIEVEMENT_OWL_START` | 2 | Hora inicial de 0 a 23 |
+| `ACHIEVEMENT_OWL_END` | 5 | Hora final de 0 a 24. Um fim anterior ao início atravessa a meia-noite |
+| `ACHIEVEMENT_PIONEER_WINDOW_HOURS` | 48 | Horas após a inclusão |
+| `ACHIEVEMENT_PERIODS` | `{}` | Período por categoria, com `periodic`, `day`, `week`, `month` ou `season` |
+| `ACHIEVEMENT_WEEKEND_<MEDALHA>_PERCENT` | 55, 65, 75 | Percentual inteiro de 1 a 100 |
+| `ACHIEVEMENT_WEEKEND_<MEDALHA>_HOURS` | 3, 6, 10 | Horas inteiras positivas |
+| `ACHIEVEMENT_REWARDS_ENABLED` | `true` | Crédito de XP em medalhas novas |
+| `ACHIEVEMENT_XP_<MEDALHA>` | 25, 75, 150 | XP por medalha, de 0 a 1.000.000 |
+| `ACHIEVEMENT_XP_SEASONAL` | `false` | Também credita na temporada ativa, se habilitada |
+| `ACHIEVEMENT_RECURRING` | `[]` | Lista de categorias com repetição permitida |
+| `ACHIEVEMENT_RARITY_ENABLED` | `true` | Habilita os agregados de raridade |
+| `ACHIEVEMENT_NOTIFY_INTERNAL` | `true` | Permite o aviso interno |
+| `ACHIEVEMENT_NOTIFY_WHATSAPP`, `ACHIEVEMENT_NOTIFY_WEBHOOK` | `false` | Exigem canal configurado e adesão do usuário |
+
+Substitua `<MEDALHA>` por `BRONZE`, `SILVER` ou `GOLD`. Mantenha as metas em ordem crescente.
+
+Por exemplo, `"ACHIEVEMENT_PERIODS": {"series_binger": "season", "night_owl": "week"}` usa a temporada para Rei das Séries e a semana para Coruja. As outras categorias de reprodução continuam na janela padrão. Seus identificadores são `movie_marathon`, `weekend_warrior`, `time_traveler`, `director_fan` e `pioneer`. A categoria `permanent` sempre acompanha o nível vitalício.
+
+### Recorrência e extrato
+
+Com `"ACHIEVEMENT_RECURRING": ["night_owl"]` e o exemplo acima, Coruja pode pagar uma vez por medalha por semana. Para categorias recorrentes com período `periodic`, usam-se ciclos fixos de `ACHIEVEMENT_PERIOD_DAYS` dias, contados desde 01/01/1970 no calendário local. Isso evita pagar novamente pela mesma janela móvel. Ligar a recorrência no meio de uma janela já paga não reabre essa janela. Nível permanente nunca se repete.
+
+O [extrato de XP](xp-e-niveis.md) recebe eventos `achievement` com uma chave derivada de conta, medalha e escopo. Mudanças de meta, versão ou valor não alteram a chave. Ouro direto rende até 250 XP. Se Bronze e Prata já foram registrados, rende até 150 XP. Os tetos diários de XP e bônus são compartilhados com o ledger. O valor limitado fica no extrato, sem pagamento posterior da diferença. A recompensa usa a data local do crédito. A primeira reprodução do dia mantém seu próprio bônus.
+
+O saldo vitalício determina o nível após o crédito. A medalha de nível não paga XP nem duplica o aviso de subida de nível. O encerramento de temporada preserva esse saldo e todas as medalhas. Eventos de temporadas anteriores não transferem prêmio sazonal para o ciclo novo. Com XP ou recompensas desligados, novos desbloqueios continuam registrados sem crédito retroativo.
+
+### Raridade e notificações
+
+`GET /api/statistics/achievements/rarity` exige sessão autenticada. Retorna `enabled` e um mapa `medals` com `eligible`, `holders`, `percent` e `rarity`. Cada conta ativa do servidor conta uma vez. Contas de sistema e exclusões de XP aplicáveis ficam de fora. Não há nomes ou históricos individuais. Os dois agregados são reaproveitados por até cinco minutos, com invalidação após mudanças nas medalhas ou na elegibilidade.
+
+| Percentual de titulares | Classificação |
+| --- | --- |
+| A partir de 50% | Comum (`common`) |
+| De 25% até antes de 50% | Incomum (`uncommon`) |
+| De 10% até antes de 25% | Rara (`rare`) |
+| De 5% até antes de 10% | Épica (`epic`) |
+| Abaixo de 5% | Lendária (`legendary`) |
+
+Sem contas elegíveis o percentual é zero e a classificação é nula. Com o recurso desligado o mapa fica vazio.
+
+Em `/api/statistics/achievements/preferences`, `GET` consulta as preferências da própria conta. `POST` aceita JSON com booleanos, por exemplo `{"internal": true, "whatsapp": false, "webhook": false}`. Os avisos agrupam medalhas da mesma categoria por execução e informam o XP recebido. Quando há limitação, também mostram o previsto, a parcela limitada e o motivo disponível. O link interno aponta para a medalha no perfil.
+
+Os canais externos usam a fila persistente de XP e conferem de novo as preferências antes de enviar. O webhook configurado pelo administrador recebe o identificador da conta, a mensagem e uma chave de entrega, também enviada como `Idempotency-Key`. O destinatário deve deduplicar pela chave. Recusas permitem tentativas limitadas. Se a entrega ficou sem confirmação, o estado passa a `uncertain` e não ocorre reenvio automático.
+
+## Ferramentas administrativas
+
+**Ferramentas e processamento** mostra o estado do último lote automático e a última operação da fila de revisão. A busca retorna até 50 contas ativas por vez. O histórico lista 20 desbloqueios por página, com identificação de concessões manuais e justificativa das revogações em vigor.
+
+1. Escolha uma conta ou marque todas as elegíveis. O painel pede confirmação para o lote. A lista é fixada no agendamento. Contas que deixarem de ser elegíveis são ignoradas.
+2. Use **Simular** para consultar as evidências locais da janela atual. O painel conta medalhas elegíveis agora, registros já existentes, novas concessões, XP potencial, inconsistências e falhas. A operação grava a tarefa e a auditoria. Medalhas, saldos, notificações, progresso e marcadores permanecem intactos. Contas ainda sem sincronização requerem atenção.
+3. **Recalcular** aplica as regras às mesmas fontes locais, sem buscar histórico externo e sem avançar o marcador de reprodução. Por padrão, os novos registros não pagam XP. Uma autorização adicional permite premiar as novas medalhas qualificadas nessa execução. Uma medalha registrada sem prêmio continua sem prêmio. A simulação é uma estimativa, pois a janela e o saldo diário podem mudar até a execução.
+4. O agendador processa até dez contas a cada dez segundos. Cada conta e o avanço da tarefa são confirmados juntos. Uma interrupção permite retomar a partir da próxima conta. Alterações de servidor ou das configurações de XP e conquistas interrompem o lote quando detectadas. Confira os resultados e agende outra operação se necessário.
+5. Selecione a conta e informe uma justificativa. **Conceder** inclui as medalhas inferiores ausentes. Para revogar ou restaurar uma única ocorrência, escolha a linha correspondente no histórico. A validação confere conta, medalha, ID e escopo. Para revogar ou restaurar todas as ocorrências da medalha escolhida, confirme a operação em massa. Revogações impedem a reconcessão automática no mesmo escopo.
+6. Bloquear futuras concessões preserva as anteriores. Remover o bloqueio permite novos desbloqueios e mantém as revogações individuais. Cada ação registra responsável, data, alvo, escopo e motivo. A restauração conserva a data original e o extrato. Para compensar um valor, use o ajuste justificado do sistema de XP.
+
+O relatório automático distingue alterações, contas sem alterações, inatividade, exclusões por configuração, concorrência, tempo excedido na comunicação e falhas temporárias ou definitivas. Apenas os dois primeiros grupos entram no total processado. A tarefa sinaliza pendências quando necessário. O indicador de consultas contabiliza leituras lógicas de atividade, páginas de histórico e blocos de metadados. Ele exclui a descoberta de contas e eventuais tentativas internas dos clientes HTTP.
+
+A central usa `GET /api/achievements/mine`. A leitura e a alteração de tarefas e medalhas usam `GET` e `POST /api/achievements/admin`. O histórico usa `GET /api/achievements/history`. Os dois últimos caminhos exigem administrador. As alterações usam JSON. Para o lote, confirme `all` e `confirm`. Para pagar novos desbloqueios no recálculo, confirme também `pay` e `confirmXP`.
+
+Para a própria conta, use `GET /api/achievements/mine/history?category=movie_marathon&page=0`. No endpoint administrativo, as ações `revoke_one` e `restore_one` exigem `occurrence` e `scope` do histórico. As ações `revoke_all` e `restore_all` exigem `confirm: true`. Use `block` ou `unblock` para controlar futuras concessões. As ações legadas `revoke` e `restore` mantêm a operação combinada com o bloqueio.
+
+### Evidências e retenção
+
+A atualização de uma reprodução usa a identidade fornecida pela fonte. Uma correção substitui os dados anteriores. Uma remoção, trailer ou extra confirmado invalida a evidência e preserva a identificação, a origem e o motivo. O progresso é reavaliado sem revogar conquistas nem debitar XP. Nenhuma das fontes atuais garante que uma ausência seja uma exclusão. Por isso o painel mantém os dados em caso de ausência, mudança de fonte ou expiração remota. Páginas incompletas ou indisponíveis impedem a confirmação do lote daquela conta.
+
+Em Ferramentas, simule o prazo antes de ativar a compactação. A consulta administrativa `GET /api/achievements/retention?days=0` usa a proteção mínima e mostra quantidade ativa, data mais antiga, última manutenção, elegíveis e tamanho dos dados JSON em bytes. Esse tamanho exclui índices, marcadores já compactados e páginas livres do SQLite. A simulação não altera os dados.
+
+Com um prazo positivo, o lote automático bem-sucedido pode compactar até 200 registros. O prazo efetivo cobre pelo menos o maior valor entre 31 dias e o período configurado, mais o contexto de retomada e três dias de margem. Temporadas abertas ou recentes ampliam a proteção. Marcadores atrasados, fechamentos pendentes e operações de revisão também protegem evidências. A compactação substitui os detalhes por um marcador e conserva conta, ID e data para deduplicação. Não altera conquistas, níveis permanentes, auditorias ou lançamentos. O painel não executa `VACUUM`.
+
+Mantenha o padrão zero se pretende ampliar a janela ou investigar eventos antigos. Os detalhes compactados deixam de estar disponíveis para recálculos históricos e sua recuperação exige uma cópia anterior. Faça backup antes de ativar.
+
+## Atualização e recuperação
+
+Pare o painel e guarde uma cópia consistente do diretório de configuração, incluindo o SQLite e seus arquivos auxiliares. Guarde também a versão instalada. Na instalação manual, instale as dependências da versão, execute `npm ci`, `npm run build` e `flask db upgrade` antes de iniciar o agendador. A imagem Docker faz o build na construção e a migração ao iniciar.
+
+A revisão `d81fe447a630` acrescenta data e justificativa opcionais de revogação. A revisão seguinte, `af51bcde6720`, adiciona `checked_at` e `policy_hash` aos marcadores, `archived` às evidências e a tabela `achievement_blocks`. Ela converte as revogações anteriores em bloqueios adicionais de novas concessões para preservar o comportamento anterior. Essa revisão não compacta evidências nem concede recompensas. Confira `flask db current`, abra a central e verifique o primeiro lote automático. Para reverter, pare os serviços, preserve uma cópia do estado atual e restaure a versão e o diretório de configuração salvos juntos. As revisões não oferecem downgrade destrutivo. Registros posteriores ao backup devem ser conciliados antes de retomar a operação.
+
+A revisão `b5e9af160c42` completa as medalhas antigas de forma silenciosa, sem alterar o XP ou as datas existentes. As novas medalhas inferiores herdam a data da superior. O campo `criteria` fica nulo para concessões históricas sem regra conhecida. Novos desbloqueios gravam a meta e o período usados.
+
+A revisão seguinte, `c6a12fa91d30`, troca a unicidade antiga por conta, medalha e escopo. Preserva registros duplicados de nomes anteriores sob escopos históricos, completa lacunas sem pagamento, registra a origem e permite vincular o evento de XP. Também adiciona preferências, identificação do servidor, índices e a tabela `achievement_metadata`. A reversão exige restaurar o backup.
+
+O APScheduler executa `sync_achievements_job` mesmo com o XP desligado. A rotina prioriza novas atividades vistas pelo XP e compartilha a seleção da fonte, a paginação e a identificação de eventos. O primeiro lote lê a janela aplicável. Os seguintes retomam o marcador por perfil com 48 horas de sobreposição e revisam a janela mais ampla a cada 24 horas. A recuperação após uma parada inclui os períodos perdidos. Sessões ativas limitam o avanço do marcador. A atividade do Tautulli é compartilhada pelas contas do lote. Após dois dias sem reproduções, perfis com marcador em dia passam à frequência reduzida. Na mudança de dia, o progresso pode ser atualizado localmente. O painel segue consultando a fonte mesmo com o XP desligado. Falhas recuperáveis têm uma nova tentativa ao fim do lote. Pendências voltam no próximo ciclo. A recuperação é dividida em blocos de até 31 dias de avaliação, incluindo o contexto de cada janela.
+
+O histórico é lido em páginas de até 500 linhas, validadas em um banco temporário antes da transação principal. A gravação usa blocos de 400 evidências. Com Tautulli, os metadados dos conteúdos assistidos vêm do Plex em blocos de até 100 IDs. O Playback Reporting usa o Jellyfin em blocos de até 200. O índice compartilhado guarda só metadados necessários por servidor e conteúdo, com validade de 24 horas ou 15 minutos se faltar a data de inclusão ou a duração. A consulta independe do tamanho da lista de lançamentos.
+
+O identificador do servidor deriva do tipo e endereço configurados. Se o endereço mudar, a sincronização de perfis já vinculados ao endereço antigo fica suspensa para evitar cruzar históricos. Confirme a identidade do servidor antes de migrar os vínculos.
+
+A tabela `achievement_plays` guarda evidências medidas. A tabela `achievement_states` guarda o marcador UTC e o progresso. As gravações do perfil, incluindo os avisos, são confirmadas juntas. A recuperação depende das linhas que o provedor ainda disponibiliza ou que o painel conseguiu registrar.
+
+Plex nativo e Jellyfin sem Playback Reporting fornecem estimativas de tempo. Elas continuam nas estatísticas gerais e não comprovam uma reprodução para medalhas. Use Tautulli com Plex ou Playback Reporting com Jellyfin para medir as sessões. A consulta de detalhes indica `history_status` como `available`, `empty` ou `unavailable` e conserva as conquistas e o último progresso confirmado.
+
+## Validação visual
+
+As capturas usam contas fictícias e respostas locais. Confira a central nos temas [claro](conquistas/central-clara.png) e [escuro](conquistas/central-escura.png), o [modal no celular](conquistas/detalhes-celular.png), as [configurações](conquistas/configuracoes.png) e uma [simulação](conquistas/simulacao.png). Consulte também o [histórico pessoal](conquistas/historico-celular.png), os [limites de XP](conquistas/limites-celular.png), o [histórico administrativo](conquistas/historico-admin.png) e o [relatório de processamento](conquistas/processamento.png).
+
+Para reproduzir a validação, use um ambiente de testes com as dependências de desenvolvimento e de navegador do projeto. Após instalar o Chromium com Playwright e gerar os recursos com `npm ci` e `npm run build`, execute o comando abaixo. As verificações usam a resolução solicitada. As capturas de seções longas ampliam a altura para incluir todo o conteúdo.
+
+```sh
+PAINEL_EXIGE_NAVEGADOR=1 ACHIEVEMENT_SCREENSHOTS=/tmp/conquistas python -m pytest tests/test_conquistas_visual.py -q
+```

@@ -1,0 +1,15 @@
+<details id="achievement-center" class="xp-box xp-group xp-hub mb-5 text-sm text-gray-900 dark:text-gray-100"
+         data-url="{{ url_for('achievements.mine') }}" data-prefs="{{ url_for('stats_api.achievement_preferences') }}"
+         data-error="{{ _('Não foi possível carregar as conquistas.') }}" data-saved="{{ _('Preferências salvas.') }}"
+         data-failed="{{ _('Não foi possível salvar as preferências.') }}">
+    <summary class="xp-heading">
+        <svg class="w-5 h-5 text-amber-600 dark:text-yellow-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linejoin="round" d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7M18 5h4q0 7-5 7M12 15v4m-5 2h10l-2-2H9z"/></svg>
+        {{ _('Central de conquistas') }}
+    </summary>
+    <div class="mt-4" data-center-status role="status">
+        <span class="animate-pulse">{{ _('Carregando…') }}</span>
+        <button type="button" class="btn xp-button" hidden>{{ _('Tentar novamente') }}</button>
+    </div>
+    <div class="mt-4 space-y-4" data-achievement-content></div>
+</details>
+<script type="module" src="{{ url_for('static', filename='js/achievements.js') }}"></script>

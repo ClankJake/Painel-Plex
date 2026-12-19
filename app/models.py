@@ -252,6 +252,7 @@ class UserProfile(db.Model):
     # preso nesse dia para sempre, fazendo o utilizador perder dias a cada ano.
     billing_day = db.Column(db.Integer, nullable=True)
     last_notification_sent = db.Column(db.String)
+    achievement_preferences = db.Column(db.JSON)
     trial_end_date = db.Column(db.String)
     trial_job_id = db.Column(db.String)
     expiration_job_id = db.Column(db.String)
@@ -581,7 +582,58 @@ class UnlockedAchievement(db.Model):
     username = db.Column(db.String, nullable=False)
     achievement_id = db.Column(db.String, nullable=False)
     unlocked_at = db.Column(db.DateTime, default=agora_utc)
-    __table_args__ = (db.UniqueConstraint('media_user_id', 'achievement_id', name='_user_achievement_uc'),)
+    # Nulo nas medalhas legadas, cuja regra original não é conhecida.
+    criteria = db.Column(db.JSON)
+    scope = db.Column(db.String(80), nullable=False, server_default='once')
+    origin = db.Column(db.String(24), nullable=False, server_default='legacy')
+    xp_event_id = db.Column(db.String(96))
+    revoked_at = db.Column(db.DateTime)
+    revocation_reason = db.Column(db.String(500))
+    __table_args__ = (
+        db.UniqueConstraint('media_user_id', 'achievement_id', 'scope', name='uq_achievement_scope'),
+        db.Index('ix_achievement_holders', 'achievement_id', 'media_user_id'),
+    )
+
+
+class AchievementBlock(db.Model):
+    __tablename__ = 'achievement_blocks'
+    media_user_id = db.Column(UserId(), db.ForeignKey(
+        'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    achievement_id = db.Column(db.String, primary_key=True)
+
+
+class AchievementMetadata(db.Model):
+    __tablename__ = 'achievement_metadata'
+    server_key = db.Column(db.String(64), primary_key=True)
+    media_key = db.Column(db.String(128), primary_key=True)
+    expires_at = db.Column(db.DateTime, nullable=False, index=True)
+    data = db.Column(db.JSON, nullable=False)
+
+
+class AchievementState(db.Model):
+    __tablename__ = 'achievement_states'
+    server_key = db.Column(db.String(64))
+    media_user_id = db.Column(UserId(), db.ForeignKey(
+        'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    source = db.Column(db.String(32), nullable=False)
+    through = db.Column(db.DateTime, nullable=False)
+    reviewed_at = db.Column(db.DateTime, nullable=False)
+    checked_at = db.Column(db.DateTime)
+    policy_hash = db.Column(db.String(64))
+    progress = db.Column(db.JSON, nullable=False)
+
+
+class AchievementPlay(db.Model):
+    """Somente evidências medidas. Sem títulos, caminhos, aparelhos ou dados de acesso."""
+    __tablename__ = 'achievement_plays'
+    media_user_id = db.Column(UserId(), db.ForeignKey(
+        'user_profiles.media_user_id', ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
+    event_id = db.Column(db.String(96), primary_key=True)
+    started = db.Column(db.BigInteger, nullable=False)
+    archived = db.Column(db.Boolean, nullable=False, server_default=db.false())
+    evidence = db.Column(db.JSON, nullable=False)
+    __table_args__ = (db.Index('ix_achievement_user_start', 'media_user_id', 'started'),)
+
 
 class AuditLog(db.Model):
     """Quem mudou o quê, quando, e a partir de onde.

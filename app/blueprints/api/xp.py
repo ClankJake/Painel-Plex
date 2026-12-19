@@ -385,7 +385,7 @@ def statement(uid):
 def labels():
     return dict(completion_bonus=_('Conclusão'), first_play_bonus=_('Primeira reprodução'),
                   season_completion_bonus=_('Temporada completa'), series_completion_bonus=_('Série completa'),
-                  mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
+                  achievement_bonus=_('Conquista'), mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
 
 
 def composition(e):

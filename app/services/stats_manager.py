@@ -61,8 +61,8 @@ class StatsManager:
         Wrapped vazios, e um WARNING no log a dizer "não encontrei o perfil" —
         que não é uma falha, é o normal para o dono do servidor.
 
-        O nome só serve para as notificações de conquistas e para o XP; quem o
-        sabe sempre é o servidor de média.
+        A consulta aceita uma conta conhecida pelo servidor mesmo antes da
+        primeira sincronização do perfil local.
         """
         perfil = self.data_manager.get_user_profile(media_user_id) if self.data_manager else None
         if perfil and perfil.get('username'):
@@ -175,27 +175,7 @@ class StatsManager:
 
     @cache.memoize(timeout=300)
     def get_user_watch_details(self, media_user_id: Union[int, str], days: int = 7) -> Dict[str, Any]:
-        """
-        Obtém os detalhes aprofundados de um utilizador específico (Gráficos, Géneros, Conquistas, XP/Nível).
-
-        🐛 CORREÇÃO: esta função NÃO recebe mais 'current_user'. Incluir um objeto
-        do Flask-Login na chave do @cache.memoize é uma cilada clássica — cada
-        pedido carrega uma instância nova do utilizador a partir da base de dados,
-        com um endereço de memória diferente, tornando a chave de cache instável e
-        imprevisível (o resultado dependia de forma não-determinística de quem
-        tinha visto a página primeiro). Agora a chave de cache é só
-        (media_user_id, days), estável e correta — os efeitos que dependiam de
-        "quem está a ver" (sincronizar XP, notificar conquistas) deixaram de
-        depender do utilizador atual: a sincronização de XP corre sempre (é
-        barata e já está protegida pela cache de 5 minutos) e as notificações de
-        conquistas são sempre enviadas ao verdadeiro dono, independentemente de
-        quem tiver despoletado o cálculo.
-        """
-        if not self.api_client.is_configured:
-            return {"success": True, "details": {}}
-            
-        logger.debug(f"Estatísticas: a buscar os detalhes (cache miss) do ID '{media_user_id}' para '{days}' dias.")
-
+        """Consulta por perfil e período. A projeção de privacidade fica na rota."""
         username = self._nome_do_utilizador(media_user_id)
         if not username:
             # Nem o painel nem o servidor sabem quem é: aí sim, não há o que mostrar.

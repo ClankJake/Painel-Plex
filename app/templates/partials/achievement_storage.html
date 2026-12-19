@@ -1,0 +1,9 @@
+<div class="xp-grid">
+{% for label,value in [
+    (_('Evidências armazenadas'), count|format_achievement), (_('Mais antiga'), since),
+    (_('Última manutenção'), maintained), (_('Tamanho dos dados'), (size|format_achievement) ~ ' bytes'),
+    (_('Elegíveis para limpeza'), eligible|format_achievement)] %}
+    <div class="rounded-lg p-3 bg-gray-50 dark:bg-gray-900/60">{{ label }} <strong>{{ value }}</strong></div>
+{% endfor %}
+</div>
+{% if not days %}<p class="xp-caption">{{ _('Limpeza desativada. A estimativa considera apenas o prazo mínimo de proteção.') }}</p>{% endif %}

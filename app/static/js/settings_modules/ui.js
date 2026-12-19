@@ -1,3 +1,4 @@
+import { initAchievements } from './achievements.js';
 /**
  * Módulo de UI (Interface do Utilizador)
  * Responsável por todas as manipulações diretas do DOM, como preencher formulários,
@@ -31,6 +32,7 @@ export async function loadSettings() {
         if (!config || typeof config.APP_TITLE !== 'string' || !config.SCREEN_PRICES) {
             throw new Error('A resposta do painel está incompleta.');
         }
+        initAchievements(config, fieldMap);
         setupXP(config, fieldMap);
         populateForm(config);
         populateTabsSelect();
