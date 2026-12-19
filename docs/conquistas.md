@@ -4,11 +4,11 @@ A página de estatísticas e os perfis consultam as medalhas salvas. O filtro de
 
 ## Central de conquistas
 
-Abra **Estatísticas → Central de conquistas**. O resumo conta medalhas distintas nas categorias ativas. Cada cartão representa uma categoria. O total disponível inclui todas as metas dessas categorias. A conclusão divide as medalhas já obtidas pelas elegíveis, excluindo metas ainda inacessíveis, como as de uma temporada ausente. Uma recorrência pode somar XP novamente sem aumentar a quantidade de medalhas distintas. O XP recebido soma os lançamentos de conquista do extrato, inclusive de categorias posteriormente desativadas.
+Abra **Estatísticas → Central de conquistas**. O resumo conta medalhas distintas nas categorias ativas. Cada cartão representa uma categoria. O total disponível inclui todas as metas dessas categorias. A conclusão divide as medalhas já obtidas pelas elegíveis, excluindo metas ainda inacessíveis, como as de uma temporada ausente. Uma falha temporária mantém o denominador e o último progresso válido da janela. A central sinaliza a falha e separa as metas temporariamente indisponíveis das bloqueadas. Categorias desativadas saem do catálogo ativo. Uma recorrência pode somar XP novamente sem aumentar a quantidade de medalhas distintas. O XP recebido soma os lançamentos de conquista do extrato, inclusive de categorias posteriormente desativadas.
 
 A barra mede o avanço na janela atual. Se você conquistou Ouro com uma meta de 20 filmes e ela passou a 30, assistir a 22 filmes mostra 73%. O Ouro fica na coleção. Quando todas as medalhas do ciclo já foram conquistadas, a nova meta é informativa e não gera outro prêmio. Toque no cartão ou use Enter para consultar critérios, datas e valores. Escape fecha os detalhes e devolve o foco.
 
-**Desbloqueadas** considera qualquer medalha válida, inclusive de ciclos anteriores. **Bloqueadas** reúne categorias disponíveis sem medalha nem progresso no período correspondente. **Em progresso** requer atividade e uma meta alcançável. **Concluídas** considera a coleção permanente ou o ciclo recorrente atual. **Indisponíveis** aparece quando necessário. **Mais recentes** ordena pela última conquista válida e **Mais raras** inclui apenas medalhas classificadas. A seleção permanece ao atualizar a central ou recarregar a página. A ordem padrão prioriza os últimos sete dias, a proximidade da meta e a medalha mais alta.
+**Já conquistadas** considera qualquer medalha válida, inclusive de ciclos anteriores. **Bloqueadas no período atual** reúne categorias disponíveis sem medalha nem progresso no período correspondente. **Em progresso** requer atividade e uma meta alcançável. **Concluídas no período** considera a coleção permanente ou o ciclo recorrente atual. **Temporariamente indisponíveis** aparece quando necessário. **Mais recentes** ordena pela última conquista válida e **Mais raras** inclui apenas medalhas classificadas. A seleção permanece ao atualizar a central ou recarregar a página. A ordem padrão prioriza os últimos sete dias, a proximidade da meta e a medalha mais alta.
 
 Em uma categoria recorrente, o cartão separa a medalha do período atual do melhor resultado histórico. Ao renovar o período, o progresso volta a acompanhar a nova janela. A central conta uma vez cada combinação de categoria e medalha. O total de ocorrências válidas mostra as repetições, incluindo os níveis inferiores recebidos no mesmo desbloqueio.
 
@@ -22,7 +22,9 @@ A central é pessoal. O perfil público respeita a privacidade do ranking e a co
 - Cada filme e episódio concluído conta uma vez por janela, pelo tipo e identificador de mídia. Décadas, diretores e lançamentos dependem também dos metadados correspondentes. Pioneiro considera o início da reprodução entre a inclusão no servidor e o fim da janela de 48 horas, inclusive. Reproduções anteriores à inclusão e datas ausentes ou inválidas não contam. A ordem entre espectadores é irrelevante.
 - Viajante do Tempo considera anos de 1888 até o ano local da reprodução. Fã do Diretor normaliza Unicode, maiúsculas e espaços, descartando nomes inválidos e repetidos no mesmo filme. Cada diretor pode receber um crédito por filme.
 - A conclusão exige 85% por padrão. Com duração total conhecida, o tempo líquido precisa cobrir esse percentual. A posição final permite unir trechos do conteúdo. Sem posição, só se somam durações da mesma reprodução identificada. Percentuais isolados nunca são somados. Episódios curtos com duração conhecida seguem a mesma regra.
-- Sem duração total, somente o histórico medido do Tautulli pode comprovar a conclusão. Exigimos pelo menos 900 segundos líquidos por padrão e percentual suficiente após descontar sobreposições. Se o provedor informar a posição final em milissegundos, convertemos para segundos e exigimos que o menor valor entre posição e tempo líquido alcance pelo menos 85% do maior, com o mesmo limiar configurado para conclusão. Posição ausente difere de zero. Com 900 segundos e 100%, posições de zero ou um segundo ficam pendentes.
+- No modo normal, sem duração total, somente o histórico medido do Tautulli pode comprovar a conclusão. Exigimos pelo menos 900 segundos líquidos por padrão e percentual suficiente após descontar sobreposições. Se o provedor informar a posição final em milissegundos, convertemos para segundos e exigimos que o menor valor entre posição e tempo líquido alcance pelo menos 85% do maior, com o mesmo limiar configurado para conclusão. Posição ausente difere de zero. Com 900 segundos e 100%, posições de zero ou um segundo ficam pendentes.
+- Em **Gamificação → Conquistas → Configurações gerais**, ative **Validação rigorosa de reproduções** para exigir a duração total nas metas por conteúdo concluído. Com 900 segundos líquidos, posição de 1.054 segundos e 85% informados pelo Tautulli, o modo normal aceita o evento sem duração e o rigoroso aguarda metadados. Se o filme dura 1.240 segundos, ambos rejeitam os 72,6% efetivamente assistidos.
+- As novas medalhas por conclusão registram a política em `strict_completion`. Uma mudança de modo preserva medalhas e lançamentos. Desligar a opção mantém a exigência de duração nas reproduções que ficaram pendentes sob a regra rigorosa. A opção não afeta metas de sessão e tempo, estatísticas gerais ou XP por reprodução.
 - Uma posição zerada pode representar uma conclusão legítima. No Tautulli e no Playback Reporting, aceitamos o fim do conteúdo como posição quando a duração total é conhecida, o percentual é 100% e o provedor confirma `watched_status=1`. Ainda exigimos cobertura líquida suficiente. O Playback Reporting calcula o percentual com a duração do Jellyfin. Sem ela, a conclusão aguarda metadados. Históricos nativos com tempo estimado do Plex e Jellyfin ficam de fora. A sincronização pode reavaliar a reprodução quando o cache de metadados for renovado.
 - O cálculo desconta intervalos concomitantes e trechos repetidos. A conclusão fica na janela do segundo assistido que atingiu a meta. Se as pausas ou a falta de duração impedirem localizar esse segundo, usamos o fim confirmado. Uma sessão atravessando meia-noite pode contribuir com tempo nos dois dias. O contexto de retomadas inclui até um período configurado antes da janela, com mínimo de dois dias. As datas internas são UTC.
 - Coruja usa o início local da sessão, das 02h inclusive às 05h exclusive. Guerreiro de Fim de Semana exige a porcentagem e o mínimo de horas da tabela abaixo, somando sábado e domingo. O tempo é dividido à meia-noite local. Ambas as categorias exigem sessões de pelo menos 15 minutos, descontadas as sobreposições.
@@ -48,6 +50,7 @@ Abra **Configurações → Gamificação → Conquistas** como administrador. Sa
 | `ACHIEVEMENT_PERMANENT_<MEDALHA>` | 2, 5, 8 | Níveis da tabela vitalícia |
 | `ACHIEVEMENT_SYNC_MINUTES` | 30 | 1 a 1440 minutos |
 | `ACHIEVEMENT_IDLE_MINUTES` | 360 | 30 a 1440 minutos entre consultas a contas inativas |
+| `ACHIEVEMENT_STRICT_COMPLETION` | `false` | Exige duração total confiável para confirmar conclusões |
 | `ACHIEVEMENT_UNKNOWN_SECONDS` | 900 | 60 a 86400 segundos de segurança quando falta a duração total |
 | `ACHIEVEMENT_RETENTION_DAYS` | 0 | 0 desativa a compactação. De 1 a 36500 dias, sujeito às proteções abaixo |
 | `ACHIEVEMENT_PERIOD_DAYS` | 30 | 1 a 3650 dias |
@@ -92,7 +95,7 @@ O saldo vitalício determina o nível após o crédito. A medalha de nível não
 | De 5% até antes de 10% | Épica (`epic`) |
 | Abaixo de 5% | Lendária (`legendary`) |
 
-A classificação usa a proporção antes do arredondamento. Sem contas elegíveis, a central mostra **Dados insuficientes**. Abaixo do mínimo, mostra **Amostra insuficiente**. Com amostra suficiente e nenhum titular, mostra **Ainda não conquistada**. Nos três casos, `rarity` é nula e o cartão fica fora de **Mais raras**. Alterar o mínimo muda a chave do cache. Com o recurso desligado o mapa fica vazio.
+A classificação usa a proporção antes do arredondamento. Quando a amostra de todo o servidor fica abaixo de `ACHIEVEMENT_RARITY_MIN_USERS`, o resumo informa o mínimo uma única vez e oculta o filtro **Mais raras**. Se apenas parte das medalhas for afetada, cada uma delas indica **Dados insuficientes** ou **Amostra insuficiente**. Com amostra suficiente e nenhum titular, mostra **Ainda não conquistada**. Nos três casos, `rarity` é nula e o cartão fica fora de **Mais raras**. Alterar o mínimo muda a chave do cache. Com o recurso desligado o mapa fica vazio.
 
 Em `/api/statistics/achievements/preferences`, `GET` consulta as preferências da própria conta. `POST` aceita JSON com booleanos, por exemplo `{"internal": true, "whatsapp": false, "webhook": false}`. Os avisos agrupam medalhas da mesma categoria por execução e informam o XP recebido. Quando há limitação, também mostram o previsto, a parcela limitada e o motivo disponível. O link interno aponta para a medalha no perfil.
 
@@ -139,6 +142,8 @@ O APScheduler executa `sync_achievements_job` mesmo com o XP desligado. A rotina
 
 O histórico é lido em páginas de até 500 linhas, validadas em um banco temporário antes da transação principal. A gravação usa blocos de 400 evidências. Com Tautulli, os metadados dos conteúdos assistidos vêm do Plex em blocos de até 100 IDs. O Playback Reporting usa o Jellyfin em blocos de até 200. O índice compartilhado guarda só metadados necessários por servidor e conteúdo, com validade de 24 horas ou 15 minutos se faltar a data de inclusão ou a duração. A consulta independe do tamanho da lista de lançamentos.
 
+A sincronização também procura evidências locais sem duração da fonte em uso em blocos de 400, inclusive fora das últimas 48 horas. O limite é o início da janela ainda relevante, com margem para retomadas. Correções e invalidações recebidas têm prioridade. A recuperação complementar usa o mesmo cache por servidor e conteúdo. Quando ainda falta a duração após essa consulta, o cache evita repetir a busca por seis horas. Uma duração recuperada permite reavaliar os trechos sem duplicar o crédito.
+
 O identificador do servidor deriva do tipo e endereço configurados. Se o endereço mudar, a sincronização de perfis já vinculados ao endereço antigo fica suspensa para evitar cruzar históricos. Confirme a identidade do servidor antes de migrar os vínculos.
 
 A tabela `achievement_plays` guarda evidências medidas. A tabela `achievement_states` guarda o marcador UTC e o progresso. As gravações do perfil, incluindo os avisos, são confirmadas juntas. A recuperação depende das linhas que o provedor ainda disponibiliza ou que o painel conseguiu registrar.
@@ -159,4 +164,22 @@ Para reproduzir a validação, use um ambiente de testes com as dependências de
 
 ```sh
 PAINEL_EXIGE_NAVEGADOR=1 ACHIEVEMENT_SCREENSHOTS=/tmp/conquistas python -m pytest tests/test_conquistas_visual.py -q
+```
+
+### Expansão e recolhimento
+
+Compare as configurações com o grupo [fechado](conquistas/fechado.png), [aberto](conquistas/aberto.png) e [aninhado](conquistas/aninhado.png). Os vídeos abaixo usam os quadros e tempos de captura do Playwright em Chromium com dados fictícios.
+
+| Exemplo | Celular (390 × 844) | Desktop (1366 × 768) |
+| --- | --- | --- |
+| Abrir, fechar e inverter rapidamente | [Vídeo](conquistas/390-normal.mp4) | [Vídeo](conquistas/1366-normal.mp4) |
+| Retenção dentro de ferramentas | [Vídeo](conquistas/390-nested.mp4) | [Vídeo](conquistas/1366-nested.mp4) |
+| Movimento reduzido | [Vídeo](conquistas/390-reduced.mp4) | [Vídeo](conquistas/1366-reduced.mp4) |
+
+Em grupos nativos com `data-expand`, o navegador controla `open`, teclado e eventos `toggle`. O CSS anima a linha de grade de `::details-content` entre `0fr` e `1fr`. A abertura dura 280 ms com `cubic-bezier(.2, 0, 0, 1)` e o fechamento dura 220 ms com `cubic-bezier(.4, 0, .2, 1)`. A seta gira em 220 ms e a opacidade muda em 180 ms. Com movimento reduzido ou sem suporte aos recursos necessários, os grupos mantêm a interação imediata.
+
+Para testar alturas intermediárias, teclado, reversões, carregamento dinâmico e preservação dos campos, use o mesmo ambiente da central.
+
+```sh
+PAINEL_EXIGE_NAVEGADOR=1 EXPANSION_SCREENSHOTS=/tmp/expansao python -m pytest tests/test_expansao_visual.py -q
 ```
