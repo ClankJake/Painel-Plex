@@ -6,20 +6,24 @@ A página de estatísticas e os perfis consultam as medalhas salvas. O filtro de
 
 Abra **Estatísticas → Central de conquistas**. O resumo conta medalhas distintas nas categorias ativas. Cada cartão representa uma categoria. O total disponível inclui todas as metas dessas categorias. A conclusão divide as medalhas já obtidas pelas elegíveis, excluindo metas ainda inacessíveis, como as de uma temporada ausente. Uma recorrência pode somar XP novamente sem aumentar a quantidade de medalhas distintas. O XP recebido soma os lançamentos de conquista do extrato, inclusive de categorias posteriormente desativadas.
 
-O cartão mostra o avanço na janela atual até a próxima medalha. Em uma categoria completa, a barra fica em 100% e a atividade da janela aparece separadamente. Toque no cartão ou use Enter para consultar as regras, as datas e os valores por medalha. Escape fecha os detalhes e devolve o foco. Use os filtros para localizar medalhas raras, recentes e categorias por estado. A ordenação padrão prioriza os últimos sete dias, a proximidade da meta e a medalha mais alta.
+A barra mede o avanço na janela atual. Se você conquistou Ouro com uma meta de 20 filmes e ela passou a 30, assistir a 22 filmes mostra 73%. O Ouro fica na coleção. Quando todas as medalhas do ciclo já foram conquistadas, a nova meta é informativa e não gera outro prêmio. Toque no cartão ou use Enter para consultar critérios, datas e valores. Escape fecha os detalhes e devolve o foco.
+
+**Desbloqueadas** considera qualquer medalha válida, inclusive de ciclos anteriores. **Bloqueadas** reúne categorias disponíveis sem medalha nem progresso no período correspondente. **Em progresso** requer atividade e uma meta alcançável. **Concluídas** considera a coleção permanente ou o ciclo recorrente atual. **Indisponíveis** aparece quando necessário. **Mais recentes** ordena pela última conquista válida e **Mais raras** inclui apenas medalhas classificadas. A seleção permanece ao atualizar a central ou recarregar a página. A ordem padrão prioriza os últimos sete dias, a proximidade da meta e a medalha mais alta.
 
 Em uma categoria recorrente, o cartão separa a medalha do período atual do melhor resultado histórico. Ao renovar o período, o progresso volta a acompanhar a nova janela. A central conta uma vez cada combinação de categoria e medalha. O total de ocorrências válidas mostra as repetições, incluindo os níveis inferiores recebidos no mesmo desbloqueio.
 
 Os detalhes mostram a data, o período, a meta salva, o resultado, a meta atual e o prêmio por ocorrência. O histórico pessoal carrega dez registros por página. Uma revogação retira a ocorrência da contagem válida e conserva o XP já pago. Se faltarem os critérios originais ou o motivo de um limite antigo, o painel indica a ausência. O extrato distingue crédito integral, parcial ou zero e registra o teto de XP, o de bônus ou ambos quando aplicáveis.
 
-A central é pessoal. O perfil público respeita a privacidade do ranking e a configuração de exibição pública. Apenas o titular e administradores têm acesso aos critérios registrados e ao progresso individual. Uma falha de sincronização mantém as medalhas confirmadas e sinaliza a indisponibilidade do progresso.
+A central é pessoal. O perfil público respeita a privacidade do ranking e a configuração de exibição pública. Cada categoria pública mostra apenas a maior medalha válida. Expanda a descrição com clique, toque, Enter ou Espaço. Apenas o titular e administradores têm acesso aos critérios registrados e ao progresso individual. Uma falha de sincronização mantém as medalhas confirmadas e sinaliza a indisponibilidade do progresso.
 
 ## Regras de avaliação
 
 - A janela padrão inclui hoje e os 29 dias anteriores no fuso do painel (`TZ`, por exemplo `America/Sao_Paulo`). O início é inclusivo e o fim é exclusivo. A semana começa na segunda-feira.
 - Cada filme e episódio concluído conta uma vez por janela, pelo tipo e identificador de mídia. Décadas, diretores e lançamentos dependem também dos metadados correspondentes. Pioneiro considera o início da reprodução entre a inclusão no servidor e o fim da janela de 48 horas, inclusive. Reproduções anteriores à inclusão e datas ausentes ou inválidas não contam. A ordem entre espectadores é irrelevante.
 - Viajante do Tempo considera anos de 1888 até o ano local da reprodução. Fã do Diretor normaliza Unicode, maiúsculas e espaços, descartando nomes inválidos e repetidos no mesmo filme. Cada diretor pode receber um crédito por filme.
-- A conclusão exige 85%. Se a duração total é conhecida, o tempo medido também precisa alcançar esse limite. A posição final permite unir trechos do conteúdo. Sem posição, só se somam durações da mesma reprodução identificada. Percentuais isolados nunca são somados. Sem duração total, exigimos pelo menos 900 segundos líquidos por padrão, percentual suficiente após o desconto de sobreposições e coerência com a posição quando informada. A duração mínima de segurança só se aplica quando falta a duração total. Episódios curtos com duração conhecida seguem o mesmo percentual dos demais.
+- A conclusão exige 85% por padrão. Com duração total conhecida, o tempo líquido precisa cobrir esse percentual. A posição final permite unir trechos do conteúdo. Sem posição, só se somam durações da mesma reprodução identificada. Percentuais isolados nunca são somados. Episódios curtos com duração conhecida seguem a mesma regra.
+- Sem duração total, somente o histórico medido do Tautulli pode comprovar a conclusão. Exigimos pelo menos 900 segundos líquidos por padrão e percentual suficiente após descontar sobreposições. Se o provedor informar a posição final em milissegundos, convertemos para segundos e exigimos que o menor valor entre posição e tempo líquido alcance pelo menos 85% do maior, com o mesmo limiar configurado para conclusão. Posição ausente difere de zero. Com 900 segundos e 100%, posições de zero ou um segundo ficam pendentes.
+- Uma posição zerada pode representar uma conclusão legítima. No Tautulli e no Playback Reporting, aceitamos o fim do conteúdo como posição quando a duração total é conhecida, o percentual é 100% e o provedor confirma `watched_status=1`. Ainda exigimos cobertura líquida suficiente. O Playback Reporting calcula o percentual com a duração do Jellyfin. Sem ela, a conclusão aguarda metadados. Históricos nativos com tempo estimado do Plex e Jellyfin ficam de fora. A sincronização pode reavaliar a reprodução quando o cache de metadados for renovado.
 - O cálculo desconta intervalos concomitantes e trechos repetidos. A conclusão fica na janela do segundo assistido que atingiu a meta. Se as pausas ou a falta de duração impedirem localizar esse segundo, usamos o fim confirmado. Uma sessão atravessando meia-noite pode contribuir com tempo nos dois dias. O contexto de retomadas inclui até um período configurado antes da janela, com mínimo de dois dias. As datas internas são UTC.
 - Coruja usa o início local da sessão, das 02h inclusive às 05h exclusive. Guerreiro de Fim de Semana exige a porcentagem e o mínimo de horas da tabela abaixo, somando sábado e domingo. O tempo é dividido à meia-noite local. Ambas as categorias exigem sessões de pelo menos 15 minutos, descontadas as sobreposições.
 - O nível permanente usa os níveis 2, 5 e 8 da tabela vitalícia. Quando uma categoria usa temporada, a avaliação respeita os limites persistidos do XP. Sem uma temporada aplicável, essa categoria aguarda.
@@ -60,6 +64,7 @@ Abra **Configurações → Gamificação → Conquistas** como administrador. Sa
 | `ACHIEVEMENT_XP_SEASONAL` | `false` | Também credita na temporada ativa, se habilitada |
 | `ACHIEVEMENT_RECURRING` | `[]` | Lista de categorias com repetição permitida |
 | `ACHIEVEMENT_RARITY_ENABLED` | `true` | Habilita os agregados de raridade |
+| `ACHIEVEMENT_RARITY_MIN_USERS` | 5 | Mínimo de contas elegíveis para classificar medalhas, de 1 a 1.000.000 |
 | `ACHIEVEMENT_NOTIFY_INTERNAL` | `true` | Permite o aviso interno |
 | `ACHIEVEMENT_NOTIFY_WHATSAPP`, `ACHIEVEMENT_NOTIFY_WEBHOOK` | `false` | Exigem canal configurado e adesão do usuário |
 
@@ -87,7 +92,7 @@ O saldo vitalício determina o nível após o crédito. A medalha de nível não
 | De 5% até antes de 10% | Épica (`epic`) |
 | Abaixo de 5% | Lendária (`legendary`) |
 
-Sem contas elegíveis o percentual é zero e a classificação é nula. Com o recurso desligado o mapa fica vazio.
+A classificação usa a proporção antes do arredondamento. Sem contas elegíveis, a central mostra **Dados insuficientes**. Abaixo do mínimo, mostra **Amostra insuficiente**. Com amostra suficiente e nenhum titular, mostra **Ainda não conquistada**. Nos três casos, `rarity` é nula e o cartão fica fora de **Mais raras**. Alterar o mínimo muda a chave do cache. Com o recurso desligado o mapa fica vazio.
 
 Em `/api/statistics/achievements/preferences`, `GET` consulta as preferências da própria conta. `POST` aceita JSON com booleanos, por exemplo `{"internal": true, "whatsapp": false, "webhook": false}`. Os avisos agrupam medalhas da mesma categoria por execução e informam o XP recebido. Quando há limitação, também mostram o previsto, a parcela limitada e o motivo disponível. O link interno aponta para a medalha no perfil.
 
@@ -143,6 +148,12 @@ Plex nativo e Jellyfin sem Playback Reporting fornecem estimativas de tempo. Ela
 ## Validação visual
 
 As capturas usam contas fictícias e respostas locais. Confira a central nos temas [claro](conquistas/central-clara.png) e [escuro](conquistas/central-escura.png), o [modal no celular](conquistas/detalhes-celular.png), as [configurações](conquistas/configuracoes.png) e uma [simulação](conquistas/simulacao.png). Consulte também o [histórico pessoal](conquistas/historico-celular.png), os [limites de XP](conquistas/limites-celular.png), o [histórico administrativo](conquistas/historico-admin.png) e o [relatório de processamento](conquistas/processamento.png).
+
+Veja o perfil de outro usuário em [tema claro](conquistas/perfil-claro.png) e [tema escuro](conquistas/perfil-escuro.png). Compare a [meta alterada de 20 para 30 filmes](conquistas/meta-alterada.png) com a [abertura de um novo ciclo](conquistas/novo-ciclo.png).
+
+| Central de conquistas | XP e níveis |
+| --- | --- |
+| ![Cartões de conquistas](conquistas/central-escura.png) | ![Nível permanente e temporada](conquistas/xp-e-niveis.png) |
 
 Para reproduzir a validação, use um ambiente de testes com as dependências de desenvolvimento e de navegador do projeto. Após instalar o Chromium com Playwright e gerar os recursos com `npm ci` e `npm run build`, execute o comando abaixo. As verificações usam a resolução solicitada. As capturas de seções longas ampliam a altura para incluir todo o conteúdo.
 
