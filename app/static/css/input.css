@@ -228,8 +228,29 @@
         height: 1.25rem;
     }
     #notification-panel {
-        transform-origin: top right;
-        transition: all 0.2s ease-out;
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 6rem);
+        max-height: calc(100dvh - 6rem - env(safe-area-inset-bottom));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    #notification-panel.hidden { display: none; }
+    @media (prefers-reduced-motion: no-preference) {
+        #notification-panel {
+            transition: opacity var(--disclosure-fade) ease,
+                        transform var(--expand-duration) var(--expand-easing),
+                        display var(--expand-duration) allow-discrete;
+        }
+        #notification-panel.hidden {
+            opacity: 0;
+            transform: scale(.95);
+            transition-duration: var(--disclosure-fade), var(--collapse-duration), var(--collapse-duration);
+            transition-timing-function: ease, var(--collapse-easing), linear;
+        }
+        @starting-style {
+            #notification-panel { opacity: 0; transform: scale(.95); }
+        }
     }
     #notification-badge {
         position: absolute;
@@ -442,6 +463,38 @@
             :is(.disclosure, details[data-expand])[data-instant]::details-content,
             details[data-instant] > summary::after, .disclosure[data-instant] > summary::before {
                 transition: none;
+            }
+        }
+    }
+
+    /* Um campo condicional mantém hidden e o fluxo de validação originais.
+       Só há movimento enquanto o controle responsável tem foco. */
+    @media (prefers-reduced-motion: no-preference) {
+        @supports (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+            #settingsForm:has(#EFI_USE_MTLS:focus) #efi-hmac-section,
+            #settingsForm:has(#WHATSAPP_PROVIDER:focus) :is(#whatsapp-custom-payload-wrapper, #whatsapp-auto-campos),
+            #settingsForm:has(#REFERRAL_REWARD_TYPE:focus) [data-modalidade-indicacao] {
+                interpolate-size: allow-keywords;
+                overflow: clip;
+                transition: height var(--expand-duration) var(--expand-easing),
+                            padding-block var(--expand-duration) var(--expand-easing),
+                            opacity var(--disclosure-fade) ease,
+                            display var(--expand-duration) allow-discrete;
+                &:is(.hidden, [hidden]) {
+                    height: 0;
+                    padding-block: 0;
+                    opacity: 0;
+                    interactivity: inert;
+                    pointer-events: none;
+                    transition-duration: var(--collapse-duration), var(--collapse-duration),
+                                         var(--disclosure-fade), var(--collapse-duration);
+                    transition-timing-function: var(--collapse-easing), var(--collapse-easing), ease, linear;
+                }
+                @starting-style {
+                    height: 0;
+                    padding-block: 0;
+                    opacity: 0;
+                }
             }
         }
     }

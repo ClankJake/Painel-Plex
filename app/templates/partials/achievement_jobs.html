@@ -5,8 +5,9 @@
 {% set r = auto.result %}
 <p>{{ _('Finalizado com pendências') if r.pending and (auto.done or r.deferred) else states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
 {% if r.found is defined %}
-<details class="mt-2">
+<details data-expand class="mt-2">
     <summary class="cursor-pointer font-semibold">{{ _('Relatório da última execução') }}</summary>
+    <div class="disclosure-body">
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-2" data-report>
         {% for label,value in [
             (_('Encontradas'),r.found), (_('Com alterações'),r.changed), (_('Sem alterações'),r.unchanged),
@@ -19,6 +20,7 @@
             (_('XP creditado'),auto.xp), (_('Evidências compactadas'),r.archived)] %}
             <div class="rounded-lg p-3 bg-gray-50 dark:bg-gray-900/60">{{ label }} <strong>{{ value }}</strong></div>
         {% endfor %}
+    </div>
     </div>
 </details>
 {% endif %}

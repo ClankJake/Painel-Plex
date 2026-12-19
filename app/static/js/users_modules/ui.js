@@ -474,8 +474,11 @@ function renderUserCard(entry) {
     card.querySelector('[data-action="copy-payment-link"]').title = i18n.copyPaymentLink;
     card.querySelector('img')?.addEventListener('error', event => event.target.remove(), { once: true });
     const toggle = card.querySelector('[aria-expanded]');
+    const actions = card.lastElementChild;
+    actions.id = 'user-actions-' + encodeURIComponent(user.id);
+    toggle.setAttribute('aria-controls', actions.id);
     toggle.addEventListener('click', () => {
-        const hidden = card.lastElementChild.toggleAttribute('inert');
+        const hidden = actions.toggleAttribute('inert');
         toggle.setAttribute('aria-expanded', String(!hidden));
         toggle.querySelector('svg').classList.toggle('rotate-180', !hidden);
     });

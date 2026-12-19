@@ -1,5 +1,5 @@
 import {fetchAPI, formatarDataHora} from './utils.js';
-import {node, number, badge, metric, progress, levelCard, achievementIcon} from './xp_ui.js';
+import {node, number, badge, metric, progress, levelCard, achievementIcon, disclosure} from './xp_ui.js';
 import {medals} from './medals.js';
 
 const root = document.getElementById('xp-panel');
@@ -85,7 +85,6 @@ function option(row) {
 
 function statement(r) {
     const label = [...filters.querySelector('[name=type]').options].find(o => o.value === r.type)?.textContent;
-    const detail = node('details','','border-b border-gray-200 dark:border-gray-700 last:border-0');
     const heading = node('summary','','cursor-pointer p-3');
     const line = node('div','','xp-event');
     const info = node('div','','flex-1 min-w-[7rem] space-y-1');
@@ -113,8 +112,7 @@ function statement(r) {
     for (const [key,value] of r.breakdown || []) {
         if (key !== i.units) list.append(node('dt',key),node('dd',value,'text-right font-semibold'));
     }
-    detail.append(heading,list);
-    return detail;
+    return disclosure('border-b border-gray-200 dark:border-gray-700 last:border-0', heading, list);
 }
 
 function ranking(list) {

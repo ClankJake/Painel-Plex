@@ -1,4 +1,4 @@
-<details id="xp-monitor" class="xp-box xp-group text-sm"
+<details data-expand id="xp-monitor" class="xp-box xp-group text-sm"
     data-url="{{ url_for('xp.monitor') }}" data-deliveries="{{ url_for('xp.deliveries') }}"
     data-labels='{{ dict(
         users=_("Participantes"), synced=_("Sincronizados"), errors=_("Com falhas"), pending=_("Pendências"), running=_("Sincronizando"),
@@ -15,6 +15,7 @@
         pendingBadge=_("Pendente"), syncLabel=_("Progresso da sincronização"), delivery=_("Enviando"), retrying=_("Nova tentativa agendada")
     )|tojson }}'>
     <summary class="xp-heading">{{ _('Monitoramento do XP') }}</summary>
+    <div class="disclosure-body">
     <div class="mt-4 space-y-4">
         <output data-status role="status"></output>
         <div data-progress></div>
@@ -22,10 +23,12 @@
         <div data-stats class="xp-metrics"></div>
         <h5 class="font-bold">{{ _('Desempenho') }}</h5>
         <div data-performance class="xp-metrics"></div>
-        <details class="rounded-xl p-3 bg-gray-50 dark:bg-gray-900/50">
+        <details data-expand class="rounded-xl p-3 bg-gray-50 dark:bg-gray-900/50">
             <summary class="cursor-pointer font-semibold">{{ _('Diagnóstico avançado') }}</summary>
+            <div class="disclosure-body">
             <div data-diagnostics class="xp-grid my-3"></div>
         <p class="text-xs">{{ _('Os eventos são do mês atual. Duplicados representam a última consulta de cada perfil. Pendências incluem sessões abertas e conferências de temporada.') }}</p>
+            </div>
         </details>
         <div class="flex flex-wrap gap-2 items-center">
             <input type="search" data-search placeholder="{{ _('Pesquisar usuário') }}" aria-label="{{ _('Pesquisar usuário') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
@@ -61,12 +64,15 @@
             <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-next>{{ _('Próxima') }}</button>
         </div>
         <section data-report tabindex="-1" hidden class="rounded-xl p-4 bg-indigo-50 dark:bg-indigo-950/50 break-words"></section>
-        <details data-outbox>
+        <details data-expand data-outbox>
             <summary class="cursor-pointer font-semibold py-2">{{ _('Entregas de XP para revisão') }}</summary>
+            <div class="disclosure-body">
             <p class="my-2">{{ _('Um resultado indeterminado exige conferência no provedor. Somente falhas confirmadas permitem reenvio.') }}</p>
             <ul class="space-y-2" aria-live="polite"></ul>
             <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-back>{{ _('Anterior') }}</button>
             <button type="button" class="btn min-h-10 px-3 bg-indigo-50 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200 disabled:opacity-50" data-forward>{{ _('Próxima') }}</button>
+            </div>
         </details>
+    </div>
     </div>
 </details>

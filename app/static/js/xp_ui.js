@@ -7,6 +7,16 @@ export function node(tag, text = '', classes = '') {
     return el;
 }
 
+// O mesmo contêiner de uma linha usado pelos grupos renderizados no servidor.
+export function disclosure(classes, heading, ...children) {
+    const detail = node('details', '', classes);
+    detail.dataset.expand = '';
+    const body = node('div', '', 'disclosure-body');
+    body.append(...children);
+    detail.append(heading, body);
+    return detail;
+}
+
 const formatter = new Intl.NumberFormat(document.documentElement.lang || undefined);
 export const number = value => formatter.format(value);
 
@@ -123,8 +133,8 @@ export function levelCard(level, i, balance, season) {
         box.append(footer);
     }
     if (balance) {
-        const detail = node('details','','mt-auto border-t border-gray-200 dark:border-gray-600');
-        detail.append(node('summary',i.detail,'cursor-pointer font-semibold pt-3'),
+        const detail = disclosure('mt-auto border-t border-gray-200 dark:border-gray-600',
+            node('summary',i.detail,'cursor-pointer font-semibold pt-3'),
             node('p',balance.exact+' XP','font-bold mt-2'),node('p',i.fraction+' · '+balance.fraction+' XP'),
             node('p',i.missing+' · '+balance.missing+' XP'),node('p',i.hint,'xp-caption mt-2'));
         box.append(detail);

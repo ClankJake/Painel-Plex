@@ -1,5 +1,5 @@
 import {medals} from './medals.js';
-import {levelCard, node, achievementIcon} from './xp_ui.js';
+import {levelCard, node, achievementIcon, disclosure} from './xp_ui.js';
 import { renderRecommendationCard, setupRecommendations } from './recommendations.js';
 import { fetchAPI, showToast, createModal, escapeHTML, lerConfiguracaoDoScript } from './utils.js';
 
@@ -623,8 +623,6 @@ document.addEventListener('DOMContentLoaded', () => {
         section.className = 'xp-hub pt-6 border-t border-gray-200 dark:border-gray-700';
         const grid = node('div','','xp-grid items-start mt-3');
         for (const [key,medal] of best) {
-            const card = node('details','','xp-inner-card ach-action');
-            card.dataset.achievementId = medal.id || '';
             const trigger = node('summary','','ach-trigger');
             const emblem = node('span','','ach-emblem');
             emblem.append(achievementIcon(key));
@@ -633,7 +631,9 @@ document.addEventListener('DOMContentLoaded', () => {
             info.append(node('strong',medal.title,'block'),
                 node('span',medal.tier_name || i18n[medal.level],'xp-badge '+colors.get(medal.level)));
             trigger.append(emblem,info);
-            card.append(trigger,node('p',medal.description,'xp-caption mt-3'));
+            const card = disclosure('xp-inner-card ach-action', trigger,
+                node('p',medal.description,'xp-caption mt-3'));
+            card.dataset.achievementId = medal.id || '';
             grid.append(card);
         }
         section.append(node('h4',i18n.userAchievements.replace('{username}',()=>username),'font-bold text-base'),grid);

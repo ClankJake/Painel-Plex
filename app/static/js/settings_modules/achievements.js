@@ -69,7 +69,13 @@ function tools(panel) {
             const previous = account.value;
             account.replaceChildren(account.options[0],...data.users.map(row=>new window.Option(row.name,row.id)));
             if (data.users.some(row=>row.id===previous)) account.value = previous;
-            find('[data-jobs]').innerHTML = data.html;
+            const jobs = find('[data-jobs]');
+            const expanded = jobs.querySelector('details')?.open;
+            const focused = jobs.querySelector('summary:focus');
+            jobs.innerHTML = data.html;
+            const report = jobs.querySelector('details');
+            if (report && expanded) report.open = true;
+            if (focused) report?.querySelector('summary')?.focus({preventScroll:true});
             if (data.running && panel.open) poll = setTimeout(refresh, 2500);
         } catch { find('[data-jobs]').textContent = labels.error; }
     }

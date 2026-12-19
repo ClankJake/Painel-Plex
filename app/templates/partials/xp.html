@@ -1,7 +1,7 @@
 {% set maintenance = xp_maintenance|default(false) %}
 <section class="xp-hub min-w-0 space-y-4 text-gray-900 dark:text-gray-100 text-sm" aria-label="{{ _('Sistema de XP e Níveis') }}">
 {% if not maintenance %}<div data-personal class="space-y-3"></div>{% endif %}
-<details class="xp-box"
+<details data-expand class="xp-box"
          id="xp-panel" data-progress="{{ url_for('xp.progress') }}" data-events="{{ url_for('xp.events') }}"
          data-ranking="{{ url_for('xp.ranking') }}" data-archive="{{ url_for('xp.archive') }}"
          data-export="{{ url_for('xp.export') if current_user.is_admin() else '' }}"
@@ -30,6 +30,7 @@
          ]|tojson }}'
          data-level="{{ _('Nível') }}" data-permanent="{{ _('Nível permanente') }}">
     <summary class="xp-heading">{{ _('Progresso, extrato e ranking de XP') }}</summary>
+    <div class="disclosure-body">
     <div class="mt-3 space-y-4">
         {% if maintenance %}<div data-personal class="space-y-3"></div>{% endif %}
         <div role="tablist" aria-label="{{ _('Sistema de XP e Níveis') }}" class="flex overflow-x-auto border-b border-gray-200 dark:border-gray-700">
@@ -76,6 +77,7 @@
             <button type="button" class="btn xp-button" data-next-page hidden>{{ _('Próxima') }}</button>
         </div>
         </div>
+    </div>
     </div>
 </details>
 </section>

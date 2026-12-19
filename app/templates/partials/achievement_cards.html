@@ -164,8 +164,9 @@
 </dialog>
 {% endfor %}
 {% if prefs is not none and channels %}
-<details data-preferences class="xp-group border-t border-gray-200 dark:border-gray-700">
+<details data-expand data-preferences class="xp-group border-t border-gray-200 dark:border-gray-700">
     <summary class="xp-heading">{{ _('Avisos de conquistas') }}</summary>
+    <div class="disclosure-body">
     <div class="flex flex-wrap gap-4 items-center mt-2">
         {% for key in channels %}
         <label class="flex items-center gap-2"><input type="checkbox" class="xp-switch" data-pref="{{ key }}" {% if prefs.get(key, key=='internal') %}checked{% endif %}>
@@ -173,6 +174,7 @@
         {% endfor %}
         <button type="button" class="btn xp-button" data-save-prefs>{{ _('Salvar preferências') }}</button>
         <span role="status" data-pref-status></span>
+    </div>
     </div>
 </details>
 {% endif %}

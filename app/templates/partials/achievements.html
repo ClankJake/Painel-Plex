@@ -1,4 +1,4 @@
-<details id="achievement-center" class="xp-box xp-group xp-hub mb-5 text-sm text-gray-900 dark:text-gray-100"
+<details data-expand id="achievement-center" class="xp-box xp-group xp-hub mb-5 text-sm text-gray-900 dark:text-gray-100"
          data-url="{{ url_for('achievements.mine') }}" data-prefs="{{ url_for('stats_api.achievement_preferences') }}"
          data-error="{{ _('Não foi possível carregar as conquistas.') }}" data-saved="{{ _('Preferências salvas.') }}"
          data-failed="{{ _('Não foi possível salvar as preferências.') }}">
@@ -6,10 +6,12 @@
         <span data-ach-icon="trophy" class="text-amber-700 dark:text-yellow-400"></span>
         {{ _('Central de conquistas') }}
     </summary>
+    <div class="disclosure-body">
     <div class="mt-4" data-center-status role="status">
         <span class="animate-pulse">{{ _('Carregando…') }}</span>
         <button type="button" class="btn xp-button" hidden>{{ _('Tentar novamente') }}</button>
     </div>
     <div class="mt-4 space-y-4" data-achievement-content></div>
+    </div>
 </details>
 <script type="module" src="{{ url_for('static', filename='js/achievements.js') }}"></script>

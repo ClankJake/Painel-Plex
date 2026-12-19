@@ -2150,3 +2150,30 @@ msgstr "Minimum number of users"
 
 msgid "A raridade considera apenas contas elegíveis e medalhas com pelo menos um titular."
 msgstr "Rarity requires eligible accounts and at least one holder of the medal."
+
+msgid "Temporariamente indisponíveis"
+msgstr "Temporarily unavailable"
+
+msgid "A classificação de raridade estará disponível quando houver pelo menos um usuário elegível."
+msgstr "Rarity ratings will be available once there is at least one eligible user."
+
+msgid "A classificação de raridade estará disponível quando houver pelo menos %(n)d usuários elegíveis."
+msgstr "Rarity ratings will be available once there are at least %(n)d eligible users."
+
+msgid "Algumas informações estão temporariamente indisponíveis. Exibindo os últimos dados sincronizados."
+msgstr "Some information is temporarily unavailable. Showing the last synced data."
+
+msgid "Já conquistadas"
+msgstr "Previously earned"
+
+msgid "Bloqueadas no período atual"
+msgstr "Locked in the current period"
+
+msgid "Concluídas no período"
+msgstr "Completed this period"
+
+msgid "Validação rigorosa de reproduções"
+msgstr "Strict playback validation"
+
+msgid "Exige a duração total confiável do conteúdo para confirmar o percentual realmente assistido. Reproduções com informações incompletas poderão permanecer pendentes até a recuperação dos metadados."
+msgstr "Requires a reliable total runtime to verify the percentage actually watched. Incomplete plays may remain pending until metadata is recovered."
