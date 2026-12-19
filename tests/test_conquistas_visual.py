@@ -20,6 +20,9 @@ SIZES = [(360,800), (390,844), (768,1024), (1366,768), (1920,1080)]
 
 def photo(page, name, dark, selector=None):
     if folder := os.getenv('ACHIEVEMENT_SCREENSHOTS'):
+        page.wait_for_function('''() => !document.getAnimations().some(a =>
+            a instanceof CSSTransition && a.playState === 'running' &&
+            a.transitionProperty === 'grid-template-rows')''')
         size = page.viewport_size
         path = Path(folder) / f"{size['width']}-{'dark' if dark else 'light'}" / (name+'.png')
         if selector:
@@ -180,7 +183,11 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     assert page.locator('.ach-card').count() == 8
     layout(page)
     verify_cards(page, '.ach-card')
-    assert 'Amostra insuficiente' in page.inner_text('#achievement-center')
+    assert page.inner_text('#achievement-center').count('Amostra insuficiente') == 1
+    assert not page.locator('[data-filter] option[value=rare]').count()
+    assert page.locator('[data-filter] option[value=won]').inner_text() == 'Já conquistadas'
+    assert page.locator('[data-filter] option[value=locked]').inner_text() == 'Bloqueadas no período atual'
+    assert page.locator('[data-filter] option[value=complete]').inner_text() == 'Concluídas no período'
     photo(page, 'central', dark, '#achievement-center')
     page.wait_for_selector('[data-personal] h4')
     photo(page, 'xp', dark, 'section.xp-hub')
@@ -222,11 +229,9 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     page.select_option('[data-filter]', 'complete')
     assert page.locator('[data-no-results]').is_visible()
     order = page.locator('.ach-card').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)')
-    for mode in ['rare','recent','locked','progress','won','all']:
+    for mode in ['recent','locked','progress','won','all']:
         page.select_option('[data-filter]', mode)
-        assert card.is_visible() == (mode not in ('rare','locked'))
-        if mode == 'rare':
-            assert page.locator('[data-no-results]').is_visible()
+        assert card.is_visible() == (mode != 'locked')
     assert page.locator('.ach-card').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)') == order
     card.click()
     page.click('dialog[open] [data-close]')
@@ -264,11 +269,17 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     photo(page, 'history', dark)
     page.keyboard.press('Escape')
     responses[BASE+'mine'] = renewed
+    page.click('[data-preferences] > summary')
+    pref = page.locator('[data-pref]').first
+    pref.click()
+    selected = pref.is_checked()
     page.select_option('[data-filter]', 'complete')
     assert card.is_visible()
     page.click('[data-refresh-medals]')
     page.wait_for_selector('.ach-card[data-card-open=movie_marathon][data-current-rank="0"]', state='attached')
     assert not card.is_visible()
+    assert page.locator('[data-preferences]').evaluate('el=>el.open')
+    assert pref.is_checked() == selected
     for mode in ('won','locked','progress','all'):
         page.select_option('[data-filter]', mode)
         assert card.is_visible() == (mode != 'progress')
@@ -283,6 +294,8 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     page.wait_for_selector('#ACHIEVEMENT_ENABLED')
     layout(page)
     photo(page, 'settings', dark, '#gam-subtab-content-achievements')
+    page.check('#ACHIEVEMENT_STRICT_COMPLETION')
+    page.locator('#gam-subtab-content-achievements > details > summary').first.click()
     page.click('#achievement-goals > summary')
     page.fill('#ACHIEVEMENT_MOVIE_MARATHON_BRONZE', '15')
     page.click('#saveButton')
@@ -290,7 +303,7 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     page.fill('#ACHIEVEMENT_MOVIE_MARATHON_BRONZE', '6')
     page.click('#saveButton')
     page.wait_for_selector('#review-changes', state='hidden')
-    assert posts == [{'ACHIEVEMENT_MOVIE_MARATHON_BRONZE':6}]
+    assert posts == [{'ACHIEVEMENT_MOVIE_MARATHON_BRONZE':6, 'ACHIEVEMENT_STRICT_COMPLETION':True}]
     page.click('#achievement-tools > summary')
     page.wait_for_selector('[data-jobs] h4')
     page.select_option('[data-account]', '2')
@@ -380,22 +393,34 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
     page.route('**/*', serve)
     movie = '.ach-card[data-card-open=movie_marathon]'
     try:
+        config.update(ACHIEVEMENT_RARITY_MIN_USERS=1)
         with force_locale('en'):
             content = admin.get(BASE+'mine').get_json()
         show()
         assert 'Movie Marathoner' in page.locator(movie).inner_text()
         assert not page.locator('.ach-card:not([data-rank="0"])').count()
+        page.select_option('[data-filter]', 'rare')
+        assert not page.locator(movie).is_visible()
+        assert page.locator('[data-no-results]').is_visible()
+        page.select_option('[data-filter]', 'all')
         page.tap(movie)
         page.tap('dialog[open] [data-close]')
         page.tap('#leaderboard-list [data-plex-user-id="9"]')
         page.tap('[data-public-medals] summary')
         assert page.locator('[data-public-medals] details').count() == 1
         assert page.locator('[data-public-medals] .ach-gold').is_visible()
+        page.wait_for_selector('[data-public-medals] details[open] p')
         assert page.locator('[data-public-medals] details[open] p').inner_text() == 'Film collection'
         page.tap('#modalCloseBtn')
         page.locator(movie+' strong.block').first.evaluate("el=>el.textContent='ExtraordinaryMovieMarathoner'.repeat(4)")
         layout(page)
         verify_cards(page, '.ach-card')
+        sync(films(5), ACHIEVEMENT_REWARDS_ENABLED=False)
+        content = admin.get(BASE+'mine').get_json()
+        show()
+        page.select_option('[data-filter]', 'rare')
+        assert page.locator(movie).is_visible() and page.locator('.ach-card:visible').count() == 1
+        page.select_option('[data-filter]', 'all')
         config.update(ACHIEVEMENT_REWARDS_ENABLED=False, ACHIEVEMENT_RARITY_ENABLED=False,
                       ACHIEVEMENT_DISABLED=['director_fan'])
         sync(films(5), ACHIEVEMENT_REWARDS_ENABLED=False)
@@ -412,6 +437,7 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
         show()
         assert 'Fonte indisponível' in page.locator('#achievement-center').inner_text()
         assert page.locator(movie).get_attribute('data-status') == 'unavailable'
+        assert 'Exibindo os últimos dados sincronizados' in page.inner_text('#achievement-center')
         page.select_option('[data-filter]', 'unavailable')
         assert page.locator(movie).is_visible()
         page.select_option('[data-filter]', 'locked')
