@@ -55,14 +55,43 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     message = result.get_json()
     tasks.run_task(load_or_create_config())
     simulated = admin.get(TOOLS).get_json()
+    from app.blueprints.api import achievements
+    from app.services.achievements import service
+    from tests.test_conquistas import DAY, Source
     operations = []
     login(admin)
     html = admin.get('/statistics').text
     content = admin.get(BASE+'mine').get_json()
+    # Um ciclo com crédito parcial e outro totalmente limitado, seguido
+    # de uma troca de meta. Os dados são os das rotas reais do painel.
+    login(admin, '1', 'admin')
+    config = dict(load_or_create_config(), ACHIEVEMENT_RECURRING=['movie_marathon'],
+                  ACHIEVEMENT_PERIODS={'movie_marathon':'day'}, XP_PROTECT=True, XP_DAILY=40)
+    monkeypatch.setattr(achievements, 'load_or_create_config', lambda: config)
+    monkeypatch.setattr(service, 'agora_utc', lambda: NOW+DAY)
+    monkeypatch.setattr(hub, 'agora_utc', lambda: NOW+DAY)
+    previous = [dict(r, row_id=100+i, date=r['date']+86400) for i,r in enumerate(films(22))]
+    service.run_batch(Source(previous), dict(config, ADMIN_USER_ID=''))
+    config.update(ACHIEVEMENT_MOVIE_MARATHON_GOLD=30)
+    monkeypatch.setattr('app.config.load_or_create_config', lambda: config)
+    simulated = admin.get(TOOLS).get_json()
+    records = admin.get(BASE+'history?uid=2').get_json()
+    volume = admin.get(BASE+'retention?days=0').get_json()
+    first = records['rows'][0]
+    args = dict(uid='2', action='revoke_one', medal=first['medal'], occurrence=first['occurrence'],
+                scope=first['scope'], reason='Conferência')
+    revoked = admin.post(TOOLS, json=args)
+    assert revoked.status_code == 200
+    after = admin.get(BASE+'history?uid=2').get_json()
+    assert admin.post(TOOLS, json=dict(args, action='restore_one')).status_code == 200
+    login(admin)
+    recurring = admin.get(BASE+'mine').get_json()
+    entries = admin.get(BASE+'mine/history?category=movie_marathon').get_json()
     fixture = amostra()
     responses = {'/api/statistics': _ESTATISTICAS, '/api/statistics/recently-added': _NOVIDADES,
                  '/api/statistics/recommendations': _RECOMENDACOES, '/api/statistics/user/2': _analise(),
-                 BASE+'mine': content, TOOLS:tools, '/api/xp/progress':fixture['progress']}
+                 BASE+'mine': content, TOOLS:tools, BASE+'mine/history':entries, BASE+'history':records,
+                 BASE+'retention':volume, '/api/xp/progress':fixture['progress']}
 
     def serve(route):
         path = urlsplit(route.request.url).path.rstrip('/')
@@ -71,6 +100,9 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
         if path == TOOLS and route.request.method == 'POST':
             operations.append(route.request.post_data_json)
             responses[TOOLS] = simulated
+            if operations[-1]['action'] == 'revoke_one':
+                responses[BASE+'history'] = after
+                return route.fulfill(json=revoked.get_json())
             return route.fulfill(json=message)
         if path in responses:
             return route.fulfill(json=responses[path])
@@ -108,6 +140,25 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
         page.select_option('[data-filter]', mode)
     card.click()
     page.click('dialog[open] [data-close]')
+    responses[BASE+'mine'] = recurring
+    page.reload(wait_until='domcontentloaded')
+    theme()
+    page.click('#achievement-center > summary')
+    page.wait_for_selector('.ach-card')
+    layout(page)
+    photo(page, 'recurring', dark, '#achievement-center')
+    card.click()
+    modal = page.locator('dialog[open]')
+    assert '30 filmes' in modal.inner_text() and '22 filmes' in modal.inner_text()
+    assert '60 XP' in modal.inner_text() and '150 XP' in modal.inner_text()
+    modal.locator('.ach-tier').last.evaluate("el=>el.scrollIntoView({block:'end',behavior:'instant'})")
+    photo(page, 'limits', dark)
+    modal.locator('[data-occurrences]').click()
+    page.wait_for_selector('[data-entries] article')
+    assert '30 filmes' in modal.locator('[data-entries]').inner_text()
+    layout(page)
+    photo(page, 'history', dark)
+    page.keyboard.press('Escape')
     abrir()
     theme()
     if page.is_visible('#main-tabs-select'):
@@ -140,6 +191,22 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     page.uncheck('[data-all]')
     layout(page)
     photo(page, 'tools', dark, '#achievement-tools')
+    page.click('[data-jobs] details summary')
+    page.wait_for_selector('[data-report]')
+    layout(page)
+    photo(page, 'report', dark, '[data-jobs]')
+    page.click('#achievement-tools details:has([data-preview]) summary')
+    page.click('[data-preview]')
+    page.wait_for_selector('[data-volume] .xp-grid')
+    page.click('[data-load-history]')
+    page.wait_for_selector('[data-operation=revoke_one]')
+    page.fill('[data-reason]', 'Conferência')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.locator('[data-operation=revoke_one]').first.click()
+    page.wait_for_selector('[data-operation=restore_one]')
+    assert operations[-1]['occurrence'] == first['occurrence'] and operations[-1]['scope'] == first['scope']
+    layout(page)
+    photo(page, 'admin-history', dark, '[data-records]')
 
 
 def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
