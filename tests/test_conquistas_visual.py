@@ -32,6 +32,40 @@ def photo(page, name, dark, selector=None):
             page.screenshot(path=path, animations='disabled')
 
 
+def verify_cards(page, selector):
+    # Verifica os cartões no tamanho da janela, antes de ampliar a área de captura.
+    problems = page.locator(selector).evaluate_all(r"""cards => {
+        const errors = [];
+        const rects = [];
+        const rgb = color => color.match(/[\d.]+/g).map(Number);
+        const light = c => c.slice(0,3).map(v => v/255).map(v => v <= .04045 ? v/12.92 :
+            ((v+.055)/1.055)**2.4).reduce((sum,v,k)=>sum+v*[.2126,.7152,.0722][k],0);
+        for (const card of cards) {
+            const r = card.getBoundingClientRect();
+            if (!r.width) continue;
+            if (rects.some(b => b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top))
+                errors.push('sobreposição');
+            if (card.matches('.ach-card') && rects.some(b => Math.abs(b.top-r.top)<1 && Math.abs(b.height-r.height)>1))
+                errors.push('desalinhamento');
+            rects.push(r);
+            for (const el of card.querySelectorAll('strong,span,p,svg')) {
+                if (!el.getClientRects().length) continue;
+                if (el.clientWidth && el.scrollWidth > el.clientWidth+1) errors.push(el.textContent);
+                if (!el.matches('.xp-badge,.ach-emblem,.xp-caption')) continue;
+                let bg = [255,255,255];
+                for (let p=el; p; p=p.parentElement) {
+                    const color = rgb(getComputedStyle(p).backgroundColor);
+                    if (color.length===3) { bg=color; break; }
+                }
+                const a=light(bg), b=light(rgb(getComputedStyle(el).color));
+                if ((Math.max(a,b)+.05)/(Math.min(a,b)+.05)<4.5) errors.push('contraste '+el.outerHTML);
+            }
+        }
+        return errors;
+    }""")
+    assert not problems
+
+
 def layout(p):
     assert p.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert p.evaluate("""() => [...document.querySelectorAll('.ach-card,dialog[open],#achievement-tools')]
@@ -42,6 +76,15 @@ def layout(p):
 @pytest.mark.parametrize('dark', [False, True])
 def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, height, dark):
     page, abrir, posts = tela
+    # A página real abre Socket.IO. Simulamos a conexão do painel local.
+    def connect(socket):
+        socket.on_message(lambda message: socket.send('40{"sid":"perfil"}') if message == '40' else None)
+        socket.send('0{"sid":"painel","upgrades":[],"pingInterval":25000,"pingTimeout":20000}')
+
+    page.route_web_socket('**/socket.io/**', connect)
+    errors = []
+    page.on('console', lambda msg: errors.append(msg.text)
+            if msg.type == 'error' and not msg.text.startswith('Failed to load resource') else None)
     page.set_viewport_size(dict(width=width, height=height))
     page.set_default_timeout(6500)
     monkeypatch.setattr(hub, 'agora_utc', lambda: NOW)
@@ -87,9 +130,22 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     login(admin)
     recurring = admin.get(BASE+'mine').get_json()
     entries = admin.get(BASE+'mine/history?category=movie_marathon').get_json()
+    monkeypatch.setattr(hub, 'agora_utc', lambda: NOW+2*DAY)
+    sync([], NOW+2*DAY, **config)
+    renewed = admin.get(BASE+'mine').get_json()
+    from app.blueprints.api import stats
+    from app.services.stats_manager import StatsManager
+    data_manager.set_user_profile('9', dict(username='Bruno'))
+    service.sync(Source(films(22)), '9', 'Bruno', {}, NOW)
+    data_manager.add_unlocked_achievements('9', 'Bruno', [
+        dict(id='series_binger_silver'), dict(id='director_fan_bronze')])
+    monkeypatch.setattr(stats, 'stats_manager', StatsManager(data_manager, Source(films(22))))
+    public = admin.get('/api/statistics/user/9').get_json()
+    assert len(public['details']['achievements']) == 3
     fixture = amostra()
     responses = {'/api/statistics': _ESTATISTICAS, '/api/statistics/recently-added': _NOVIDADES,
                  '/api/statistics/recommendations': _RECOMENDACOES, '/api/statistics/user/2': _analise(),
+                 '/api/statistics/user/9': public,
                  BASE+'mine': content, TOOLS:tools, BASE+'mine/history':entries, BASE+'history':records,
                  BASE+'retention':volume, '/api/xp/progress':fixture['progress']}
 
@@ -123,7 +179,36 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     page.wait_for_selector('.ach-card')
     assert page.locator('.ach-card').count() == 8
     layout(page)
+    verify_cards(page, '.ach-card')
+    assert 'Amostra insuficiente' in page.inner_text('#achievement-center')
     photo(page, 'central', dark, '#achievement-center')
+    page.wait_for_selector('[data-personal] h4')
+    photo(page, 'xp', dark, 'section.xp-hub')
+    profile = page.locator('#leaderboard-list [data-plex-user-id="9"]')
+    profile.evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
+    profile.focus()
+    page.keyboard.press('Enter')
+    title = page.locator('[data-public-medals] summary').first
+    title.wait_for()
+    assert page.locator('[data-public-medals] details').count() == 3
+    assert page.locator('[data-public-medals] svg').count() == 3
+    assert page.locator('[data-public-medals] .ach-gold').count() == 1
+    title.focus()
+    page.keyboard.press('Space')
+    page.wait_for_selector('[data-public-medals] details[open] p')
+    layout(page)
+    assert page.locator('#userDetailsModal').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    verify_cards(page, '[data-public-medals] details')
+    page.locator('#modalBody').evaluate('el=>el.scrollTop=el.scrollHeight')
+    page.wait_for_function("""() => {
+        const r = document.querySelector('#userDetailsModal [data-public-medals]').getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+    }""")
+    photo(page, 'profile', dark)
+    title.click()
+    assert not page.locator('[data-public-medals] details[open]').count()
+    page.keyboard.press('Escape')
+    assert profile.evaluate('el=>el===document.activeElement')
     card = page.locator('.ach-card[data-card-open=movie_marathon]')
     assert '85%' in card.inner_text()
     card.focus()
@@ -136,17 +221,36 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     assert card.evaluate('el => document.activeElement===el')
     page.select_option('[data-filter]', 'complete')
     assert page.locator('[data-no-results]').is_visible()
+    order = page.locator('.ach-card').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)')
     for mode in ['rare','recent','locked','progress','won','all']:
         page.select_option('[data-filter]', mode)
+        assert card.is_visible() == (mode not in ('rare','locked'))
+        if mode == 'rare':
+            assert page.locator('[data-no-results]').is_visible()
+    assert page.locator('.ach-card').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)') == order
     card.click()
     page.click('dialog[open] [data-close]')
+    page.select_option('[data-filter]', 'recent')
+    latest = page.locator('.ach-card:visible').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)')
+    page.reload(wait_until='domcontentloaded')
+    theme()
+    page.click('#achievement-center > summary')
+    page.wait_for_selector('[data-filter]')
+    assert page.locator('[data-filter]').input_value() == 'recent'
+    assert page.locator('.ach-card:visible').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)') == latest
+    page.select_option('[data-filter]', 'all')
     responses[BASE+'mine'] = recurring
     page.reload(wait_until='domcontentloaded')
     theme()
     page.click('#achievement-center > summary')
     page.wait_for_selector('.ach-card')
     layout(page)
+    assert '73%' in card.inner_text() and '100%' not in card.inner_text()
+    assert '20 filmes' in card.inner_text() and '30 filmes' in card.inner_text()
+    assert page.locator('.ach-card').evaluate_all('els=>els.map(el=>el.dataset.cardOpen)') == order
+    verify_cards(page, '.ach-card')
     photo(page, 'recurring', dark, '#achievement-center')
+    photo(page, 'goal', dark, '.ach-card[data-card-open=movie_marathon]')
     card.click()
     modal = page.locator('dialog[open]')
     assert '30 filmes' in modal.inner_text() and '22 filmes' in modal.inner_text()
@@ -159,6 +263,17 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     layout(page)
     photo(page, 'history', dark)
     page.keyboard.press('Escape')
+    responses[BASE+'mine'] = renewed
+    page.select_option('[data-filter]', 'complete')
+    assert card.is_visible()
+    page.click('[data-refresh-medals]')
+    page.wait_for_selector('.ach-card[data-card-open=movie_marathon][data-current-rank="0"]', state='attached')
+    assert not card.is_visible()
+    for mode in ('won','locked','progress','all'):
+        page.select_option('[data-filter]', mode)
+        assert card.is_visible() == (mode != 'progress')
+    assert 'ciclo anterior' in card.inner_text() and '0%' in card.inner_text()
+    photo(page, 'renewal', dark, '.ach-card[data-card-open=movie_marathon]')
     abrir()
     theme()
     if page.is_visible('#main-tabs-select'):
@@ -206,7 +321,9 @@ def test_central_e_ferramentas(tela, admin, data_manager, monkeypatch, width, he
     page.wait_for_selector('[data-operation=restore_one]')
     assert operations[-1]['occurrence'] == first['occurrence'] and operations[-1]['scope'] == first['scope']
     layout(page)
+    assert page.locator('[data-records] svg').count() == len(after['rows'])
     photo(page, 'admin-history', dark, '[data-records]')
+    assert not errors
 
 
 def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
@@ -235,6 +352,13 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
             return route.fulfill(content_type='text/html', body=html)
         if path == BASE+'mine':
             return route.fulfill(json=content)
+        if path.rstrip('/') == '/api/statistics':
+            return route.fulfill(json=_ESTATISTICAS)
+        if path == '/api/statistics/user/9':
+            other = _analise()
+            other['details']['achievements'] = [dict(id='movie_marathon_'+tier, level=tier,
+                title='Movie Marathoner', description='Film collection') for tier in ('gold','silver','bronze')]
+            return route.fulfill(json=other)
         if files.get(path):
             return route.fulfill(path=files[path])
         if path.startswith('/api/'):
@@ -257,6 +381,15 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
         assert not page.locator('.ach-card:not([data-rank="0"])').count()
         page.tap(movie)
         page.tap('dialog[open] [data-close]')
+        page.tap('#leaderboard-list [data-plex-user-id="9"]')
+        page.tap('[data-public-medals] summary')
+        assert page.locator('[data-public-medals] details').count() == 1
+        assert page.locator('[data-public-medals] .ach-gold').is_visible()
+        assert page.locator('[data-public-medals] details[open] p').inner_text() == 'Film collection'
+        page.tap('#modalCloseBtn')
+        page.locator(movie+' strong.block').first.evaluate("el=>el.textContent='ExtraordinaryMovieMarathoner'.repeat(4)")
+        layout(page)
+        verify_cards(page, '.ach-card')
         config.update(ACHIEVEMENT_REWARDS_ENABLED=False, ACHIEVEMENT_RARITY_ENABLED=False,
                       ACHIEVEMENT_DISABLED=['director_fan'])
         sync(films(5), ACHIEVEMENT_REWARDS_ENABLED=False)
@@ -273,6 +406,10 @@ def test_toque_e_estados(navegador, admin, data_manager, monkeypatch):
         show()
         assert 'Fonte indisponível' in page.locator('#achievement-center').inner_text()
         assert page.locator(movie).get_attribute('data-status') == 'unavailable'
+        page.select_option('[data-filter]', 'unavailable')
+        assert page.locator(movie).is_visible()
+        page.select_option('[data-filter]', 'locked')
+        assert not page.locator(movie).is_visible()
         config.update(ACHIEVEMENT_DISABLED=[])
         login(admin, '1', 'admin')
         for key in hub.definitions(config):
