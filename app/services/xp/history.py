@@ -114,13 +114,14 @@ def select_source(api, config, report=None):
     return api, source, native, plex
 
 
-def prepare_pages(api, uid, source, since, report=None):
+def prepare_pages(api, uid, source, since, report=None, *, snapshot=None):
     activity = Activity()
     activity.report = report
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
         # Consultar antes do histórico evita perder uma sessão que termine
         # entre os dois pedidos. O histórico normal exclui sessões ativas.
-        snapshot = api.xp_activity()
+        if snapshot is None:
+            snapshot = api.xp_activity()
         if not isinstance(snapshot, dict) or not isinstance(snapshot.get('sessions'), list):
             raise ValueError('Atividade do Tautulli inválida')
         for item in snapshot['sessions']:

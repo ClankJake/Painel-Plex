@@ -437,6 +437,8 @@ class JellyfinStatsApi:
                 **({'runtime': duracao_item, 'started': reproducao['quando'].isoformat(),
                     'xp_path': item.get('Path'), 'xp_parent': item.get('ParentId'),
                     'history_id': reproducao.get('history_id')} if strict else {}),
+                **({'is_extra': bool(item.get('ExtraType') or item.get('Type') in ('Trailer', 'Clip'))}
+                   if metadata else {}),
                 'media_type': 'episode' if episodio else 'movie',
                 'title': item.get('Name') or self._titulo_gravado(reproducao),
                 'grandparent_title': item.get('SeriesName') or '',

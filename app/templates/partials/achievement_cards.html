@@ -78,7 +78,7 @@
             <span class="xp-caption">{{ c.kind }} · {{ states[c.status] }}{% if c.current %} · {{ c.current.name }}{% endif %}</span></span>
         <svg aria-hidden="true" class="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m9 5 7 7-7 7"/></svg>
     </span>
-    <span class="text-gray-600 dark:text-gray-300">{{ c.focus.description.split('. ')[0] |trim('.') }}.{% if c.focus.hours %} {{ c.focus.hours }} h{% endif %}</span>
+    <span class="text-gray-600 dark:text-gray-300">{% if c.focus.won and c.focus.original != c.focus.goal %}{{ _('Meta atual') }} · {{ c.focus.target }}{% else %}{{ c.focus.description.split('. ')[0] |trim('.') }}.{% if c.focus.hours %} {{ c.focus.hours }} h{% endif %}{% endif %}</span>
     {% if c.recurring and c.best %}<span class="xp-caption">{{ _('Melhor resultado') }} · {{ c.best.name }} × {{ c.best.times }}</span>{% endif %}
     <span class="flex gap-2 flex-wrap mt-auto">
         {% for m in c.medals %}<span class="xp-badge {{ styles[m.tier] if m.won else 'ach-muted' }}">{{ '✓ ' if m.won else '' }}{{ m.name }}{% if m.revoked %} · {{ _('Revogada') }}{% endif %}</span>{% endfor %}

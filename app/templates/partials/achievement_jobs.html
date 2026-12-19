@@ -3,7 +3,7 @@
 <p class="xp-caption">{{ (_('A cada minuto') if interval == 1 else _('A cada %(n)d minutos', n=interval)) if enabled else _('Desativado') }}</p>
 {% if auto %}
 {% set r = auto.result %}
-<p>{{ _('Finalizado com pendências') if r.pending and auto.done else states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
+<p>{{ _('Finalizado com pendências') if r.pending and (auto.done or r.deferred) else states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
 {% if r.found is defined %}
 <details class="mt-2">
     <summary class="cursor-pointer font-semibold">{{ _('Relatório da última execução') }}</summary>

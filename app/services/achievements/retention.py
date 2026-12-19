@@ -3,7 +3,7 @@ from datetime import timedelta
 from sqlalchemy import func, select, update, tuple_
 
 from ...extensions import db
-from ...models import AchievementPlay as Play, AchievementState as State, XPSeason, Task
+from ...models import AchievementPlay as Play, AchievementState as State, XPClosingSync, XPSeason, Task
 from ..xp.intervals import epoch
 from ..xp.ledger import transaction
 from .definitions import number, server_key
@@ -30,7 +30,8 @@ def eligible(s, config, now):
     return select(Play.media_user_id, Play.event_id).join(State, scope(config)).where(
         Play.archived.is_(False), Play.started < epoch(cutoff), State.source != 'manual',
         State.through >= now-timedelta(days=1), State.reviewed_at >= now-timedelta(days=1),
-        State.checked_at == State.through)
+        State.checked_at == State.through,
+        ~select(XPClosingSync.season_id).where(XPClosingSync.media_user_id == State.media_user_id).exists())
 
 
 def inspect(config, now):

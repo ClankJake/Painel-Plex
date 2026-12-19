@@ -1,6 +1,6 @@
 """Índice incremental por servidor. Nenhum dado de conta, caminho ou reprodução."""
 from datetime import timedelta
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.sqlite import insert
 
 from ...extensions import db
@@ -10,7 +10,7 @@ from .definitions import server_key
 
 def projection(item):
     data = {key: item[key] for key in (
-        'ano', 'duracao', 'realizadores', 'adicionado', 'extra', 'Type',
+        'ano', 'duracao', 'realizadores', 'adicionado', 'extra', 'Type', 'ExtraType',
         'ProductionYear', 'DateCreated', 'RunTimeTicks') if key in item}
     if 'People' in item:
         data['People'] = [dict(Type='Director', Name=p['Name']) for p in item['People'] or []
@@ -44,4 +44,7 @@ def lookup(config, now, keys, load):
 
 def expire(now):
     with db.engine.begin() as conn:
-        conn.execute(Metadata.__table__.delete().where(Metadata.expires_at <= now))
+        expired = select(Metadata.server_key, Metadata.media_key).where(
+            Metadata.expires_at <= now).limit(2000)
+        conn.execute(Metadata.__table__.delete().where(
+            tuple_(Metadata.server_key, Metadata.media_key).in_(expired)))

@@ -1,4 +1,5 @@
 """Projeção de leitura e registro cumulativo das medalhas."""
+from flask_babel import gettext
 from sqlalchemy import select, bindparam, func
 from sqlalchemy.dialects.sqlite import insert
 
@@ -207,8 +208,9 @@ def read(uid, config, manager):
         key, _, tier = identifier.rpartition('_')
         if key in catalog and tier in catalog[key]['levels']:
             item = catalog[key]
-            rule = criteria or dict(goal=item['levels'][tier])
-            result.append(dict(id=identifier, title=item['title'], description=description(key, rule),
+            text = (description(key, criteria) if criteria and criteria.get('goal') is not None
+                    else gettext('Critérios originais indisponíveis.'))
+            result.append(dict(id=identifier, title=item['title'], description=text,
                                icon=item['icon'], level=tier, tier_name=tier_name(tier), unlocked_at=iso(at), criteria=criteria))
     progress = state.progress if state and config.get('ACHIEVEMENT_SHOW_PROGRESS', True) else {}
     return dict(achievements=result, achievement_progress={k: v for k, v in progress.items() if k in catalog})

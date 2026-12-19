@@ -210,6 +210,7 @@ def summary(uid, config):
             medals.append(dict(code=code, tier=tier, name=tier_name(tier), won=won,
                 historical=historical, times=occurrences.get(code, 0),
                 at=date_text(pair[0].unlocked_at if pair else None),
+                original=(pair[0].criteria or {}).get('goal') if pair else None,
                 details=details(*pair, catalog) if pair else [],
                 revoked=suspended, blocked=code in blocked, reward=reward,
                 rarity=rare['medals'].get(code), hours=hours,

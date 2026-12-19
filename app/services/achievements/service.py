@@ -42,7 +42,6 @@ def lookback(config):
     return DAY * max(2, number(config, 'PERIOD_DAYS', 30, high=3650))
 
 
-
 def invalidation(item, source):
     # A ausência numa página nunca equivale a exclusão. Só a própria
     # fonte pode corrigir a identidade previamente observada.
@@ -54,7 +53,8 @@ def invalidation(item, source):
         reason = 'type'
     elif item.get('estimated'):
         reason = 'estimated'
-    elif any(item.get(k) is not None for k in ('duration', 'runtime', 'percent_complete', 'view_offset')):
+    elif (item.get('media_type') and item.get('rating_key') is not None
+          and (item.get('started') or item.get('date')) and item.get('duration') is not None):
         reason = 'invalid'
     else:
         return None
@@ -62,11 +62,20 @@ def invalidation(item, source):
                 original_start=item.get('started') or item.get('date'))
 
 
-def fetch(api, uid, since, now, config, stage, stats):
+def fetch(api, uid, since, now, config, stage, stats, shared):
     api, source, native, plex = select_source(api, config)
+    snapshot = None
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
-        stats['queries'] += 1
-    after, activity = prepare_pages(api, uid, source, epoch(since))
+        # A lista é global e o limite de tempo é único para todo o lote.
+        snapshot = shared.get('activity')
+        if snapshot is None:
+            stats['queries'] += 1
+            snapshot = api.xp_activity()
+            if not isinstance(snapshot, dict) or not isinstance(snapshot.get('sessions'), list):
+                raise ValueError('Atividade indisponível')
+            shared['activity'] = snapshot
+    after, activity = prepare_pages(api, uid, source, epoch(since), snapshot=snapshot)
+
     def lookup(keys, load):
         def measured(missing, **kwargs):
             size = 200 if source == 'reporting' else 100
@@ -159,6 +168,27 @@ def evaluate(rows, catalog, config, cycles, at, zone):
     return progress
 
 
+def recover(session, uid, times, catalog, config, cycles, zone):
+    """Limita os dados em memória às janelas de um bloco de até 31 dias."""
+    periods = {d['period'] for d in catalog.values()} - {'permanent'}
+    pending = sorted(times)
+    offset = 0
+    while offset < len(pending):
+        limit = bisect_left(pending, pending[offset] + 31*DAY, lo=offset)
+        block = pending[offset:limit]
+        ranges = [windows(config, at, cycles) for at in block]
+        first = min((bounds[k][0] for bounds in ranges for k in periods & bounds.keys()),
+                    default=block[0])
+        query = select(Play.evidence).where(Play.media_user_id == uid, Play.archived.is_(False),
+            Play.started >= epoch(first - lookback(config)),
+            Play.started < epoch(block[-1]) + bool(block[-1].microsecond)).order_by(Play.started, Play.event_id)
+        rows = [row for row in session.scalars(query.execution_options(yield_per=400))
+                if not row.get('invalid')]
+        for at in block:
+            yield evaluate(rows, catalog, config, cycles, at, zone)
+        offset = limit
+
+
 def store(session, uid, stage, stats):
     earliest = None
     cursor = stage.execute('SELECT id, data FROM events')
@@ -181,6 +211,9 @@ def store(session, uid, stage, stats):
                     # Dado malformado e início contraditório não confirmam remoção.
                     continue
                 row['start'] = old['start']
+            if old and not old.get('invalid'):
+                old.setdefault('stop', old['start'] + old['seconds'])
+                old.setdefault('source', row['source'])
             if old == row:
                 continue
             stats['invalidated' if row.get('invalid') else 'corrected' if old else 'new'] += 1
@@ -193,13 +226,13 @@ def store(session, uid, stage, stats):
     return earliest
 
 
-def sync(api, uid, name, config, now=None, *, stats=None, local=False):
+def sync(api, uid, name, config, now=None, *, stats=None, local=False, shared=None):
     uid = normalize_user_id(uid)
     if not uid or not name or uid in SYSTEM_IDS:
         return
     with trava_por_chave('achievements', uid, timeout=0), closing(sqlite3.connect('')) as stage:
         counts = stats if stats is not None else Counter()
-        changed = _sync(api, uid, name, config, now or agora_utc(), stage, counts, local)
+        changed = _sync(api, uid, name, config, now or agora_utc(), stage, counts, local, shared if shared is not None else {})
     extensions.db.session.expire_all()
     if changed:
         from ..xp.ledger import invalidate
@@ -207,7 +240,7 @@ def sync(api, uid, name, config, now=None, *, stats=None, local=False):
     return changed
 
 
-def _sync(api, uid, name, config, now, stage, counts, local):
+def _sync(api, uid, name, config, now, stage, counts, local, shared):
     catalog = definitions(config)
     if not catalog:
         return
@@ -233,7 +266,7 @@ def _sync(api, uid, name, config, now, stage, counts, local):
                 .order_by(XPSeason.start_date.desc())).all()
         current = windows(config, now, cycles)
         first = min((current[k][0] for k in periods & current.keys()), default=now)
-        review = not checkpoint or now - state.reviewed_at >= DAY
+        review = not checkpoint or now - state.reviewed_at >= DAY or state.policy_hash != policy(config)
         since = checkpoint - 2*DAY if checkpoint else first - lookback(config)
         if review and checkpoint:
             # Após uma parada longa a primeira janela perdida começa ANTES
@@ -244,7 +277,7 @@ def _sync(api, uid, name, config, now, stage, counts, local):
             # Uma sincronização de XP pode ter encontrado uma sessão mais antiga.
             late = read.scalar(select(func.min(XPEvent.occurred_at)).where(
                 XPEvent.media_user_id == uid, XPEvent.created_at >= checkpoint,
-                XPEvent.occurred_at >= first, XPEvent.event_type == 'play'))
+                XPEvent.occurred_at >= first-lookback(config), XPEvent.event_type == 'play'))
             if late:
                 since = min(since, late)
 
@@ -254,7 +287,7 @@ def _sync(api, uid, name, config, now, stage, counts, local):
             return
         source, through = state.source, checkpoint
     else:
-        source, through = fetch(api, uid, since, now, config, stage, counts)
+        source, through = fetch(api, uid, since, now, config, stage, counts, shared)
     delta = Counter()
     with transaction() as session:
         owner = session.get(UserProfile, uid)
@@ -297,7 +330,7 @@ def _sync(api, uid, name, config, now, stage, counts, local):
             if changed:
                 days = set()
                 for data in session.scalars(select(Play.evidence).where(
-                        Play.media_user_id == uid, Play.started >= changed)):
+                        Play.media_user_id == uid, Play.started >= changed).execution_options(yield_per=400)):
                     if not data.get('invalid') and not data.get('archived'):
                         for ts in (data['start'], data.get('stop', data['start'] + data['seconds'])-1):
                             days.add(datetime.fromtimestamp(ts, zone).date())
@@ -308,13 +341,7 @@ def _sync(api, uid, name, config, now, stage, counts, local):
             for cycle in cycles:
                 if cycle.end_date and checkpoint <= cycle.end_date <= now:
                     times.add(cycle.end_date - timedelta(microseconds=1))
-        earliest = windows(config, min(times), cycles)
-        lower = min([first] + [earliest[k][0] for k in periods & earliest.keys()]
-                    + [cycle.start_date for cycle in cycles])
-        rows = session.scalars(select(Play.evidence).where(Play.media_user_id == uid,
-            Play.archived.is_(False), Play.started >= epoch(lower - lookback(config)), Play.started < epoch(now))
-            .order_by(Play.started, Play.event_id)).all()
-        evaluations = [evaluate(rows, catalog, config, cycles, at, zone) for at in sorted(times)]
+        evaluations = list(recover(session, uid, times, catalog, config, cycles, zone))
         progress = evaluations[-1]
         session.info['achievement_metrics'] = delta
         awarded = award(session, owner, catalog, evaluations, now, config, source)
@@ -397,10 +424,11 @@ def _process_profiles(api, config, users, failures, postponed, counts, retry, re
     signature = policy(config)
     server = config.get('MEDIA_SERVER_TYPE', 'plex').lower()
     queue = []
+    shared = {}
 
     def process(uid, name, local, second=False):
         try:
-            result = sync(api, uid, name, config, now, stats=counts, local=local)
+            result = sync(api, uid, name, config, now, stats=counts, local=local, shared=shared)
             counts['excluded' if result is None else 'changed' if result else 'unchanged'] += 1
             return
         except Timeout:
