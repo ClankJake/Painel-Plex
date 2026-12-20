@@ -1,7 +1,7 @@
 """Regras só para eventos inéditos. As decisões fazem parte do extrato."""
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from sqlalchemy import select, func
+from sqlalchemy import select, func, case
 
 from ...models import XPEvent as E
 from . import UNIT, libraries
@@ -48,11 +48,14 @@ class Rules:
 
     def start_day(self, at):
         start, end = self.day = periods(at)['day']
+        kinds = ['play', 'achievement']
+        if self.c.get('XP_MISSIONS_CAPPED', True):
+            kinds.extend(['mission', 'streak'])
+        # Medalhas usam os dois tetos sem consumir a primeira reprodução.
         self.used, self.bonus, self.count = self.s.execute(select(
             func.coalesce(func.sum(E.total_units), 0), func.coalesce(func.sum(E.bonus_units), 0),
-            func.count(E.id)).where(self.owner, E.occurred_at >= start, E.occurred_at < end,
-                                    E.event_type.in_(['play', 'mission', 'streak'] if
-                                        self.c.get('XP_MISSIONS_CAPPED', True) else ['play']))).one()
+            func.count(case((E.event_type != 'achievement', 1)))).where(
+                self.owner, E.occurred_at >= start, E.occurred_at < end, E.event_type.in_(kinds))).one()
 
     def exclude(self, item, seconds):
         c, p = self.c, self.p

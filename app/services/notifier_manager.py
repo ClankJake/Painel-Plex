@@ -833,12 +833,17 @@ class NotifierManager:
         webhook_url = config.get("WEBHOOK_URL")
         if not webhook_url: return
 
+        headers = self._webhook_headers(config)
+        if config.get('_xp_check'):
+            headers['Idempotency-Key'] = request_id
         try:
-            response = self._http.post(
-                webhook_url, json=payload, headers=self._webhook_headers(config), timeout=HTTP_TIMEOUT
-            )
+            response = self._http.post(webhook_url, json=payload, headers=headers, timeout=HTTP_TIMEOUT)
             response.raise_for_status()
         except requests.exceptions.RequestException as e:
+            if config.get('_xp_check'):
+                if e.response is None:
+                    raise NotificationUncertain('Webhook') from None
+                raise NotificationError('Webhook recusado') from None
             detalhe = self._describe_http_error(e)
             # 🔒 O URL pode trazer credenciais embutidas (http://user:senha@host):
             # sem mascarar, ficavam em claro no ficheiro de log.

@@ -29,7 +29,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let isPanelOpen = false;
     let hasUnread = false;
-    let transitionTimer;
     let requestId = 0;
 
     function notificationLink(link, seerrOrigin) {
@@ -160,22 +159,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function togglePanel() {
-        clearTimeout(transitionTimer);
         isPanelOpen = !isPanelOpen;
         notificationButton.setAttribute('aria-expanded', String(isPanelOpen));
         notificationPanel.inert = !isPanelOpen;
-        if (isPanelOpen) {
-            notificationPanel.classList.remove('hidden');
-            transitionTimer = setTimeout(() => {
-                notificationPanel.classList.remove('opacity-0', 'scale-95');
-                notificationPanel.classList.add('opacity-100', 'scale-100');
-            }, 10);
-            markAllAsRead(); // Marca como lido ao abrir
-        } else {
-            notificationPanel.classList.remove('opacity-100', 'scale-100');
-            notificationPanel.classList.add('opacity-0', 'scale-95');
-            transitionTimer = setTimeout(() => notificationPanel.classList.add('hidden'), 200);
-        }
+        notificationPanel.classList.toggle('hidden', !isPanelOpen);
+        if (isPanelOpen) markAllAsRead();
     }
 
     notificationButton.addEventListener('click', (e) => {

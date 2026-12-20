@@ -1,3 +1,5 @@
+import { conditional } from './conditional.js';
+import { initAchievements } from './achievements.js';
 /**
  * Módulo de UI (Interface do Utilizador)
  * Responsável por todas as manipulações diretas do DOM, como preencher formulários,
@@ -31,6 +33,7 @@ export async function loadSettings() {
         if (!config || typeof config.APP_TITLE !== 'string' || !config.SCREEN_PRICES) {
             throw new Error('A resposta do painel está incompleta.');
         }
+        initAchievements(config, fieldMap);
         setupXP(config, fieldMap);
         populateForm(config);
         populateTabsSelect();
@@ -371,12 +374,7 @@ export async function clearLogs() {
 
 export function toggleHmacSection() {
     if (dom.efiUseMtlsCheckbox && dom.efiHmacSection) {
-        // Usa transição suave se a classe transition estiver no container
-        if(dom.efiUseMtlsCheckbox.checked) {
-            dom.efiHmacSection.classList.add('hidden');
-        } else {
-            dom.efiHmacSection.classList.remove('hidden');
-        }
+        conditional(dom.efiUseMtlsCheckbox, dom.efiHmacSection, !dom.efiUseMtlsCheckbox.checked);
     }
 }
 

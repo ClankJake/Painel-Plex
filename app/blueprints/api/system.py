@@ -456,6 +456,12 @@ def _handle_settings():
                     return jsonify(success=False, message=_('Falha ao validar as bibliotecas.')), 503
                 if all(permitted(row, proposed) for row in catalog):
                     return jsonify(success=False, message=_('Nenhuma biblioteca pode pontuar com esses filtros.')), 400
+        from ...services.achievements.settings import validate as validate_achievements
+        try:
+            achievement_changes = validate_achievements(new_data, old_config)
+        except ValueError as exc:
+            return jsonify(success=False, message=str(exc)), 400
+        config_to_update.update(achievement_changes)
         config_to_update.update(xp_changes)
         if xp_changes:
             from time import time
@@ -594,7 +600,7 @@ def _handle_settings():
             config_to_update['SCREEN_PRICES'] = new_data['SCREEN_PRICES']
             
         for field in fields_to_update:
-            if field in new_data and field not in xp_changes:
+            if field in new_data and field not in xp_changes and field not in achievement_changes:
                 value = new_data[field]
                 
                 if (field in ('TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
@@ -671,7 +677,12 @@ def _handle_settings():
         def _changed(*keys):
             return any(old_config.get(k) != config_to_update.get(k) for k in keys)
 
-        if _changed(*xp_changes):
+        if (_changed('ACHIEVEMENT_SYNC_MINUTES') and _ext.scheduler and _ext.scheduler.running
+                and _ext.scheduler.get_job('sync_achievements_job')):
+            minutes = config_to_update['ACHIEVEMENT_SYNC_MINUTES']
+            _ext.scheduler.reschedule_job('sync_achievements_job', trigger='interval', minutes=minutes)
+            _ext.scheduler.modify_job('sync_achievements_job', misfire_grace_time=minutes * 60)
+        if _changed(*xp_changes, *achievement_changes):
             from ...services.xp.ledger import invalidate
             invalidate()
         if _changed('LOG_LEVEL'):

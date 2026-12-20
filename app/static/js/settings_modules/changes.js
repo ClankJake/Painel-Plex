@@ -1,3 +1,4 @@
+import { trackGoals, validateGoal } from './achievements.js';
 import * as dom from './dom.js';
 import { fieldMap } from './config.js';
 import { collectLevelsFromEditor, collectResetMonths } from './gamification.js';
@@ -53,6 +54,7 @@ export function trackSettings(config) {
         if (field.type === 'price' || money.has(id)) el.inputMode = 'decimal';
         register(id, el, () => field.type === 'checkbox' ? el.checked : el.value);
     }
+    trackGoals(register);
     messages('AUTO_BOT_MESSAGES', 'mensagemBot', '[data-mensagem-bot]');
     messages('WHATSAPP_AUTO_MESSAGES', 'mensagemWhatsapp', '[data-mensagem-whatsapp]');
     register('XP_LEVEL_TABLE', byId('xp-level-editor-rows'), () =>
@@ -78,6 +80,9 @@ export function watchChanges() {
     for (const event of ['input', 'change']) {
         dom.form.addEventListener(event, e => {
             e.target.setCustomValidity?.('');
+            if (e.target.closest('#gam-subtab-content-achievements')) {
+                for (const input of dom.form.querySelectorAll('[data-ach-field]')) input.setCustomValidity('');
+            }
             if (ready) refresh();
         });
     }
@@ -108,6 +113,7 @@ function invalid(el, message) {
 
 function serialize(item, value, body) {
     const { key, el } = item;
+    if (key.startsWith('ACHIEVEMENT_')) validateGoal(el,invalid);
     const type = fieldMap[key]?.type;
     if (key === 'XP_LEVEL_TABLE' || key === 'XP_SEASON_LEVEL_TABLE') {
         for (const input of el.querySelectorAll('[data-role="name"], [data-role="icon"]')) {

@@ -178,3 +178,40 @@ jobs:
           path: xp-browser-screenshots/
           retention-days: 7
           if-no-files-found: error
+
+  expansao:
+    name: Campos condicionais em ${{ matrix.motor }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        motor: [chromium, firefox, webkit]
+    env:
+      PAINEL_MOTOR: ${{ matrix.motor }}
+      PAINEL_EXIGE_NAVEGADOR: "1"
+      PAINEL_TRACES: traces-expansao
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: pip install -r requirements-browser.txt
+      - run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
+      - run: python -m playwright install --with-deps "${{ matrix.motor }}"
+      - run: npm ci && npm run build
+      - run: python -m pytest tests/test_campos_condicionais.py -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expansao-${{ matrix.motor }}
+          path: traces-expansao/*.zip
+          retention-days: 7
+          if-no-files-found: error

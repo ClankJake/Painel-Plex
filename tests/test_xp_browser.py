@@ -161,10 +161,12 @@ def test_minha_conta(conta,request):
     assert ('primavera' in page.inner_text('[data-personal]').lower()) == seasonal
     assert page.locator('[data-personal] > p').count() == 1
     page.locator('[data-personal] summary').first.click()
+    page.locator('[data-personal] details[open] .disclosure-body > p').first.wait_for(state='visible')
     assert '25,75' in page.inner_text('[data-personal]') and '0,25' in page.inner_text('[data-personal]')
     page.click('[data-view=events]')
     page.wait_for_selector('[data-rows] strong')
     page.locator('[data-rows] summary').first.click()
+    page.locator('[data-rows] details[open] .disclosure-body > dl').first.wait_for(state='visible')
     assert '0,75' in page.inner_text('[data-rows] dl >> nth=0')
     assert page.evaluate('document.querySelector("#xp-panel").scrollWidth <= document.querySelector("#xp-panel").clientWidth')
     capture(page,'[data-personal]',f'conta-{width}')

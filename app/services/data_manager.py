@@ -131,7 +131,7 @@ def db_transaction(f):
             return result
         except Exception as e:
             db.session.rollback()
-            if any(k in f.__name__ for k in ('push', 'pix', 'renovacao', 'set_user_profile')):
+            if any(k in f.__name__ for k in ('push', 'pix', 'renovacao', 'set_user_profile', 'add_unlocked_achievements')):
                 # Os parâmetros SQL podem incluir credenciais, links de convite ou tokens.
                 logger.error("Falha na operação %s (%s)", f.__name__, type(e).__name__)
             else:
@@ -397,18 +397,19 @@ class DataManager:
 
     # --- MÉTODOS DE GAMIFICAÇÃO ---
     def get_unlocked_achievements(self, media_user_id):
-        achievements = UnlockedAchievement.query.filter_by(media_user_id=media_user_id).all()
+        achievements = UnlockedAchievement.query.filter_by(media_user_id=media_user_id, revoked_at=None).all()
         return {ach.achievement_id for ach in achievements}
 
     @db_transaction
     def add_unlocked_achievements(self, media_user_id, username, achievements_to_add):
-        for ach_data in achievements_to_add:
-            new_achievement = UnlockedAchievement(
-                media_user_id=media_user_id,
-                username=username,
-                achievement_id=ach_data['id']
-            )
-            db.session.add(new_achievement)
+        # Importações antigas não geram eventos de XP nem avisos.
+        from sqlalchemy.dialects.sqlite import insert
+        rows = [dict(media_user_id=media_user_id, username=username, achievement_id=identifier)
+                for identifier in {a['id'] for a in achievements_to_add}]
+        if rows:
+            db.session.info['achievement_changed'] = True
+            db.session.execute(insert(UnlockedAchievement.__table__).on_conflict_do_nothing(
+                index_elements=['media_user_id', 'achievement_id', 'scope']), rows)
 
     # --- MÉTODOS DE NOTIFICAÇÃO ---
     @db_transaction
@@ -1258,7 +1259,7 @@ class DataManager:
         
         for key, value in profile_data.items():
             # Uma cópia antiga do perfil não pode desfazer uma sincronização.
-            if not novo and key in ('xp', 'lifetime_xp', 'xp_last_sync_at') and 'media_user_id' in profile_data:
+            if not novo and key in ('xp', 'lifetime_xp', 'xp_last_sync_at', 'achievement_preferences') and 'media_user_id' in profile_data:
                 continue
             if not novo and key == 'overseerr_access' and {'media_user_id', 'payment_token'} <= profile_data.keys():
                 # Uma cópia completa pode preceder a última decisão de acesso.
@@ -1287,6 +1288,9 @@ class DataManager:
         ('blocked_users', 'media_user_id'),
         ('pix_payments', 'media_user_id'),
         ('notifications', 'media_user_id'),
+        ('achievement_blocks', 'media_user_id'),
+        ('achievement_states', 'media_user_id'),
+        ('achievement_plays', 'media_user_id'),
         ('unlocked_achievements', 'media_user_id'),
         ('stream_termination_logs', 'media_user_id'),
         # Um pedido de reposição em curso quando a conta é recriada: sem isto
@@ -1355,6 +1359,7 @@ class DataManager:
                 {'novo': novo, 'antigo': antigo},
             )
 
+        db.session.info['achievement_changed'] = True
         self._migrar_identidade_nos_convites(antigo, novo)
 
         logger.info(f"Identidade migrada: '{antigo}' passa a ser '{novo}'.")

@@ -204,12 +204,12 @@ class JellyfinStatsApi:
                     for row in missing[key]:
                         row['section_id'] = folder
 
-    def xp_page(self, source, user_id, start, length, after=None):
+    def xp_page(self, source, user_id, start, length, after=None, metadata=None):
         if source == 'reporting':
             plays = self._do_plugin(self._para_data(after), user_id, page=(start, length))
             if plays is None:
                 raise ValueError("Playback Reporting indisponível")
-            rows = self._traduzir(plays, strict=True)
+            rows = self._traduzir(plays, strict=True, metadata=metadata)
             for row in rows:
                 if not row['runtime']:
                     row['percent_complete'] = 0
@@ -416,13 +416,14 @@ class JellyfinStatsApi:
         alvo = chave_de(user_id)
         return {alvo: nomes.get(alvo, '')} if alvo else {}
 
-    def _traduzir(self, reproducoes: List[Dict[str, Any]], *, strict=False) -> List[Dict[str, Any]]:
+    def _traduzir(self, reproducoes: List[Dict[str, Any]], *, strict=False, metadata=None) -> List[Dict[str, Any]]:
         """As reproduções na forma que a agregação do painel consome."""
         if not reproducoes:
             return []
 
         nomes = {} if strict else self._utilizadores()
-        detalhes = self._detalhes([r['item_id'] for r in reproducoes if not r.get('item')], strict=strict)
+        ids = [r['item_id'] for r in reproducoes if not r.get('item')]
+        detalhes = metadata(ids, self._detalhes) if metadata else self._detalhes(ids, strict=strict)
 
         linhas = []
         for reproducao in reproducoes:
@@ -436,6 +437,8 @@ class JellyfinStatsApi:
                 **({'runtime': duracao_item, 'started': reproducao['quando'].isoformat(),
                     'xp_path': item.get('Path'), 'xp_parent': item.get('ParentId'),
                     'history_id': reproducao.get('history_id')} if strict else {}),
+                **({'is_extra': bool(item.get('ExtraType') or item.get('Type') in ('Trailer', 'Clip'))}
+                   if metadata else {}),
                 'media_type': 'episode' if episodio else 'movie',
                 'title': item.get('Name') or self._titulo_gravado(reproducao),
                 'grandparent_title': item.get('SeriesName') or '',
@@ -443,7 +446,7 @@ class JellyfinStatsApi:
                 'grandparent_rating_key': str(item.get('SeriesId') or ''),
                 'year': item.get('ProductionYear') or 0,
                 'genres': [str(g) for g in (item.get('Genres') or [])],
-                'directors': self._realizadores(item),
+                'directors': self._realizadores(item) if not metadata or 'People' in item else None,
                 'platform': reproducao.get('cliente') or '',
                 'player': reproducao.get('aparelho') or '',
                 'thumb': self._capa(item),
@@ -505,7 +508,7 @@ class JellyfinStatsApi:
     def _realizadores(item: Dict[str, Any]) -> List[str]:
         """Quem realizou, para a conquista do realizador favorito."""
         pessoas = item.get('People') or []
-        return [p.get('Name') for p in pessoas if p.get('Type') == 'Director' and p.get('Name')][:3]
+        return [p.get('Name') for p in pessoas if p.get('Type') == 'Director' and p.get('Name')]
 
     @staticmethod
     def _capa(item: Dict[str, Any]) -> Optional[str]:

@@ -56,7 +56,7 @@ BLOCO_DE_METADADOS = 100
 def _inteiro(valor: Any, omissao: int = 0) -> int:
     try:
         return int(float(valor))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return omissao
 
 
@@ -180,7 +180,7 @@ class PlexStatsApi:
             entradas, _total = self._history.entradas(conta, 0, LIMITE_DE_LINHAS)
         except Exception as e:
             logger.warning(f"O Plex não devolveu o histórico para as estatísticas: {describe(e)}")
-            return {"data": [], "recordsFiltered": 0}
+            return {"data": [], "recordsFiltered": 0, "unavailable": True}
 
         desde = self._para_instante(after)
         if desde is not None:
@@ -390,8 +390,10 @@ class PlexStatsApi:
                     'summary': elemento.get('summary'),
                     'thumb': elemento.get('thumb'),
                     'adicionado': _inteiro(elemento.attrib.get('addedAt')),
+                    'extra': bool(elemento.get('extraType') or elemento.get('type') in ('clip', 'trailer')),
                     'generos': self._etiquetas(elemento, 'Genre'),
-                    'realizadores': self._etiquetas(elemento, 'Director')[:3],
+                    **({'realizadores': self._etiquetas(elemento, 'Director')}
+                       if not strict or elemento.find('Director') is not None else {}),
                 }
         return detalhes
 

@@ -385,7 +385,7 @@ def statement(uid):
 def labels():
     return dict(completion_bonus=_('Conclusão'), first_play_bonus=_('Primeira reprodução'),
                   season_completion_bonus=_('Temporada completa'), series_completion_bonus=_('Série completa'),
-                  mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
+                  achievement_bonus=_('Conquista'), mission_bonus=_('Missão'), streak_bonus=_('Sequência'), administrative_adjustment=_('Ajuste'))
 
 
 def composition(e):
@@ -456,7 +456,13 @@ def event(row):
 def events():
     uid = target()
     rows = db.session.execute(statement(uid).offset(page()).limit(26)).all()
-    return jsonify(success=True, rows=list(map(event, rows[:25])), summary=summary(uid), more=len(rows)>25)
+    items = []
+    for row in rows[:25]:
+        item = event(row)
+        if item['type'] == 'achievement':
+            item['category'] = (row[0].details or {}).get('achievement', '').rpartition('_')[0]
+        items.append(item)
+    return jsonify(success=True, rows=items, summary=summary(uid), more=len(rows)>25)
 
 
 @xp_bp.get('/events.csv')

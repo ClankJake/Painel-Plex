@@ -13,9 +13,6 @@
        @apply escrito aqui chega ao browser como texto inválido e é
        simplesmente deitado fora.
 
-       Era exatamente isso que acontecia: as medalhas de conquistas e os
-       botões das carrosséis ficavam SEM QUALQUER ESTILO. Está agora tudo
-       escrito em CSS normal, que funciona sem depender da build.
        ------------------------------------------------------------------ */
 
     /* Esconde a barra de scroll mas mantém o scroll funcional. */
@@ -32,131 +29,6 @@
        faz nada. Os cartões são injetados por JS, por isso alinhamos aqui. */
     .horizontal-scroll.snap-x > * {
         scroll-snap-align: start;
-    }
-
-    /* ---------------- Conquistas (Achievements) ---------------- */
-    .achievement-badge {
-        position: relative;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 1rem;
-        border-radius: 0.75rem;
-        border: 2px solid transparent;
-        text-align: center;
-        cursor: default;
-        transition: transform 300ms ease, box-shadow 300ms ease, border-color 300ms ease;
-    }
-    .achievement-badge .icon {
-        font-size: 2.25rem;
-        line-height: 2.5rem;
-        margin-bottom: 0.5rem;
-        transition: transform 300ms ease;
-    }
-    /* O hover era escrito como "group-hover:scale-110", mas a medalha nunca
-       teve a classe "group" — logo, nunca aumentava. Aqui reage mesmo. */
-    .achievement-badge:hover .icon,
-    .achievement-badge:focus-visible .icon {
-        transform: scale(1.1);
-    }
-    .achievement-badge .title {
-        font-weight: 700;
-        font-size: 0.875rem;
-        line-height: 1.25;
-        color: #1F2937; /* gray-800 */
-    }
-    .dark .achievement-badge .title {
-        color: #E5E7EB; /* gray-200 */
-    }
-
-    .achievement-badge .tooltip {
-        visibility: hidden;
-        opacity: 0;
-        position: absolute;
-        bottom: 100%;
-        /* Antes o tooltip encostava à esquerda da medalha e transbordava da
-           grelha; agora fica centrado sobre ela. */
-        left: 50%;
-        transform: translateX(-50%) translateY(4px);
-        margin-bottom: 0.75rem;
-        width: max-content;
-        max-width: min(14rem, 70vw);
-        padding: 0.75rem;
-        font-size: 0.75rem;
-        line-height: 1rem;
-        font-weight: 500;
-        background-color: #111827; /* gray-900 */
-        color: #FFFFFF;
-        border-radius: 0.5rem;
-        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.25), 0 8px 10px -6px rgba(0, 0, 0, 0.25);
-        text-align: center;
-        pointer-events: none;
-        z-index: 30;
-        transition: opacity 200ms ease, transform 200ms ease, visibility 0s linear 200ms;
-    }
-    .dark .achievement-badge .tooltip {
-        background-color: #1F2937; /* gray-800 */
-    }
-    /* Seta do tooltip */
-    .achievement-badge .tooltip::after {
-        content: '';
-        position: absolute;
-        top: 100%;
-        left: 50%;
-        margin-left: -6px;
-        border-width: 6px;
-        border-style: solid;
-        border-color: #111827 transparent transparent transparent;
-    }
-    .dark .achievement-badge .tooltip::after {
-        border-color: #1F2937 transparent transparent transparent;
-    }
-    /* Também com teclado: a medalha é focável, por isso o tooltip tem de
-       aparecer a quem navega sem rato. */
-    .achievement-badge:hover .tooltip,
-    .achievement-badge:focus-visible .tooltip,
-    .achievement-badge:focus-within .tooltip {
-        visibility: visible;
-        opacity: 1;
-        transform: translateX(-50%) translateY(0);
-        transition-delay: 0s;
-    }
-    .achievement-badge:focus-visible {
-        outline: 2px solid #EAB308; /* yellow-500 */
-        outline-offset: 2px;
-    }
-
-    /* Cores dos níveis (bronze / prata / ouro) */
-    .achievement-badge.unlocked-bronze {
-        border-color: rgba(251, 146, 60, 0.5);
-        background-image: linear-gradient(to bottom, #FFF7ED, rgba(255, 237, 213, 0.5));
-        box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-    }
-    .dark .achievement-badge.unlocked-bronze {
-        border-color: rgba(249, 115, 22, 0.5);
-        background-image: linear-gradient(to bottom, rgba(124, 45, 18, 0.2), rgba(124, 45, 18, 0.1));
-    }
-    .achievement-badge.unlocked-silver {
-        border-color: rgba(156, 163, 175, 0.5);
-        background-image: linear-gradient(to bottom, #F9FAFB, rgba(243, 244, 246, 0.5));
-        box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
-    }
-    .dark .achievement-badge.unlocked-silver {
-        border-color: rgba(107, 114, 128, 0.5);
-        background-image: linear-gradient(to bottom, rgba(31, 41, 55, 0.4), rgba(31, 41, 55, 0.2));
-    }
-    .achievement-badge.unlocked-gold {
-        border-color: rgba(250, 204, 21, 0.7);
-        background-image: linear-gradient(to bottom, #FEFCE8, rgba(254, 249, 195, 0.5));
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
-    }
-    .dark .achievement-badge.unlocked-gold {
-        border-color: rgba(234, 179, 8, 0.7);
-        background-image: linear-gradient(to bottom, rgba(113, 63, 18, 0.3), rgba(113, 63, 18, 0.1));
-    }
-    .achievement-badge.unlocked-gold .icon {
-        filter: drop-shadow(0 4px 6px rgba(250, 204, 21, 0.4));
     }
 
     /* ---------------- Botões de scroll das carrosséis ---------------- */
@@ -203,9 +75,6 @@
 
     /* Respeita quem prefere menos movimento. */
     @media (prefers-reduced-motion: reduce) {
-        .achievement-badge,
-        .achievement-badge .icon,
-        .achievement-badge .tooltip,
         .scroll-button {
             transition: none;
         }
@@ -265,6 +134,8 @@
         </p>
     </div>
 </noscript>
+
+{% if achievements_enabled|default(false) %}{% include 'partials/achievements.html' %}{% endif %}
 
 <!-- Indicador de Carregamento -->
 <div id="loadingIndicator" class="flex flex-col items-center justify-center py-24" role="status" aria-live="polite">
@@ -491,6 +362,7 @@
         data-i18n-administrator="{{ _('Administrador') }}"
         data-i18n-period-champion="{{ _('Campeão do Período') }}"
         data-i18n-my-achievements="{{ _('As Minhas Conquistas') }}"
+        data-i18n-bronze="{{ _('Bronze') }}" data-i18n-silver="{{ _('Prata') }}" data-i18n-gold="{{ _('Ouro') }}"
         data-i18n-user-achievements="{{ _('Conquistas de {username}') }}"
         data-i18n-my-level="{{ _('O Meu Nível') }}"
         data-i18n-user-level="{{ _('Nível de {username}') }}"

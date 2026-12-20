@@ -1,0 +1,180 @@
+{% set styles = {'bronze':'ach-bronze','silver':'ach-silver','gold':'ach-gold','common':'ach-common','uncommon':'ach-uncommon','rare':'ach-rare','epic':'ach-epic','legendary':'ach-legendary'} %}
+{% set tiers = {'bronze': _('Bronze'), 'silver': _('Prata'), 'gold': _('Ouro')} %}
+{% set states = {'locked': _('Bloqueada'), 'earned': _('Desbloqueada'), 'progress': _('Em progresso'), 'complete': _('Concluída'), 'unavailable': _('Temporariamente indisponível')} %}
+{% set rarityNames = {'common': _('Comum'), 'uncommon': _('Incomum'), 'rare': _('Rara'), 'epic': _('Épica'), 'legendary': _('Lendária')} %}
+{% macro rarity(r) %}
+{% if r and r.rarity %}<span class="text-xs font-semibold {{ styles[r.rarity] }}">{{ rarityNames[r.rarity] }} · {{ _('%(n)d de 1 usuário', n=r.holders) if r.eligible == 1 else _('%(n)d de %(total)d usuários', n=r.holders, total=r.eligible) }} ({{ r.percent|format_achievement }}%)</span>
+{% elif r and not insufficient %}<span class="block xp-caption">{{ _('Dados insuficientes') if not r.eligible else _('Amostra insuficiente') if r.eligible < rarity_minimum else _('Ainda não conquistada') }}</span>{% endif %}
+{% endmacro %}
+{% macro meter(value) %}
+<span class="block rounded-full h-2 bg-gray-200 dark:bg-gray-700 overflow-hidden" aria-hidden="true">
+    <span class="block h-full rounded-full bg-amber-500 dark:bg-yellow-400 transition-all" style="width:{{ value }}%"></span>
+</span>
+{% endmacro %}
+{% macro progress(card) %}
+{% if card.visible %}
+<span class="block space-y-2">
+    <span class="flex flex-wrap gap-1 justify-between font-semibold">
+        <span>{{ _('Progresso atual') if card.current_completed else card.progress }}</span>
+        <span>{{ card.percent }}%</span>
+    </span>
+    {{ meter(card.percent) }}
+    <span class="block xp-caption">
+        {% if card.target %}{{ card.remaining if card.percent < 100 else _('Meta atingida, aguardando processamento.') }}
+        {% else %}{{ card.progress }} · {{ _('Meta informativa, sem novo prêmio.') }}{% endif %}
+    </span>
+</span>
+{% endif %}
+{% endmacro %}
+<div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3 rounded-xl bg-gray-50 dark:bg-gray-900/50 p-4">
+    <div class="space-y-2">
+        <div class="flex flex-wrap justify-between gap-1 items-baseline">
+            <strong class="text-xl">{{ count }} / {{ eligible }}</strong>
+            <span class="font-bold">{{ percent }}%</span>
+        </div>
+        {{ meter(percent) }}
+        <p class="xp-caption">{{ _('Coleção de medalhas') }} · {{ _('Disponíveis') }} {{ total }} · {{ _('Bloqueadas') }} {{ locked }}
+            {% if temporary %} · {{ _('Temporariamente indisponíveis') }} {{ temporary }}{% endif %}</p>
+    </div>
+    <div class="flex flex-wrap gap-2 items-center">
+        {% for t, name in tiers.items() %}<span class="xp-badge {{ styles[t] }}">{{ name }} <strong>{{ counts[t] }}</strong></span>{% endfor %}
+        <p class="w-full xp-caption">{{ _('Ocorrências válidas') }} · {{ occurrences|format_achievement }}</p>
+        <div class="w-full font-semibold">{{ _('XP recebido') }} · {{ xp }} XP</div>
+    </div>
+    <div class="min-w-0 md:col-span-2 xl:col-span-1">
+        <p class="xp-caption">{{ _('Conquista mais recente') }}</p>
+        {% if recent %}<button type="button" class="font-bold text-left my-1 hover:underline" data-card-open="{{ recent.key }}">{{ recent.title }} · {{ recent.medal }}</button>
+        <p class="xp-caption">{{ recent.at }}</p>
+        {% else %}<p class="font-semibold mt-1">{{ _('Você ainda não desbloqueou medalhas.') }}</p>{% endif %}
+    </div>
+    {% if insufficient %}
+    <p class="xp-caption col-span-full" data-sample>
+        {{ _('Amostra insuficiente') if sample else _('Dados insuficientes') }} ·
+        {{ _('A classificação de raridade estará disponível quando houver pelo menos um usuário elegível.') if rarity_minimum == 1 else _('A classificação de raridade estará disponível quando houver pelo menos %(n)d usuários elegíveis.', n=rarity_minimum) }}
+    </p>
+    {% endif %}
+</div>
+{% if failed %}<p role="status" class="xp-caption">{{ _('Fonte indisponível') }} · {{ _('Algumas informações estão temporariamente indisponíveis. Exibindo os últimos dados sincronizados.') }}</p>{% endif %}
+<div class="flex flex-wrap items-center justify-between gap-3">
+    <div><h3 class="font-bold text-base">{{ _('Minhas conquistas') }}</h3>
+        <p class="xp-caption">{{ _('Última sincronização') }} · {{ synced }}</p>
+    </div>
+    <div class="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
+    <button class="btn xp-button" type="button" data-refresh-medals>{{ _('Atualizar') }}</button>
+    <select data-filter aria-label="{{ _('Filtrar conquistas') }}" class="xp-input sm:!w-auto !mt-0 max-w-full">
+    {% for k,label,empty in [
+        ('all', _('Todas'), _('Nenhuma categoria disponível.')),
+        ('won', _('Já conquistadas'), _('Ainda não há medalhas desbloqueadas.')),
+        ('locked', _('Bloqueadas no período atual'), _('Não há categorias bloqueadas para exibir.')),
+        ('progress', _('Em progresso'), _('Nenhuma conquista em andamento.')),
+        ('complete', _('Concluídas no período'), _('Nenhuma categoria concluída.')),
+        ('unavailable', _('Temporariamente indisponíveis'), _('Nenhuma categoria indisponível.')),
+        ('rare', _('Mais raras'), _('Ainda não há dados de raridade.')),
+        ('recent', _('Mais recentes'), _('Ainda não há conquistas recentes.'))] %}
+        {% if (k != 'rare' or rare) and (k != 'progress' or show) and (k != 'unavailable' or has_unavailable) %}
+        <option value="{{ k }}" data-empty="{{ empty }}">{{ label }}</option>
+        {% endif %}
+    {% endfor %}
+    </select>
+    </div>
+</div>
+<div class="xp-cards" data-cards data-refresh-seconds="{{ refresh_seconds }}">
+{% for c in cards %}
+<button type="button" data-card-open="{{ c.key }}" data-status="{{ c.status }}" data-rank="{{ c.rank }}"
+        data-current-rank="{{ c.current_rank }}" data-available="{{ c.available|int }}" data-recurring="{{ c.recurring|int }}"
+        data-completed="{{ c.current_completed|int }}" data-historical-completed="{{ c.historical_completed|int }}"
+        data-started="{{ (c.in_progress and show)|int }}" data-locked="{{ c.locked|int }}"
+        data-recent="{{ c.recent }}" data-fresh="{{ c.fresh|int }}" data-progress="{{ c.percent if c.visible and c.target else 0 }}"
+        data-rare="{{ c.rarity.holders / c.rarity.eligible if c.rarity and c.rarity.rarity else '' }}" aria-haspopup="dialog"
+        class="ach-card xp-inner-card ach-action flex flex-col gap-3 text-left">
+    <span class="flex items-center gap-3 w-full">
+        <span class="ach-emblem" data-ach-icon="{{ c.key }}"></span>
+        <span class="flex-1"><strong class="block text-base">{{ c.title }}</strong>
+            <span class="xp-caption">{{ c.kind }} · {{ states[c.status] }}{% if c.current %} · {{ c.current.name }}{% endif %}</span></span>
+        <svg aria-hidden="true" class="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m9 5 7 7-7 7"/></svg>
+    </span>
+    {% if c.current_completed %}
+    <span>{{ _('Todas as medalhas do ciclo conquistadas.') if c.recurring else _('Todas as medalhas conquistadas') }}</span>
+    {% if c.focus.original_text and c.focus.original != c.focus.goal %}
+    <span class="xp-caption">{{ _('Meta na época') }} · {{ c.focus.original_text }}</span>
+    {% endif %}
+    <span class="xp-caption">{{ _('Meta atual') }} · {{ c.focus.target }}</span>
+    {% else %}
+    <span class="text-gray-600 dark:text-gray-300">{{ c.focus.description.split('. ')[0] |trim('.') }}.{% if c.focus.hours %} {{ c.focus.hours }} h{% endif %}</span>
+    {% endif %}
+    {% if c.recurring and c.best %}<span class="xp-caption">{{ _('Melhor resultado em ciclo anterior') if c.previous_cycle else _('Melhor resultado') }} · {{ c.best.name }} × {{ c.best.times }}</span>{% endif %}
+    <span class="flex gap-2 flex-wrap mt-auto">
+        {% for m in c.medals %}<span class="xp-badge {{ styles[m.tier] if m.won else 'ach-muted' }}">{{ '✓ ' if m.won else '' }}{{ m.name }}{% if m.revoked %} · {{ _('Revogada') }}{% endif %}</span>{% endfor %}
+    </span>
+    <span class="block w-full space-y-2">
+        {% if c.target and c.available %}<span class="flex flex-wrap gap-2 justify-between">
+            <span>{{ _('Próxima medalha') }} · <strong>{{ c.target.name }}</strong></span>
+            {% if c.target.reward %}<strong class="ach-legendary">+{{ c.target.reward|format_achievement }} XP</strong>{% endif %}
+        </span>{% else %}<span class="block font-semibold">{{ _('XP recebido') }} · {{ c.paid }} XP</span>{% endif %}
+        {{ progress(c) }}
+        {{ rarity(c.rarity) }}
+    </span>
+</button>
+{% endfor %}
+</div>
+<p data-no-results role="status" class="text-center py-5 text-gray-600 dark:text-gray-300" hidden></p>
+{% for c in cards %}
+<dialog class="xp-box w-full max-w-lg max-h-[85vh] text-gray-900 dark:text-gray-100 backdrop:bg-gray-900/70" id="medal-{{ c.key }}" aria-labelledby="medal-title-{{ c.key }}">
+    <div class="flex items-center gap-2 mb-3 sticky -top-4 sm:-top-5 z-10 bg-white dark:bg-gray-800 pt-3 pb-2 -mt-3">
+        <h3 class="text-lg font-bold flex-1 flex items-center gap-2" id="medal-title-{{ c.key }}"><span data-ach-icon="{{ c.key }}"></span>{{ c.title }}</h3>
+        <button type="button" autofocus data-close class="btn xp-button">{{ _('Fechar') }}</button>
+    </div>
+    <div class="space-y-4">
+        <p>{{ _('Meta atual') ~ ' · ' ~ c.focus.target if c.current_completed else c.focus.description }}</p>
+        <p class="font-semibold">{{ states[c.status] }}{% if c.target and c.available %} · {{ _('Próxima medalha') }} · {{ c.target.name }}{% endif %}</p>
+        {{ progress(c) }}
+        {% if c.recurring %}
+        <div class="rounded-xl p-3 space-y-1 bg-gray-50 dark:bg-gray-900/60">
+            <strong>{{ _('Período atual') }} · {{ c.current.name if c.current else _('Sem medalha') }}</strong>
+            {% if c.renewal %}<p>{{ _('Renovação') }} · {{ c.renewal }}</p>{% endif %}
+            {% if c.best %}<p>{{ _('Melhor resultado') }} · {{ c.best.name }} × {{ c.best.times }}</p>
+            <p>{{ _('Última conquista') }} · {{ c.last }}</p>{% endif %}
+            <p>{{ _('Ocorrências válidas') }} · {{ c.occurrences }} · {{ _('XP histórico') }} · {{ c.paid }} XP</p>
+        </div>
+        {% endif %}
+        {% for m in c.medals %}
+        <div class="ach-tier xp-inner-card bg-gray-50 dark:bg-gray-900/60 space-y-1">
+            <div class="flex flex-wrap items-center justify-between gap-2"><span class="xp-badge {{ styles[m.tier] }}">{{ m.name }}</span><strong>{{ m.target }}</strong></div>
+            <p>{{ _('Desbloqueada') if m.won else _('Revogada') if m.revoked else _('Bloqueada') }}</p>
+            {% if m.blocked %}<p class="xp-caption">{{ _('Novas concessões bloqueadas') }}</p>{% endif %}
+            {% if c.available and m.reward and not m.won %}<p class="xp-caption">{{ _('Prêmio previsto') }} +{{ m.reward|format_achievement }} XP</p>{% endif %}
+            {% if m.details %}
+            <div class="xp-caption space-y-1">
+                <strong>{{ _('Último registro') if c.recurring else _('Data do desbloqueio') }} · {{ m.at }}</strong>
+                {% for line in m.details %}<p>{{ line }}</p>{% endfor %}
+            </div>
+            {% endif %}
+            {{ rarity(m.rarity) }}
+        </div>
+        {% endfor %}
+        {% if c.has_history %}
+        <div class="space-y-2">
+            <div data-entries class="space-y-2" aria-live="polite"></div>
+            <button type="button" class="btn xp-button" data-occurrences="{{ url_for('achievements.my_history', category=c.key) }}"
+                data-more-label="{{ _('Carregar mais') }}">{{ _('Histórico de ocorrências') }}</button>
+        </div>
+        {% endif %}
+        <p class="xp-caption">{{ _('Os limites diários de XP e bônus podem reduzir o prêmio.') }}</p>
+    </div>
+</dialog>
+{% endfor %}
+{% if prefs is not none and channels %}
+<details data-expand data-preferences class="xp-group border-t border-gray-200 dark:border-gray-700">
+    <summary class="xp-heading">{{ _('Avisos de conquistas') }}</summary>
+    <div class="disclosure-body">
+    <div class="flex flex-wrap gap-4 items-center mt-2">
+        {% for key in channels %}
+        <label class="flex items-center gap-2"><input type="checkbox" class="xp-switch" data-pref="{{ key }}" {% if prefs.get(key, key=='internal') %}checked{% endif %}>
+        {{ {'internal': _('No painel'), 'whatsapp':'WhatsApp', 'webhook':_('Webhook do administrador')}[key] }}</label>
+        {% endfor %}
+        <button type="button" class="btn xp-button" data-save-prefs>{{ _('Salvar preferências') }}</button>
+        <span role="status" data-pref-status></span>
+    </div>
+    </div>
+</details>
+{% endif %}

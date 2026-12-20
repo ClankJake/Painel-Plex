@@ -2,14 +2,29 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+    --expand-duration: 280ms;
+    --collapse-duration: 220ms;
+    --expand-easing: cubic-bezier(.2, 0, 0, 1);
+    --collapse-easing: cubic-bezier(.4, 0, .2, 1);
+    --disclosure-fade: 180ms;
+    --disclosure-turn: 220ms;
+}
+
 @layer components {
     .xp-group { @apply !p-3 sm:!p-4; }
-    .xp-group > summary { @apply flex items-center min-h-10 gap-3 list-none; }
-    .xp-group > summary::after {
-        content: "";
-        @apply ml-auto mr-2 w-2 h-2 rotate-45 border-b-2 border-r-2 border-gray-500 shrink-0;
+    details[data-expand] > summary {
+        @apply flex items-center min-h-10 gap-3 list-none cursor-pointer;
+        overflow-wrap: anywhere;
     }
-    .xp-group[open] > summary::after { @apply -rotate-[135deg]; }
+    details[data-expand] > summary::after {
+        content: "";
+        @apply ml-auto mr-2 w-2 h-2 rotate-45 border-b-2 border-r-2 border-gray-500 dark:border-gray-400 shrink-0;
+    }
+    details[data-expand][open] > summary::after { @apply -rotate-[135deg]; }
+    :is(details[data-expand], .disclosure) > summary:focus-visible {
+        @apply outline outline-2 outline-offset-2 outline-indigo-500 dark:outline-indigo-400 rounded-lg;
+    }
     .xp-switch {
         @apply relative appearance-none w-11 h-6 shrink-0 rounded-full bg-gray-300 dark:bg-gray-600 checked:bg-indigo-600 dark:checked:bg-indigo-500 cursor-pointer;
     }
@@ -61,17 +76,39 @@
     }
     .xp-hub [data-rows] summary { display:flex; align-items:center; gap:.5rem; }
     .xp-hub [data-rows] summary > div { flex:1; min-width:0; }
-    .xp-hub [data-rows] summary::after {
-        content:"";
-        @apply w-2 h-2 mr-1 border-b-2 border-r-2 border-gray-500 rotate-45 shrink-0;
-    }
-    .xp-hub [data-rows] details[open] summary::after { @apply -rotate-[135deg]; }
     /* XP usa os cartões, botões e abas do painel. As colunas respondem à
        largura disponível, inclusive dentro do cartão de Minha Conta. */
     .xp-hub, #gam-subtab-content-xp {
         overflow-wrap: anywhere;
         container-type: inline-size;
     }
+    .xp-inner-card {
+        @apply min-w-0 rounded-xl border border-gray-200 dark:border-gray-700 p-4 text-sm text-gray-900 dark:text-gray-100 motion-safe:transition-colors;
+        overflow-wrap: anywhere;
+    }
+    .ach-action { @apply hover:border-amber-600 dark:hover:border-yellow-400; }
+    .ach-action:disabled { @apply opacity-50 cursor-not-allowed; }
+    .ach-trigger { @apply flex items-center gap-3 min-h-11 cursor-pointer list-none; }
+    .ach-emblem { @apply inline-flex items-center justify-center shrink-0 p-2 rounded-xl bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-100; }
+    .ach-bronze { @apply bg-orange-100 text-orange-900 dark:bg-orange-950 dark:text-orange-200; }
+    .ach-silver { @apply bg-slate-200 text-slate-800 dark:bg-slate-600 dark:text-white; }
+    .ach-gold { @apply bg-amber-100 text-amber-900 dark:bg-yellow-900/60 dark:text-yellow-200; }
+    .ach-muted { @apply bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300; }
+    .ach-common { @apply text-gray-600 dark:text-gray-300; }
+    .ach-uncommon { @apply text-green-800 dark:text-green-300; }
+    .ach-rare { @apply text-blue-700 dark:text-blue-300; }
+    .ach-epic { @apply text-purple-700 dark:text-purple-300; }
+    .ach-legendary { @apply text-amber-800 dark:text-yellow-400; }
+    #achievement-tools progress {
+        @apply block mt-2 h-2 rounded-full overflow-hidden bg-gray-200 dark:bg-gray-700 appearance-none;
+    }
+    #achievement-tools progress::-webkit-progress-bar { background:transparent; }
+    #achievement-tools progress::-webkit-progress-value { @apply bg-indigo-600 dark:bg-indigo-400 rounded-full; }
+    #achievement-tools progress::-moz-progress-bar { @apply bg-indigo-600 dark:bg-indigo-400 rounded-full; }
+    #achievement-center dialog { margin:auto; width:min(32rem,94vw); overflow:auto; }
+    #achievement-center dialog:not([open]), #gam-subtab-content-achievements [hidden] { display:none; }
+    #gam-subtab-content-achievements { overflow-wrap:anywhere; }
+    #gam-subtab-content-achievements :focus-visible { @apply outline outline-2 outline-offset-2 outline-indigo-500; }
     .xp-box {
         @apply min-w-0 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 bg-white dark:bg-gray-800 p-4 sm:p-5;
     }
@@ -191,8 +228,29 @@
         height: 1.25rem;
     }
     #notification-panel {
-        transform-origin: top right;
-        transition: all 0.2s ease-out;
+        display: flex;
+        flex-direction: column;
+        max-height: calc(100vh - 6rem);
+        max-height: calc(100dvh - 6rem - env(safe-area-inset-bottom));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    #notification-panel.hidden { display: none; }
+    @media (prefers-reduced-motion: no-preference) {
+        #notification-panel {
+            transition: opacity var(--disclosure-fade) ease,
+                        transform var(--expand-duration) var(--expand-easing),
+                        display var(--expand-duration) allow-discrete;
+        }
+        #notification-panel.hidden {
+            opacity: 0;
+            transform: scale(.95);
+            transition-duration: var(--disclosure-fade), var(--collapse-duration), var(--collapse-duration);
+            transition-timing-function: ease, var(--collapse-easing), linear;
+        }
+        @starting-style {
+            #notification-panel { opacity: 0; transform: scale(.95); }
+        }
     }
     #notification-badge {
         position: absolute;
@@ -367,27 +425,73 @@
     }
     .disclosure[open] > summary::before { transform: rotate(45deg); }
 
+    /* A semântica e o evento toggle pertencem ao navegador. Uma linha
+       contém todos os filhos, inclusive os inseridos durante a abertura. */
+    :is(.disclosure, details[data-expand]):not([open]) > .disclosure-body {
+        pointer-events: none;
+        interactivity: inert;
+    }
+    details[data-expand] > summary::-webkit-details-marker { display: none; }
+
     @media (prefers-reduced-motion: no-preference) {
-        .disclosure > summary::before, .disclosure-arrow {
-            transition: transform 220ms ease;
+        .disclosure > summary::before, .disclosure-arrow, details[data-expand] > summary::after {
+            transition: transform var(--disclosure-turn) var(--expand-easing);
         }
         .disclosure-panel {
-            transition: grid-template-rows 260ms cubic-bezier(.33,0,.25,1),
-                        opacity 200ms ease, visibility 260ms;
+            transition: grid-template-rows var(--expand-duration) var(--expand-easing),
+                        opacity var(--disclosure-fade) ease, visibility var(--expand-duration);
         }
-        /* O navegador mantém o conteúdo nativo visível até o fim do fechamento. */
-        @supports (transition-behavior: allow-discrete) {
-            .disclosure::details-content {
+        .disclosure-panel[inert] {
+            transition-duration: var(--collapse-duration), var(--disclosure-fade), var(--collapse-duration);
+            transition-timing-function: var(--collapse-easing), ease, linear;
+        }
+        @supports selector(details::details-content) and (transition-behavior: allow-discrete) {
+            :is(.disclosure, details[data-expand])::details-content {
                 display: grid;
                 grid-template-rows: 0fr;
                 opacity: 0;
-                transition: grid-template-rows 260ms cubic-bezier(.33,0,.25,1),
-                            opacity 200ms ease, content-visibility 260ms allow-discrete;
+                transition: grid-template-rows var(--collapse-duration) var(--collapse-easing),
+                            opacity var(--disclosure-fade) ease,
+                            content-visibility var(--collapse-duration) allow-discrete;
             }
-            .disclosure[data-instant]::details-content { transition: none; }
-            .disclosure[open]::details-content {
+            :is(.disclosure, details[data-expand])[open]::details-content {
                 grid-template-rows: 1fr;
                 opacity: 1;
+                transition-duration: var(--expand-duration), var(--disclosure-fade), var(--expand-duration);
+                transition-timing-function: var(--expand-easing), ease, linear;
+            }
+            :is(.disclosure, details[data-expand])[data-instant]::details-content,
+            details[data-instant] > summary::after, .disclosure[data-instant] > summary::before {
+                transition: none;
+            }
+        }
+    }
+
+    /* A interação ativa a transição apenas no campo alterado. */
+    @media (prefers-reduced-motion: no-preference) {
+        @supports (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+            #settingsForm [data-disclosure-animating] {
+                interpolate-size: allow-keywords;
+                overflow: clip;
+                transition: height var(--expand-duration) var(--expand-easing),
+                            padding-block var(--expand-duration) var(--expand-easing),
+                            opacity var(--disclosure-fade) ease,
+                            display var(--expand-duration) allow-discrete;
+                &:is(.hidden, [hidden]) {
+                    height: 0;
+                    padding-block: 0;
+                    opacity: 0;
+                    interactivity: inert;
+                    pointer-events: none;
+                    transition-duration: var(--collapse-duration), var(--collapse-duration),
+                                         var(--disclosure-fade), var(--collapse-duration);
+                    transition-timing-function: var(--collapse-easing), var(--collapse-easing), ease, linear;
+                }
+                @starting-style {
+                    height: 0;
+                    padding-block: 0;
+                    opacity: 0;
+                }
             }
         }
     }

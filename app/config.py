@@ -203,6 +203,42 @@ def load_or_create_config():
             # recebe um aviso de vencimento tem sempre um link bom. 0 desliga a
             # validade e volta ao comportamento antigo (um token eterno).
             "PAYMENT_TOKEN_VALIDITY_DAYS": 30,
+            "ACHIEVEMENT_ENABLED": True,
+            "ACHIEVEMENT_SHOW_LOCKED": True,
+            "ACHIEVEMENT_SHOW_PROGRESS": True,
+            "ACHIEVEMENT_PUBLIC": True,
+            "ACHIEVEMENT_DISABLED": [],
+            "ACHIEVEMENT_PERMANENT_BRONZE": 2,
+            "ACHIEVEMENT_PERMANENT_SILVER": 5,
+            "ACHIEVEMENT_PERMANENT_GOLD": 8,
+            "ACHIEVEMENT_REWARDS_ENABLED": True,
+            "ACHIEVEMENT_XP_BRONZE": 25,
+            "ACHIEVEMENT_XP_SILVER": 75,
+            "ACHIEVEMENT_XP_GOLD": 150,
+            "ACHIEVEMENT_XP_SEASONAL": False,
+            "ACHIEVEMENT_RECURRING": [],
+            "ACHIEVEMENT_RARITY_ENABLED": True,
+            "ACHIEVEMENT_RARITY_MIN_USERS": 5,
+            "ACHIEVEMENT_NOTIFY_INTERNAL": True,
+            "ACHIEVEMENT_NOTIFY_WHATSAPP": False,
+            "ACHIEVEMENT_NOTIFY_WEBHOOK": False,
+            "ACHIEVEMENT_WEEKEND_BRONZE_PERCENT": 55,
+            "ACHIEVEMENT_WEEKEND_SILVER_PERCENT": 65,
+            "ACHIEVEMENT_WEEKEND_GOLD_PERCENT": 75,
+            "ACHIEVEMENT_WEEKEND_BRONZE_HOURS": 3,
+            "ACHIEVEMENT_WEEKEND_SILVER_HOURS": 6,
+            "ACHIEVEMENT_WEEKEND_GOLD_HOURS": 10,
+            "ACHIEVEMENT_RETENTION_DAYS": 0,
+            "ACHIEVEMENT_IDLE_MINUTES": 360,
+            "ACHIEVEMENT_STRICT_COMPLETION": False,
+            "ACHIEVEMENT_UNKNOWN_SECONDS": 900,
+            "ACHIEVEMENT_PERIOD_DAYS": 30,
+            "ACHIEVEMENT_SYNC_MINUTES": 30,
+            "ACHIEVEMENT_COMPLETION_PERCENT": 85,
+            "ACHIEVEMENT_SESSION_MINUTES": 15,
+            "ACHIEVEMENT_OWL_START": 2,
+            "ACHIEVEMENT_OWL_END": 5,
+            "ACHIEVEMENT_PERIODS": {},
             "ACHIEVEMENT_MOVIE_MARATHON_BRONZE": 5,
             "ACHIEVEMENT_MOVIE_MARATHON_SILVER": 10,
             "ACHIEVEMENT_MOVIE_MARATHON_GOLD": 20,
@@ -432,6 +468,42 @@ def load_or_create_config():
             _set_default("ENABLE_LINK_SHORTENER", True)
             _set_default("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7)
             _set_default("PAYMENT_TOKEN_VALIDITY_DAYS", 30)
+            _set_default("ACHIEVEMENT_ENABLED", True)
+            _set_default("ACHIEVEMENT_SHOW_LOCKED", True)
+            _set_default("ACHIEVEMENT_SHOW_PROGRESS", True)
+            _set_default("ACHIEVEMENT_PUBLIC", True)
+            _set_default("ACHIEVEMENT_DISABLED", [])
+            _set_default("ACHIEVEMENT_PERMANENT_BRONZE", 2)
+            _set_default("ACHIEVEMENT_PERMANENT_SILVER", 5)
+            _set_default("ACHIEVEMENT_PERMANENT_GOLD", 8)
+            _set_default("ACHIEVEMENT_REWARDS_ENABLED", True)
+            _set_default("ACHIEVEMENT_XP_BRONZE", 25)
+            _set_default("ACHIEVEMENT_XP_SILVER", 75)
+            _set_default("ACHIEVEMENT_XP_GOLD", 150)
+            _set_default("ACHIEVEMENT_XP_SEASONAL", False)
+            _set_default("ACHIEVEMENT_RECURRING", [])
+            _set_default("ACHIEVEMENT_RARITY_ENABLED", True)
+            _set_default("ACHIEVEMENT_RARITY_MIN_USERS", 5)
+            _set_default("ACHIEVEMENT_NOTIFY_INTERNAL", True)
+            _set_default("ACHIEVEMENT_NOTIFY_WHATSAPP", False)
+            _set_default("ACHIEVEMENT_NOTIFY_WEBHOOK", False)
+            _set_default("ACHIEVEMENT_WEEKEND_BRONZE_PERCENT", 55)
+            _set_default("ACHIEVEMENT_WEEKEND_SILVER_PERCENT", 65)
+            _set_default("ACHIEVEMENT_WEEKEND_GOLD_PERCENT", 75)
+            _set_default("ACHIEVEMENT_WEEKEND_BRONZE_HOURS", 3)
+            _set_default("ACHIEVEMENT_WEEKEND_SILVER_HOURS", 6)
+            _set_default("ACHIEVEMENT_WEEKEND_GOLD_HOURS", 10)
+            _set_default("ACHIEVEMENT_RETENTION_DAYS", 0)
+            _set_default("ACHIEVEMENT_IDLE_MINUTES", 360)
+            _set_default("ACHIEVEMENT_STRICT_COMPLETION", False)
+            _set_default("ACHIEVEMENT_UNKNOWN_SECONDS", 900)
+            _set_default("ACHIEVEMENT_PERIOD_DAYS", 30)
+            _set_default("ACHIEVEMENT_SYNC_MINUTES", 30)
+            _set_default("ACHIEVEMENT_COMPLETION_PERCENT", 85)
+            _set_default("ACHIEVEMENT_SESSION_MINUTES", 15)
+            _set_default("ACHIEVEMENT_OWL_START", 2)
+            _set_default("ACHIEVEMENT_OWL_END", 5)
+            _set_default("ACHIEVEMENT_PERIODS", {})
             _set_default("ACHIEVEMENT_MOVIE_MARATHON_BRONZE", 5)
             _set_default("ACHIEVEMENT_MOVIE_MARATHON_SILVER", 10)
             _set_default("ACHIEVEMENT_MOVIE_MARATHON_GOLD", 20)

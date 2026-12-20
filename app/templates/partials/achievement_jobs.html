@@ -1,0 +1,43 @@
+{% set states = {'running':_('Em andamento'), 'pending':_('Na fila'), 'completed':_('Finalizado'), 'failed':_('Falha no processamento')} %}
+<h4 class="font-bold">{{ _('Processamento automático') }}</h4>
+<p class="xp-caption">{{ (_('A cada minuto') if interval == 1 else _('A cada %(n)d minutos', n=interval)) if enabled else _('Desativado') }}</p>
+{% if auto %}
+{% set r = auto.result %}
+<p>{{ _('Finalizado com pendências') if r.pending and (auto.done or r.deferred) else states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
+{% if r.found is defined %}
+<details data-expand class="mt-2">
+    <summary class="cursor-pointer font-semibold">{{ _('Relatório da última execução') }}</summary>
+    <div class="disclosure-body">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-2" data-report>
+        {% for label,value in [
+            (_('Encontradas'),r.found), (_('Com alterações'),r.changed), (_('Sem alterações'),r.unchanged),
+            (_('Inativas'),r.inactive), (_('Fora da configuração'),r.excluded), (_('Adiadas por concorrência'),r.deferred),
+            (_('Tempo de resposta excedido'),r.timeouts), (_('Falhas temporárias'),r.temporary),
+            (_('Falhas definitivas'),r.permanent), (_('Novas tentativas'),r.retries),
+            (_('Duração'),(r.elapsed_ms|format_achievement) ~ ' ms'), (_('Consultas à fonte'),r.queries),
+            (_('Eventos recebidos'),r.received), (_('Novos'),r.new), (_('Corrigidos'),r.corrected),
+            (_('Invalidados'),r.invalidated), (_('Medalhas concedidas'),r.medals),
+            (_('XP creditado'),auto.xp), (_('Evidências compactadas'),r.archived)] %}
+            <div class="rounded-lg p-3 bg-gray-50 dark:bg-gray-900/60">{{ label }} <strong>{{ value }}</strong></div>
+        {% endfor %}
+    </div>
+    </div>
+</details>
+{% endif %}
+{% if auto.result.offline %}<p>{{ _('Fonte indisponível. Mostramos as últimas medalhas confirmadas.') }}</p>{% endif %}
+{% else %}<p>{{ _('Ainda não houve execução.') }}</p>{% endif %}
+{% if task %}
+<h4 class="font-bold mt-3">{{ _('Simulação') if task.action == 'simulate' else _('Recálculo') }} · {{ states[task.status] }}</h4>
+<p class="xp-caption">{{ task.at }} · {{ _('Contas analisadas') }} {{ task.done }} / {{ task.total }}</p>
+<progress class="w-full accent-indigo-600" value="{{ task.done }}" max="{{ task.total or 1 }}" aria-label="{{ _('Contas analisadas') }}"></progress>
+<div class="xp-grid mt-2">
+{% for label,n in [(_('Medalhas elegíveis'),task.result.eligible), (_('Já existentes'),task.result.existing),
+    (_('Novas medalhas') if task.action == 'simulate' else _('Adicionadas'),task.result.added),
+    (_('XP potencial') if task.action == 'simulate' else _('XP recebido'),task.xp),
+    (_('Inconsistências'),task.result.issues), (_('Falhas'),task.result.failed)] %}
+    <div class="rounded-lg p-3 bg-gray-50 dark:bg-gray-900/60">{{ label }} <strong>{{ n }}</strong></div>
+{% endfor %}
+</div>
+{% if task.result.changed %}<p role="alert">{{ _('Configuração alterada. Confira as regras e agende uma nova operação.') }}</p>{% endif %}
+{% if task.result.issues %}<p class="xp-caption">{{ _('Verifique contas sem sincronização, medalhas revogadas ou lacunas entre medalhas.') }}</p>{% endif %}
+{% endif %}
