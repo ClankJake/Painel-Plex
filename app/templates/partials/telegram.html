@@ -9,13 +9,17 @@
     data-notificacoes="{{ _('Apenas notificações. Confirme sua identidade pelo bot.') }}"
     data-pendente="{{ _('Abra o bot e toque em Começar. A confirmação aparecerá aqui.') }}"
     data-aprovar="{{ _('Confira a conta no chat original e confirme o vínculo.') }}"
+    data-reconectar="{{ _('Tentando reconectar...') }}"
+    data-manual="{{ _('Não foi possível reconectar. Use Verificar agora.') }}"
+    data-novo="{{ _('Para continuar sem webhook após recarregar, gere um novo link.') }}"
+    data-envio="{{ _('Não foi possível confirmar o envio. Tente reenviar em um minuto.') }}"
     data-vinculado="{{ _('Telegram vinculado com sucesso!') }}"
     data-expirado="{{ _('Link expirado. Gere um novo link para continuar.') }}"
     data-cancelado="{{ _('Solicitação cancelada.') }}"
     data-sessao="{{ _('Esta sessão expirou. Entre em Minha conta para continuar.') }}"
     data-conflito="{{ _('O chat não corresponde à conta. Verifique o vínculo em Minha conta.') }}"
     data-ocupado="{{ _('Outro serviço usa este bot. Peça ao administrador um bot exclusivo para o painel.') }}"
-    data-fila="{{ _('A fila do bot está cheia. Peça ao administrador para configurar o webhook do painel.') }}"
+    data-fila="{{ _('O código não está entre as primeiras 100 atualizações. Peça ao administrador para configurar o webhook do painel.') }}"
     data-indisponivel="{{ _('Telegram indisponível no momento. Tente novamente em alguns minutos.') }}"
     aria-label="{{ _('Telegram') }}"
     class="min-w-0 rounded-2xl p-4 border border-gray-200 dark:border-gray-700 shadow-sm bg-white dark:bg-gray-800 text-left space-y-3 motion-safe:transition-colors">
@@ -45,6 +49,7 @@
         <button type="button" data-acao="gerar" class="{{ botao }} bg-blue-600 hover:bg-blue-700 text-white"
             data-inicial="{{ _('Vincular Telegram') }}" data-novo="{{ _('Gerar novo link') }}" data-erro="{{ _('Tentar novamente') }}">{{ _('Vincular Telegram') if telegram_estado != 'vinculado' else '' }}</button>
         <button type="button" data-acao="verificar" class="hidden {{ secundario }}">{{ _('Verificar agora') }}</button>
+        <button type="button" data-acao="reenviar" class="hidden {{ secundario }}">{{ _('Não recebeu a mensagem? Reenviar confirmação') }}</button>
         <button type="button" data-acao="cancelar" class="hidden {{ secundario }}">{{ _('Cancelar') }}</button>
         {% if not convite %}
         <button type="button" data-acao="remover" class="hidden {{ botao }} bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">{{ _('Desvincular Telegram') }}</button>

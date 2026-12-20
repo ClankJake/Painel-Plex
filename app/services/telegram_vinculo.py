@@ -1,6 +1,7 @@
 """Identidade do Telegram. Somente o banco autoriza e consome desafios."""
 import hashlib
 import logging
+import math
 import re
 import secrets
 import time
@@ -49,6 +50,7 @@ class Resultado(NamedTuple):
 
     chat_id: str = None
     motivo: str = None
+    codigo: str = None
 
 
 class _Leitor:
@@ -155,6 +157,11 @@ def procurar_chat(config, codigo, aprovacao=False):
     for atualizacao in reversed(atualizacoes or []):
         mensagem = getattr(atualizacao, 'message', None)
         texto = (getattr(mensagem, 'text', '') or '').strip()
+        if isinstance(aprovacao, str) and re.fullmatch(r'/confirmar_[A-Za-z0-9_-]{32}', texto):
+            candidato = texto[11:]
+            if _digest(config, candidato) != aprovacao:
+                continue
+            procurado = texto
         if texto != procurado:
             continue
         chat = getattr(mensagem, 'chat', None)
@@ -162,7 +169,7 @@ def procurar_chat(config, codigo, aprovacao=False):
         remetente = getattr(mensagem, 'from_user', None)
         if (type(chat_id) is int and chat_id > 0 and getattr(chat, 'type', None) == 'private'
                 and getattr(remetente, 'id', None) == chat_id and not getattr(remetente, 'is_bot', False)):
-            return Resultado(chat_id=str(chat_id))
+            return Resultado(chat_id=str(chat_id), codigo=texto[11:] if aprovacao else None)
 
     # O Telegram só devolve os primeiros 100. Nunca avançar a fila alheia.
     if len(atualizacoes or []) >= 100:
@@ -302,6 +309,7 @@ def autorizar_resgate(uid, segredo, convite):
         db.session.add(v)
     v.resgate = _hash(segredo)
     v.esperado = esperado
+    v.aprovacao = v.enviada_em = v.falha_envio = None
     v.desafio = v.validade = v.estado = None
     estado = situacao(perfil, v)
     db.session.commit()
@@ -312,11 +320,14 @@ def autorizado(v, segredo):
     return segredo is None or bool(v and v.resgate and secrets.compare_digest(v.resgate, _hash(segredo)))
 
 
-def solicitar(config, uid, segredo=None, modo=None):
+def solicitar(config, uid, segredo=None, modo=None, versao=None):
     perfil, v = bloquear(uid)
     if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
         db.session.rollback()
         return 'sessao', None
+    if versao and v and v.desafio and referencia(v) != versao:
+        db.session.rollback()
+        return 'expirado', None
     if v and v.chat_id:
         estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
         db.session.rollback()
@@ -327,6 +338,7 @@ def solicitar(config, uid, segredo=None, modo=None):
     if segredo is None:
         v.resgate = v.esperado = None
     codigo = secrets.token_urlsafe(24)
+    v.aprovacao = v.enviada_em = v.falha_envio = None
     v.desafio = _digest(config, codigo)
     v.validade = agora_utc() + VALIDADE
     v.estado = 'pendente'
@@ -341,16 +353,21 @@ def encerrar(v, estado, digest=None):
         return False
     alterados = TelegramVinculo.query.filter_by(
         media_user_id=v.media_user_id, desafio=digest or v.desafio, chat_id=None
-    ).update({'estado': estado, 'desafio': None, 'validade': None}, synchronize_session=False)
+    ).update({'estado': estado, 'desafio': None, 'validade': None, 'aprovacao': None}, synchronize_session=False)
     db.session.commit()
     if alterados:
         audit.registar('telegram.' + estado)
     return bool(alterados)
 
 
-def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None):
-    perfil = db.session.get(UserProfile, uid)
-    v = db.session.get(TelegramVinculo, uid)
+def referencia(v):
+    # Versão pública, sem poder de confirmação ou de consulta da fila.
+    return _hash('versao:' + v.desafio)[:24] if v and v.desafio else None
+
+
+def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None, versao=None):
+    perfil = db.session.get(UserProfile, uid, populate_existing=True)
+    v = db.session.get(TelegramVinculo, uid, populate_existing=True)
     if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
         return 'sessao', 0
     if v and v.desafio:
@@ -358,7 +375,9 @@ def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None):
         if codigo is not None and (not isinstance(codigo, str) or len(codigo) != 32
                                    or _digest(config, codigo) != v.desafio):
             return 'expirado', 0
-        segundos = int((v.validade - agora_utc()).total_seconds()) if v.validade else 0
+        if versao and versao != referencia(v):
+            return 'expirado', 0
+        segundos = math.ceil((v.validade - agora_utc()).total_seconds()) if v.validade else 0
         if cancelar or segundos <= 0:
             estado = 'cancelado' if cancelar else 'expirado'
             if encerrar(v, estado):
@@ -368,6 +387,39 @@ def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None):
             return v.estado or 'pendente', segundos
     return (v.estado if v and v.estado in ('expirado', 'cancelado', 'conflito')
             else situacao(perfil, v)), 0
+
+
+def aguardar(v):
+    if not v or not v.enviada_em:
+        return 0
+    return max(0, math.ceil((v.enviada_em + timedelta(minutes=1) - agora_utc()).total_seconds()))
+
+
+def _reservar(config, v, perfil):
+    codigo = secrets.token_urlsafe(24)
+    v.estado = 'aprovar'
+    v.aprovacao = _digest(config, codigo)
+    v.enviada_em = agora_utc()
+    v.falha_envio = False
+    dados = (perfil.username, codigo, math.ceil((v.validade - v.enviada_em).total_seconds() / 60))
+    db.session.commit()
+    return dados
+
+
+def reenviar(config, uid, segredo, versao):
+    perfil, v = bloquear(uid)
+    if (not perfil or perfil.status == 'inactive' or not autorizado(v, segredo) or not v
+            or not v.desafio or v.chat_id or v.estado != 'aprovar' or not v.esperado
+            or not v.validade or v.validade <= agora_utc() or referencia(v) != versao or aguardar(v)):
+        db.session.rollback()
+        return None
+    return v.esperado, _reservar(config, v, perfil)
+
+
+def falhou_envio(config, codigo):
+    TelegramVinculo.query.filter_by(aprovacao=_digest(config, codigo), estado='aprovar').update(
+        {'falha_envio': True}, synchronize_session=False)
+    db.session.commit()
 
 
 def confirmar(config, codigo, chat, aprovacao=False):
@@ -382,6 +434,10 @@ def confirmar(config, codigo, chat, aprovacao=False):
     try:
         # Serializa também com edição, remoção e regeneração em outros workers.
         desafio = TelegramVinculo.query.filter_by(desafio=digest)
+        if aprovacao:
+            desafio = TelegramVinculo.query.filter(
+                (TelegramVinculo.aprovacao == digest) |
+                ((TelegramVinculo.aprovacao.is_(None)) & (TelegramVinculo.desafio == digest)))
         desafio.update({'estado': TelegramVinculo.estado}, synchronize_session=False)
         v = desafio.populate_existing().first()
         if not v:
@@ -389,7 +445,12 @@ def confirmar(config, codigo, chat, aprovacao=False):
             if TelegramVinculo.query.filter_by(chat_id=chat, consumido=digest).first():
                 return 'repetido', None
             return 'expirado', None
-        if not v.validade or v.validade <= agora_utc():
+        if v.consumido and v.chat_id:
+            repetido = v.chat_id == chat
+            db.session.rollback()
+            return ('repetido' if repetido else 'expirado'), None
+        digest = v.desafio
+        if not digest or not v.validade or v.validade <= agora_utc():
             encerrar(v, 'expirado')
             return 'expirado', None
         if v.esperado and v.esperado != chat:
@@ -412,12 +473,10 @@ def confirmar(config, codigo, chat, aprovacao=False):
             TelegramVinculo.media_user_id == uid, TelegramVinculo.desafio == digest,
             TelegramVinculo.chat_id.is_(None), TelegramVinculo.validade > agora_utc())
         if v.esperado and not aprovacao:
-            if not consulta.filter_by(estado='pendente').update({'estado': 'aprovar'}, synchronize_session=False):
+            if v.estado != 'pendente':
                 db.session.rollback()
                 return 'repetido', None
-            nome = perfil.username
-            db.session.commit()
-            return 'aprovar', nome
+            return 'aprovar', _reservar(config, v, perfil)
         etapa = 'aprovar' if v.esperado else 'pendente'
         if aprovacao != bool(v.esperado) or not consulta.filter_by(estado=etapa).update({
             'chat_id': chat, 'desafio': None, 'validade': None, 'esperado': None,
@@ -449,6 +508,8 @@ def verificar_fila(config, uid, codigo, aprovacao):
     if not v or v.modo != 'fila' or v.desafio != _digest(config, codigo):
         return Resultado()
     esperado = v.esperado
+    if aprovacao and v.aprovacao:
+        aprovacao = v.aprovacao
     db.session.rollback()
     resultado = procurar_chat(config, codigo if aprovacao else 'vincular_' + codigo, aprovacao)
     if esperado and resultado.chat_id and resultado.chat_id != esperado:

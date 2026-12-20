@@ -14,10 +14,13 @@ export function iniciarTelegram(card, inicial) {
     const tempo = buscar('[data-tempo]');
     const mostrar = (el, sim) => el?.classList.toggle('hidden', !sim);
     let codigo;
+    let versao;
+    let reenvio = 0;
     let ocupado = false;
     const controle = acompanharTelegram(card, executar, segundos => {
         tempo.textContent = [Math.floor(segundos / 60), segundos % 60].map(n => String(n).padStart(2, '0')).join(':');
-        if (!segundos) limparLink();
+        mostrar(botao('reenviar'), dados.estado === 'aprovar' && Date.now() >= reenvio);
+        if (!segundos) renderizar('expirado');
     });
 
     function limparLink() {
@@ -36,7 +39,7 @@ export function iniciarTelegram(card, inicial) {
             controle.parar();
             limparLink();
             tempo.textContent = '';
-            codigo = null;
+            codigo = versao = undefined;
         }
         const texto = dados[estado] || dados.indisponivel;
         if (mensagem.textContent !== texto) mensagem.textContent = texto;
@@ -44,6 +47,7 @@ export function iniciarTelegram(card, inicial) {
             sucesso ? 'text-emerald-700 dark:text-emerald-300' : 'text-gray-700 dark:text-gray-200');
         mostrar(buscar('[data-progresso]'), pendente);
         mostrar(botao('verificar'), pendente);
+        mostrar(botao('reenviar'), estado === 'aprovar' && Date.now() >= reenvio);
         mostrar(botao('cancelar'), pendente);
         mostrar(botao('remover'), sucesso || estado === 'notificacoes' || estado === 'conflito');
         gerar.classList.toggle('bg-blue-600', !pendente);
@@ -54,12 +58,17 @@ export function iniciarTelegram(card, inicial) {
         if ((sucesso || erro) && card.contains(document.activeElement)) mensagem.focus({ preventScroll: true });
     }
 
+    function falha(retryAfter) {
+        if (controle.signal.aborted) return;
+        if (!['pendente', 'aprovar'].includes(dados.estado)) return renderizar('indisponivel');
+        const repetir = controle.falhar(retryAfter);
+        mensagem.textContent = repetir ? dados.reconectar : dados.manual;
+        mostrar(botao('verificar'), !repetir);
+        mostrar(buscar('[data-progresso]'), repetir);
+    }
+
     async function executar(acao) {
         if (ocupado || controle.signal.aborted) return;
-        if (acao === 'gerar' || acao === 'cancelar') {
-            controle.parar();
-            limparLink();
-        }
         if (acao === 'remover' && !window.confirm(dados.confirmar)) return;
         ocupado = true;
         const consulta = ['status', 'verificar'].includes(acao);
@@ -67,14 +76,21 @@ export function iniciarTelegram(card, inicial) {
         card.setAttribute('aria-busy', 'true');
         card.querySelectorAll('button').forEach(b => { b.disabled = true; });
         try {
-            const resposta = await fetch(url, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ acao, codigo: consulta || acao === 'cancelar' ? codigo : undefined }),
-                signal: window.AbortSignal?.timeout?.(20000), cache: 'no-store'
-            });
-            const r = await resposta.json();
+            const r = await controle.solicitar(url, { acao, codigo: acao === 'gerar' ? undefined : codigo, versao });
             if (controle.signal.aborted) return;
-            renderizar(r.estado || 'indisponivel');
+            const pendente = ['pendente', 'aprovar'].includes(r.estado);
+            if (!r.estado || !Object.hasOwn(dados, r.estado) || (pendente && !(r.segundos > 0))) {
+                return falha(r.retryAfter);
+            }
+            if (r.estado === 'fila' && codigo) {
+                mensagem.textContent = dados.fila;
+                mostrar(botao('verificar'), true);
+                mostrar(buscar('[data-progresso]'), false);
+                return;
+            }
+            versao = r.versao;
+            reenvio = Date.now() + (r.reenviar_em || 0) * 1000;
+            renderizar(r.estado);
             if (r.link && r.segundos && /^https:\/\/t\.me\/\w+\?start=vincular_[\w-]{32}$/.test(r.link)) {
                 codigo = new URL(r.link).searchParams.get('start').slice('vincular_'.length);
                 abrir.href = r.link;
@@ -84,9 +100,17 @@ export function iniciarTelegram(card, inicial) {
                 abrir.focus({ preventScroll: true });
                 if (window.matchMedia('(max-width: 767px)').matches) window.location.assign(r.link);
             }
-            if (r.segundos > 0) controle.iniciar(r.segundos, r.link ? r.verificar_fila : undefined);
+            if (pendente) {
+                const semCodigo = r.verificar_fila && !codigo;
+                if (semCodigo) {
+                    mensagem.textContent = dados.novo;
+                    mostrar(buscar('[data-progresso]'), false);
+                    reenvio = Infinity;
+                } else if (r.falha_envio) mensagem.textContent = dados.envio;
+                controle.iniciar(r.segundos, !!r.verificar_fila, !!r.link, semCodigo);
+            }
         } catch {
-            renderizar('indisponivel');
+            falha();
         } finally {
             ocupado = false;
             card.setAttribute('aria-busy', 'false');
@@ -100,5 +124,5 @@ export function iniciarTelegram(card, inicial) {
         else if (acao) executar(acao);
     }, { signal: controle.signal });
     renderizar(inicial || dados.estado);
-    if (dados.estado === 'pendente') controle.verificar();
+    if (['pendente', 'aprovar'].includes(dados.estado)) controle.verificar();
 }

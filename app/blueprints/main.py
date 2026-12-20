@@ -82,7 +82,18 @@ def claim_invite_page(code):
     """
     Página pública para um novo utilizador resgatar um código de convite.
     """
-    return render_template('invite.html', invite_code=code, referrer_name=get_pending_referrer_name())
+    import hashlib
+    from .api.invites import _resgate_da_sessao
+    from ..services.telegram_vinculo import consultar
+    marca = _resgate_da_sessao()
+    estado = None
+    if (marca and marca.get('convite_hash') == hashlib.sha256(code.encode()).hexdigest()
+            and load_or_create_config().get('TELEGRAM_ENABLED')):
+        atual, _ = consultar(marca['media_user_id'], marca['autorizacao_telegram'])
+        if atual in ('pendente', 'aprovar', 'vinculado', 'cancelado', 'expirado', 'recusado', 'conflito'):
+            estado = atual
+    return render_template('invite.html', invite_code=code, referrer_name=get_pending_referrer_name(),
+                           telegram_estado=estado)
 
 @main_bp.route('/r/<string:ref_code>')
 @extensions.limiter.limit("60 per hour", override_defaults=False, deduct_when=lambda response: response.status_code == 404)

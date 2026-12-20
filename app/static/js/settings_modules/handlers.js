@@ -351,6 +351,27 @@ async function handleTestConnection(button, endpoint, payloadBuilder) {
 export function initializeEventListeners() {
     watchChanges();
     iniciarBoletim();
+    const diagnostico = document.getElementById('diagnostico-telegram');
+    diagnostico?.addEventListener('click', async () => {
+        const resultado = document.getElementById('resultado-telegram');
+        diagnostico.disabled = true;
+        resultado.querySelector('[data-erro]').textContent = '';
+        try {
+            const resposta = await fetch(diagnostico.dataset.url, { method: 'POST', cache: 'no-store' });
+            if (!resposta.ok) throw new Error();
+            const dados = await resposta.json();
+            for (const dd of resultado.querySelectorAll('[data-campo]')) {
+                const chave = dd.dataset.campo;
+                dd.textContent = chave === 'verificado' ? new Date(dados[chave]).toLocaleString() : dados[chave] ?? '—';
+            }
+            resultado.querySelector('dl').classList.remove('hidden');
+            resultado.querySelector('[data-reconectar]').classList.toggle('hidden', !dados.reconectar);
+        } catch {
+            resultado.querySelector('[data-erro]').textContent = diagnostico.dataset.falha;
+        } finally {
+            diagnostico.disabled = false;
+        }
+    });
     const conectarBot = document.getElementById('conectar-auto-bot');
     conectarBot?.addEventListener('click', (event) => {
         connectChannel(event, conectarBot, 'telegram');

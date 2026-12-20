@@ -142,3 +142,71 @@ def test_minha_conta_desvincula_com_confirmacao(navegador, client, data_manager,
         assert not erros
     finally:
         pagina.close()
+
+
+@pytest.mark.parametrize('falha', ['rede', 'timeout', 429, 502, 503, 'invalida'])
+def test_reconexao_sem_perder_qr(navegador, client, config_file, servidor, db_session, falha):
+    from app.blueprints.telegram import _qr
+    servidor(cria_contas=True)
+    config_file(IS_CONFIGURED=True)
+    html = client.get('/invite/ABC').text
+    arquivos = _ficheiros_servidos(None)
+    pagina = navegador.new_page(service_workers='block')
+    pagina.set_default_timeout(8000)
+    link = 'https://t.me/Exemplo?start=vincular_' + 'a' * 32
+    qr = _qr(link)
+    chamadas = []
+
+    def responder(route):
+        caminho = urlsplit(route.request.url).path
+        if caminho == '/invite/ABC':
+            route.fulfill(content_type='text/html', body=html)
+        elif caminho.startswith('/api/invites/details/'):
+            route.fulfill(json=dict(success=True, details={}))
+        elif caminho == '/api/invites/claim':
+            route.fulfill(json=dict(success=True, user_data=dict(username='Ana', contact_channels=['telegram'])))
+        elif caminho == '/api/invites/claim/telegram':
+            route.fulfill(json=dict(estado='pendente', segundos=900, link=link, qr=qr))
+        elif caminho.endswith('/telegram/status'):
+            chamadas.append(route.request.post_data_json)
+            if len(chamadas) > 1:
+                route.fulfill(json=dict(estado='vinculado'))
+            elif falha == 'rede':
+                route.abort()
+            elif falha == 'timeout':
+                return
+            elif falha == 'invalida':
+                route.fulfill(body='invalida')
+            else:
+                route.fulfill(status=falha, headers={'Retry-After': '4'}, json={})
+        elif arquivos.get(caminho):
+            route.fulfill(path=arquivos[caminho])
+        else:
+            route.fulfill(status=204)
+
+    pagina.route('**/*', responder)
+    try:
+        pagina.goto('http://127.0.0.1/invite/ABC')
+        pagina.fill('#register-username', 'Ana')
+        pagina.fill('#register-password', 'SenhaDeTeste')
+        pagina.click('#register-submit')
+        card = pagina.locator('[data-telegram]')
+        card.wait_for()
+        pagina.clock.install()
+        card.locator('[data-acao=gerar]').click()
+        card.locator('img').wait_for()
+        with pagina.expect_request('**/telegram/status'):
+            card.locator('[data-acao=verificar]').click()
+        if falha == 'timeout':
+            pagina.clock.fast_forward(21000)
+        pagina.get_by_text('Tentando reconectar...').wait_for()
+        assert card.locator('img').get_attribute('src') == qr
+        assert card.locator('[data-tempo]').text_content()
+        if falha == 429:
+            pagina.clock.fast_forward(3000)
+            assert len(chamadas) == 1
+        pagina.clock.fast_forward(5000)
+        pagina.wait_for_selector('[data-estado=vinculado]')
+        assert len(chamadas) == 2 and chamadas[0]['codigo'] == chamadas[1]['codigo']
+    finally:
+        pagina.close()

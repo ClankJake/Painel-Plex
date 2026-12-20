@@ -1,5 +1,6 @@
 # app/blueprints/api/invites.py
 
+import hashlib
 import logging
 
 import secrets
@@ -608,6 +609,8 @@ def _preparar_recolha_de_contactos(resultado, whatsapp_vinculado=False, convite=
     if 'telegram' in user_data['contact_channels']:
         dados = data_manager.get_invitation(convite, incluir_apagados=True) if convite else None
         if dados:
+            session[CHAVE_DO_RESGATE] = dict(session[CHAVE_DO_RESGATE],
+                                             convite_hash=hashlib.sha256(convite.encode()).hexdigest())
             user_data['telegram_estado'] = telegram_vinculo.autorizar_resgate(
                 str(user_data['media_user_id']), codigo, dados)
 

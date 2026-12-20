@@ -726,6 +726,9 @@ class StreamTerminationLog(db.Model):
 class TelegramVinculo(db.Model):
     __tablename__ = 'telegram_vinculos'
     consumido = db.Column(db.String(64))
+    aprovacao = db.Column(db.String(64), unique=True, index=True)
+    enviada_em = db.Column(db.DateTime)
+    falha_envio = db.Column(db.Boolean)
     resgate = db.Column(db.String(64))
     esperado = db.Column(db.String)
     confirmado_em = db.Column(db.DateTime)

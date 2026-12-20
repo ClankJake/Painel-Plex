@@ -3,6 +3,10 @@ import base64
 import hmac
 import io
 import logging
+import re
+from datetime import datetime, timezone
+
+from flask_babel import gettext as _
 from sqlalchemy.exc import SQLAlchemyError
 
 import qrcode
@@ -13,9 +17,9 @@ from flask_login import current_user, login_required
 from .auth import admin_required
 from ..config import load_or_create_config
 from ..extensions import db, limiter
-from ..models import UserProfile
+from ..models import TelegramVinculo, UserProfile
 from ..services import audit, telegram_vinculo
-from ..services.telegram_autoatendimento import endereco, processar_vinculo, responder, segredo
+from ..services.telegram_autoatendimento import endereco, pedido_de_aprovacao, processar_vinculo, responder, segredo
 
 logger = logging.getLogger(__name__)
 telegram_bp = Blueprint('telegram', __name__)
@@ -28,6 +32,8 @@ def _api(config, metodo, **dados):
         body = response.json()
         if response.ok and isinstance(body, dict) and body.get('ok'):
             return body.get('result')
+        if metodo == 'getMe' and response.status_code in (401, 404):
+            return {}
         logger.warning("Telegram recusou %s (HTTP %s).", metodo, response.status_code)
     except requests.RequestException as exc:
         logger.warning("Falha na chamada ao Telegram (%s): %s.", metodo, type(exc).__name__)
@@ -35,6 +41,46 @@ def _api(config, metodo, **dados):
         logger.warning("Resposta inválida do Telegram em %s.", metodo)
     audit.registar('telegram.falha', detalhes={'metodo': metodo})
     return None
+
+
+@telegram_bp.post('/diagnostico')
+@login_required
+@admin_required
+@limiter.limit("6 per minute", override_defaults=False)
+def diagnostico():
+    verificar_origem()
+    config = load_or_create_config()
+    status = _("Configuração incompleta")
+    nome = webhook = modo = erro = "—"
+    pendentes = None
+    orientar = False
+    if config.get('TELEGRAM_ENABLED') and config.get('TELEGRAM_BOT_TOKEN'):
+        bot = _api(config, 'getMe')
+        status = _("Token inválido") if bot == {} else _("Telegram indisponível")
+        if isinstance(bot, dict) and re.fullmatch(r'[a-zA-Z0-9_]{1,32}', bot.get('username', '')):
+            nome = '@' + bot['username']
+            info = _api(config, 'getWebhookInfo')
+            if isinstance(info, dict):
+                url = info.get('url')
+                proprio = url and config.get('APP_BASE_URL') and url == endereco(config, 'telegram.receber')
+                pendentes = info.get('pending_update_count', 0)
+                if type(pendentes) is not int:
+                    pendentes = None
+                webhook = _("Conectado") if proprio else _("Webhook externo") if url else _("Desconectado")
+                modo = _("Webhook") if proprio else _("Externo") if url else _("Fila curta")
+                status = webhook if url else _("Fila congestionada") if (pendentes or 0) >= 100 else _("Conectado")
+                if info.get('last_error_message') or info.get('last_error_date'):
+                    erro = _("Falha de entrega")
+                    try:
+                        erro += ' · ' + datetime.fromtimestamp(info['last_error_date'], timezone.utc).isoformat()
+                    except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                        pass
+                orientar = bool(proprio and info.get('allowed_updates') and
+                                not {'message', 'callback_query'}.issubset(info['allowed_updates']))
+    return jsonify(bot=status, nome=nome, webhook=webhook, metodo=modo,
+                   auto=_("Ativado") if config.get('AUTO_BOT_ENABLED') else _("Desativado"),
+                   pendentes=pendentes, erro=erro, verificado=datetime.now(timezone.utc).isoformat(),
+                   reconectar=orientar, **telegram_vinculo.inconsistencias())
 
 
 @telegram_bp.post('/conectar')
@@ -83,13 +129,13 @@ def _verificar_fila(config, uid, codigo, aprovacao):
     if resultado.motivo:
         return resultado.motivo
     if resultado.chat_id:
-        texto = ('/confirmar_' if aprovacao else '/start vincular_') + codigo
+        texto = ('/confirmar_' if aprovacao else '/start vincular_') + (resultado.codigo or codigo)
         resposta, botoes = processar_vinculo(config, resultado.chat_id, texto)
         if resposta:
             # Envio único, depois do commit. Um timeout não comprova a não entrega.
             entregue = _api(config, 'sendMessage', chat_id=resultado.chat_id, text=resposta, reply_markup=botoes)
             if not entregue and botoes and botoes.get('one_time_keyboard'):
-                return telegram_vinculo.FALHOU
+                telegram_vinculo.falhou_envio(config, botoes['keyboard'][0][0].split('_', 1)[1])
 
 
 def _qr(link):
@@ -111,9 +157,10 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
     acao = 'gerar' if redirecionar else dados.get('acao', 'status')
     if somente_consulta and acao not in ('status', 'verificar'):
         abort(400)
+    versao = dados.get('versao')
     try:
         estado, segundos = telegram_vinculo.consultar(
-            uid, segredo, acao == 'cancelar', codigo=dados.get('codigo'), config=config)
+            uid, segredo, acao == 'cancelar', codigo=dados.get('codigo'), config=config, versao=versao)
         link = modo = None
         if acao == 'gerar' and estado not in ('vinculado', 'sessao'):
             db.session.rollback()
@@ -126,22 +173,35 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
                 audit.registar('telegram.falha', detalhes={'motivo': 'webhook_externo'})
                 return jsonify(success=False, estado='ocupado'), 409
             modo = 'webhook' if webhook else 'fila'
-            estado, codigo = telegram_vinculo.solicitar(config, uid, segredo, modo)
+            estado, codigo = telegram_vinculo.solicitar(config, uid, segredo, modo, versao)
             if codigo:
                 link = telegram_vinculo.link_de_vinculo(config, 'vincular_' + codigo, nome)
                 segundos = int(telegram_vinculo.VALIDADE.total_seconds())
+        elif acao == 'reenviar' and estado == 'aprovar':
+            reserva = telegram_vinculo.reenviar(config, uid, segredo, versao)
+            if reserva:
+                chat, pedido = reserva
+                texto, botoes = pedido_de_aprovacao(config, pedido)
+                if not _api(config, 'sendMessage', chat_id=chat, text=texto, reply_markup=botoes):
+                    telegram_vinculo.falhou_envio(config, pedido[1])
+            estado, segundos = telegram_vinculo.consultar(uid, segredo, versao=versao)
         elif acao == 'verificar' and estado in ('pendente', 'aprovar'):
             motivo = _verificar_fila(config, uid, dados.get('codigo'), estado == 'aprovar')
             if motivo:
                 audit.registar('telegram.falha', detalhes={'motivo': motivo})
                 return jsonify(success=False, estado=motivo), 503
-            estado, segundos = telegram_vinculo.consultar(uid, segredo)
+            estado, segundos = telegram_vinculo.consultar(
+                uid, segredo, versao=versao, codigo=dados.get('codigo'), config=config)
         if redirecionar and link:
             response = redirect(link, 303)
         else:
+            atual = db.session.get(TelegramVinculo, uid) if segundos else None
             response = jsonify(success=estado not in ('sessao', 'conflito'), estado=estado,
                                vinculado=estado == 'vinculado', segundos=segundos, link=link, qr=_qr(link),
-                               verificar_fila=bool(link and modo == 'fila'))
+                               verificar_fila=bool(atual and atual.modo == 'fila'),
+                               versao=telegram_vinculo.referencia(atual),
+                               reenviar_em=telegram_vinculo.aguardar(atual),
+                               falha_envio=bool(atual and atual.falha_envio))
             response.status_code = {'sessao': 403, 'conflito': 409}.get(estado, 200)
         response.headers['Cache-Control'] = 'no-store'
         return response

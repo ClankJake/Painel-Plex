@@ -598,3 +598,51 @@ def test_falha_de_persistencia_nao_confirma(config_bot, resgate, monkeypatch):
         assert tv.confirmar(config_bot, codigo, '44') == ('falha', None)
     assert not UserProfile.query.one().telegram_user
     assert TelegramVinculo.query.one().desafio
+
+
+def test_aprovacao_sem_entrega_e_reenvio(client, resgate, monkeypatch, db_session):
+    from app.services import telegram_vinculo as tv
+    inicio = resgate(telegram_id='44')
+    codigo = inicio.split('vincular_')[1]
+    chamadas = []
+    monkeypatch.setattr(tv, 'procurar_chat', lambda *args: tv.Resultado(chat_id='44'))
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *a, **kw: chamadas.append(kw))
+    status = client.post(CLAIM + '/status', json={'acao': 'verificar', 'codigo': codigo}).json
+    assert status['estado'] == 'aprovar' and status['falha_envio']
+    assert status['verificar_fila'] and not status['link'] and codigo not in str(status)
+    v = TelegramVinculo.query.one()
+    validade, anterior = v.validade, v.aprovacao
+    pedido = dict(acao='reenviar', versao=status['versao'])
+    client.post(CLAIM, json=pedido)
+    assert len(chamadas) == 1
+    v.enviada_em -= timedelta(seconds=61)
+    db_session.commit()
+    for _ in range(2):
+        assert client.post(CLAIM, json=pedido).json['estado'] == 'aprovar'
+    assert len(chamadas) == 2 and v.aprovacao != anterior and v.validade == validade
+
+
+@pytest.mark.parametrize('url,estado', [('https://externo.example/privado', 'Webhook externo'),
+                                         ('', 'Fila congestionada'),
+                                         ('https://painel.example/api/telegram/webhook', 'Conectado')])
+def test_diagnostico_administrativo(client, config_bot, monkeypatch, url, estado):
+    from app.extensions import limiter
+    limiter.reset()
+    chamadas = []
+
+    def api(cfg, metodo, **dados):
+        chamadas.append(metodo)
+        return dict(username='TesteBot', url=url, pending_update_count=100, allowed_updates=['message'],
+                    last_error_message='segredo: ' + cfg['TELEGRAM_BOT_TOKEN'])
+
+    monkeypatch.setattr('app.blueprints.telegram._api', api)
+    caminho = '/api/telegram/diagnostico'
+    entrar(client, '22')
+    assert client.post(caminho).status_code != 200 and not chamadas
+    entrar(client, '1', 'admin')
+    client.get('/settings')
+    assert not chamadas
+    resultado = client.post(caminho)
+    assert chamadas == ['getMe', 'getWebhookInfo'] and resultado.json['bot'] == estado
+    assert resultado.json['reconectar'] == (estado == 'Conectado')
+    assert 'https://' not in resultado.text and config_bot['TELEGRAM_BOT_TOKEN'] not in resultado.text

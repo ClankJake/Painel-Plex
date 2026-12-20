@@ -119,6 +119,15 @@ def teste(config, chat, confirmar):
     return mensagem(config, 'convite'), link('Ativar meu teste', endereco(config, 'main.claim_invite_page', code=code))
 
 
+def pedido_de_aprovacao(config, dados):
+    dado, codigo, minutos = dados
+    nome = dado[:2] + '…' + (dado[-2:] if len(dado) > 5 else '')
+    texto = mensagem(config, 'confirmar', usuario=nome)
+    if nome not in texto:
+        texto = f'{nome} · {texto}'[:4096]
+    return texto, {'keyboard': [['/confirmar_' + codigo]], 'one_time_keyboard': True, 'resize_keyboard': True}
+
+
 def processar_vinculo(config, chat, texto):
     match = re.fullmatch(r'(/start vincular_|/confirmar_)([A-Za-z0-9_-]{32})', texto)
     if not match:
@@ -127,12 +136,7 @@ def processar_vinculo(config, chat, texto):
     estado, dado = telegram_vinculo.confirmar(config, codigo, chat, match[1] == '/confirmar_')
     botoes = BOTOES if config.get('AUTO_BOT_ENABLED') else {'remove_keyboard': True}
     if estado == 'aprovar':
-        nome = dado[:2] + '…' + (dado[-2:] if len(dado) > 5 else '')
-        texto = mensagem(config, 'confirmar', usuario=nome)
-        if nome not in texto:
-            texto = f'{nome} · {texto}'[:4096]
-        return (texto,
-                {'keyboard': [['/confirmar_' + codigo]], 'one_time_keyboard': True, 'resize_keyboard': True})
+        return pedido_de_aprovacao(config, dado)
     if estado == 'repetido':
         return '', None
     if estado == 'falha':

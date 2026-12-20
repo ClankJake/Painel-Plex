@@ -627,6 +627,8 @@ async function registarEResgatar(evento) {
 }
 
 async function validateInvite() {
+    const retomada = document.querySelector('#main-container [data-telegram]');
+    if (retomada) return iniciarTelegram(retomada);
     try {
         const response = await fetch(urls.validateInvite);
         const data = await response.json();
