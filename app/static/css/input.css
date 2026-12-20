@@ -467,13 +467,10 @@
         }
     }
 
-    /* Um campo condicional mantém hidden e o fluxo de validação originais.
-       Só há movimento enquanto o controle responsável tem foco. */
+    /* A interação ativa a transição apenas no campo alterado. */
     @media (prefers-reduced-motion: no-preference) {
         @supports (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
-            #settingsForm:has(#EFI_USE_MTLS:focus) #efi-hmac-section,
-            #settingsForm:has(#WHATSAPP_PROVIDER:focus) :is(#whatsapp-custom-payload-wrapper, #whatsapp-auto-campos),
-            #settingsForm:has(#REFERRAL_REWARD_TYPE:focus) [data-modalidade-indicacao] {
+            #settingsForm [data-disclosure-animating] {
                 interpolate-size: allow-keywords;
                 overflow: clip;
                 transition: height var(--expand-duration) var(--expand-easing),

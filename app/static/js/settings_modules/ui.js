@@ -1,3 +1,4 @@
+import { conditional } from './conditional.js';
 import { initAchievements } from './achievements.js';
 /**
  * Módulo de UI (Interface do Utilizador)
@@ -373,12 +374,7 @@ export async function clearLogs() {
 
 export function toggleHmacSection() {
     if (dom.efiUseMtlsCheckbox && dom.efiHmacSection) {
-        // Usa transição suave se a classe transition estiver no container
-        if(dom.efiUseMtlsCheckbox.checked) {
-            dom.efiHmacSection.classList.add('hidden');
-        } else {
-            dom.efiHmacSection.classList.remove('hidden');
-        }
+        conditional(dom.efiUseMtlsCheckbox, dom.efiHmacSection, !dom.efiUseMtlsCheckbox.checked);
     }
 }
 

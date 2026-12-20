@@ -1,3 +1,4 @@
+import { conditional } from './conditional.js';
 /**
  * Módulo de Handlers (Manipuladores de Eventos)
  * Contém a lógica que é executada em resposta às interações do utilizador na página de configurações.
@@ -111,10 +112,10 @@ function initMessageSubtabs() {
  * nos restantes o formato do corpo é fixo e definido pela própria API.
  */
 function syncWhatsappProviderFields() {
-    const provider = document.getElementById('WHATSAPP_PROVIDER')?.value;
-    const wrapper = document.getElementById('whatsapp-custom-payload-wrapper');
-    if (wrapper) wrapper.classList.toggle('hidden', provider !== 'custom');
-    document.getElementById('whatsapp-auto-campos')?.classList.toggle('hidden', provider === 'custom');
+    const control = document.getElementById('WHATSAPP_PROVIDER');
+    const provider = control?.value;
+    conditional(control, document.getElementById('whatsapp-custom-payload-wrapper'), provider === 'custom');
+    conditional(control, document.getElementById('whatsapp-auto-campos'), provider !== 'custom');
     for (const dica of document.querySelectorAll('[data-provedor-auto]')) {
         dica.classList.toggle('hidden', dica.dataset.provedorAuto !== provider);
     }

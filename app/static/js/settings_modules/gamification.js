@@ -1,3 +1,4 @@
+import { conditional } from './conditional.js';
 // app/static/js/settings_modules/gamification.js
 //
 // Lógica exclusiva da aba "Gamificação": alternância entre as sub-abas
@@ -19,7 +20,7 @@ export function atualizarCamposDeRecompensa() {
     const tipo = document.getElementById('REFERRAL_REWARD_TYPE');
     if (!tipo) return;
     for (const grupo of document.querySelectorAll('[data-modalidade-indicacao]')) {
-        grupo.hidden = grupo.dataset.modalidadeIndicacao !== tipo.value;
+        conditional(tipo, grupo, grupo.dataset.modalidadeIndicacao === tipo.value, true);
         grupo.querySelector('input').disabled = grupo.hidden;
     }
 }
