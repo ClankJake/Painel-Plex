@@ -10,7 +10,7 @@ from flask_babel import gettext as _
 from flask_login import login_required
 
 from ...config import load_or_create_config
-from ...extensions import media_server, limiter, data_manager, notifier_manager
+from ...extensions import db, media_server, limiter, data_manager, notifier_manager
 from ..auth import admin_required
 from .decorators import validate_json, chave_de_api_necessaria
 from .schemas import ContactosDoResgateSchema, CreateInviteSchema, CreateInviteBotSchema
@@ -189,6 +189,7 @@ def create_invite_route(validated_data):
         overseerr_access=data.get('overseerr_access', False),
         custom_code=data.get('custom_code'),
         max_uses=data.get('max_uses', 1),
+        origem_convite='admin' if data.get('telegram_id') else 'publico',
         telegram_id=data.get('telegram_id'),
         note=data.get('note'),
         discord_id=data.get('discord_id'),
@@ -249,6 +250,7 @@ def create_invite_for_bot(validated_data):
         overseerr_access=data.get('overseerr_access', False),
         custom_code=data.get('custom_code'),
         max_uses=data.get('max_uses', 1),
+        origem_convite='api',
         telegram_id=data.get('telegram_id'),
         note=data.get('note'),
         discord_id=data.get('discord_id'),
@@ -258,7 +260,7 @@ def create_invite_for_bot(validated_data):
         result['invite_url'] = endereco_publico('main.claim_invite_page', code=result['code'])
         result['telegram_id'] = data.get('telegram_id')
         result['discord_id'] = data.get('discord_id')
-        logger.info(f"Convite '{mask_code(result['code'])}' criado via API para o Telegram ID {data.get('telegram_id')}.")
+        logger.info(f"Convite '{mask_code(result['code'])}' criado via API.")
         # Sem sessão, o ator fica vazio e o que identifica quem agiu é o
         # ENDEREÇO — que é a verdade sobre um convite criado por uma máquina.
         audit.registar('convite.criar', alvo_tipo='convite', alvo_id=result['code'],
@@ -566,14 +568,15 @@ def claim_invite_route():
     # convite". É a mesma decisão do `_dar_acesso_aos_pedidos` e do aviso ao
     # administrador, logo acima.
     try:
-        _preparar_recolha_de_contactos(resultado, whatsapp_vinculado)
-    except Exception as e:
-        logger.warning(f"Não foi possível preparar a recolha de contactos: {e}")
+        _preparar_recolha_de_contactos(resultado, whatsapp_vinculado, data.get("code"))
+    except Exception:
+        db.session.rollback()
+        logger.warning("Não foi possível preparar os contatos.")
 
     return jsonify(resultado)
 
 
-def _preparar_recolha_de_contactos(resultado, whatsapp_vinculado=False):
+def _preparar_recolha_de_contactos(resultado, whatsapp_vinculado=False, convite=None):
     """Diz à página que contactos pedir, e marca a sessão para os aceitar.
 
     ⚠️ Corre para TODO resgate, e não só para os de teste.
@@ -604,7 +607,10 @@ def _preparar_recolha_de_contactos(resultado, whatsapp_vinculado=False):
     if whatsapp_vinculado and 'whatsapp' in user_data['contact_channels']:
         user_data['contact_channels'].remove('whatsapp')
     if 'telegram' in user_data['contact_channels']:
-        user_data['telegram_link'] = telegram_vinculo.link_de_vinculo(config, codigo)
+        dados = data_manager.get_invitation(convite, incluir_apagados=True) if convite else None
+        if dados:
+            user_data['telegram_estado'] = telegram_vinculo.autorizar_resgate(
+                str(user_data['media_user_id']), codigo, dados)
 
 
 # ==========================================
@@ -636,10 +642,10 @@ def _marcar_resgate_na_sessao(media_user_id, whatsapp_vinculado=False):
     if not media_user_id:
         return None
 
-    codigo = secrets.token_urlsafe(9)
+    codigo = secrets.token_urlsafe(32)
     session[CHAVE_DO_RESGATE] = {
         'media_user_id': str(media_user_id),
-        'codigo_telegram': codigo,
+        'autorizacao_telegram': codigo,
         'whatsapp_vinculado': whatsapp_vinculado,
         'em': datetime.now(timezone.utc).isoformat(),
     }
@@ -658,7 +664,7 @@ def _resgate_da_sessao():
     except (ValueError, TypeError):
         return None
 
-    if datetime.now(timezone.utc) - quando > VALIDADE_DO_RESGATE:
+    if not quando.tzinfo or not timedelta(0) <= datetime.now(timezone.utc) - quando <= VALIDADE_DO_RESGATE:
         # ⚠️ Passado o prazo a marca sai do cookie: deixá-la lá seria uma chave
         # de escrita a envelhecer num navegador partilhado. Quem chegar tarde
         # preenche os contactos na "Minha Conta", que pede a sessão a sério.
@@ -712,6 +718,8 @@ def guardar_contactos_do_resgate(validated_data):
         }), 403
 
     dados = validated_data.dict() if hasattr(validated_data, 'dict') else validated_data.model_dump()
+    # Nunca aceitar o destinatário do Telegram digitado numa página pública.
+    dados.pop('telegram', None)
     if marca.get('whatsapp_vinculado'):
         dados.pop('whatsapp', None)
 
@@ -733,55 +741,8 @@ def guardar_contactos_do_resgate(validated_data):
 @invites_api_bp.route('/claim/telegram', methods=['POST'])
 @limiter.limit("20 per minute", override_defaults=False)
 def vincular_telegram_do_resgate():
-    """Procura o `/start <codigo>` que a pessoa acabou de mandar ao bot.
-
-    ⚠️ Devolve 200 com `vinculado: false` enquanto não encontra: "ainda não
-    chegou" não é um erro do pedido, e a página precisa de distinguir isso de
-    "não dá" para dizer a coisa certa a quem está à espera.
-    """
+    from ..telegram import operacao
     marca = _resgate_da_sessao()
-    if not marca:
-        return jsonify({
-            "success": False,
-            "message": _("Esta página expirou. Entre na sua conta para preencher os contatos."),
-        }), 403
-
-    config = load_or_create_config()
-    procura = telegram_vinculo.procurar_chat(config, marca.get('codigo_telegram'))
-
-    if procura.motivo:
-        return jsonify({"success": False, "message": _mensagem_do_motivo(procura.motivo)}), 503
-
-    if not procura.chat_id:
-        return jsonify({
-            "success": True, "vinculado": False,
-            "message": _("Ainda não recebemos nada. Toque em Começar no bot e tente de novo."),
-        })
-
-    if config.get('AUTO_BOT_ENABLED'):
-        from ...services.telegram_autoatendimento import vincular_chat_confirmado
-        resultado = vincular_chat_confirmado(marca['media_user_id'], procura.chat_id)
-        if resultado == 'conflito':
-            return _conflito_de_contacto('Telegram')
-        if resultado != 'vinculado':
-            return jsonify(success=False, message=_("O vínculo expirou. Acesse Minha conta.")), 409
-    else:
-        resultado = guardar_contactos(
-            data_manager, marca['media_user_id'], {'telegram': procura.chat_id}, config)
-        if resultado.conflito:
-            return _conflito_de_contacto(resultado.conflito)
-
-    # A confirmação é a prova de que o canal funciona mesmo: se o envio falhar,
-    # o vínculo continua gravado (o id está certo) mas fica no log porquê.
-    try:
-        notifier_manager._send_telegram_notification(
-            _("✅ Pronto! Você vai receber os avisos do seu acesso por aqui."),
-            procura.chat_id, request_id='vinculo', config=config,
-        )
-    except Exception as e:
-        logger.warning(f"Telegram vinculado, mas a confirmação não foi entregue: {e}")
-
-    return jsonify({
-        "success": True, "vinculado": True,
-        "message": _("Telegram vinculado!"),
-    })
+    if not marca or not marca.get('autorizacao_telegram'):
+        return jsonify(success=False, estado='sessao', message=_("Esta página expirou. Acesse Minha conta.")), 403
+    return operacao(marca['media_user_id'], marca['autorizacao_telegram'])

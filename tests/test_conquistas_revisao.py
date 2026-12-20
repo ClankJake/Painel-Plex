@@ -395,7 +395,7 @@ def test_migracao_p3_preserva_bloqueios_e_extrato(tmp_path):
             assert snapshot() == before
             assert conn.execute('SELECT * FROM achievement_blocks').fetchall() == [('2', BRONZE)]
             assert conn.execute('SELECT evidence,archived FROM achievement_plays').fetchall() == [('{"start":1000}',0)]
-            assert conn.execute('SELECT version_num FROM alembic_version').fetchall() == [('af51bcde6720',)]
+            assert conn.execute('SELECT version_num FROM alembic_version').fetchall() == [('ef54c3aa31bf',)]
             assert conn.execute('PRAGMA integrity_check').fetchone() == ('ok',)
             assert not conn.execute('PRAGMA foreign_key_check').fetchall()
 

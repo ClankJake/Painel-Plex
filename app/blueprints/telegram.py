@@ -1,10 +1,8 @@
 """Rotas para o bot de autoatendimento."""
-import hashlib
 import hmac
 import logging
 import re
-import secrets
-from datetime import timedelta
+from sqlalchemy.exc import SQLAlchemyError
 
 import requests
 from flask import Blueprint, abort, flash, jsonify, redirect, request, url_for
@@ -14,8 +12,7 @@ from .auth import admin_required
 from ..config import load_or_create_config
 from ..extensions import db, limiter
 from ..services import telegram_vinculo
-from ..models import TelegramVinculo, UserProfile, agora_utc
-from ..services.telegram_autoatendimento import endereco, mensagem, responder, segredo
+from ..services.telegram_autoatendimento import endereco, processar_vinculo, responder, segredo
 
 logger = logging.getLogger(__name__)
 telegram_bp = Blueprint('telegram', __name__)
@@ -53,34 +50,56 @@ def conectar():
 
 @telegram_bp.post('/vincular')
 @login_required
+@limiter.limit("10 per minute", override_defaults=False)
 def vincular():
+    return operacao(current_user.id, redirecionar=not request.is_json)
+
+
+def verificar_origem():
+    if request.headers.get('Sec-Fetch-Site') in ('cross-site', 'same-site'):
+        abort(403)
+    if request.origin and request.origin.rstrip('/') != request.host_url.rstrip('/'):
+        abort(403)
+
+
+def operacao(uid, segredo=None, redirecionar=False):
+    verificar_origem()
     config = load_or_create_config()
-    if not config.get('AUTO_BOT_ENABLED') or not db.session.get(UserProfile, current_user.id):
-        abort(404)
-    bot = _api(config, 'getMe')
-    if not bot or not re.fullmatch(r'[A-Za-z0-9_]+', bot.get('username', '')):
-        flash('Telegram indisponível. Tente novamente em alguns minutos.', 'error')
-        return redirect(url_for('main.account_page'), 303)
-    chave = secrets.token_urlsafe(24)
-    vinculo = db.session.get(TelegramVinculo, current_user.id)
-    if not vinculo:
-        vinculo = TelegramVinculo(media_user_id=current_user.id)
-        db.session.add(vinculo)
-    vinculo.desafio = hashlib.sha256(chave.encode()).hexdigest()
-    vinculo.validade = agora_utc() + timedelta(minutes=10)
-    db.session.commit()
-    logger.info("Telegram: vínculo iniciado em Minha conta; aguardando confirmação no bot.")
-    response = redirect(f"https://t.me/{bot['username']}?start=vincular_{chave}", 303)
-    response.headers['Cache-Control'] = 'no-store'
-    return response
+    if not config.get('TELEGRAM_ENABLED') or not config.get('TELEGRAM_BOT_TOKEN'):
+        return jsonify(success=False, estado='indisponivel'), 503
+    dados = request.get_json(silent=True) or {}
+    if not isinstance(dados, dict):
+        abort(400)
+    acao = 'gerar' if redirecionar else dados.get('acao', 'status')
+    try:
+        estado, segundos = telegram_vinculo.consultar(uid, segredo, acao == 'cancelar')
+        link = None
+        if acao == 'gerar' and estado not in ('vinculado', 'sessao'):
+            bot = _api(config, 'getMe')
+            if not bot or not re.fullmatch(r'[A-Za-z0-9_]+', bot.get('username', '')):
+                return jsonify(success=False, estado='indisponivel'), 503
+            estado, codigo = telegram_vinculo.solicitar(config, uid, segredo)
+            if codigo:
+                link = f"https://t.me/{bot['username']}?start=vincular_{codigo}"
+                segundos = 900
+        if redirecionar and link:
+            response = redirect(link, 303)
+        else:
+            response = jsonify(success=estado not in ('sessao', 'conflito'), estado=estado,
+                               vinculado=estado == 'vinculado', segundos=segundos, link=link)
+            response.status_code = {'sessao': 403, 'conflito': 409}.get(estado, 200)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify(success=False, estado='indisponivel'), 503
 
 
 @telegram_bp.post('/desvincular')
 @login_required
 def desvincular():
-    TelegramVinculo.query.filter_by(media_user_id=current_user.id).delete()
-    UserProfile.query.filter_by(media_user_id=current_user.id).update({'telegram_user': None})
-    db.session.commit()
+    verificar_origem()
+    telegram_vinculo.desvincular(current_user.id)
     logger.info("Telegram: vínculo removido em Minha conta.")
     flash('Vínculo de autoatendimento removido.', 'success')
     return redirect(url_for('main.account_page'), 303)
@@ -100,14 +119,20 @@ def receber():
     msg = update.get('message') if isinstance(update, dict) else None
     if not isinstance(msg, dict):
         return '', 204
-    chat = msg.get('chat', {})
+    chat = msg.get('chat')
+    if not isinstance(chat, dict) or not isinstance(msg.get('from'), dict):
+        return '', 204
     texto = msg.get('text')
-    if (chat.get('type') != 'private' or not isinstance(chat.get('id'), int)
+    if (chat.get('type') != 'private' or type(chat.get('id')) is not int
+            or msg['from'].get('is_bot') or type(msg['from'].get('id')) is not int
             or chat['id'] <= 0 or chat['id'] != msg.get('from', {}).get('id') or not isinstance(texto, str)):
         return '', 204
-    if telegram_vinculo.receber_inicio(config, texto.strip(), chat['id']):
-        logger.info("Telegram: início do vínculo recebido; aguardando confirmação na página do convite.")
-        return jsonify(method='sendMessage', chat_id=chat['id'], text=mensagem(config, 'confirmar'))
+    vinculo = processar_vinculo(config, str(chat['id']), texto.strip())
+    if vinculo:
+        resposta, botoes = vinculo
+        if not resposta:
+            return '', 204
+        return jsonify(method='sendMessage', chat_id=chat['id'], text=resposta, reply_markup=botoes)
     if not config.get('AUTO_BOT_ENABLED'):
         return '', 204
     logger.debug("Telegram: mensagem privada recebida pelo webhook.")

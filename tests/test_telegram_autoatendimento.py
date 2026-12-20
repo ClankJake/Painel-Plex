@@ -155,15 +155,46 @@ def test_registro_do_webhook_e_token_mascarado(config_bot, client, monkeypatch):
     assert client.post('/api/system/settings', json={'TELEGRAM_BOT_TOKEN': '  ' + config_bot['TELEGRAM_BOT_TOKEN'] + '  '}).status_code == 200
 
 
+CLAIM = '/api/invites/claim/telegram'
+
+
+@pytest.fixture()
+def resgate(client, config_bot, db_session, monkeypatch):
+    from datetime import datetime, timezone
+    from app.services import telegram_vinculo as tv
+
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *args, **kw: {'username': 'TesteBot'})
+
+    def preparar(**convite):
+        db_session.add(UserProfile(media_user_id='22', username='assinante'))
+        db_session.commit()
+        tv.autorizar_resgate('22', 'autorizacao', convite)
+        with client.session_transaction() as sessao:
+            sessao['resgate_recente'] = {
+                'media_user_id': '22', 'autorizacao_telegram': 'autorizacao',
+                'em': datetime.now(timezone.utc).isoformat(),
+            }
+        return gerar(client)
+    return preparar
+
+
+def gerar(client):
+    resposta = client.post(CLAIM, json={'acao': 'gerar'})
+    assert resposta.json['segundos'] == 900
+    return '/start ' + resposta.json['link'].split('?start=')[1]
+
+
 @pytest.mark.parametrize('auto_ativo', [True, False])
-def test_resgate_recebe_start_pelo_webhook(config_bot, config_file, enviar, monkeypatch, auto_ativo):
-    from app.services import telegram_vinculo
-    config = config_file(TELEGRAM_ENABLED=True, AUTO_BOT_ENABLED=auto_ativo)
-    monkeypatch.setattr(telegram_vinculo, 'nome_do_bot', lambda cfg: 'TesteBot')
-    codigo = 'abc123def456'
-    assert telegram_vinculo.link_de_vinculo(config, codigo).endswith(codigo)
-    assert enviar('/start ' + codigo).json['text'].startswith('Volte ao painel')
-    assert telegram_vinculo.procurar_chat(config, codigo).chat_id == '44'
+def test_resgate_recebe_start_pelo_webhook(config_bot, config_file, enviar, client, resgate, auto_ativo):
+    config_file(TELEGRAM_ENABLED=True, AUTO_BOT_ENABLED=auto_ativo)
+    inicio = resgate()
+    assert 'Conta vinculada' in enviar(inicio).json['text']
+    assert client.post(CLAIM).json['vinculado']
+    assert enviar(inicio).status_code == 204
+    if not auto_ativo:
+        assert enviar('/conta').status_code == 204
+        config_file(AUTO_BOT_ENABLED=True)
+    assert 'assinante' in enviar('/conta').json['text']
 
 
 @pytest.mark.parametrize('principal,esperado', [('principal', 'principal'), ('', 'anterior')])
@@ -175,22 +206,69 @@ def test_migracao_do_token_antigo(config_file, principal, esperado):
     assert 'AUTO_BOT_TOKEN' not in atualizado
 
 
-def test_convite_confirmado_atualiza_o_perfil_e_o_autoatendimento(client, config_bot, db_session, monkeypatch):
-    from datetime import datetime, timezone
-    from app.services import telegram_vinculo
+@pytest.mark.parametrize('origem', ['autoatendimento', 'api', 'admin'])
+def test_convite_confirmado_atualiza_o_perfil_e_o_autoatendimento(client, enviar, resgate, origem):
+    inicio = resgate(origem_convite=origem, telegram_id='44',
+                     origem_autoatendimento='telegram:44' if origem == 'autoatendimento' else None)
+    assert 'outra conta' in enviar(inicio, chat=45).json['text']
+    resposta = enviar(inicio).json
+    assert 'assinante' not in resposta['text']
+    assert not client.post(CLAIM).json['vinculado']
+    confirmar = resposta['reply_markup']['keyboard'][0][0]
+    assert 'outra conta' in enviar(confirmar, chat=45).json['text']
+    assert 'Conta vinculada' in enviar(confirmar).json['text']
+    assert client.post(CLAIM).json['vinculado']
+    assert UserProfile.query.one().telegram_user == TelegramVinculo.query.one().chat_id == '44'
+    assert url(enviar('/renovar')).startswith('https://painel.example/pay/')
 
-    perfil = UserProfile(media_user_id='22', username='assinante')
-    db_session.add(perfil)
+
+def test_revogacao_e_reciclagem(client, enviar, resgate, data_manager):
+    antigo = resgate()
+    novo = gerar(client)
+    assert 'expirado' in enviar(antigo).json['text']
+    assert 'Conta vinculada' in enviar(novo).json['text']
+    data_manager.set_user_profile('22', {'telegram_user': '45'})
+    assert url(enviar('/conta')).endswith('/account')
+    assert url(enviar('/conta', chat=45)).endswith('/account')
+    assert client.post(CLAIM, json={'acao': 'gerar'}).status_code == 403
+    data_manager.delete_user_profile('22')
+    assert client.post(CLAIM).status_code == 403
+    data_manager.set_user_profile('22', {'username': 'nova'})
+    assert client.post(CLAIM).status_code == 403
+
+
+def test_duas_confirmacoes(app, config_bot, resgate):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services import telegram_vinculo as tv
+    codigo = resgate().split('vincular_')[1]
+    barreira = Barrier(2)
+
+    def executar(chat):
+        with app.app_context():
+            barreira.wait(timeout=5)
+            return tv.confirmar(config_bot, codigo, chat)[0]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        resultados = list(executor.map(executar, ['44', '45']))
+    assert resultados.count('vinculado') == 1
+    assert UserProfile.query.one().telegram_user == TelegramVinculo.query.one().chat_id
+
+
+def test_rollback_e_conflito(db_session, resgate, enviar, monkeypatch):
+    from sqlalchemy.exc import SQLAlchemyError
+    inicio = resgate()
+    with monkeypatch.context() as m:
+        def falhar():
+            raise SQLAlchemyError('segredo')
+        m.setattr(db_session, 'commit', falhar)
+        assert 'Não foi possível' in enviar(inicio).json['text']
+    assert not UserProfile.query.one().telegram_user
+    assert not TelegramVinculo.query.one().chat_id
+    db_session.add(UserProfile(media_user_id='33', username='outra', telegram_user='44'))
     db_session.commit()
-    with client.session_transaction() as sessao:
-        sessao['resgate_recente'] = {
-            'media_user_id': '22', 'codigo_telegram': 'desafio',
-            'em': datetime.now(timezone.utc).isoformat(),
-        }
-    monkeypatch.setattr(telegram_vinculo, 'procurar_chat', lambda *_: telegram_vinculo.Resultado(chat_id='44'))
-    monkeypatch.setattr('app.blueprints.api.invites.notifier_manager._send_telegram_notification', lambda *a, **kw: None)
-    assert client.post('/api/invites/claim/telegram').json['vinculado']
-    assert perfil.telegram_user == TelegramVinculo.query.one().chat_id == '44'
+    assert 'outra conta' in enviar(inicio).json['text']
+    assert not TelegramVinculo.query.one().chat_id
 
 
 def test_bibliotecas_para_o_teste(client, config_bot, monkeypatch):

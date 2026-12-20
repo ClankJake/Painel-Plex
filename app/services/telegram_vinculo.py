@@ -1,36 +1,12 @@
-# app/services/telegram_vinculo.py
+"""Identidade do Telegram. Somente o banco autoriza e consome desafios."""
+import secrets
+from datetime import timedelta
 
-"""Vincular o Telegram de quem acabou de resgatar um convite.
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-⚠️ **O Telegram é o único canal que um formulário digitado não resolve**, e por
-duas razões independentes:
-
-1. o painel manda `chat_id = telegram_id or telegram_user` direto para a API
-   (`_prepare_and_send`), e um `@username` **não endereça uma conversa
-   privada** — só um canal. O que serve ali é o id NUMÉRICO do chat, que a
-   pessoa não conhece e não tem como descobrir;
-2. mesmo com o id certo, **um bot não pode iniciar uma conversa**. Enquanto a
-   pessoa não abrir o bot e tocar em "Começar", qualquer envio devolve 403.
-
-Por isso o `telegram_id` dos convites vem sempre de um bot que JÁ falou com ela.
-O WhatsApp e o Discord não têm nada disto — um número vira
-`{phone}@s.whatsapp.net`, e o Discord publica no canal do webhook mencionando o
-id —, e é por isso que só este canal tem um módulo.
-
-**O que se faz aqui**: a página mostra um link `t.me/<bot>?start=<codigo>`. A
-pessoa toca, o Telegram abre o bot, ela toca em "Começar" — e isso resolve o
-ponto 2 — e o Telegram entrega ao bot uma mensagem `/start <codigo>`. O painel
-vai buscá-la e fica com o `chat.id`, que resolve o ponto 1.
-
-🛡️ **E vai buscá-la SEM OFFSET, de propósito.** `getUpdates` só descarta o que
-já foi lido quando é chamado com um offset maior; sem ele, devolve o que está
-pendente e **não confirma nada**. Isso é o que permite o painel ler sem roubar
-as atualizações de um bot que o administrador já tenha a correr no mesmo token
-— e este painel até tem uma API de convites para bots, por isso esse caso não é
-hipotético. Se houver um webhook registado, o Telegram recusa com 409 e o
-painel DIZ isso, em vez de tentar tomar o lugar dele.
-"""
-
+from ..extensions import db
+from ..models import TelegramVinculo, UserProfile, agora_utc
+from . import audit
 import hashlib
 import re
 import logging
@@ -109,31 +85,11 @@ def nome_do_bot(config):
     return nome
 
 
-def _chave(config, codigo):
-    token = config.get('TELEGRAM_BOT_TOKEN', '')
-    return 'telegram-resgate:' + hashlib.sha256(f'{token}:{codigo}'.encode()).hexdigest()
-
-
-def receber_inicio(config, texto, chat_id):
-    from ..extensions import cache
-    match = re.fullmatch(r'/start ([A-Za-z0-9_-]{12})', texto)
-    if not match:
-        return False
-    chave = _chave(config, match[1])
-    if not cache.get(chave):
-        return False
-    cache.add(chave + ':chat', str(chat_id), timeout=7200)
-    return True
-
-
 def link_de_vinculo(config, codigo):
     """`https://t.me/<bot>?start=<codigo>`, ou None se não houver bot."""
     nome = nome_do_bot(config)
     if not nome or not codigo:
         return None
-    if config.get('TELEGRAM_BOT_TOKEN'):
-        from ..extensions import cache
-        cache.set(_chave(config, codigo), True, timeout=7200)
     return f"https://t.me/{nome}?start={codigo}"
 
 
@@ -146,12 +102,6 @@ def procurar_chat(config, codigo):
         return Resultado(motivo=SEM_TELEGRAM)
     if not codigo:
         return Resultado()
-
-    if config.get('TELEGRAM_BOT_TOKEN'):
-        from ..extensions import cache
-        confirmado = cache.get(_chave(config, codigo) + ':chat')
-        if confirmado:
-            return Resultado(chat_id=confirmado)
 
     try:
         # ⚠️ Sem `offset` (não confirma nada, ver o cabeçalho) e sem espera
@@ -196,3 +146,189 @@ def procurar_chat(config, codigo):
 
     # Nem chat nem motivo: "ainda não chegou".
     return Resultado()
+
+
+VALIDADE = timedelta(minutes=15)
+
+
+def _hash(valor):
+    return hashlib.sha256(valor.encode()).hexdigest()
+
+
+def _digest(config, codigo):
+    return _hash(config['TELEGRAM_BOT_TOKEN'] + ':' + codigo)
+
+
+def revogar(uid):
+    """Participa da transação de edição/exclusão do perfil."""
+    TelegramVinculo.query.filter_by(media_user_id=uid).delete()
+
+
+def sincronizar_edicao(perfil, dados):
+    if (('telegram_user' in dados and (dados['telegram_user'] or '') != (perfil.telegram_user or ''))
+            or (dados.get('status') == 'inactive' and perfil.status != 'inactive')):
+        revogar(perfil.media_user_id)
+
+
+def desvincular(uid):
+    UserProfile.query.filter_by(media_user_id=uid).update({'telegram_user': None})
+    revogar(uid)
+    db.session.commit()
+    audit.registar('telegram.desvincular')
+
+
+def confirmado(perfil, vinculo):
+    return bool(perfil and vinculo and vinculo.chat_id and vinculo.chat_id == perfil.telegram_user)
+
+
+def situacao(perfil, vinculo):
+    if confirmado(perfil, vinculo):
+        return 'vinculado'
+    if vinculo and vinculo.desafio and vinculo.validade and vinculo.validade > agora_utc():
+        return 'pendente'
+    return 'notificacoes' if perfil and perfil.telegram_user else 'disponivel'
+
+
+def _bloquear(uid):
+    # SQLite: obter a trava de escrita antes de decidir se cria/substitui a linha.
+    TelegramVinculo.query.filter_by(media_user_id=uid).update(
+        {'estado': TelegramVinculo.estado}, synchronize_session=False)
+    db.session.expire_all()
+    return db.session.get(UserProfile, uid), db.session.get(TelegramVinculo, uid)
+
+
+def autorizar_resgate(uid, segredo, convite):
+    perfil, v = _bloquear(uid)
+    if not perfil:
+        db.session.rollback()
+        return 'sessao'
+    esperado = str(convite.get('telegram_id') or '').strip() or None
+    origem = convite.get('origem_autoatendimento') or ''
+    if origem.startswith('telegram:') and (not esperado or origem != 'telegram:' + esperado):
+        db.session.rollback()
+        return 'conflito'
+    if not v:
+        v = TelegramVinculo(media_user_id=uid)
+        db.session.add(v)
+    v.resgate = _hash(segredo)
+    v.esperado = esperado
+    v.desafio = v.validade = v.estado = None
+    estado = situacao(perfil, v)
+    db.session.commit()
+    return estado
+
+
+def autorizado(v, segredo):
+    return segredo is None or bool(v and v.resgate and secrets.compare_digest(v.resgate, _hash(segredo)))
+
+
+def solicitar(config, uid, segredo=None, modo=None):
+    perfil, v = _bloquear(uid)
+    if not perfil or not autorizado(v, segredo):
+        db.session.rollback()
+        return 'sessao', None
+    if v and v.chat_id:
+        estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
+        db.session.rollback()
+        return estado, None
+    if not v:
+        v = TelegramVinculo(media_user_id=uid)
+        db.session.add(v)
+    if segredo is None:
+        v.resgate = v.esperado = None
+    codigo = secrets.token_urlsafe(24)
+    v.desafio = _digest(config, codigo)
+    v.validade = agora_utc() + VALIDADE
+    v.estado = 'pendente'
+    v.modo = modo
+    db.session.commit()
+    audit.registar('telegram.solicitar')
+    return 'pendente', codigo
+
+
+def encerrar(v, estado, digest=None):
+    alterados = TelegramVinculo.query.filter_by(
+        media_user_id=v.media_user_id, desafio=digest or v.desafio, chat_id=None
+    ).update({'estado': estado, 'desafio': None, 'validade': None}, synchronize_session=False)
+    db.session.commit()
+    if alterados:
+        audit.registar('telegram.' + estado)
+    return bool(alterados)
+
+
+def consultar(uid, segredo=None, cancelar=False):
+    perfil = db.session.get(UserProfile, uid)
+    v = db.session.get(TelegramVinculo, uid)
+    if not perfil or not autorizado(v, segredo):
+        return 'sessao', 0
+    if v and v.desafio:
+        segundos = int((v.validade - agora_utc()).total_seconds()) if v.validade else 0
+        if cancelar or segundos <= 0:
+            estado = 'cancelado' if cancelar else 'expirado'
+            if encerrar(v, estado):
+                return estado, 0
+            db.session.expire_all()
+        else:
+            return v.estado or 'pendente', segundos
+    return (v.estado if v and v.estado in ('expirado', 'cancelado', 'conflito')
+            else situacao(perfil, v)), 0
+
+
+def confirmar(config, codigo, chat, aprovacao=False):
+    """Somente a transação vencedora pode devolver os dados para a mensagem."""
+    if not re.fullmatch(r'[1-9][0-9]{0,18}', chat):
+        return 'invalido', None
+    digest = _digest(config, codigo)
+    try:
+        v = TelegramVinculo.query.filter_by(desafio=digest).first()
+        if not v:
+            if TelegramVinculo.query.filter_by(chat_id=chat, consumido=digest).first():
+                return 'repetido', None
+            return 'expirado', None
+        if not v.validade or v.validade <= agora_utc():
+            encerrar(v, 'expirado')
+            return 'expirado', None
+        if v.esperado and v.esperado != chat:
+            return 'conflito', None
+        uid = v.media_user_id
+        consulta = TelegramVinculo.query.filter(
+            TelegramVinculo.media_user_id == uid, TelegramVinculo.desafio == digest,
+            TelegramVinculo.chat_id.is_(None), TelegramVinculo.validade > agora_utc())
+        if v.esperado and not aprovacao:
+            if not consulta.filter_by(estado='pendente').update({'estado': 'aprovar'}, synchronize_session=False):
+                db.session.rollback()
+                return 'repetido', None
+            perfil = db.session.get(UserProfile, uid)
+            nome = perfil.username if perfil else ''
+            db.session.commit()
+            return 'aprovar', nome
+        etapa = 'aprovar' if v.esperado else 'pendente'
+        if aprovacao != bool(v.esperado) or not consulta.filter_by(estado=etapa).update({
+            'chat_id': chat, 'desafio': None, 'validade': None, 'esperado': None,
+            'confirmado_em': agora_utc(), 'consumido': digest, 'estado': 'vinculado',
+        }, synchronize_session=False):
+            db.session.rollback()
+            return 'repetido', None
+        perfil = db.session.get(UserProfile, uid, populate_existing=True)
+        if not perfil:
+            db.session.rollback()
+            return 'expirado', None
+        if (perfil.telegram_user and perfil.telegram_user != chat) or UserProfile.query.filter(
+                UserProfile.telegram_user == chat, UserProfile.media_user_id != uid).first():
+            db.session.rollback()
+            encerrar(v, 'conflito', digest)
+            return 'conflito', None
+        perfil.telegram_user = chat
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        atual = TelegramVinculo.query.filter_by(desafio=digest).first()
+        if atual:
+            encerrar(atual, 'conflito', digest)
+        return 'conflito', None
+    except SQLAlchemyError:
+        db.session.rollback()
+        audit.registar('telegram.falha')
+        return 'falha', None
+    audit.registar('telegram.confirmar')
+    return 'vinculado', perfil

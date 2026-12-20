@@ -599,7 +599,7 @@ class TestEnvioTelegram:
         atualizacoes = []
 
         class GestorFalso:
-            def update_user_profile(self, media_user_id, dados):
+            def remover_telegram_bloqueado(self, media_user_id, dados):
                 atualizacoes.append((media_user_id, dados))
 
         from app import extensions
@@ -609,7 +609,7 @@ class TestEnvioTelegram:
         with pytest.raises(notifier_module.NotificationError):
             notifier._send_telegram_notification("Olá", "123", "req", media_user_id=7)
 
-        assert atualizacoes == [(7, {"telegram_id": None, "telegram_user": None})]
+        assert atualizacoes == [(7, '123')]
 
 
 class TestLimitesDoDiscord:

@@ -6,10 +6,10 @@ import re
 from urllib.parse import urlsplit
 
 from flask import current_app, url_for
-from sqlalchemy.exc import IntegrityError
+from . import telegram_vinculo
 
 from .. import extensions
-from ..models import TelegramVinculo, UserProfile, agora_utc
+from ..models import TelegramVinculo, UserProfile
 from . import convites_autoatendimento as convites
 from .resumo_da_conta import dados_da_conta
 
@@ -118,60 +118,25 @@ def teste(config, chat, confirmar):
     return mensagem(config, 'convite'), link('Ativar meu teste', endereco(config, 'main.claim_invite_page', code=code))
 
 
-def vincular_chat_confirmado(media_user_id, chat, desafio=None):
-    """Grava a prova do chat e o destinatário de notificações na mesma transação."""
-    session = extensions.db.session
-    dono = extensions.data_manager.get_user_profile_by_telegram(chat)
-    if dono and dono['media_user_id'] != media_user_id:
-        return 'conflito'
-    try:
-        if desafio:
-            consumido = TelegramVinculo.query.filter(
-                TelegramVinculo.media_user_id == media_user_id, TelegramVinculo.desafio == desafio,
-                TelegramVinculo.validade > agora_utc()
-            ).update({'chat_id': chat, 'desafio': None, 'validade': None}, synchronize_session=False)
-            if not consumido:
-                session.rollback()
-                return 'expirado'
-        else:
-            vinculo = session.get(TelegramVinculo, media_user_id)
-            if vinculo and vinculo.chat_id and vinculo.chat_id != chat:
-                return 'conflito'
-            if not vinculo:
-                vinculo = TelegramVinculo(media_user_id=media_user_id)
-                session.add(vinculo)
-            vinculo.chat_id = chat
-            vinculo.desafio = vinculo.validade = None
-        perfil = session.get(UserProfile, media_user_id)
-        if not perfil:
-            session.rollback()
-            return 'expirado'
-        perfil.telegram_user = chat
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        return 'conflito'
-    logger.info("Telegram: vínculo confirmado e contato salvo no perfil.")
-    return 'vinculado'
-
-
-def confirmar_vinculo(config, chave, chat):
-    digest = hashlib.sha256(chave.encode()).hexdigest()
-    desafio = TelegramVinculo.query.filter_by(desafio=digest).first()
-    if desafio:
-        resultado = vincular_chat_confirmado(desafio.media_user_id, chat, desafio=digest)
-        if resultado == 'vinculado':
-            return mensagem(config, 'vinculado'), BOTOES
-        if resultado == 'conflito':
-            logger.info("Telegram: vínculo recusado: chat já associado a outra conta.")
-            return mensagem(config, 'conflito'), BOTOES
-    logger.info("Telegram: pedido de vínculo recusado: link inválido ou expirado.")
-    return mensagem(config, 'expirado'), BOTOES
+def processar_vinculo(config, chat, texto):
+    match = re.fullmatch(r'(/start vincular_|/confirmar_)([A-Za-z0-9_-]{32})', texto)
+    if not match:
+        return None
+    codigo = match[2]
+    estado, dado = telegram_vinculo.confirmar(config, codigo, chat, match[1] == '/confirmar_')
+    botoes = BOTOES if config.get('AUTO_BOT_ENABLED') else {'remove_keyboard': True}
+    if estado == 'aprovar':
+        nome = dado[:2] + '…' + dado[-1:]
+        return (f'Você resgatou o convite da conta {nome}? Confirme somente se for sua.',
+                {'keyboard': [['/confirmar_' + codigo]], 'one_time_keyboard': True, 'resize_keyboard': True})
+    if estado == 'repetido':
+        return '', None
+    if estado == 'falha':
+        return 'Não foi possível confirmar agora. Tente novamente.', botoes
+    return mensagem(config, estado), botoes
 
 
 def responder(config, chat, texto):
-    if texto.startswith('/start vincular_'):
-        return confirmar_vinculo(config, texto.removeprefix('/start vincular_'), chat)
     comando = ACOES.get(texto, texto)
     if comando in ('/teste', 'Confirmar teste'):
         return teste(config, chat, comando == 'Confirmar teste')
@@ -183,7 +148,7 @@ def responder(config, chat, texto):
         return mensagem(config, 'menu'), BOTOES
     vinculo = TelegramVinculo.query.filter_by(chat_id=chat).first()
     perfil = extensions.db.session.get(UserProfile, vinculo.media_user_id) if vinculo else None
-    if not perfil:
+    if not telegram_vinculo.confirmado(perfil, vinculo):
         logger.info("Telegram: consulta de conta ou renovação requer vínculo com o painel.")
         return (mensagem(config, 'vincular'),
                 link('Abrir Minha conta', endereco(config, 'main.account_page')))

@@ -786,6 +786,14 @@ class DataManager:
         ).first()
         return self._row_to_dict(profile) if profile else None
 
+    @db_transaction
+    def remover_telegram_bloqueado(self, uid, chat):
+        # Uma resposta 403 atrasada não deve apagar o novo destinatário.
+        from .telegram_vinculo import revogar
+        if chat and UserProfile.query.filter_by(media_user_id=uid, telegram_user=str(chat)).update(
+                {'telegram_user': None}):
+            revogar(uid)
+
     def get_user_profile_by_telegram(self, telegram_id):
         """O nome antigo, que continua a ser chamado de vários sítios."""
         return self.get_user_profile_by_contacto('telegram', telegram_id)
@@ -1257,6 +1265,14 @@ class DataManager:
             profile.payment_token = secrets.token_urlsafe(32)
             profile.payment_token_expires_at = _validade_do_payment_token()
         
+        if not novo:
+            # Cópias completas em tarefas de renovação podem preceder uma
+            # confirmação ou remoção. Edições de contato enviam só as mudanças.
+            if {'media_user_id', 'payment_token', 'telegram_user'} <= profile_data.keys():
+                profile_data = dict(profile_data)
+                profile_data.pop('telegram_user')
+            from .telegram_vinculo import sincronizar_edicao
+            sincronizar_edicao(profile, profile_data)
         for key, value in profile_data.items():
             # Uma cópia antiga do perfil não pode desfazer uma sincronização.
             if not novo and key in ('xp', 'lifetime_xp', 'xp_last_sync_at', 'achievement_preferences') and 'media_user_id' in profile_data:
@@ -1278,6 +1294,7 @@ class DataManager:
     # entrar aqui, ou uma migração de identidade deixa-a a apontar para um
     # perfil que já não existe.
     _TABELAS_COM_IDENTIDADE = (
+        ('telegram_vinculos', 'media_user_id'),
         ('xp_closing_sync', 'media_user_id'),
         ('xp_results', 'media_user_id'),
         ('xp_accounts', 'media_user_id'),
@@ -1347,6 +1364,9 @@ class DataManager:
                 "dois históricos numa só pessoa."
             )
 
+        # Uma solicitação anterior à recriação não autoriza o novo identificador.
+        from ..models import TelegramVinculo
+        TelegramVinculo.query.filter_by(media_user_id=antigo, chat_id=None).delete()
         # O perfil primeiro: as outras tabelas citam-no.
         db.session.execute(
             text('UPDATE user_profiles SET media_user_id = :novo WHERE media_user_id = :antigo'),
@@ -1479,6 +1499,8 @@ class DataManager:
         if profile:
             db.session.merge(ExclusaoDePerfil(media_user_id=profile.media_user_id,
                                               username=profile.username, excluido_em=agora_utc()))
+            from .telegram_vinculo import revogar
+            revogar(media_user_id)
             db.session.delete(profile)
             return True
         return False
@@ -1862,6 +1884,7 @@ class DataManager:
             use_count=details.get('use_count', 0), 
             claimed_by_users=json.dumps(details.get('claimed_by_users', [])),
             telegram_id=details.get('telegram_id'),
+            origem_convite=details.get("origem_convite"),
             origem_autoatendimento=details.get('origem_autoatendimento'),
             whatsapp_numero=details.get('whatsapp_numero'),
             whatsapp_sessao_gowa=details.get('whatsapp_sessao_gowa'),
