@@ -122,7 +122,7 @@ def test_vinculo_exige_prova_e_renovacao_usa_o_perfil(enviar, client, db_session
     db_session.commit()
     assert 'assinante' not in enviar('/conta').json['text']
     entrar(client, '22')
-    monkeypatch.setattr('app.blueprints.telegram._api', lambda *args, **kw: {'username': 'TesteBot'})
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *args, **kw: {'username': 'TesteBot', 'url': ''})
     def novo_desafio():
         resposta = client.post('/api/telegram/vincular')
         assert resposta.status_code == 303
@@ -178,7 +178,7 @@ def resgate(client, config_bot, db_session, monkeypatch):
     from datetime import datetime, timezone
     from app.services import telegram_vinculo as tv
 
-    monkeypatch.setattr('app.blueprints.telegram._api', lambda *args, **kw: {'username': 'TesteBot'})
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *args, **kw: {'username': 'TesteBot', 'url': ''})
 
     def preparar(**convite):
         db_session.add(UserProfile(media_user_id='22', username='assinante'))
@@ -710,7 +710,7 @@ def test_decisao_do_chat_original(client, config_bot, resgate, enviar, db_sessio
 
     def api(cfg, metodo, **kwargs):
         chamadas.append((metodo, kwargs))
-        return {'username': 'Bot'}
+        return {'username': 'Bot', 'url': ''}
 
     monkeypatch.setattr('app.blueprints.telegram._api', api)
     if caso in ('fila', 'fila_aceita'):
@@ -791,6 +791,12 @@ def test_transporte_do_convite(resgate, client, monkeypatch, webhook, filtro, ac
     assert (TelegramVinculo.query.one().desafio != original) == aceita
     assert inicio not in resposta.text
     assert chamadas == ['getWebhookInfo']
+
+
+def test_webhook_sem_url_nao_comprova_fila(client, resgate, monkeypatch):
+    resgate()
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *a, **kw: {})
+    assert client.post(CLAIM, json=dict(acao='gerar')).status_code == 503
 
 
 def test_fila_cheia_preserva_desafio(client, resgate, monkeypatch):

@@ -229,7 +229,7 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
             db.session.rollback()
             nome = telegram_vinculo.nome_do_bot(config, _api)
             info = _api(config, 'getWebhookInfo') if nome else None
-            if not isinstance(info, dict):
+            if not isinstance(info, dict) or not isinstance(info.get('url'), str):
                 return jsonify(success=False, estado='indisponivel'), 503
             webhook = info.get('url')
             if webhook and (not config.get('APP_BASE_URL') or webhook != endereco(config, 'telegram.receber')):
