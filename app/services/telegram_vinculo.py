@@ -186,8 +186,71 @@ def revogar(uid):
     TelegramVinculo.query.filter_by(media_user_id=uid).delete()
 
 
+class ConflitoTelegram(ValueError):
+    pass
+
+
+def normalizar(valor):
+    """IDs de chats privados têm até 52 bits significativos."""
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return None
+    valor = str(valor).strip().lstrip('0')
+    if not re.fullmatch(r'[1-9][0-9]{0,15}', valor) or int(valor) >= 2**52:
+        raise ValueError("ID do Telegram inválido.")
+    return valor
+
+
+def _ocupado(uid, chat):
+    for modelo, coluna in ((UserProfile, UserProfile.telegram_user),
+                            (TelegramVinculo, TelegramVinculo.chat_id)):
+        if modelo.query.filter(modelo.media_user_id != uid,
+                               func.ltrim(func.trim(coluna, ' \t\r\n'), '0') == chat).first():
+            return True
+    return False
+
+
+def inconsistencias():
+    """Conta conflitos antigos sem registrar IDs, nomes ou alterar perfis."""
+    donos = {}
+    invalidos = divergentes = 0
+    for uid, contato, vinculo in db.session.query(
+            UserProfile.media_user_id, UserProfile.telegram_user, TelegramVinculo.chat_id
+    ).outerjoin(TelegramVinculo, TelegramVinculo.media_user_id == UserProfile.media_user_id):
+        if vinculo and contato != vinculo:
+            divergentes += 1
+        for valor in {contato, vinculo}:
+            try:
+                chat = normalizar(valor)
+            except ValueError:
+                invalidos += 1
+                continue
+            if chat:
+                donos.setdefault(chat, set()).add(uid)
+    return dict(duplicados=sum(len(ids) > 1 for ids in donos.values()),
+                invalidos=invalidos, divergentes=divergentes)
+
+
+def revisao(contato, v):
+    return _hash(repr((contato, v and v.desafio, v and v.chat_id, v and v.confirmado_em)))
+
+
+def validar_edicao(uid, valor, versao=None):
+    perfil, v = bloquear(uid)
+    anterior = perfil.telegram_user if perfil else None
+    if versao is not None and versao != revisao(anterior, v):
+        raise ConflitoTelegram()
+    chat = normalizar(valor)
+    if chat and _ocupado(uid, chat):
+        raise ConflitoTelegram()
+    return chat
+
+
 def sincronizar_edicao(perfil, dados):
-    alterado = 'telegram_user' in dados and (dados['telegram_user'] or '') != (perfil.telegram_user or '')
+    alterado = False
+    if 'telegram_user' in dados and dados['telegram_user'] != perfil.telegram_user:
+        chat = validar_edicao(perfil.media_user_id, dados['telegram_user'])
+        dados['telegram_user'] = chat
+        alterado = chat != perfil.telegram_user
     if alterado or (dados.get('status') == 'inactive' and perfil.status != 'inactive'):
         revogar(perfil.media_user_id)
 
@@ -212,20 +275,24 @@ def situacao(perfil, vinculo):
     return 'notificacoes' if perfil and perfil.telegram_user else 'disponivel'
 
 
-def _bloquear(uid):
+def bloquear(uid):
     # SQLite: obter a trava de escrita antes de decidir se cria/substitui a linha.
     TelegramVinculo.query.filter_by(media_user_id=uid).update(
         {'estado': TelegramVinculo.estado}, synchronize_session=False)
-    db.session.expire_all()
-    return db.session.get(UserProfile, uid), db.session.get(TelegramVinculo, uid)
+    return (db.session.get(UserProfile, uid, populate_existing=True),
+            db.session.get(TelegramVinculo, uid, populate_existing=True))
 
 
 def autorizar_resgate(uid, segredo, convite):
-    perfil, v = _bloquear(uid)
-    if not perfil:
+    perfil, v = bloquear(uid)
+    if not perfil or perfil.status == 'inactive':
         db.session.rollback()
         return 'sessao'
-    esperado = str(convite.get('telegram_id') or '').strip() or None
+    try:
+        esperado = normalizar(convite.get('telegram_id'))
+    except ValueError:
+        db.session.rollback()
+        return 'conflito'
     origem = convite.get('origem_autoatendimento') or ''
     if origem.startswith('telegram:') and (not esperado or origem != 'telegram:' + esperado):
         db.session.rollback()
@@ -246,18 +313,14 @@ def autorizado(v, segredo):
 
 
 def solicitar(config, uid, segredo=None, modo=None):
-    perfil, v = _bloquear(uid)
+    perfil, v = bloquear(uid)
     if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
         db.session.rollback()
         return 'sessao', None
     if v and v.chat_id:
-        if confirmado(perfil, v) or segredo is not None:
-            estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
-            db.session.rollback()
-            return estado, None
-        # Perfil legado divergente: somente o titular autenticado pode
-        # substituir a prova obsoleta e confirmar o contato cadastrado.
-        v.chat_id = v.confirmado_em = v.consumido = None
+        estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
+        db.session.rollback()
+        return estado, None
     if not v:
         v = TelegramVinculo(media_user_id=uid)
         db.session.add(v)
@@ -274,6 +337,8 @@ def solicitar(config, uid, segredo=None, modo=None):
 
 
 def encerrar(v, estado, digest=None):
+    if not (digest or v.desafio):
+        return False
     alterados = TelegramVinculo.query.filter_by(
         media_user_id=v.media_user_id, desafio=digest or v.desafio, chat_id=None
     ).update({'estado': estado, 'desafio': None, 'validade': None}, synchronize_session=False)
@@ -286,7 +351,7 @@ def encerrar(v, estado, digest=None):
 def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None):
     perfil = db.session.get(UserProfile, uid)
     v = db.session.get(TelegramVinculo, uid)
-    if not perfil or not autorizado(v, segredo):
+    if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
         return 'sessao', 0
     if v and v.desafio:
         # Uma aba antiga não pode cancelar o novo link nem manter o QR antigo.
@@ -307,12 +372,20 @@ def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None):
 
 def confirmar(config, codigo, chat, aprovacao=False):
     """Somente a transação vencedora pode devolver os dados para a mensagem."""
-    if not re.fullmatch(r'[1-9][0-9]{0,18}', chat):
+    try:
+        chat = normalizar(chat)
+    except ValueError:
+        return 'expirado', None
+    if not chat:
         return 'expirado', None
     digest = _digest(config, codigo)
     try:
-        v = TelegramVinculo.query.filter_by(desafio=digest).first()
+        # Serializa também com edição, remoção e regeneração em outros workers.
+        desafio = TelegramVinculo.query.filter_by(desafio=digest)
+        desafio.update({'estado': TelegramVinculo.estado}, synchronize_session=False)
+        v = desafio.populate_existing().first()
         if not v:
+            db.session.rollback()
             if TelegramVinculo.query.filter_by(chat_id=chat, consumido=digest).first():
                 return 'repetido', None
             return 'expirado', None
@@ -320,9 +393,21 @@ def confirmar(config, codigo, chat, aprovacao=False):
             encerrar(v, 'expirado')
             return 'expirado', None
         if v.esperado and v.esperado != chat:
+            db.session.rollback()
             audit.registar('telegram.conflito')
             return 'conflito', None
         uid = v.media_user_id
+        perfil = db.session.get(UserProfile, uid, populate_existing=True)
+        if not perfil or perfil.status == 'inactive':
+            db.session.rollback()
+            return 'expirado', None
+        try:
+            contato = normalizar(perfil.telegram_user)
+        except ValueError:
+            contato = 'invalido'
+        if (contato and contato != chat) or _ocupado(uid, chat):
+            encerrar(v, 'conflito', digest)
+            return 'conflito', None
         consulta = TelegramVinculo.query.filter(
             TelegramVinculo.media_user_id == uid, TelegramVinculo.desafio == digest,
             TelegramVinculo.chat_id.is_(None), TelegramVinculo.validade > agora_utc())
@@ -330,8 +415,7 @@ def confirmar(config, codigo, chat, aprovacao=False):
             if not consulta.filter_by(estado='pendente').update({'estado': 'aprovar'}, synchronize_session=False):
                 db.session.rollback()
                 return 'repetido', None
-            perfil = db.session.get(UserProfile, uid)
-            nome = perfil.username if perfil else ''
+            nome = perfil.username
             db.session.commit()
             return 'aprovar', nome
         etapa = 'aprovar' if v.esperado else 'pendente'
@@ -341,15 +425,6 @@ def confirmar(config, codigo, chat, aprovacao=False):
         }, synchronize_session=False):
             db.session.rollback()
             return 'repetido', None
-        perfil = db.session.get(UserProfile, uid, populate_existing=True)
-        if not perfil or perfil.status == 'inactive':
-            db.session.rollback()
-            return 'expirado', None
-        if (perfil.telegram_user and perfil.telegram_user.strip() != chat) or UserProfile.query.filter(
-                func.trim(UserProfile.telegram_user) == chat, UserProfile.media_user_id != uid).first():
-            db.session.rollback()
-            encerrar(v, 'conflito', digest)
-            return 'conflito', None
         perfil.telegram_user = chat
         db.session.commit()
     except IntegrityError:

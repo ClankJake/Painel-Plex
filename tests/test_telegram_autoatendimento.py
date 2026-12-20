@@ -509,3 +509,92 @@ def test_canal_desligado_nao_confirma(client, resgate, enviar, config_file):
     assert enviar(inicio).status_code == 204
     assert client.post(CLAIM).status_code == 503
     assert not UserProfile.query.one().telegram_user
+
+
+@pytest.mark.parametrize('canal', [True, False])
+@pytest.mark.parametrize('auto', [True, False])
+def test_perfil_pessoal_nao_escreve_telegram(client, config_bot, config_file, data_manager, canal, auto):
+    config_file(TELEGRAM_ENABLED=canal, AUTO_BOT_ENABLED=auto)
+    entrar(client, '22')
+    data_manager.set_user_profile('22', dict(username='ana', telegram_user='44'))
+    for valor in ['55', None, '']:
+        resposta = client.post('/api/users/account/profile', json=dict(
+            name='Ana', phone_number='5511999999999', discord_user_id='123', telegram_user=valor))
+        assert resposta.status_code == 200
+        p = UserProfile.query.one()
+        assert (p.name, p.phone_number, p.discord_user_id, p.telegram_user) == ('Ana', '5511999999999', '123', '44')
+
+
+def test_administrar_contato_sem_conceder_identidade(client, config_bot, data_manager, db_session, monkeypatch):
+    from app.services import telegram_vinculo as tv
+    entrar(client, '1', 'admin')
+    monkeypatch.setattr('app.extensions.media_server.get_user_by_id', lambda uid: {'username': 'ana'})
+    for uid, chat in [('22', '44'), ('23', ' 0055 '), ('24', '55')]:
+        db_session.add(UserProfile(media_user_id=uid, username=uid, telegram_user=chat))
+    db_session.flush()
+    db_session.add_all([TelegramVinculo(media_user_id='22', chat_id='44'),
+                        TelegramVinculo(media_user_id='23', chat_id='66')])
+    db_session.commit()
+    assert tv.inconsistencias() == dict(duplicados=1, divergentes=1, invalidos=0)
+    url = '/api/users/profile/22'
+    revisao = client.get(url).json['telegram_revisao']
+    for chat, status in [('055', 409), ('66', 409), ('-1', 400), ('@nome', 400), ('0', 400), ('9'*17, 400)]:
+        assert client.post(url, json=dict(telegram_user=chat, name='outro')).status_code == status
+        p = db_session.get(UserProfile, '22')
+        assert not p.name and tv.confirmado(p, db_session.get(TelegramVinculo, '22'))
+    assert client.post(url, json=dict(telegram_user=' 0077 ')).status_code == 200
+    assert client.post(url, json=dict(telegram_user='88', telegram_revisao=revisao)).status_code == 409
+    assert db_session.get(UserProfile, '22').telegram_user == '77'
+    assert not db_session.get(TelegramVinculo, '22')
+    assert db_session.get(UserProfile, '23').telegram_user == ' 0055 '
+    with pytest.raises(tv.ConflitoTelegram):
+        data_manager.set_user_profile('25', dict(username='nova', telegram_user='77'))
+    assert not db_session.get(UserProfile, '25')
+
+
+@pytest.mark.parametrize('operacao', ['editar', 'confirmar', 'revogar'])
+def test_disputa_entre_workers(operacao, app, data_manager, config_bot, db_session):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services import telegram_vinculo as tv
+    codigos = {}
+    for uid in ['22', '23']:
+        data_manager.set_user_profile(uid, dict(username=uid))
+        codigos[uid] = tv.solicitar(config_bot, uid)[1]
+    barreira = Barrier(2)
+
+    def executar(uid):
+        with app.app_context():
+            barreira.wait(timeout=5)
+            if operacao == 'editar':
+                try:
+                    data_manager.set_user_profile(uid, dict(telegram_user='77'))
+                    return 'ok'
+                except tv.ConflitoTelegram:
+                    return 'conflito'
+            if operacao == 'revogar' and uid == '23':
+                return tv.desvincular('22')
+            return tv.confirmar(config_bot, codigos[uid], '77')[0]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        resultados = list(executor.map(executar, codigos))
+    db_session.expire_all()
+    assert UserProfile.query.filter_by(telegram_user='77').count() == int(operacao != 'revogar')
+    if operacao == 'revogar':
+        assert not db_session.get(TelegramVinculo, '22')
+    else:
+        assert resultados.count('conflito') == 1
+
+
+def test_falha_de_persistencia_nao_confirma(config_bot, resgate, monkeypatch):
+    from app.extensions import db
+    from app.services import telegram_vinculo as tv
+    from sqlalchemy.exc import SQLAlchemyError
+    from unittest.mock import Mock
+    codigo = resgate().split('vincular_')[1]
+    with monkeypatch.context() as m:
+        m.setattr(db.session, 'commit', Mock(side_effect=SQLAlchemyError()))
+        m.setattr(tv.audit, 'registar', Mock())
+        assert tv.confirmar(config_bot, codigo, '44') == ('falha', None)
+    assert not UserProfile.query.one().telegram_user
+    assert TelegramVinculo.query.one().desafio

@@ -265,11 +265,6 @@
                         
                         {% if telegram_estado %}
                             {% with convite=false %}{% include 'partials/telegram.html' %}{% endwith %}
-                        {% else %}
-                        <div id="telegram-field-container" class="{% if not config.TELEGRAM_ENABLED %}hidden{% endif %}">
-                            <label for="profileTelegram" class="block mb-2 text-sm font-medium">{{ _('ID de usuário do Telegram') }}</label>
-                            <input type="text" id="profileTelegram" class="w-full p-2.5 text-sm rounded-lg border bg-gray-50 border-gray-300 text-gray-900 dark:bg-gray-700 dark:border-gray-600 dark:text-white" placeholder="{{ _('Apenas números') }}">
-                        </div>
                         {% endif %}
 
                         <div id="discord-field-container" class="{% if not config.DISCORD_ENABLED %}hidden{% endif %}">

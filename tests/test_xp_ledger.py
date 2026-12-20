@@ -443,7 +443,7 @@ def test_jellyfin_dois_registros_nativos_no_mesmo_instante(setup):
 
 
 def test_avisos_externos_uma_vez_apos_commit(setup, monkeypatch):
-    setup.set_user_profile('2', dict(username='ana', telegram_user='test-chat', phone_number='12025550123'))
+    setup.set_user_profile('2', dict(username='ana', telegram_user='12345', phone_number='12025550123'))
     config = dict(TELEGRAM_ENABLED=True, WHATSAPP_ENABLED=True, PUSH_ENABLED=True,
                   XP_NOTIFY_ADJUST_TELEGRAM=True, XP_NOTIFY_ADJUST_WHATSAPP=True, XP_NOTIFY_ADJUST_PUSH=True,
                   XP_TEMPLATE_ADJUST='{username} {xp_reward} {lifetime_xp}')

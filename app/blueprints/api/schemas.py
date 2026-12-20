@@ -211,7 +211,6 @@ class UpdateProfileSchema(BaseModel):
 
 class UpdateAccountProfileSchema(BaseModel):
     name: Optional[str] = None
-    telegram_user: Optional[str] = None
     discord_user_id: Optional[str] = None
     phone_number: Optional[str] = None
 

@@ -13,7 +13,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def queue(setup,monkeypatch):
-    setup.set_user_profile('2',dict(username='Ana',telegram_user='chat',phone_number='123'))
+    setup.set_user_profile('2',dict(username='Ana',telegram_user='12345',phone_number='123'))
     c = dict(TELEGRAM_ENABLED=True, WHATSAPP_ENABLED=True, XP_NOTIFY_ADJUST_TELEGRAM=True,
              XP_NOTIFY_ADJUST_WHATSAPP=True, XP_NOTICE_MAX_ATTEMPTS=2)
     clock = [NOW]

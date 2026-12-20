@@ -788,8 +788,6 @@ const initContactForm = (details) => {
 
     if (details) {
         document.getElementById('profileName').value = details.name || '';
-        const telegram = document.getElementById('profileTelegram');
-        if (telegram) telegram.value = details.telegram_user || telegram.defaultValue;
         document.getElementById('profileDiscord').value = details.discord_user_id || '';
 
         const separado = separarCodigoDoPais(details.phone_number, codigosConhecidos, ddiPadrao);
@@ -816,7 +814,7 @@ const initContactForm = (details) => {
     });
     btn.addEventListener('click', async () => {
         const payload = {};
-        const names = { profileName: 'name', profileTelegram: 'telegram_user', profileDiscord: 'discord_user_id' };
+        const names = { profileName: 'name', profileDiscord: 'discord_user_id' };
         for (const field of fields.filter(dirty)) {
             if (names[field.id]) payload[names[field.id]] = field.value.trim();
         }

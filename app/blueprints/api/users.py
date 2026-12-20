@@ -23,7 +23,7 @@ from .schemas import RenewSubscriptionSchema, UpdateProfileSchema, UpdateAccount
 from ...models import UserProfile
 from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
-from ...services import audit
+from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
@@ -262,8 +262,6 @@ def update_account_profile(validated_data):
     # o `username` faz falta para o perfil ser reconhecível na base de dados.
     if not extensions.data_manager.get_user_profile(media_user_id):
         data.update(username=current_user.username, email=current_user.email)
-    if load_or_create_config().get('AUTO_BOT_ENABLED') and not current_user.is_admin():
-        data.pop('telegram_user', None)
     extensions.data_manager.set_user_profile(media_user_id, data)
     return jsonify({"success": True, "message": _("Perfil atualizado com sucesso.")})
 
@@ -487,6 +485,7 @@ def user_profile_route(media_user_id):
         vinculo = extensions.db.session.get(TelegramVinculo, media_user_id)
         confirmado = vinculo.confirmado_em if vinculo else None
         return jsonify({
+            "telegram_revisao": telegram_vinculo.revisao((profile or {}).get("telegram_user"), vinculo),
             "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
             "notification_settings": {
@@ -521,6 +520,17 @@ def user_profile_route(media_user_id):
     data = validated_data.model_dump(exclude_unset=True) if hasattr(validated_data, 'model_dump') else validated_data.dict(exclude_unset=True)
     local_datetime_str = data.pop('expiration_datetime_local', None)
     perfil_antes = extensions.data_manager.get_user_profile(media_user_id) or {}
+    if 'telegram_user' in data and data['telegram_user'] != perfil_antes.get('telegram_user'):
+        v = extensions.db.session.get(TelegramVinculo, media_user_id)
+        versao = payload.get('telegram_revisao', telegram_vinculo.revisao(perfil_antes.get('telegram_user'), v))
+        try:
+            data['telegram_user'] = telegram_vinculo.validar_edicao(media_user_id, data['telegram_user'], versao)
+        except telegram_vinculo.ConflitoTelegram:
+            extensions.db.session.rollback()
+            return jsonify(success=False, message=_("Telegram em uso ou alterado em outra sessão. Recarregue o perfil.")), 409
+        except ValueError:
+            extensions.db.session.rollback()
+            return jsonify(success=False, message=_("Informe um ID numérico de chat privado do Telegram.")), 400
     profile_to_update = dict(perfil_antes)
     for campo, valor in data.items():
         if (valor or '') != (perfil_antes.get(campo) or ''):

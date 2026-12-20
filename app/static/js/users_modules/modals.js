@@ -780,6 +780,7 @@ export async function showUserProfileModal(user) {
                 return;
             }
             try {
+                if ('telegram_user' in profileData) profileData.telegram_revisao = data.telegram_revisao;
                 const result = await api.updateUserProfile(user.id, profileData);
                 showToast(result.message, result.success ? 'success' : 'error');
                 if (result.success) { 

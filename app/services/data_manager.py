@@ -1245,7 +1245,15 @@ class DataManager:
         `IntegrityError` sobre um INSERT de trinta colunas, que não diz a
         ninguém o que faltava. Diz-se aqui.
         """
-        profile = UserProfile.query.get(media_user_id)
+        from .telegram_vinculo import bloquear, sincronizar_edicao
+        profile_data = dict(profile_data or {})
+        # Uma tarefa com uma cópia antiga nunca é uma edição de contato.
+        if {'media_user_id', 'payment_token'} <= profile_data.keys():
+            profile_data.pop('telegram_user', None)
+        if 'telegram_user' in profile_data or profile_data.get('status') == 'inactive':
+            profile, _ = bloquear(media_user_id)
+        else:
+            profile = UserProfile.query.get(media_user_id)
         novo = profile is None
         if novo:
             if not (profile_data or {}).get('username'):
@@ -1265,14 +1273,7 @@ class DataManager:
             profile.payment_token = secrets.token_urlsafe(32)
             profile.payment_token_expires_at = _validade_do_payment_token()
         
-        if not novo:
-            # Cópias completas em tarefas de renovação podem preceder uma
-            # confirmação ou remoção. Edições de contato enviam só as mudanças.
-            if {'media_user_id', 'payment_token', 'telegram_user'} <= profile_data.keys():
-                profile_data = dict(profile_data)
-                profile_data.pop('telegram_user')
-            from .telegram_vinculo import sincronizar_edicao
-            sincronizar_edicao(profile, profile_data)
+        sincronizar_edicao(profile, profile_data)
         for key, value in profile_data.items():
             # Uma cópia antiga do perfil não pode desfazer uma sincronização.
             if not novo and key in ('xp', 'lifetime_xp', 'xp_last_sync_at', 'achievement_preferences') and 'media_user_id' in profile_data:
