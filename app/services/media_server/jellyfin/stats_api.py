@@ -446,7 +446,7 @@ class JellyfinStatsApi:
                 'grandparent_rating_key': str(item.get('SeriesId') or ''),
                 'year': item.get('ProductionYear') or 0,
                 'genres': [str(g) for g in (item.get('Genres') or [])],
-                'directors': self._realizadores(item),
+                'directors': self._realizadores(item) if not metadata or 'People' in item else None,
                 'platform': reproducao.get('cliente') or '',
                 'player': reproducao.get('aparelho') or '',
                 'thumb': self._capa(item),

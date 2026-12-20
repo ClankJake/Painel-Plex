@@ -392,7 +392,8 @@ class PlexStatsApi:
                     'adicionado': _inteiro(elemento.attrib.get('addedAt')),
                     'extra': bool(elemento.get('extraType') or elemento.get('type') in ('clip', 'trailer')),
                     'generos': self._etiquetas(elemento, 'Genre'),
-                    'realizadores': self._etiquetas(elemento, 'Director'),
+                    **({'realizadores': self._etiquetas(elemento, 'Director')}
+                       if not strict or elemento.find('Director') is not None else {}),
                 }
         return detalhes
 
