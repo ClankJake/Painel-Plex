@@ -793,6 +793,15 @@ def test_transporte_do_convite(resgate, client, monkeypatch, webhook, filtro, ac
     assert chamadas == ['getWebhookInfo']
 
 
+def test_fila_cheia_preserva_desafio(client, resgate, monkeypatch):
+    resgate()
+    anterior = TelegramVinculo.query.one().desafio
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *a, **kw: dict(url='', pending_update_count=100))
+    resposta = client.post(CLAIM, json=dict(acao='gerar'))
+    assert resposta.status_code == 503 and resposta.json['estado'] == 'fila'
+    assert TelegramVinculo.query.one().desafio == anterior
+
+
 def test_webhook_antigo_permite_vinculo_simples(client, resgate, monkeypatch):
     resgate()
     monkeypatch.setattr('app.blueprints.telegram._api', lambda *a, **kw: dict(
@@ -828,6 +837,10 @@ def test_retomada_explicita_e_operacoes_condicionais(client, resgate, enviar):
     enviar(comando)
     b = client.post(status, json=dict(acao='retomar')).json
     assert b['estado'] == 'aprovar' and b['versao'] != a
+    assert 'versao' not in client.post(status).json
+    for acao in ('status', 'verificar'):
+        legado = client.post(status, json=dict(acao=acao))
+        assert legado.status_code == 409 and 'versao' not in legado.json
     for acao in ('acompanhar', 'cancelar', 'reenviar'):
         for versao in (None, a, ''):
             r = client.post(status if acao == 'acompanhar' else CLAIM, json=dict(acao=acao, versao=versao))

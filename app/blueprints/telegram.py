@@ -210,14 +210,20 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
     if not isinstance(dados, dict):
         abort(400)
     acao = 'gerar' if redirecionar else dados.get('acao', 'status')
-    if somente_consulta and acao not in ('status', 'retomar', 'acompanhar', 'verificar'):
+    consultas = ('status', 'retomar', 'acompanhar', 'verificar')
+    if acao not in consultas and (somente_consulta or acao not in ('gerar', 'reenviar', 'cancelar')):
         abort(400)
     versao = dados.get('versao')
-    if acao in ('cancelar', 'reenviar', 'acompanhar') and not versao:
+    # Clientes antigos consultavam "status" sem referência ao expirar.
+    # Só uma retomada explícita pode recuperar a versão da solicitação atual.
+    if (acao in ('cancelar', 'reenviar', 'acompanhar') and not versao
+            or dados.get('acao') in ('status', 'verificar') and not (versao or dados.get('codigo'))):
         return jsonify(success=False, estado='substituido'), 409
     try:
         estado, segundos, detalhes = telegram_vinculo.consultar(
             uid, segredo, acao == 'cancelar', codigo=dados.get('codigo'), config=config, versao=versao)
+        if acao == 'status' and not (versao or dados.get('codigo')):
+            detalhes.pop('versao', None)
         link = modo = None
         if acao == 'gerar' and estado not in ('vinculado', 'sessao', 'substituido'):
             db.session.rollback()
@@ -230,6 +236,8 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
                 audit.registar('telegram.falha', detalhes={'motivo': 'webhook_externo'})
                 return jsonify(success=False, estado='ocupado'), 409
             modo = 'webhook' if webhook else 'fila'
+            if modo == 'fila' and type(info.get('pending_update_count')) is int and info['pending_update_count'] >= 100:
+                return jsonify(success=False, estado='fila'), 503
             mensagens, callbacks = _tipos(info)
             estado, codigo = telegram_vinculo.solicitar(
                 config, uid, segredo, modo, versao, mensagens=mensagens, callbacks=callbacks)
