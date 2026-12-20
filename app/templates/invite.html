@@ -137,9 +137,9 @@
              class="w-full p-6 sm:p-8 space-y-6 bg-white dark:bg-gray-800 rounded-xl shadow-2xl border border-gray-200 dark:border-gray-700/50 text-center transition-all duration-500"
              aria-live="polite">
             {% if telegram_estado %}
-            <p class="font-semibold">{{ _('Convite resgatado com sucesso!') }}</p>
+            <p class="font-semibold text-gray-900 dark:text-white">{{ _('Convite resgatado com sucesso!') }}</p>
             {% with convite=true %}{% include 'partials/telegram.html' %}{% endwith %}
-            <a class="block text-blue-600 dark:text-blue-300" href="{{ url_for('main.account_page') }}">{{ _('Minha conta') }}</a>
+            <a class="block text-blue-700 dark:text-blue-300 hover:underline" href="{{ url_for('main.account_page') }}">{{ _('Minha conta') }}</a>
             {% else %}
             <div id="loading-spinner" role="status">
                 <svg class="animate-spin h-10 w-10 text-yellow-500 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true" focusable="false">

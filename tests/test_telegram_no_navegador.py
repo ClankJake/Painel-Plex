@@ -359,6 +359,18 @@ def test_retomada_e_estados_do_convite(navegador, client, config_file, data_mana
         assert '06:52' in card.inner_text() and chamadas == [{'acao': 'retomar'}]
         assert not card.evaluate('el=>el.getAnimations().length')
         capturar(page, card, 'aprovar', 390)
+        # Na retomada, o título é renderizado pelo servidor fora do cartão.
+        for escuro in (False, True):
+            page.evaluate("d=>document.documentElement.classList.toggle('dark',d)", escuro)
+            contraste = page.locator('#main-container > p').evaluate(r'''el=>{
+                const luz = cor => cor.match(/\d+/g).slice(0,3).map(n=>n/255)
+                    .map(c=>c<=0.04045 ? c/12.92 : ((c+0.055)/1.055)**2.4)
+                    .reduce((s,c,i)=>s+c*[0.2126,0.7152,0.0722][i],0.05);
+                const a = luz(getComputedStyle(el).color);
+                const b = luz(getComputedStyle(el.parentElement).backgroundColor);
+                return Math.max(a,b)/Math.min(a,b);
+            }''')
+            assert contraste >= 4.5
         card.locator('[data-acao=verificar]').click()
         page.wait_for_selector('[data-telegram][aria-busy=false]')
         assert chamadas[-1] == dict(acao='acompanhar', versao='nova')
