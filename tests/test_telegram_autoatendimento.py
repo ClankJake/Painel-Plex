@@ -144,7 +144,7 @@ def test_registro_do_webhook_e_token_mascarado(config_bot, client, monkeypatch):
     chamadas = {}
     def api(config, metodo, **dados):
         chamadas[metodo] = dados
-        return {'username': 'TesteBot'} if metodo == 'getMe' else True
+        return {'username': 'TesteBot'} if metodo == 'getMe' else {'url': ''} if metodo == 'getWebhookInfo' else True
     monkeypatch.setattr('app.blueprints.telegram._api', api)
     assert client.post('/api/telegram/conectar').json['success']
     pagina = client.get('/settings')
@@ -160,6 +160,8 @@ CLAIM = '/api/invites/claim/telegram'
 
 @pytest.fixture()
 def resgate(client, config_bot, db_session, monkeypatch):
+    from app.extensions import limiter
+    limiter.reset()  # Cada caso representa um novo cliente.
     from datetime import datetime, timezone
     from app.services import telegram_vinculo as tv
 
@@ -354,3 +356,61 @@ def test_teste_com_telas_ilimitadas_e_convite_sem_expiracao(client, enviar, monk
     for campo, valor in [('AUTO_BOT_SCREENS', -1), ('AUTO_BOT_SCREENS', 7), ('AUTO_BOT_SCREENS', 0.5),
                          ('AUTO_BOT_DURATION', 0), ('AUTO_BOT_VALIDITY', -1), ('AUTO_BOT_VALIDITY', 0.5)]:
         assert client.post(endpoint, json={campo: valor}).status_code == 400
+
+
+def test_status_local_cancelamento_e_sessao(resgate, client, enviar, monkeypatch):
+    from datetime import datetime, timezone
+    chamadas = []
+
+    def api(config, metodo, **kw):
+        chamadas.append(metodo)
+        return {'username': 'Bot', 'url': 'https://painel.example/api/telegram/webhook'}
+
+    monkeypatch.setattr('app.blueprints.telegram._api', api)
+    inicio = resgate()
+    codigo = inicio.split('vincular_')[1]
+    for _ in range(3):
+        resposta = client.post(CLAIM + '/status', json={'acao': 'verificar', 'codigo': codigo})
+        assert resposta.json['estado'] == 'pendente' and not resposta.json['link']
+    assert chamadas.count('getWebhookInfo') == 1
+    assert client.post(CLAIM, json={'acao': 'cancelar'}).json['estado'] == 'cancelado'
+    assert 'expirado' in enviar(inicio).json['text']
+    with client.session_transaction() as sessao:
+        sessao['resgate_recente'] = dict(sessao['resgate_recente'],
+                                         em=(datetime.now(timezone.utc) - timedelta(hours=3)).isoformat())
+    assert client.post(CLAIM + '/status').status_code == 403
+
+
+def test_webhook_externo_nao_e_alterado(client, resgate, monkeypatch):
+    resgate()
+    chamadas = []
+
+    def api(config, metodo, **kw):
+        chamadas.append(metodo)
+        return {'url': 'https://externo.example/'}
+
+    monkeypatch.setattr('app.blueprints.telegram._api', api)
+    assert client.post(CLAIM, json={'acao': 'gerar'}).json['estado'] == 'ocupado'
+    assert chamadas == ['getWebhookInfo']
+
+
+def test_fila_envio_falha_depois_do_commit(client, resgate, monkeypatch):
+    from app.services import telegram_vinculo as tv
+    inicio = resgate()
+    chamadas = []
+    monkeypatch.setattr(tv, 'procurar_chat', lambda *args: tv.Resultado(chat_id='44'))
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda cfg, metodo, **kw: chamadas.append(metodo))
+    dados = {'acao': 'verificar', 'codigo': inicio.split('vincular_')[1]}
+    for _ in range(2):
+        assert client.post(CLAIM + '/status', json=dados).json['vinculado']
+    assert chamadas == ['sendMessage']
+    assert UserProfile.query.one().telegram_user == '44'
+
+
+def test_desvincular_invalida_autorizacao(client, resgate, enviar):
+    inicio = resgate()
+    entrar(client, '22')
+    assert client.post('/api/telegram/desvincular', json={}, headers={'Origin': 'https://externo.test'}).status_code == 403
+    assert client.post('/api/telegram/desvincular', json={}).json['success']
+    assert 'expirado' in enviar(inicio).json['text']
+    assert client.post(CLAIM, json={'acao': 'gerar'}).status_code == 403

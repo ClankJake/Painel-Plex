@@ -1,17 +1,19 @@
 """Identidade do Telegram. Somente o banco autoriza e consome desafios."""
+import hashlib
+import logging
+import re
 import secrets
+import time
 from datetime import timedelta
+from typing import NamedTuple
 
+import requests
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from ..extensions import db
 from ..models import TelegramVinculo, UserProfile, agora_utc
 from . import audit
-import hashlib
-import re
-import logging
-import time
-from typing import NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +23,7 @@ VALIDADE_DO_NOME = 10 * 60
 
 # O que se procura nas atualizações. O Telegram entrega o payload do deep link
 # como argumento do /start.
-PREFIXO = '/start'
+FILA = 'fila'
 
 _nome_em_cache = {}
 
@@ -49,34 +51,54 @@ class Resultado(NamedTuple):
     motivo: str = None
 
 
+class _Leitor:
+    """Leitura curta: o pyTelegramBotAPI converte long_polling_timeout=0 em 10s."""
+
+    def __init__(self, token):
+        self.token = token
+
+    def get_updates(self, *, timeout, long_polling_timeout):
+        from telebot.apihelper import ApiTelegramException
+        from telebot.types import Update
+
+        resposta = requests.post(
+            f'https://api.telegram.org/bot{self.token}/getUpdates',
+            json={'timeout': long_polling_timeout, 'limit': 100},
+            timeout=timeout, allow_redirects=False)
+        dados = resposta.json()
+        if not resposta.ok or not dados.get('ok'):
+            raise ApiTelegramException('getUpdates', resposta, dados)
+        return [Update.de_json(item) for item in dados['result']]
+
+    def get_me(self):
+        from ..extensions import notifier_manager
+        return notifier_manager._get_bot({'TELEGRAM_BOT_TOKEN': self.token}).get_me()
+
+
 def _bot(config):
-    from ..extensions import notifier_manager
-
-    if not config.get('TELEGRAM_ENABLED'):
-        return None
-    if not notifier_manager:
-        return None
-    return notifier_manager._get_bot(config)
+    token = config.get('TELEGRAM_BOT_TOKEN')
+    return _Leitor(token) if config.get('TELEGRAM_ENABLED') and token else None
 
 
-def nome_do_bot(config):
+def nome_do_bot(config, api=None):
     """O @nome do bot, para montar o deep link. None quando não dá para saber.
 
     ⚠️ Uma falha de rede NÃO fica em cache: guardar o "não sei" deixava a
     página dez minutos sem o botão por causa de um segundo mau. É a mesma regra
     da deteção dos plugins do Jellyfin.
     """
-    bot = _bot(config)
-    if not bot:
+    bot = None if api else _bot(config)
+    if not api and not bot:
         return None
-
-    chave = bot.token
+    chave = _hash(config['TELEGRAM_BOT_TOKEN'] if api else bot.token)
     guardado = _nome_em_cache.get(chave)
     if guardado and guardado[0] > time.monotonic():
         return guardado[1]
 
     try:
-        nome = (bot.get_me().username or '').strip() or None
+        nome = (api(config, 'getMe') or {}).get('username') if api else bot.get_me().username
+        if not re.fullmatch(r'[a-zA-Z0-9_]{1,32}', nome or ''):
+            return None
     except Exception as e:
         logger.warning(f"Não foi possível obter o nome do bot do Telegram: {type(e).__name__}")
         return None
@@ -85,39 +107,35 @@ def nome_do_bot(config):
     return nome
 
 
-def link_de_vinculo(config, codigo):
+def link_de_vinculo(config, codigo, nome=None):
     """`https://t.me/<bot>?start=<codigo>`, ou None se não houver bot."""
-    nome = nome_do_bot(config)
+    nome = nome or nome_do_bot(config)
     if not nome or not codigo:
         return None
     return f"https://t.me/{nome}?start={codigo}"
 
 
-def procurar_chat(config, codigo):
+def procurar_chat(config, codigo, aprovacao=False):
     """O `chat.id` de quem mandou `/start <codigo>`, ou o motivo de não dar."""
     from telebot.apihelper import ApiTelegramException
 
-    bot = _bot(config)
+    try:
+        bot = _bot(config)
+    except (ValueError, TypeError):
+        return Resultado(motivo=FALHOU)
     if not bot:
         return Resultado(motivo=SEM_TELEGRAM)
     if not codigo:
         return Resultado()
 
     try:
-        # ⚠️ Sem `offset` (não confirma nada, ver o cabeçalho) e sem espera
+        # Sem offset para não descartar mensagens de outros consumidores e sem espera
         # longa: isto corre DENTRO de um pedido HTTP, num painel com um worker
         # gevent. Um `long_polling_timeout` grande seria o painel inteiro
         # parado à espera do Telegram.
         atualizacoes = bot.get_updates(timeout=5, long_polling_timeout=0)
     except ApiTelegramException as e:
         if getattr(e, 'error_code', None) == 409:
-            base = (config.get('APP_BASE_URL') or '').rstrip('/')
-            if base:
-                try:
-                    if bot.get_webhook_info().url == base + '/api/telegram/webhook':
-                        return Resultado()
-                except Exception:
-                    return Resultado(motivo=FALHOU)
             # 🛡️ Há um webhook registado, ou outro processo a fazer polling com
             # o mesmo token. O painel NÃO toma o lugar dele: um `deleteWebhook`
             # aqui partia, em silêncio, o bot que o administrador tem a correr.
@@ -133,7 +151,7 @@ def procurar_chat(config, codigo):
         logger.warning(f"Falha a ler as atualizações do Telegram: {type(e).__name__}")
         return Resultado(motivo=FALHOU)
 
-    procurado = f"{PREFIXO} {codigo}"
+    procurado = ("/confirmar_" if aprovacao else "/start ") + codigo
     for atualizacao in reversed(atualizacoes or []):
         mensagem = getattr(atualizacao, 'message', None)
         texto = (getattr(mensagem, 'text', '') or '').strip()
@@ -141,10 +159,14 @@ def procurar_chat(config, codigo):
             continue
         chat = getattr(mensagem, 'chat', None)
         chat_id = getattr(chat, 'id', None)
-        if isinstance(chat_id, int) and chat_id > 0 and getattr(chat, 'type', 'private') == 'private':
+        remetente = getattr(mensagem, 'from_user', None)
+        if (type(chat_id) is int and chat_id > 0 and getattr(chat, 'type', None) == 'private'
+                and getattr(remetente, 'id', None) == chat_id and not getattr(remetente, 'is_bot', False)):
             return Resultado(chat_id=str(chat_id))
 
-    # Nem chat nem motivo: "ainda não chegou".
+    # O Telegram só devolve os primeiros 100. Nunca avançar a fila alheia.
+    if len(atualizacoes or []) >= 100:
+        return Resultado(motivo=FILA)
     return Resultado()
 
 
@@ -165,8 +187,8 @@ def revogar(uid):
 
 
 def sincronizar_edicao(perfil, dados):
-    if (('telegram_user' in dados and (dados['telegram_user'] or '') != (perfil.telegram_user or ''))
-            or (dados.get('status') == 'inactive' and perfil.status != 'inactive')):
+    alterado = 'telegram_user' in dados and (dados['telegram_user'] or '') != (perfil.telegram_user or '')
+    if alterado or (dados.get('status') == 'inactive' and perfil.status != 'inactive'):
         revogar(perfil.media_user_id)
 
 
@@ -178,7 +200,8 @@ def desvincular(uid):
 
 
 def confirmado(perfil, vinculo):
-    return bool(perfil and vinculo and vinculo.chat_id and vinculo.chat_id == perfil.telegram_user)
+    return bool(perfil and perfil.status != 'inactive' and vinculo
+                and vinculo.chat_id and vinculo.chat_id == perfil.telegram_user)
 
 
 def situacao(perfil, vinculo):
@@ -224,13 +247,17 @@ def autorizado(v, segredo):
 
 def solicitar(config, uid, segredo=None, modo=None):
     perfil, v = _bloquear(uid)
-    if not perfil or not autorizado(v, segredo):
+    if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
         db.session.rollback()
         return 'sessao', None
     if v and v.chat_id:
-        estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
-        db.session.rollback()
-        return estado, None
+        if confirmado(perfil, v) or segredo is not None:
+            estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
+            db.session.rollback()
+            return estado, None
+        # Perfil legado divergente: somente o titular autenticado pode
+        # substituir a prova obsoleta e confirmar o contato cadastrado.
+        v.chat_id = v.confirmado_em = v.consumido = None
     if not v:
         v = TelegramVinculo(media_user_id=uid)
         db.session.add(v)
@@ -256,12 +283,16 @@ def encerrar(v, estado, digest=None):
     return bool(alterados)
 
 
-def consultar(uid, segredo=None, cancelar=False):
+def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None):
     perfil = db.session.get(UserProfile, uid)
     v = db.session.get(TelegramVinculo, uid)
     if not perfil or not autorizado(v, segredo):
         return 'sessao', 0
     if v and v.desafio:
+        # Uma aba antiga não pode cancelar o novo link nem manter o QR antigo.
+        if codigo is not None and (not isinstance(codigo, str) or len(codigo) != 32
+                                   or _digest(config, codigo) != v.desafio):
+            return 'expirado', 0
         segundos = int((v.validade - agora_utc()).total_seconds()) if v.validade else 0
         if cancelar or segundos <= 0:
             estado = 'cancelado' if cancelar else 'expirado'
@@ -277,7 +308,7 @@ def consultar(uid, segredo=None, cancelar=False):
 def confirmar(config, codigo, chat, aprovacao=False):
     """Somente a transação vencedora pode devolver os dados para a mensagem."""
     if not re.fullmatch(r'[1-9][0-9]{0,18}', chat):
-        return 'invalido', None
+        return 'expirado', None
     digest = _digest(config, codigo)
     try:
         v = TelegramVinculo.query.filter_by(desafio=digest).first()
@@ -289,6 +320,7 @@ def confirmar(config, codigo, chat, aprovacao=False):
             encerrar(v, 'expirado')
             return 'expirado', None
         if v.esperado and v.esperado != chat:
+            audit.registar('telegram.conflito')
             return 'conflito', None
         uid = v.media_user_id
         consulta = TelegramVinculo.query.filter(
@@ -310,11 +342,11 @@ def confirmar(config, codigo, chat, aprovacao=False):
             db.session.rollback()
             return 'repetido', None
         perfil = db.session.get(UserProfile, uid, populate_existing=True)
-        if not perfil:
+        if not perfil or perfil.status == 'inactive':
             db.session.rollback()
             return 'expirado', None
-        if (perfil.telegram_user and perfil.telegram_user != chat) or UserProfile.query.filter(
-                UserProfile.telegram_user == chat, UserProfile.media_user_id != uid).first():
+        if (perfil.telegram_user and perfil.telegram_user.strip() != chat) or UserProfile.query.filter(
+                func.trim(UserProfile.telegram_user) == chat, UserProfile.media_user_id != uid).first():
             db.session.rollback()
             encerrar(v, 'conflito', digest)
             return 'conflito', None
@@ -332,3 +364,18 @@ def confirmar(config, codigo, chat, aprovacao=False):
         return 'falha', None
     audit.registar('telegram.confirmar')
     return 'vinculado', perfil
+
+
+def verificar_fila(config, uid, codigo, aprovacao):
+    """Apenas o portador do desafio ativo pode solicitar a leitura sem webhook."""
+    if not isinstance(codigo, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', codigo):
+        return Resultado()
+    v = db.session.get(TelegramVinculo, uid)
+    if not v or v.modo != 'fila' or v.desafio != _digest(config, codigo):
+        return Resultado()
+    esperado = v.esperado
+    db.session.rollback()
+    resultado = procurar_chat(config, codigo if aprovacao else 'vincular_' + codigo, aprovacao)
+    if esperado and resultado.chat_id and resultado.chat_id != esperado:
+        return Resultado(motivo='conflito')
+    return resultado

@@ -38,6 +38,8 @@ APP = RAIZ / 'app'
 # vermelho, que é exatamente o que falta ao código de hoje.
 ACIMA_DO_PADRAO_DE_PROPOSITO = {
     # Polling do navegador: o teto diário mataria o fluxo a meio.
+    'situacao_telegram_do_resgate': 'consulta protegida pela sessão do resgate por até 15 minutos',
+    'situacao_telegram_da_conta': 'mesma consulta com login em Minha conta',
     'check_plex_pin': 'o navegador faz polling de 3 em 3 segundos durante o login',
     'check_plex_pin_for_token': 'o mesmo polling, no fluxo do token de pagamento',
     'get_payment_status_route': 'a página do QR code faz polling de 5 em 5 segundos',

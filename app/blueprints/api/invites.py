@@ -562,8 +562,7 @@ def claim_invite_route():
 
     # ⚠️ **Isto NUNCA pode derrubar o resgate.** A conta já existe e o acesso à
     # mídia — que é o que interessa — já foi dado; o que vem a seguir é só
-    # oferecer o passo dos contactos, e monta o link do Telegram com uma chamada
-    # de rede (`getMe`). Um bot fora do ar faria a pessoa ver um erro depois de
+    # oferecer o passo dos contatos. Uma falha aqui causaria erro depois de
     # a conta estar criada, e tentar de novo daria "você já resgatou este
     # convite". É a mesma decisão do `_dar_acesso_aos_pedidos` e do aviso ao
     # administrador, logo acima.
@@ -674,24 +673,6 @@ def _resgate_da_sessao():
     return marca
 
 
-def _mensagem_do_motivo(motivo):
-    """A frase que a pessoa lê, a partir do MOTIVO que o serviço devolveu.
-
-    🛡️ O texto vive aqui e não no serviço, e isso não é arrumação: enquanto a
-    rota devolvia `str(e)` de uma exceção, o CodeQL marcava-a (alertas 88, 89 e
-    90) — "stack trace information may be exposed to an external user". Hoje não
-    vazava nada, mas estas rotas são PÚBLICAS e bastava alguém escrever
-    `raise ...(f"... {e}")` para o erro de baixo ir no corpo da resposta. É o
-    mesmo idioma do `ESTADO_HTTP`, que já traduz um motivo num sítio só.
-    """
-    return {
-        telegram_vinculo.SEM_TELEGRAM: _("O Telegram não está configurado neste painel."),
-        telegram_vinculo.OCUPADO: _(
-            "Não foi possível falar com o bot agora. Peça ao administrador "
-            "para vincular o seu Telegram."),
-    }.get(motivo, _("Não foi possível falar com o bot agora. Tente de novo."))
-
-
 def _conflito_de_contacto(rotulo):
     """A recusa de um contacto que já é de outra conta.
 
@@ -741,8 +722,18 @@ def guardar_contactos_do_resgate(validated_data):
 @invites_api_bp.route('/claim/telegram', methods=['POST'])
 @limiter.limit("20 per minute", override_defaults=False)
 def vincular_telegram_do_resgate():
+    return _operar_telegram()
+
+
+@invites_api_bp.post('/claim/telegram/status')
+@limiter.limit("20 per minute; 240 per hour")
+def situacao_telegram_do_resgate():
+    return _operar_telegram(somente_consulta=True)
+
+
+def _operar_telegram(somente_consulta=False):
     from ..telegram import operacao
     marca = _resgate_da_sessao()
     if not marca or not marca.get('autorizacao_telegram'):
         return jsonify(success=False, estado='sessao', message=_("Esta página expirou. Acesse Minha conta.")), 403
-    return operacao(marca['media_user_id'], marca['autorizacao_telegram'])
+    return operacao(marca['media_user_id'], marca['autorizacao_telegram'], somente_consulta=somente_consulta)
