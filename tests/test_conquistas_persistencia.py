@@ -159,3 +159,96 @@ def test_concorrencia_com_resposta_parcial(setup,app):
         task.result()
     sync([LONG], **ONE)
     rewards(0)
+
+
+def test_cache_anterior_nao_desfaz_correcao_direta(setup):
+    from app.services.media_server.plex.stats_api import FonteDeEstatisticasDoPlex
+    from tests.test_plex_estatisticas import _fonte
+
+    library = {'1': dict(addedAt=TS-900000, duration=900000)}
+    native, server = _fonte(itens=library)
+    history = Source()
+    api = FonteDeEstatisticasDoPlex(native._obter_backend, history)
+    for i, raw in enumerate([{'media_duration': 1240}, {'runtime': 1240}, {}, {}]):
+        history.rows = [play(view_offset=900000, **raw)]
+        service.sync(api, '2', 'ana', ONE, NOW+timedelta(minutes=i))
+        assert evidence()['runtime'] == 1240 and progress() == 0
+        rewards(0)
+    assert len(server.pedidos) == 1
+    library['1'].pop('duration')
+    service.sync(api, '2', 'ana', ONE, NOW+DAY)
+    assert evidence()['runtime'] == 1240
+    rewards(0)
+    library['1']['duration'] = 900000
+    service.sync(api, '2', 'ana', ONE, NOW+DAY+timedelta(minutes=20))
+    assert evidence()['runtime'] == 900 and progress() == 1
+    rewards(1)
+
+
+def test_posicao_reiniciada_em_resposta_parcial(setup):
+    row = dict(VALID, view_offset=0, watched_status=1)
+    sync([row], **ONE)
+    assert progress() == 1
+    row.pop('watched_status')
+    row.pop('runtime')
+    sync([row], **ONE)
+    assert progress() == 1
+    sync([dict(row, watched_status=False)], **ONE)
+    assert progress() == 0
+    rewards(1)
+
+
+def test_fonte_distinta_nao_herda_dados(setup):
+    class Reporting(Source):
+        def xp_source(self):
+            return 'reporting'
+
+        def xp_page(self, source, **kwargs):
+            return self.get_history(**kwargs)
+
+    sync([LONG], **ONE)
+    service.sync(Reporting([play()]), '2', 'ana', ONE, NOW)
+    by_source = {row.evidence['source']: row.evidence for row in Play.query}
+    assert by_source['tautulli']['runtime'] == 1240
+    assert not by_source['reporting']['runtime']
+    rewards(0)
+
+
+def test_arquivamento_impede_reuso(setup):
+    from app.extensions import db
+    sync([LONG], **ONE)
+    Play.query.one().archived = True
+    db.session.commit()
+    sync([VALID], **ONE)
+    assert Play.query.one().archived and evidence()['runtime'] == 1240
+    assert progress() == 0
+    rewards(0)
+
+
+def test_jellyfin_preserva_e_depois_corrige(setup):
+    from tests.test_jellyfin_estatisticas import GUID, COM_HIFENES, _fonte, _item
+    api, backend = _fonte(itens=[_item()], plugin=[
+        ['2026-06-04 10:00:00', COM_HIFENES, 'item-1', 'Movie', 'Duna', 'Web', 'TV', 7650, 1]])
+    cfg = dict(ONE, MEDIA_SERVER_TYPE='jellyfin', ACHIEVEMENT_STRICT_COMPLETION=True)
+    service.sync(api, GUID, 'bia', cfg, NOW)
+    assert progress() == 1
+    backend.conn.api.itens['item-1'] = _item(RunTimeTicks=None, People=None, ProductionYear=None)
+    service.sync(api, GUID, 'bia', cfg, NOW+DAY)
+    row = evidence()
+    assert row['runtime'] == 9000 and row['year'] == 2021 and row['directors'] == ['Denis Villeneuve']
+    assert progress() == 1
+    backend.conn.api.itens['item-1'] = _item(RunTimeTicks=10000*10_000_000, People=[])
+    service.sync(api, GUID, 'bia', cfg, NOW+DAY+timedelta(minutes=30))
+    assert evidence()['directors'] == [] and progress() == 0
+    rewards(1)
+
+
+@pytest.mark.parametrize('runtime', [-1, 'n/d', True, 999999])
+def test_duracao_malformada_nao_substitui_a_confirmada(setup, runtime):
+    sync([VALID], **ONE)
+    sync([dict(VALID, runtime=runtime)], **ONE)
+    assert evidence()['runtime'] == 900 and progress() == 1
+    rewards(1)
+    sync([dict(VALID, row_id=2, rating_key='2', date=TS-8000, runtime=runtime)], **ONE)
+    assert progress() == 1
+    rewards(1)

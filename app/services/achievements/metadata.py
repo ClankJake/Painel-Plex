@@ -61,6 +61,8 @@ def refresh(previous, item, now, retry):
     if retry and not runtime:
         ttl = timedelta(hours=6)
     expires = now + ttl
+    if data:
+        data['_at'] = now.isoformat()
     if stale:
         data['_until'] = stale
         expires = min(expires, datetime.fromisoformat(min(stale.values())))

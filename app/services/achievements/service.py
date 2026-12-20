@@ -112,7 +112,7 @@ def recover_pending(uid, source, first, stage, lookup, provider):
             break
 
 
-def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None):
+def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None, checked_at=None):
     api, source, native, plex = select_source(api, config)
     snapshot = None
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
@@ -156,12 +156,19 @@ def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None
             if item.get('user_id') is not None and normalize_user_id(item['user_id']) != uid:
                 raise ValueError('Usuário incorreto')
             meta = details.get(str(item.get('rating_key')))
+            fallback = []
             if meta:
                 item = dict(item, is_extra=item.get('is_extra') or meta.get('extra'))
-                for target, key in [('runtime','duracao'), ('year','ano'),
-                                    ('directors','realizadores'), ('added_at','adicionado')]:
+                # Um acerto no cache anterior à última sincronização não
+                # constitui uma correção nova do histórico do usuário.
+                cached = checked_at and meta.get('_at', '') <= checked_at.isoformat()
+                for target, key, field in [('year', 'ano', 'year'),
+                                           ('directors', 'realizadores', 'directors'),
+                                           ('added_at', 'adicionado', 'added')]:
                     if key in meta and (item.get(target) is None or
-                            (target != 'directors' and not item[target])):
+                                        (target != 'directors' and not item[target])):
+                        if cached or key in meta.get('_until', {}):
+                            fallback.append(field)
                         item[target] = meta[key]
             row = normalize(item, source)
             if not row:
@@ -169,6 +176,13 @@ def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None
                 if bad:
                     current_page.setdefault(bad['id'], bad)
                 continue
+            if meta and not row['runtime']:
+                # A posição será validada contra a duração escolhida na mesclagem.
+                row['runtime'] = meta.get('duracao', 0)
+                if cached or 'duracao' in meta.get('_until', {}):
+                    fallback.append('runtime')
+            if fallback:
+                row['_fallback'] = fallback
             if item.get('removed') is False:
                 row['_present'] = True
             if not row['runtime'] and config.get('ACHIEVEMENT_STRICT_COMPLETION') is True:
@@ -278,7 +292,8 @@ def store(session, uid, stage, stats):
                     row['requires_runtime'] = True
             if old and not old.get('invalid'):
                 old.setdefault('stop', old['start'] + old['seconds'])
-            elif old and old.get('requires_runtime') and not row.get('invalid') and not row['runtime']:
+            elif (old and old.get('requires_runtime') and not row.get('invalid')
+                  and (not row['runtime'] or 'runtime' in row.get('_fallback', ()))):
                 # Uma página parcial não desfaz uma invalidação confirmada.
                 continue
             row = merge_evidence(old, row)
@@ -358,7 +373,8 @@ def _sync(api, uid, name, config, now, stage, counts, local, shared):
             return
         source, through = state.source, checkpoint
     else:
-        source, through = fetch(api, uid, since, now, config, stage, counts, shared, pending_since)
+        source, through = fetch(api, uid, since, now, config, stage, counts, shared, pending_since,
+                                state.checked_at if state else None)
     delta = Counter()
     with transaction() as session:
         owner = session.get(UserProfile, uid)

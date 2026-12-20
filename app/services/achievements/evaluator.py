@@ -24,6 +24,25 @@ def director_name(value):
     return name if any(ch.isalpha() for ch in name) else None
 
 
+def duration_hint(item):
+    """Zero é ausência. Uma duração malformada exige confirmação independente."""
+    unreliable = False
+    for key in ('runtime', 'media_duration'):
+        value = item.get(key)
+        if value is None:
+            continue
+        try:
+            seconds = integer(value)
+        except (ValueError, TypeError, OverflowError):
+            unreliable = True
+            continue
+        if 0 < seconds <= 86400:
+            return seconds, False
+        if seconds:
+            unreliable = True
+    return 0, unreliable
+
+
 def normalize(item, source):
     kind = item.get('media_type')
     key = item.get('rating_key')
@@ -43,7 +62,7 @@ def normalize(item, source):
         stop = instant(item['stopped']) if item.get('stopped') is not None else start + seconds
         if not (0 < seconds <= 86400 and 0 < start < stop < 253402214400 and seconds <= stop - start):
             return None
-        runtime = integer(item.get('runtime') or item.get('media_duration') or 0)
+        runtime, unreliable = duration_hint(item)
         percent = item.get('percent_complete')
         if isinstance(percent, bool):
             return None
@@ -51,17 +70,16 @@ def normalize(item, source):
             percent = float(percent)
             if not isfinite(percent) or not 0 <= percent <= 100:
                 return None
-        if runtime < 0 or runtime > 86400:
-            return None
         offset = item.get('view_offset')
-        position = integer(offset) // 1000 if offset is not None else None
+        milliseconds = integer(offset) if offset is not None else None
+        position = milliseconds // 1000 if milliseconds is not None else None
         if position is not None and (position < 0 or runtime and position > runtime):
             return None
         # O histórico pode zerar o marcador de retomada ao concluir. Só
         # reconstruímos o extremo da mídia com confirmação e duração real.
         # O tempo líquido e a união de trechos continuam obrigatórios.
         reset = (source in ('tautulli', 'reporting') and position == 0
-                 and integer(offset) == 0 and percent == 100 and item.get('watched_status') in (1, '1'))
+                 and milliseconds == 0 and percent == 100 and item.get('watched_status') in (1, '1'))
         if reset and runtime:
             position = runtime
         eid = event_key(source, item)
@@ -78,10 +96,15 @@ def normalize(item, source):
         missing.append('directors')
     if not (item.get('reference_id') or item.get('session_key')):
         missing.append('reference')
-    if item.get('watched_status') is None:
+    if item.get('watched_status') is None and milliseconds in (None, 0):
         missing.append('watched_status')
+    flags = {}
+    if reset:
+        flags['position_reset' if runtime else 'reset_confirmed'] = True
+    if unreliable:
+        flags['requires_runtime'] = True
     return dict(_missing=missing, id=eid, media=str(key).strip(), kind=kind, start=start, seconds=seconds,
-                runtime=runtime, **({'reset_confirmed': True} if reset and not runtime else {}),
+                runtime=runtime, **flags,
                 percent=percent, position=position, stop=stop, source=source,
                 reference=str(item.get('reference_id') or item.get('session_key') or eid),
                 year=int(year) if year.isdecimal() and len(year) == 4 else None,
@@ -94,10 +117,14 @@ def merge_evidence(previous, incoming):
     """Mescla uma linha já isolada por conta e servidor pela transação."""
     row = incoming.copy()
     missing = row.pop('_missing', ())
+    fallback = row.pop('_fallback', ())
     if row.get('invalid'):
         return row
     if previous and not previous.get('invalid') and not previous.get('archived') and all(
             previous.get(k) == row[k] for k in ('id', 'source', 'kind', 'media', 'start')):
+        for field in fallback:
+            if previous[field] or field == 'directors' and previous.get('directors_confirmed'):
+                row[field] = previous[field]
         if not row['runtime']:
             row['runtime'] = previous['runtime']
             if previous.get('requires_runtime'):
@@ -116,13 +143,19 @@ def merge_evidence(previous, incoming):
                 row['percent'] = previous['percent']
             if row['position'] is None:
                 row['position'] = previous['position']
-            if (previous.get('reset_confirmed') and 'watched_status' in missing
-                    and row['percent'] == 100 and row['position'] == 0):
+            if ((previous.get('reset_confirmed') or previous.get('position_reset'))
+                    and 'watched_status' in missing and row['percent'] == 100
+                    and row['position'] in (0, previous['position'])):
                 row['reset_confirmed'] = True
+        if 'directors' in missing and previous.get('directors_confirmed'):
+            row['directors_confirmed'] = True
+    if 'directors' not in missing and not row['directors']:
+        row['directors_confirmed'] = True
     if row['runtime']:
         row.pop('requires_runtime', None)
         if row.pop('reset_confirmed', False):
             row['position'] = row['runtime']
+            row['position_reset'] = True
         # Playback Reporting calcula a porcentagem com a duração do catálogo.
         if row['source'] == 'reporting':
             row['percent'] = min(100, row['seconds'] * 100 // row['runtime'])
