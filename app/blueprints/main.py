@@ -88,7 +88,7 @@ def claim_invite_page(code):
     estado = None
     if (marca and marca.get('convite_hash') == sha256(code.encode()).hexdigest()
             and load_or_create_config().get('TELEGRAM_ENABLED')):
-        atual, _ = consultar(marca['media_user_id'], marca['autorizacao_telegram'])
+        atual, _, _ = consultar(marca['media_user_id'], marca['autorizacao_telegram'])
         if atual in ('pendente', 'aprovar', 'vinculado', 'cancelado', 'expirado', 'recusado', 'conflito'):
             estado = atual
     return render_template('invite.html', invite_code=code, referrer_name=get_pending_referrer_name(),
@@ -239,11 +239,12 @@ def settings_page():
 def account_page():
     """Página de gestão da conta, onde o utilizador logado vê o seu status."""
     settings = load_or_create_config()
-    from ..services.telegram_vinculo import situacao
+    from ..services.telegram_vinculo import revisao, situacao
     mostrar = settings.get('TELEGRAM_ENABLED') and not current_user.is_admin()
     perfil = extensions.db.session.get(UserProfile, current_user.id) if mostrar else None
     vinculo = extensions.db.session.get(TelegramVinculo, current_user.id) if mostrar else None
     return render_template('account.html', xp_enabled=settings.get('XP_ENABLED', True),
+                           telegram_revisao=revisao(current_user.id, perfil and perfil.telegram_user, vinculo) if mostrar else None,
                            telegram_estado=situacao(perfil, vinculo) if mostrar else None)
 
 @main_bp.route('/password/forgot')

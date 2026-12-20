@@ -1,5 +1,6 @@
 """Identidade do Telegram. Somente o banco autoriza e consome desafios."""
 import hashlib
+import hmac
 import logging
 import math
 import re
@@ -9,6 +10,7 @@ from datetime import timedelta
 from typing import NamedTuple
 
 import requests
+from flask import current_app
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
@@ -239,15 +241,22 @@ def inconsistencias():
                 invalidos=invalidos, divergentes=divergentes)
 
 
-def revisao(contato, v):
-    return _hash(repr((contato, v and v.desafio, v and v.chat_id, v and v.confirmado_em)))
+def revisao(uid, contato, v):
+    """A revisão do contato independe da solicitação temporária."""
+    dados = repr((str(uid), contato, v and v.chat_id, v and v.confirmado_em))
+    return hmac.new(current_app.secret_key.encode(), ('telegram:' + dados).encode(), hashlib.sha256).hexdigest()
 
 
-def validar_edicao(uid, valor, versao=None):
+def validar_formulario(uid, dados):
     perfil, v = bloquear(uid)
-    anterior = perfil.telegram_user if perfil else None
-    if versao is not None and versao != revisao(anterior, v):
+    atual = revisao(uid, perfil and perfil.telegram_user, v)
+    if (dados.get('telegram_revisao') != atual
+            or dados.get('telegram_versao') != referencia(v)):
+        db.session.rollback()
         raise ConflitoTelegram()
+
+
+def validar_edicao(uid, valor):
     chat = normalizar(valor)
     if chat and _ocupado(uid, chat):
         raise ConflitoTelegram()
@@ -264,12 +273,8 @@ def sincronizar_edicao(perfil, dados):
         revogar(perfil.media_user_id)
 
 
-def desvincular(uid, versao=None):
-    if versao is not None:
-        perfil, v = bloquear(uid)
-        if not perfil or revisao(perfil.telegram_user, v) != versao:
-            db.session.rollback()
-            raise ConflitoTelegram()
+def desvincular(uid, dados):
+    validar_formulario(uid, dados)
     UserProfile.query.filter_by(media_user_id=uid).update({'telegram_user': None})
     revogar(uid)
     db.session.commit()
@@ -327,24 +332,29 @@ def autorizado(v, segredo):
     return segredo is None or bool(v and v.resgate and secrets.compare_digest(v.resgate, _hash(segredo)))
 
 
-def solicitar(config, uid, segredo=None, modo=None, versao=None):
+def solicitar(config, uid, segredo=None, modo=None, versao=None, *, mensagens=True, callbacks=True):
     perfil, v = bloquear(uid)
     if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
         db.session.rollback()
         return 'sessao', None
-    if versao and v and v.desafio and referencia(v) != versao:
+    if versao is not None and referencia(v) != versao:
         db.session.rollback()
-        return 'expirado', None
+        return 'substituido', None
     if v and v.chat_id:
         estado = 'vinculado' if confirmado(perfil, v) else 'conflito'
         db.session.rollback()
         return estado, None
+    # Verificar o destino e o transporte sob a mesma trava que cria o desafio.
+    if not mensagens or (segredo is not None and v.esperado and not callbacks):
+        db.session.rollback()
+        return 'incompativel', None
     if not v:
         v = TelegramVinculo(media_user_id=uid)
         db.session.add(v)
     if segredo is None:
         v.resgate = v.esperado = None
     codigo = secrets.token_urlsafe(24)
+    v.consumido = None
     v.aprovacao = v.enviada_em = v.falha_envio = None
     v.desafio = _digest(config, codigo)
     v.validade = agora_utc() + VALIDADE
@@ -360,42 +370,63 @@ def encerrar(v, estado, digest=None):
         return False
     alterados = TelegramVinculo.query.filter_by(
         media_user_id=v.media_user_id, desafio=digest or v.desafio, chat_id=None
-    ).update({'estado': estado, 'desafio': None, 'validade': None, 'aprovacao': None}, synchronize_session=False)
+    ).update({'estado': estado, 'consumido': digest or v.desafio, 'desafio': None,
+              'validade': None, 'aprovacao': None}, synchronize_session=False)
     db.session.commit()
     if alterados:
         audit.registar('telegram.' + estado)
     return bool(alterados)
 
 
+def _versao(digest):
+    return _hash('versao:' + digest)[:24] if digest else None
+
+
 def referencia(v):
     # Versão pública, sem poder de confirmação ou de consulta da fila.
-    return _hash('versao:' + v.desafio)[:24] if v and v.desafio else None
+    return _versao(v.desafio) if v else None
 
 
 def consultar(uid, segredo=None, cancelar=False, *, codigo=None, config=None, versao=None):
-    perfil = db.session.get(UserProfile, uid, populate_existing=True)
-    v = db.session.get(TelegramVinculo, uid, populate_existing=True)
+    if cancelar:
+        perfil, v = bloquear(uid)
+    else:
+        perfil = db.session.get(UserProfile, uid, populate_existing=True)
+        v = db.session.get(TelegramVinculo, uid, populate_existing=True)
     if not perfil or perfil.status == 'inactive' or not autorizado(v, segredo):
-        return 'sessao', 0
+        if cancelar:
+            db.session.rollback()
+        return 'sessao', 0, {}
+    digest = (v.desafio or v.consumido) if v else None
+    if ((versao is not None and versao != _versao(digest))
+            or (codigo is not None and (not isinstance(codigo, str) or len(codigo) != 32
+                                        or _digest(config, codigo) != digest))
+            or (cancelar and not versao)):
+        if cancelar:
+            db.session.rollback()
+        return 'substituido', 0, {}
+    # Estado e referência precisam sair da mesma leitura da linha, inclusive
+    # se outro worker gerar um desafio antes de a rota serializar a resposta.
+    dados = {}
+    if segredo is None:
+        dados['telegram_revisao'] = revisao(uid, perfil.telegram_user, v)
     if v and v.desafio and not v.chat_id:
-        # Uma aba antiga não pode cancelar o novo link nem manter o QR antigo.
-        if codigo is not None and (not isinstance(codigo, str) or len(codigo) != 32
-                                   or _digest(config, codigo) != v.desafio):
-            return 'expirado', 0
-        if versao and versao != referencia(v):
-            return 'expirado', 0
         segundos = math.ceil((v.validade - agora_utc()).total_seconds()) if v.validade else 0
         if cancelar or segundos <= 0:
-            estado = 'cancelado' if cancelar else 'expirado'
+            estado = 'expirado' if segundos <= 0 else 'cancelado'
             if encerrar(v, estado):
-                return estado, 0
+                return estado, 0, dados
             # Outra transação consumiu ou substituiu o desafio durante a consulta.
             db.session.expire_all()
             return consultar(uid, segredo, codigo=codigo, config=config, versao=versao)
-        else:
-            return v.estado or 'pendente', segundos
-    return (v.estado if v and v.estado in ('expirado', 'cancelado', 'conflito', 'recusado')
-            else situacao(perfil, v)), 0
+        dados.update(versao=referencia(v), verificar_fila=v.modo == 'fila',
+                     reenviar_em=aguardar(v), falha_envio=bool(v.falha_envio))
+        return v.estado or 'pendente', segundos, dados
+    estado = (v.estado if v and v.estado in ('expirado', 'cancelado', 'conflito', 'recusado')
+              else situacao(perfil, v))
+    if cancelar:
+        db.session.rollback()
+    return estado, 0, dados
 
 
 def aguardar(v):

@@ -32,6 +32,11 @@ def callback(client, config, dados, chat=44, autor=None):
         headers={'X-Telegram-Bot-Api-Secret-Token': segredo(config)})
 
 
+def formulario(client):
+    dados = client.post('/api/telegram/status', json={'acao': 'retomar'}).json
+    return dict(telegram_revisao=dados['telegram_revisao'], telegram_versao=dados.get('versao'))
+
+
 def entrar(client, uid, role='user'):
     g.pop('_login_user', None)
     with client.session_transaction() as session:
@@ -139,7 +144,7 @@ def test_vinculo_exige_prova_e_renovacao_usa_o_perfil(enviar, client, db_session
     assert '15/12/2026' in enviar('Minha conta').json['text']
     assert url(enviar('/renovar')) == 'https://painel.example/pay/' + perfil.payment_token
     assert url(enviar('/renovar', chat=45)).endswith('/account')
-    client.post('/api/telegram/desvincular')
+    client.post('/api/telegram/desvincular', json=formulario(client))
     assert perfil.telegram_user is None
     assert b'>Vincular Telegram<' in client.get('/account').data
     assert url(enviar('/conta')).endswith('/account')
@@ -390,7 +395,7 @@ def test_status_local_cancelamento_e_sessao(resgate, client, enviar, monkeypatch
         resposta = client.post(CLAIM + '/status', json={'acao': 'verificar', 'codigo': codigo})
         assert resposta.json['estado'] == 'pendente' and not resposta.json['link']
     assert chamadas.count('getWebhookInfo') == 1
-    assert client.post(CLAIM, json={'acao': 'cancelar'}).json['estado'] == 'cancelado'
+    assert client.post(CLAIM, json={'acao': 'cancelar', 'versao': resposta.json['versao']}).json['estado'] == 'cancelado'
     assert 'expirado' in enviar(inicio).json['text']
     with client.session_transaction() as sessao:
         sessao['resgate_recente'] = dict(sessao['resgate_recente'],
@@ -428,7 +433,7 @@ def test_desvincular_invalida_autorizacao(client, resgate, enviar):
     inicio = resgate()
     entrar(client, '22')
     assert client.post('/api/telegram/desvincular', json={}, headers={'Origin': 'https://externo.test'}).status_code == 403
-    assert client.post('/api/telegram/desvincular', json={}).json['success']
+    assert client.post('/api/telegram/desvincular', json=formulario(client)).json['success']
     assert 'expirado' in enviar(inicio).json['text']
     assert client.post(CLAIM, json={'acao': 'gerar'}).status_code == 403
 
@@ -492,7 +497,8 @@ def test_administrador_nao_recebe_o_desafio(client, config_bot, data_manager, mo
     assert client.post(caminho, json={'acao': 'solicitar'}).json == {'success': True}
     assert api.call_args.kwargs['reply_markup']['inline_keyboard'][0][0]['url'].endswith('/account')
     assert not TelegramVinculo.query.first()
-    assert client.post(caminho, json={'acao': 'remover'}).json['success']
+    from app.services import telegram_vinculo as tv
+    assert client.post(caminho, json={'acao': 'remover', 'telegram_revisao': tv.revisao('22', '44', None)}).json['success']
     assert UserProfile.query.one().telegram_user is None
 
 
@@ -511,7 +517,7 @@ def test_aba_anterior_nao_cancela_novo_codigo(resgate, client, enviar):
     anterior = resgate().split('vincular_')[1]
     novo = gerar(client)
     resposta = client.post(CLAIM, json={'acao': 'cancelar', 'codigo': anterior})
-    assert resposta.json['estado'] == 'expirado'
+    assert resposta.status_code == 409 and resposta.json['estado'] == 'substituido'
     assert 'Conta vinculada' in enviar(novo).json['text']
 
 
@@ -560,10 +566,10 @@ def test_administrar_contato_sem_conceder_identidade(client, config_bot, data_ma
     url = '/api/users/profile/22'
     revisao = client.get(url).json['telegram_revisao']
     for chat, status in [('055', 409), ('66', 409), ('-1', 400), ('@nome', 400), ('0', 400), ('9'*17, 400)]:
-        assert client.post(url, json=dict(telegram_user=chat, name='outro')).status_code == status
+        assert client.post(url, json=dict(telegram_user=chat, name='outro', telegram_revisao=revisao)).status_code == status
         p = db_session.get(UserProfile, '22')
         assert not p.name and tv.confirmado(p, db_session.get(TelegramVinculo, '22'))
-    assert client.post(url, json=dict(telegram_user=' 0077 ')).status_code == 200
+    assert client.post(url, json=dict(telegram_user=' 0077 ', telegram_revisao=revisao)).status_code == 200
     assert client.post(url, json=dict(telegram_user='88', telegram_revisao=revisao)).status_code == 409
     assert client.post('/api/telegram/admin/22', json=dict(acao='remover', telegram_revisao=revisao)).status_code == 409
     assert db_session.get(UserProfile, '22').telegram_user == '77'
@@ -595,16 +601,25 @@ def test_disputa_entre_workers(operacao, app, data_manager, config_bot, db_sessi
                 except tv.ConflitoTelegram:
                     return 'conflito'
             if operacao == 'revogar' and uid == '23':
-                return tv.desvincular('22')
+                v = db_session.get(TelegramVinculo, '22')
+                try:
+                    return tv.desvincular('22', dict(telegram_revisao=tv.revisao('22', None, v),
+                                                     telegram_versao=tv.referencia(v)))
+                except tv.ConflitoTelegram:
+                    return 'desatualizado'
             return tv.confirmar(config_bot, codigos[uid], '77')[0]
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         resultados = list(executor.map(executar, codigos))
     db_session.expire_all()
-    assert UserProfile.query.filter_by(telegram_user='77').count() == int(operacao != 'revogar')
     if operacao == 'revogar':
-        assert not db_session.get(TelegramVinculo, '22')
+        atual = db_session.get(TelegramVinculo, '22')
+        if 'desatualizado' in resultados:
+            assert atual.chat_id == db_session.get(UserProfile, '22').telegram_user == '77'
+        else:
+            assert not atual and not UserProfile.query.filter_by(telegram_user='77').count()
     else:
+        assert UserProfile.query.filter_by(telegram_user='77').count() == 1
         assert resultados.count('conflito') == 1
 
 
@@ -670,7 +685,7 @@ def test_diagnostico_administrativo(client, config_bot, monkeypatch, url, estado
     assert 'https://' not in resultado.text and config_bot['TELEGRAM_BOT_TOKEN'] not in resultado.text
 
 
-@pytest.mark.parametrize('caso', ['recusado', 'expirado', 'substituido', 'fila', 'antigo'])
+@pytest.mark.parametrize('caso', ['recusado', 'expirado', 'substituido', 'fila', 'fila_aceita', 'antigo'])
 def test_decisao_do_chat_original(client, config_bot, resgate, enviar, db_session, monkeypatch, caso):
     from app.services import telegram_vinculo as tv
     from telebot.types import Update
@@ -698,7 +713,9 @@ def test_decisao_do_chat_original(client, config_bot, resgate, enviar, db_sessio
         return {'username': 'Bot'}
 
     monkeypatch.setattr('app.blueprints.telegram._api', api)
-    if caso == 'fila':
+    if caso in ('fila', 'fila_aceita'):
+        if caso == 'fila_aceita':
+            decisao = botoes[0][0]['callback_data']
         update = Update.de_json(dict(update_id=2, callback_query={
             'id': '543', 'chat_instance': 'foo', 'from': {'id': 44, 'first_name': 'A', 'is_bot': False},
             'message': {'chat': {'id': 44, 'type': 'private'}, 'message_id': 12, 'date': 123},
@@ -709,6 +726,10 @@ def test_decisao_do_chat_original(client, config_bot, resgate, enviar, db_sessio
         callback(client, config_bot, decisao)
     callback(client, config_bot, botoes[0][0]['callback_data'])
     assert [m for m, _ in chamadas].count('answerCallbackQuery') == 2
+    if caso == 'fila_aceita':
+        assert UserProfile.query.one().telegram_user == '44'
+        assert [m for m, _ in chamadas].count('sendMessage') == 1
+        return
     assert not UserProfile.query.one().telegram_user
     estado = client.post(CLAIM + '/status').json['estado']
     if caso in ('recusado', 'fila'):
@@ -744,3 +765,98 @@ def test_mensagem_da_assinatura(config_bot, resgate, db_session, minutos, teste,
         assert ('1 hora e 1 minuto' if minutos == 61 else '1 minuto') in texto
     config_bot.update(AUTO_BOT_MESSAGES={'vinculado': 'Olá, {usuario} · {telas}'}, AUTO_BOT_ENABLED=False)
     assert resposta_do_vinculo(config_bot, 'vinculado', perfil) == ('Olá, assinante · Sem limite', {'remove_keyboard': True})
+
+
+@pytest.mark.parametrize('webhook', [True, False])
+@pytest.mark.parametrize('filtro,aceita', [
+    (['message'], False), (['callback_query'], False),
+    ([], True), (None, True), (['message', 'callback_query'], True)])
+def test_transporte_do_convite(resgate, client, monkeypatch, webhook, filtro, aceita):
+    inicio = resgate(telegram_id='44')
+    original = TelegramVinculo.query.one().desafio
+    chamadas = []
+
+    def api(config, metodo, **kwargs):
+        chamadas.append(metodo)
+        info = dict(username='Bot', url='https://painel.example/api/telegram/webhook' if webhook else '')
+        if filtro is not None:
+            info['allowed_updates'] = filtro
+        return info
+
+    monkeypatch.setattr('app.blueprints.telegram._api', api)
+    resposta = client.post(CLAIM, json=dict(acao='gerar'))
+    assert resposta.status_code == (200 if aceita else 409)
+    assert resposta.json['estado'] == ('pendente' if aceita else 'incompativel')
+    assert bool(resposta.json['link']) == aceita
+    assert (TelegramVinculo.query.one().desafio != original) == aceita
+    assert inicio not in resposta.text
+    assert chamadas == ['getWebhookInfo']
+
+
+def test_webhook_antigo_permite_vinculo_simples(client, resgate, monkeypatch):
+    resgate()
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *a, **kw: dict(
+        url='https://painel.example/api/telegram/webhook', allowed_updates=['message']))
+    assert gerar(client).startswith('/start vincular_')
+
+
+def test_conectar_sem_menu(client, config_bot, config_file, monkeypatch, enviar):
+    from unittest.mock import Mock
+    from app.extensions import limiter
+    limiter.reset()
+    entrar(client, '1', 'admin')
+    config_file(AUTO_BOT_ENABLED=False, AUTO_BOT_SUPPORT='', AUTO_BOT_LIBRARIES='')
+    api = Mock(side_effect=[dict(username='TesteBot'), dict(url=''), True])
+    monkeypatch.setattr('app.blueprints.telegram._api', api)
+    assert client.post('/api/telegram/conectar').json['success']
+    assert api.call_args.kwargs['allowed_updates'] == ['message', 'callback_query']
+    assert api.call_args.kwargs['secret_token'] == segredo(config_bot)
+    assert enviar('/conta').status_code == enviar('/renovar').status_code == 204
+    for url in ('http://teste.example', 'https://localhost', 'https://127.0.0.1', 'https://teste.example:4430'):
+        config_file(APP_BASE_URL=url)
+        assert client.post('/api/telegram/conectar').status_code == 400
+    config_file(APP_BASE_URL='https://painel.example', TELEGRAM_BOT_TOKEN='invalido')
+    assert client.post('/api/telegram/conectar').status_code == 400
+    assert api.call_count == 3
+
+
+def test_retomada_explicita_e_operacoes_condicionais(client, resgate, enviar):
+    resgate(telegram_id='44')
+    status = CLAIM + '/status'
+    a = client.post(status, json=dict(acao='retomar')).json['versao']
+    comando = gerar(client)
+    enviar(comando)
+    b = client.post(status, json=dict(acao='retomar')).json
+    assert b['estado'] == 'aprovar' and b['versao'] != a
+    for acao in ('acompanhar', 'cancelar', 'reenviar'):
+        for versao in (None, a, ''):
+            r = client.post(status if acao == 'acompanhar' else CLAIM, json=dict(acao=acao, versao=versao))
+            assert r.status_code == 409 and r.json['estado'] == 'substituido'
+            assert 'versao' not in r.json
+    atual = client.post(status, json=dict(acao='acompanhar', versao=b['versao'])).json
+    assert atual['estado'] == 'aprovar' and atual['versao'] == b['versao']
+
+
+def test_remocao_pessoal_nao_alcanca_novo_chat(client, resgate, enviar):
+    enviar(resgate())
+    entrar(client, '22')
+    url = '/api/telegram/desvincular'
+    antigo = formulario(client)
+    assert client.post(url, json=antigo).json['success']
+    r = client.post('/api/telegram/vincular', json=dict(acao='gerar'))
+    enviar('/start ' + r.json['link'].split('?start=')[1], chat=55)
+    for dados in ({}, antigo, {'telegram_revisao': None}):
+        r = client.post(url, json=dados)
+        assert r.status_code == 409 and r.json['estado'] == 'vinculado'
+        assert r.json['telegram_revisao'] != antigo['telegram_revisao']
+        assert UserProfile.query.one().telegram_user == TelegramVinculo.query.one().chat_id == '55'
+
+
+def test_admin_nao_assume_revisao(client, config_bot, data_manager, monkeypatch):
+    entrar(client, '1', 'admin')
+    monkeypatch.setattr('app.extensions.media_server.get_user_by_id', lambda uid: {'username': 'ana'})
+    data_manager.set_user_profile('22', dict(username='ana', telegram_user='44'))
+    for url,dados in [('/api/users/profile/22', dict(telegram_user='77')),
+                      ('/api/telegram/admin/22', dict(acao='remover'))]:
+        assert client.post(url, json=dados).status_code == 409
+        assert UserProfile.query.one().telegram_user == '44'

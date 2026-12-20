@@ -733,7 +733,7 @@ export async function showUserProfileModal(user) {
                 if (!window.confirm(acao === 'remover' ? i18n.tgConfirmar : i18n.tgEnviar)) return;
                 button.disabled = true;
                 try {
-                    const result = await api.administrarTelegram(user.id, acao, data.telegram_revisao);
+                    const result = await api.administrarTelegram(user.id, acao, data.telegram_revisao, data.telegram_versao);
                     if (!result.success) throw new Error(i18n.syncError);
                     showToast(i18n.tgSucesso, 'success');
                     modal.classList.add('hidden');
@@ -780,7 +780,10 @@ export async function showUserProfileModal(user) {
                 return;
             }
             try {
-                if ('telegram_user' in profileData) profileData.telegram_revisao = data.telegram_revisao;
+                if ('telegram_user' in profileData) {
+                    profileData.telegram_revisao = data.telegram_revisao;
+                    profileData.telegram_versao = data.telegram_versao;
+                }
                 const result = await api.updateUserProfile(user.id, profileData);
                 showToast(result.message, result.success ? 'success' : 'error');
                 if (result.success) { 

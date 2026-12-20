@@ -47,10 +47,10 @@ def test_card_telegram(navegador, largura, client, db_session, servidor, config_
             route.fulfill(json=dict(success=True, user_data=dict(username='Ana', contact_channels=['telegram'])))
         elif caminho == '/api/invites/claim/telegram':
             link = 'https://t.me/BotExemplo?start=vincular_' + ('a' if not consultas else 'b') * 32
-            route.fulfill(json=dict(success=True, estado='pendente', segundos=900, link=link, qr=_qr(link)))
+            route.fulfill(json=dict(success=True, estado='pendente', segundos=900, versao='teste', link=link, qr=_qr(link)))
         elif caminho.endswith('/telegram/status'):
             consultas.append(route.request.post_data_json)
-            route.fulfill(json=dict(success=True, estado=estado, segundos=899 if estado == 'pendente' else 0))
+            route.fulfill(json=dict(success=True, estado=estado, versao="teste", segundos=899 if estado == 'pendente' else 0))
         elif arquivos.get(caminho):
             route.fulfill(path=arquivos[caminho])
         else:
@@ -182,7 +182,7 @@ def test_reconexao_sem_perder_qr(navegador, client, config_file, servidor, db_se
         elif caminho == '/api/invites/claim':
             route.fulfill(json=dict(success=True, user_data=dict(username='Ana', contact_channels=['telegram'])))
         elif caminho == '/api/invites/claim/telegram':
-            route.fulfill(json=dict(estado='pendente', segundos=900, link=link, qr=qr))
+            route.fulfill(json=dict(estado='pendente', segundos=900, versao='teste', link=link, qr=qr))
         elif caminho.endswith('/telegram/status'):
             chamadas.append(route.request.post_data_json)
             if len(chamadas) > 1:
@@ -299,7 +299,7 @@ def test_retomada_e_estados_do_convite(navegador, client, config_file, data_mana
         page.goto('http://127.0.0.1/invite/ABC')
         card = page.locator('[data-telegram]')
         page.wait_for_selector('[data-estado=aprovar]')
-        assert '06:52' in card.inner_text() and chamadas == [{'acao': 'status'}]
+        assert '06:52' in card.inner_text() and chamadas == [{'acao': 'retomar'}]
         assert not card.evaluate('el=>el.getAnimations().length')
         capturar(page, card, 'aprovar', 390)
         estado = 'recusado'
@@ -327,3 +327,72 @@ def test_retomada_e_estados_do_convite(navegador, client, config_file, data_mana
         assert len(chamadas) == antes and not erros
     finally:
         page.close()
+
+
+def test_duas_abas_expiracao_e_resposta_atrasada(navegador, client, data_manager, config_file):
+    from tests.test_telegram_autoatendimento import entrar
+    config_file(IS_CONFIGURED=True, TELEGRAM_ENABLED=True, XP_ENABLED=False)
+    data_manager.set_user_profile('22', {'username': 'Ana'})
+    entrar(client, '22')
+    html = client.get('/account').text
+    arquivos = _ficheiros_servidos(None)
+    contextos = [navegador.new_context(service_workers='block', reduced_motion='reduce') for _ in range(2)]
+    versoes, pedidos = [], []
+
+    def responder(route):
+        caminho = urlsplit(route.request.url).path
+        if caminho == '/account':
+            route.fulfill(content_type='text/html', body=html)
+        elif caminho == '/api/users/account/details':
+            route.fulfill(json=dict(success=True, username='Ana', profile_details={}, libraries=[],
+                                    expiration_info={}, notification_settings={'telegram_enabled': True}))
+        elif caminho.startswith('/api/telegram/'):
+            dados = route.request.post_data_json
+            pedidos.append(dados)
+            if dados['acao'] == 'gerar':
+                versoes.append(str(len(versoes)+1))
+            elif dados['acao'] == 'cancelar':
+                assert dados['versao'] == versoes[-1]
+                return route.fulfill(json=dict(estado='cancelado'))
+            elif dados['acao'] != 'retomar' and dados.get('versao') != versoes[-1]:
+                return route.fulfill(json=dict(estado='substituido'), status=409)
+            route.fulfill(json=dict(estado='pendente', versao=versoes[-1], segundos=8 if len(versoes)==1 else 800))
+        elif arquivos.get(caminho):
+            route.fulfill(path=arquivos[caminho])
+        else:
+            route.fulfill(json=dict(success=True, notifications=[]))
+
+    for contexto in contextos:
+        contexto.route('**/*', responder)
+    try:
+        a, b = [ctx.new_page() for ctx in contextos]
+        for p in (a, b):
+            p.set_default_timeout(5000)
+            p.clock.install()
+            p.goto('http://127.0.0.1/account')
+            p.click('[data-acao=gerar]')
+            p.wait_for_selector('[data-estado=pendente]')
+        a.clock.fast_forward(9000)
+        a.wait_for_selector('[data-estado=substituido]')
+        assert pedidos[-1] == dict(acao='acompanhar', versao='1')
+        assert a.is_hidden('[data-acao=cancelar]') and a.is_hidden('[data-acao=gerar]')
+        a.click('[data-acao=retomar]')
+        a.wait_for_selector('[data-estado=pendente]')
+        assert pedidos[-1] == dict(acao='retomar')
+        # Mesmo se um transporte ignorar o AbortSignal, a resposta antiga não ganha.
+        a.evaluate("""() => {
+            const fetchOriginal = window.fetch;
+            window.fetch = (url,opts) => url.endsWith('/telegram/status')
+                ? new Promise(resolve => { window.atrasada = () => resolve(Response.json({estado:'cancelado'})); })
+                : fetchOriginal(url,opts);
+        }""")
+        a.click('[data-acao=verificar]')
+        a.click('[data-acao=gerar]')
+        a.wait_for_selector('[data-telegram][aria-busy=false]')
+        a.evaluate('window.atrasada()')
+        a.click('[data-acao=cancelar]')
+        a.wait_for_selector('[data-estado=cancelado]')
+        assert pedidos[-1]['versao'] == '3'
+    finally:
+        for contexto in contextos:
+            contexto.close()

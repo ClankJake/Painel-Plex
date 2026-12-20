@@ -4,6 +4,10 @@
     data-url="{{ url_for('invites_api.vincular_telegram_do_resgate' if convite else 'telegram.vincular') }}"
     data-status="{{ url_for('invites_api.situacao_telegram_do_resgate' if convite else 'telegram.situacao_telegram_da_conta') }}"
     {% if not convite %}data-remover="{{ url_for('telegram.desvincular') }}"{% endif %}
+    {% if not convite %}data-revisao="{{ telegram_revisao }}"{% endif %}
+    data-substituido="{{ _('Uma nova solicitação foi iniciada em outra sessão. Atualize esta página para continuar.') }}"
+    data-desatualizado="{{ _('O Telegram mudou em outra sessão. Confira o vínculo atual antes de confirmar novamente.') }}"
+    data-incompativel="{{ _('O bot ainda não pode receber esta confirmação. Peça ao administrador para atualizar a conexão do Telegram.') }}"
     data-confirmar="{{ _('Desvincular o Telegram e parar de receber avisos neste chat?') }}"
     data-disponivel="{{ _('Ainda não vinculado') }}"
     data-notificacoes="{{ _('Apenas notificações. Confirme sua identidade pelo bot.') }}"
@@ -49,6 +53,7 @@
         <a data-abrir class="hidden text-center {{ botao }} bg-blue-600 hover:bg-blue-700 text-white" target="_blank" rel="noopener noreferrer">{{ _('Abrir Telegram') }}</a>
         <button type="button" data-acao="gerar" class="{{ botao }} bg-blue-600 hover:bg-blue-700 text-white"
             data-inicial="{{ _('Vincular Telegram') }}" data-novo="{{ _('Gerar novo link') }}" data-erro="{{ _('Tentar novamente') }}">{{ _('Vincular Telegram') if telegram_estado != 'vinculado' else '' }}</button>
+        <button type="button" data-acao="retomar" class="hidden {{ secundario }}">{{ _('Atualizar estado') }}</button>
         <button type="button" data-acao="verificar" class="hidden {{ secundario }}">{{ _('Verificar agora') }}</button>
         <button type="button" data-acao="reenviar" class="hidden {{ secundario }}">{{ _('Não recebeu a mensagem? Reenviar confirmação') }}</button>
         <button type="button" data-acao="cancelar" class="hidden {{ secundario }}">{{ _('Cancelar') }}</button>

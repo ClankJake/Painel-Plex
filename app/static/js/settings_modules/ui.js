@@ -61,7 +61,8 @@ export function sincronizarAutoatendimento() {
         atendimento.disabled = !agente.checked;
         if (atendimento.disabled) atendimento.checked = false;
         const conectar = document.getElementById(atendimento.dataset.conectar);
-        conectar.disabled = !atendimento.checked || conectar.getAttribute('aria-busy') === 'true';
+        const podeConectar = atendimento.id === 'AUTO_BOT_ENABLED' ? agente.checked : atendimento.checked;
+        conectar.disabled = !podeConectar || conectar.getAttribute('aria-busy') === 'true';
     }
 }
 

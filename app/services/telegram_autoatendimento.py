@@ -1,5 +1,6 @@
 """Menu privado do bot de autoatendimento."""
 import hashlib
+import ipaddress
 import logging
 import hmac
 import re
@@ -58,6 +59,30 @@ def endereco(config, endpoint, **kwargs):
     return config['APP_BASE_URL'].rstrip('/') + url_for(endpoint, **kwargs)
 
 
+def validar_transporte(config):
+    """Requisitos do webhook, independentes das opções do menu privado."""
+    token = config.get('TELEGRAM_BOT_TOKEN')
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]{20,}', token):
+        return 'Confira o Token do Bot na aba Telegram. Copie o token completo fornecido pelo BotFather.'
+    url = config.get('APP_BASE_URL')
+    erro = 'Configure a URL pública HTTPS do painel.'
+    if not isinstance(url, str) or re.search(r'[\s\\?#]', url):
+        return erro
+    try:
+        base = urlsplit(url)
+        if (base.scheme != 'https' or not base.hostname or base.username is not None
+                or base.port not in (None, 443, 80, 88, 8443)):
+            return erro
+    except ValueError:
+        return erro
+    try:
+        if not ipaddress.ip_address(base.hostname).is_global:
+            return erro
+    except ValueError:
+        if '.' not in base.hostname or base.hostname.endswith(('.local', '.localhost')):
+            return erro
+
+
 def validar(config):
     textos = config.get('AUTO_BOT_MESSAGES', {})
     if not isinstance(textos, dict):
@@ -77,16 +102,8 @@ def validar(config):
     for key in ('TELEGRAM_BOT_TOKEN', 'AUTO_BOT_SUPPORT', 'AUTO_BOT_LIBRARIES', 'APP_BASE_URL'):
         if not isinstance(config.get(key, ''), str):
             return 'Confira os campos de texto do autoatendimento.'
-    try:
-        base = urlsplit(config.get('APP_BASE_URL') or '')
-        base.port  # Valida também uma porta explícita.
-    except ValueError:
-        return 'Confira a URL pública HTTPS do painel.'
-    if base.scheme != 'https' or not base.hostname or base.query or base.fragment or base.username:
-        return 'Configure a URL pública HTTPS do painel.'
-    token = config.get('TELEGRAM_BOT_TOKEN') or ''
-    if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}', token):
-        return 'Confira o Token do Bot na aba Telegram. Copie o token completo fornecido pelo BotFather.'
+    if erro := validar_transporte(config):
+        return erro
     if not re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{4,31}', config.get('AUTO_BOT_SUPPORT') or ''):
         return 'Informe o nome de usuário do suporte no Telegram.'
     if config.get('AUTO_BOT_TRIAL'):

@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 import qrcode
 import requests
-from flask import Blueprint, abort, flash, jsonify, redirect, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, request, url_for
 from flask_login import current_user, login_required
 
 from .auth import admin_required
@@ -19,7 +19,9 @@ from ..config import load_or_create_config
 from ..extensions import db, limiter
 from ..models import TelegramVinculo, UserProfile
 from ..services import audit, telegram_vinculo
-from ..services.telegram_autoatendimento import endereco, pedido_de_aprovacao, processar_vinculo, responder, resposta_do_vinculo, segredo
+from ..services.telegram_autoatendimento import (
+    endereco, pedido_de_aprovacao, processar_vinculo, responder, resposta_do_vinculo, segredo, validar_transporte,
+)
 
 logger = logging.getLogger(__name__)
 telegram_bp = Blueprint('telegram', __name__)
@@ -42,6 +44,17 @@ def _api(config, metodo, **dados):
         logger.warning("Resposta inválida do Telegram em %s.", metodo)
     audit.registar('telegram.falha', detalhes={'metodo': metodo})
     return None
+
+
+def _tipos(info):
+    # WebhookInfo omite o filtro padrão. Em getUpdates, omitir o argumento
+    # mantém a configuração do token, inclusive a de outros consumidores.
+    filtro = info.get('allowed_updates')
+    if filtro is None or filtro == []:
+        return True, True
+    if not isinstance(filtro, list):
+        return False, False
+    return 'message' in filtro, 'callback_query' in filtro
 
 
 @telegram_bp.post('/diagnostico')
@@ -90,13 +103,19 @@ def diagnostico():
 def conectar():
     verificar_origem()
     config = load_or_create_config()
-    if not config.get('AUTO_BOT_ENABLED'):
-        return jsonify(success=False, message='Ative o bot e salve as configurações primeiro.'), 400
+    if not config.get('TELEGRAM_ENABLED'):
+        return jsonify(success=False, message=_('Ative o Telegram e salve as configurações primeiro.')), 400
+    if erro := validar_transporte(config):
+        return jsonify(success=False, message=_(erro)), 400
+    if not current_app.secret_key or not re.fullmatch(r'[a-zA-Z0-9_-]{1,256}', segredo(config)):
+        return jsonify(success=False, message=_('Confira a chave de autenticação do painel.')), 400
     bot = _api(config, 'getMe')
-    info = _api(config, 'getWebhookInfo') if bot else None
+    if not isinstance(bot, dict) or not re.fullmatch(r'[a-zA-Z0-9_]{1,32}', bot.get('username') or ''):
+        return jsonify(success=False, message=_('Não foi possível validar o bot. Confira o token.')), 502
+    info = _api(config, 'getWebhookInfo')
     if isinstance(info, dict) and info.get('url') and info['url'] != endereco(config, 'telegram.receber'):
         return jsonify(success=False, message='Webhook externo em uso. Configure um bot exclusivo para o painel.'), 409
-    if not bot or not isinstance(info, dict) or not _api(
+    if not isinstance(info, dict) or not isinstance(info.get('url'), str) or not _api(
             config, 'setWebhook', url=endereco(config, 'telegram.receber'),
             secret_token=segredo(config), allowed_updates=['message', 'callback_query']):
         return jsonify(success=False, message='Confira o token e a URL pública HTTPS do painel.'), 502
@@ -191,14 +210,16 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
     if not isinstance(dados, dict):
         abort(400)
     acao = 'gerar' if redirecionar else dados.get('acao', 'status')
-    if somente_consulta and acao not in ('status', 'verificar'):
+    if somente_consulta and acao not in ('status', 'retomar', 'acompanhar', 'verificar'):
         abort(400)
     versao = dados.get('versao')
+    if acao in ('cancelar', 'reenviar', 'acompanhar') and not versao:
+        return jsonify(success=False, estado='substituido'), 409
     try:
-        estado, segundos = telegram_vinculo.consultar(
+        estado, segundos, detalhes = telegram_vinculo.consultar(
             uid, segredo, acao == 'cancelar', codigo=dados.get('codigo'), config=config, versao=versao)
         link = modo = None
-        if acao == 'gerar' and estado not in ('vinculado', 'sessao'):
+        if acao == 'gerar' and estado not in ('vinculado', 'sessao', 'substituido'):
             db.session.rollback()
             nome = telegram_vinculo.nome_do_bot(config, _api)
             info = _api(config, 'getWebhookInfo') if nome else None
@@ -209,10 +230,14 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
                 audit.registar('telegram.falha', detalhes={'motivo': 'webhook_externo'})
                 return jsonify(success=False, estado='ocupado'), 409
             modo = 'webhook' if webhook else 'fila'
-            estado, codigo = telegram_vinculo.solicitar(config, uid, segredo, modo, versao)
-            if codigo:
-                link = telegram_vinculo.link_de_vinculo(config, 'vincular_' + codigo, nome)
-                segundos = int(telegram_vinculo.VALIDADE.total_seconds())
+            mensagens, callbacks = _tipos(info)
+            estado, codigo = telegram_vinculo.solicitar(
+                config, uid, segredo, modo, versao, mensagens=mensagens, callbacks=callbacks)
+            segundos, detalhes = 0, {}
+            if codigo or estado == 'vinculado':
+                estado, segundos, detalhes = telegram_vinculo.consultar(uid, segredo, codigo=codigo, config=config)
+                if codigo and segundos:
+                    link = telegram_vinculo.link_de_vinculo(config, 'vincular_' + codigo, nome)
         elif acao == 'reenviar' and estado == 'aprovar':
             reserva = telegram_vinculo.reenviar(config, uid, segredo, versao)
             if reserva:
@@ -220,25 +245,21 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
                 texto, botoes = pedido_de_aprovacao(config, pedido)
                 if not _api(config, 'sendMessage', chat_id=chat, text=texto, reply_markup=botoes):
                     telegram_vinculo.falhou_envio(config, pedido[1])
-            estado, segundos = telegram_vinculo.consultar(uid, segredo, versao=versao)
+            estado, segundos, detalhes = telegram_vinculo.consultar(uid, segredo, versao=versao)
         elif acao == 'verificar' and estado in ('pendente', 'aprovar'):
             motivo = _verificar_fila(config, uid, dados.get('codigo'), estado == 'aprovar')
             if motivo:
                 audit.registar('telegram.falha', detalhes={'motivo': motivo})
                 return jsonify(success=False, estado=motivo), 503
-            estado, segundos = telegram_vinculo.consultar(
+            estado, segundos, detalhes = telegram_vinculo.consultar(
                 uid, segredo, versao=versao, codigo=dados.get('codigo'), config=config)
         if redirecionar and link:
             response = redirect(link, 303)
         else:
-            atual = db.session.get(TelegramVinculo, uid) if segundos else None
-            response = jsonify(success=estado not in ('sessao', 'conflito'), estado=estado,
-                               vinculado=estado == 'vinculado', segundos=segundos, link=link, qr=_qr(link),
-                               verificar_fila=bool(atual and atual.modo == 'fila'),
-                               versao=telegram_vinculo.referencia(atual),
-                               reenviar_em=telegram_vinculo.aguardar(atual),
-                               falha_envio=bool(atual and atual.falha_envio))
-            response.status_code = {'sessao': 403, 'conflito': 409}.get(estado, 200)
+            http = {'sessao': 403, 'conflito': 409, 'substituido': 409, 'incompativel': 409}
+            response = jsonify(success=estado not in http, estado=estado, vinculado=estado == 'vinculado',
+                               segundos=segundos, link=link, qr=_qr(link), **detalhes)
+            response.status_code = http.get(estado, 200)
         response.headers['Cache-Control'] = 'no-store'
         return response
     except SQLAlchemyError:
@@ -251,7 +272,14 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
 @login_required
 def desvincular():
     verificar_origem()
-    telegram_vinculo.desvincular(current_user.id)
+    dados = request.get_json(silent=True) if request.is_json else request.form
+    if not isinstance(dados, dict):
+        abort(400)
+    try:
+        telegram_vinculo.desvincular(current_user.id, dados)
+    except telegram_vinculo.ConflitoTelegram:
+        estado, segundos, detalhes = telegram_vinculo.consultar(current_user.id)
+        return jsonify(success=False, estado=estado, segundos=segundos, desatualizado=True, **detalhes), 409
     logger.info("Telegram: vínculo removido em Minha conta.")
     if request.is_json:
         return jsonify(success=True, estado='disponivel')
@@ -273,7 +301,7 @@ def administrar(media_user_id):
         abort(404)
     if dados.get('acao') == 'remover':
         try:
-            telegram_vinculo.desvincular(media_user_id, dados.get('telegram_revisao'))
+            telegram_vinculo.desvincular(media_user_id, dados)
         except telegram_vinculo.ConflitoTelegram:
             return jsonify(success=False, message=_("Telegram alterado em outra sessão. Recarregue o perfil.")), 409
         return jsonify(success=True)

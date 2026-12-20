@@ -486,7 +486,8 @@ def user_profile_route(media_user_id):
         vinculo = extensions.db.session.get(TelegramVinculo, media_user_id)
         confirmado = vinculo.confirmado_em if vinculo else None
         return jsonify({
-            "telegram_revisao": telegram_vinculo.revisao((profile or {}).get("telegram_user"), vinculo),
+            "telegram_revisao": telegram_vinculo.revisao(media_user_id, (profile or {}).get("telegram_user"), vinculo),
+            "telegram_versao": telegram_vinculo.referencia(vinculo),
             "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
             "notification_settings": {
@@ -522,10 +523,9 @@ def user_profile_route(media_user_id):
     local_datetime_str = data.pop('expiration_datetime_local', None)
     perfil_antes = extensions.data_manager.get_user_profile(media_user_id) or {}
     if 'telegram_user' in data and data['telegram_user'] != perfil_antes.get('telegram_user'):
-        v = extensions.db.session.get(TelegramVinculo, media_user_id)
-        versao = payload.get('telegram_revisao', telegram_vinculo.revisao(perfil_antes.get('telegram_user'), v))
         try:
-            data['telegram_user'] = telegram_vinculo.validar_edicao(media_user_id, data['telegram_user'], versao)
+            telegram_vinculo.validar_formulario(media_user_id, payload)
+            data['telegram_user'] = telegram_vinculo.validar_edicao(media_user_id, data['telegram_user'])
         except telegram_vinculo.ConflitoTelegram:
             extensions.db.session.rollback()
             return jsonify(success=False, message=_("Telegram em uso ou alterado em outra sessão. Recarregue o perfil.")), 409

@@ -28,13 +28,13 @@ export function acompanharTelegram(card, consultar, atualizarTempo) {
             if (!restante) {
                 parar();
                 // Pode ter confirmado no aplicativo enquanto a aba estava oculta.
-                if (!requisicao) consultar('status');
+                if (!requisicao) consultar('acompanhar');
                 return;
             }
         }
         if (agora >= proxima && !requisicao) {
             proxima = Infinity;
-            consultar(fila ? 'verificar' : 'status');
+            consultar(fila ? 'verificar' : 'acompanhar');
         }
         if (limite || Number.isFinite(proxima)) timer = setTimeout(tick, 1000);
     }
@@ -65,6 +65,7 @@ export function acompanharTelegram(card, consultar, atualizarTempo) {
     }
 
     async function solicitar(url, dados) {
+        requisicao?.abort();
         const controle = new AbortController();
         requisicao = controle;
         const timeout = setTimeout(() => controle.abort(), 20000);
@@ -80,7 +81,7 @@ export function acompanharTelegram(card, consultar, atualizarTempo) {
             return r || {};
         } finally {
             clearTimeout(timeout);
-            requisicao = null;
+            if (requisicao === controle) requisicao = null;
         }
     }
 
@@ -104,7 +105,7 @@ export function acompanharTelegram(card, consultar, atualizarTempo) {
         } else destruir();
     }, { signal });
     window.addEventListener('pageshow', e => {
-        if (e.persisted) verificar();
+        if (e.persisted && limite) verificar();
     }, { signal });
     return { iniciar, parar, verificar, falhar, solicitar, signal };
 }
