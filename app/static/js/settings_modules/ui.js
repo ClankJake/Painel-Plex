@@ -63,6 +63,13 @@ export function sincronizarAutoatendimento() {
         const conectar = document.getElementById(atendimento.dataset.conectar);
         const podeConectar = atendimento.id === 'AUTO_BOT_ENABLED' ? agente.checked : atendimento.checked;
         conectar.disabled = !podeConectar || conectar.getAttribute('aria-busy') === 'true';
+        if (atendimento.id === 'AUTO_BOT_ENABLED') {
+            const teste = document.getElementById('AUTO_BOT_TRIAL');
+            document.getElementById('atualizar-telegram').disabled = conectar.disabled;
+            conditional(agente, document.getElementById('telegram-assinatura'), agente.checked);
+            conditional(atendimento, document.getElementById('telegram-menu'), atendimento.checked);
+            conditional(teste, document.getElementById('telegram-teste'), teste.checked);
+        }
     }
 }
 

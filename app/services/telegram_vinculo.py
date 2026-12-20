@@ -224,9 +224,11 @@ def inconsistencias():
     """Conta conflitos antigos sem registrar IDs, nomes ou alterar perfis."""
     donos = {}
     invalidos = divergentes = 0
-    for uid, contato, vinculo in db.session.query(
+    perfis = db.session.query(
             UserProfile.media_user_id, UserProfile.telegram_user, TelegramVinculo.chat_id
-    ).outerjoin(TelegramVinculo, TelegramVinculo.media_user_id == UserProfile.media_user_id):
+    ).outerjoin(TelegramVinculo, TelegramVinculo.media_user_id == UserProfile.media_user_id)
+    perfis = perfis.filter(UserProfile.telegram_user.isnot(None) | TelegramVinculo.chat_id.isnot(None))
+    for uid, contato, vinculo in perfis.yield_per(500):
         if vinculo and contato != vinculo:
             divergentes += 1
         for valor in {contato, vinculo}:
@@ -237,7 +239,10 @@ def inconsistencias():
                 continue
             if chat:
                 donos.setdefault(chat, set()).add(uid)
-    return dict(duplicados=sum(len(ids) > 1 for ids in donos.values()),
+    aprovacoes = TelegramVinculo.query.filter(
+        TelegramVinculo.estado == 'aprovar', TelegramVinculo.desafio.isnot(None),
+        TelegramVinculo.validade > agora_utc()).count()
+    return dict(aprovacoes=aprovacoes, duplicados=sum(len(ids) > 1 for ids in donos.values()),
                 invalidos=invalidos, divergentes=divergentes)
 
 
@@ -354,7 +359,9 @@ def solicitar(config, uid, segredo=None, modo=None, versao=None, *, mensagens=Tr
     if segredo is None:
         v.resgate = v.esperado = None
     codigo = secrets.token_urlsafe(24)
-    v.consumido = None
+    # Enquanto há desafio, guarda somente o hash do botão anterior do mesmo
+    # destinatário. Ao encerrar, a coluna volta a identificar o desafio consumido.
+    v.consumido = v.aprovacao if v.esperado else None
     v.aprovacao = v.enviada_em = v.falha_envio = None
     v.desafio = _digest(config, codigo)
     v.validade = agora_utc() + VALIDADE
@@ -371,7 +378,7 @@ def encerrar(v, estado, digest=None):
     alterados = TelegramVinculo.query.filter_by(
         media_user_id=v.media_user_id, desafio=digest or v.desafio, chat_id=None
     ).update({'estado': estado, 'consumido': digest or v.desafio, 'desafio': None,
-              'validade': None, 'aprovacao': None}, synchronize_session=False)
+              'validade': None}, synchronize_session=False)
     db.session.commit()
     if alterados:
         audit.registar('telegram.' + estado)
@@ -438,6 +445,8 @@ def aguardar(v):
 def _reservar(config, v, perfil):
     codigo = secrets.token_urlsafe(24)
     v.estado = 'aprovar'
+    if v.aprovacao:
+        v.consumido = v.aprovacao
     v.aprovacao = _digest(config, codigo)
     v.enviada_em = agora_utc()
     v.falha_envio = False
@@ -478,6 +487,19 @@ def ler_callback(dados):
     return str(chat['id']), escolha[2], escolha[1] == 'r'
 
 
+def _estado_botao(v, digest, chat):
+    if not v:
+        anterior = TelegramVinculo.query.filter_by(consumido=digest, esperado=chat).filter(
+            TelegramVinculo.desafio.isnot(None)).first()
+        return 'substituido' if anterior else 'expirado'
+    if v.chat_id:
+        return 'repetido' if v.chat_id == chat else 'expirado'
+    if v.esperado != chat:
+        return 'expirado'
+    if not v.desafio:
+        return {'recusado': 'ja_recusado', 'expirado': 'botao_expirado'}.get(v.estado, 'expirado')
+
+
 def confirmar(config, codigo, chat, aprovacao=False, *, callback=False, recusar=False):
     """Somente a transação vencedora pode devolver os dados para a mensagem."""
     try:
@@ -492,11 +514,20 @@ def confirmar(config, codigo, chat, aprovacao=False, *, callback=False, recusar=
         desafio = TelegramVinculo.query.filter_by(desafio=digest)
         if callback:
             desafio = TelegramVinculo.query.filter_by(aprovacao=digest)
+            if estado := _estado_botao(desafio.populate_existing().first(), digest, chat):
+                return estado, None
+            # Se outra transação venceu, não reescrever a decisão.
+            desafio.filter_by(estado='aprovar', esperado=chat).update(
+                {'estado': TelegramVinculo.estado}, synchronize_session=False)
         elif aprovacao:
             # Só solicitações emitidas antes da migration aceitam o comando antigo.
             desafio = desafio.filter_by(aprovacao=None)
-        desafio.update({'estado': TelegramVinculo.estado}, synchronize_session=False)
+        if not callback:
+            desafio.update({'estado': TelegramVinculo.estado}, synchronize_session=False)
         v = desafio.populate_existing().first()
+        if callback and (estado := _estado_botao(v, digest, chat)):
+            db.session.rollback()
+            return estado, None
         if not v:
             db.session.rollback()
             if TelegramVinculo.query.filter_by(chat_id=chat, consumido=digest).first():
@@ -509,7 +540,7 @@ def confirmar(config, codigo, chat, aprovacao=False, *, callback=False, recusar=
         digest = v.desafio
         if not digest or not v.validade or v.validade <= agora_utc():
             encerrar(v, 'expirado')
-            return 'expirado', None
+            return ('botao_expirado' if callback else 'expirado'), None
         if v.esperado and v.esperado != chat:
             db.session.rollback()
             audit.registar('telegram.conflito')

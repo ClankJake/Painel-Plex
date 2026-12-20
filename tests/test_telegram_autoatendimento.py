@@ -239,6 +239,8 @@ def test_convite_confirmado_atualiza_o_perfil_e_o_autoatendimento(client, enviar
     callback(client, config_bot, confirmar)
     assert [m for m, _ in chamadas] == ['answerCallbackQuery'] * 3 + [
         'editMessageText', 'sendMessage', 'answerCallbackQuery']
+    assert 'já foi confirmado' in chamadas[-1][1]['text']
+    assert chamadas[0][1]['text'] == chamadas[1][1]['text'] == 'Solicitação inválida, encerrada ou expirada.'
     assert 'Conta vinculada' in chamadas[-2][1]['text']
     assert chamadas[-3][1]['reply_markup'] == {'inline_keyboard': []}
     assert client.post(CLAIM).json['vinculado']
@@ -562,7 +564,7 @@ def test_administrar_contato_sem_conceder_identidade(client, config_bot, data_ma
     db_session.add_all([TelegramVinculo(media_user_id='22', chat_id='44'),
                         TelegramVinculo(media_user_id='23', chat_id='66')])
     db_session.commit()
-    assert tv.inconsistencias() == dict(duplicados=1, divergentes=1, invalidos=0)
+    assert tv.inconsistencias() == dict(aprovacoes=0, duplicados=1, divergentes=1, invalidos=0)
     url = '/api/users/profile/22'
     revisao = client.get(url).json['telegram_revisao']
     for chat, status in [('055', 409), ('66', 409), ('-1', 400), ('@nome', 400), ('0', 400), ('9'*17, 400)]:
@@ -682,6 +684,13 @@ def test_diagnostico_administrativo(client, config_bot, monkeypatch, url, estado
     resultado = client.post(caminho)
     assert chamadas == ['getMe', 'getWebhookInfo'] and resultado.json['bot'] == estado
     assert resultado.json['reconectar'] == (estado == 'Conectado')
+    assert resultado.json['api'] == 'Operacional' and resultado.json['aprovacoes'] == 0
+    if estado == 'Conectado':
+        assert resultado.json['webhook'] == 'Requer reconexão'
+        assert resultado.json['callbacks'] == 'Desabilitado'
+        assert resultado.json['vinculo'] == 'Somente sem aprovação'
+    else:
+        assert resultado.json['vinculo'] == 'Indisponível'
     assert 'https://' not in resultado.text and config_bot['TELEGRAM_BOT_TOKEN'] not in resultado.text
 
 
@@ -728,6 +737,7 @@ def test_decisao_do_chat_original(client, config_bot, resgate, enviar, db_sessio
     assert [m for m, _ in chamadas].count('answerCallbackQuery') == 2
     if caso == 'fila_aceita':
         assert UserProfile.query.one().telegram_user == '44'
+        assert 'já foi confirmado' in chamadas[-1][1]['text']
         assert [m for m, _ in chamadas].count('sendMessage') == 1
         return
     assert not UserProfile.query.one().telegram_user
@@ -735,10 +745,16 @@ def test_decisao_do_chat_original(client, config_bot, resgate, enviar, db_sessio
     if caso in ('recusado', 'fila'):
         assert estado == 'recusado' and not v.desafio
         assert chamadas[1][0] == 'editMessageText' and 'recusada' in chamadas[1][1]['text']
+        assert 'já foi recusada' in chamadas[-1][1]['text']
+        callback(client, config_bot, decisao)
+        assert chamadas[-1][0] == 'answerCallbackQuery' and 'já foi recusada' in chamadas[-1][1]['text']
+        assert [m for m, _ in chamadas].count('editMessageText') == 1
         assert gerar(client) != inicio
     else:
         assert estado == ('pendente' if caso == 'substituido' else 'expirado')
-        assert len(chamadas) == 2
+        aviso = 'mais recente' if caso == 'substituido' else 'expirou'
+        assert all(aviso in kw['text'] for m, kw in chamadas if m == 'answerCallbackQuery')
+        assert all(m in ('answerCallbackQuery', 'editMessageReplyMarkup') for m, _ in chamadas)
 
 
 @pytest.mark.parametrize('minutos,teste,status', [

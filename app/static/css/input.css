@@ -227,6 +227,42 @@
         width: 1.25rem;
         height: 1.25rem;
     }
+    #subtab-telegram [data-msg-panel="auto"] p.text-gray-500 {
+        @apply text-gray-600 dark:text-gray-300;
+    }
+    #telegram-assinatura .show-help-button {
+        @apply shrink-0;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        #subtab-telegram .peer + span::after, #subtab-telegram .peer + div::after {
+            transition: none;
+        }
+    }
+    .tg-acao {
+        @apply min-h-11 min-w-0 whitespace-normal px-3 py-2.5 rounded-xl text-sm font-semibold
+               focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2
+               disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none;
+    }
+    .tg-primaria {
+        @apply bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white;
+    }
+    .tg-secundaria {
+        @apply bg-gray-100 hover:bg-gray-200 active:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600
+               text-gray-800 dark:text-gray-100;
+    }
+    .tg-remover {
+        @apply bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:hover:bg-rose-900/50 dark:text-rose-200;
+    }
+    .tg-estado {
+        @apply inline-flex items-center rounded-full text-xs font-semibold px-2.5 py-1
+               bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-100;
+    }
+    .tg-estado[data-tipo="vinculado"] {
+        @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200;
+    }
+    .tg-estado[data-tipo="pendente"] {
+        @apply bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200;
+    }
     #notification-panel {
         display: flex;
         flex-direction: column;

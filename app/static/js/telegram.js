@@ -1,3 +1,4 @@
+import { confirmarTelegram } from './confirmacao_telegram.js';
 import { acompanharTelegram } from './telegram_status.js';
 
 export function iniciarTelegram(card, inicial) {
@@ -14,7 +15,7 @@ export function iniciarTelegram(card, inicial) {
     const tempo = buscar('[data-tempo]');
     const mostrar = (el, sim) => el?.classList.toggle('hidden', !sim);
     const reduzir = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let animacao;
+    let animacao, entrada;
     let codigo;
     let versao;
     let revisao = dados.revisao;
@@ -23,11 +24,14 @@ export function iniciarTelegram(card, inicial) {
     let reenvio = 0;
     let ocupado = false;
     const controle = acompanharTelegram(card, executar, segundos => {
-        tempo.textContent = [Math.floor(segundos / 60), segundos % 60].map(n => String(n).padStart(2, '0')).join(':');
+        const valor = [Math.floor(segundos / 60), segundos % 60].map(n => String(n).padStart(2, '0')).join(':');
+        if (tempo.textContent !== valor) tempo.textContent = valor;
         mostrar(botao('reenviar'), dados.estado === 'aprovar' && Date.now() >= reenvio);
         if (!segundos) {
             // A última consulta ainda pertence ao desafio desta aba.
+            const altura = card.offsetHeight;
             limparLink();
+            if (altura !== card.offsetHeight) transicao(altura);
         }
     });
 
@@ -41,7 +45,8 @@ export function iniciarTelegram(card, inicial) {
                 { height: depois + 'px', overflow: 'clip' }
             ], { duration: depois > antes ? 280 : 220, easing: 'cubic-bezier(.2,0,0,1)' });
         }
-        elemento.animate([{ opacity: 0, transform: 'translateY(4px)' },
+        entrada?.cancel();
+        entrada = elemento.animate([{ opacity: 0, transform: 'translateY(4px)' },
             { opacity: 1, transform: 'translateY(0)' }], { duration: 240, easing: 'ease-out' });
     }
 
@@ -73,11 +78,12 @@ export function iniciarTelegram(card, inicial) {
         mostrar(botao('cancelar'), pendente && !!versao);
         mostrar(botao('retomar'), estado === 'substituido' || estado === 'desatualizado');
         mostrar(botao('remover'), sucesso || estado === 'notificacoes' || estado === 'conflito');
-        gerar.classList.toggle('bg-blue-600', !pendente);
-        gerar.classList.toggle('bg-gray-600', pendente);
+        gerar.classList.toggle('tg-primaria', !pendente);
+        gerar.classList.toggle('tg-secundaria', pendente);
         mostrar(gerar, !sucesso && !['sessao', 'substituido', 'desatualizado'].includes(estado));
-        gerar.textContent = erro ? gerar.dataset.erro :
+        const rotulo = erro ? gerar.dataset.erro :
             pendente || ['expirado', 'recusado', 'cancelado'].includes(estado) ? gerar.dataset.novo : gerar.dataset.inicial;
+        if (gerar.textContent !== rotulo) gerar.textContent = rotulo;
         if ((sucesso || erro) && card.contains(document.activeElement)) mensagem.focus({ preventScroll: true });
     }
 
@@ -98,9 +104,9 @@ export function iniciarTelegram(card, inicial) {
     async function executar(acao) {
         if (controle.signal.aborted || (ocupado && !(acao === 'gerar' && consultando))) return;
         if (['cancelar', 'reenviar'].includes(acao) && !versao) return;
-        if (acao === 'remover' && !window.confirm(dados.confirmar)) return;
+        if (acao === 'remover' && !await confirmarTelegram(botao(acao), dados.confirmar, dados)) return;
         ocupado = true;
-        if (acao === 'acompanhar' && !versao) acao = 'retomar';
+        if (['acompanhar', 'verificar'].includes(acao) && !versao) acao = 'retomar';
         const numero = ++sequencia;
         const consulta = ['retomar', 'acompanhar', 'verificar'].includes(acao);
         consultando = consulta;
@@ -118,8 +124,10 @@ export function iniciarTelegram(card, inicial) {
                 telegram_versao: acao === 'remover' ? origem : undefined
             });
             if (controle.signal.aborted || numero !== sequencia) return;
-            anterior = mensagemAtual();
             const pendente = ['pendente', 'aprovar'].includes(r.estado);
+            if (!pendente || r.estado !== dados.estado || r.link || mensagem.textContent !== dados[r.estado]) {
+                anterior = mensagemAtual();
+            }
             if (r.desatualizado && pendente) return renderizar('substituido');
             if (pendente && !r.versao) return falha(r.retryAfter);
             if (pendente && origem && !retomar && acao !== 'gerar' && r.versao !== origem) {

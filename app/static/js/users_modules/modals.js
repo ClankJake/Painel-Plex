@@ -1,3 +1,4 @@
+import { confirmarTelegram } from '../confirmacao_telegram.js';
 import { createModal, showToast, sanitizeHTML, copyToClipboard, formatarDataHora, comDeslocamentoLocal } from '../utils.js';
 import { i18n } from './config.js';
 import * as state from './state.js';
@@ -666,8 +667,8 @@ export async function showUserProfileModal(user) {
                     <input type="text" id="profileTelegram" class="w-full p-2.5 text-sm bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white transition-shadow">
                     <div class="flex flex-wrap gap-2 mt-2 text-xs">
                         ${data.telegram_confirmado_em ? `<span>${i18n.tgData} · ${formatarDataHora(data.telegram_confirmado_em)}</span>` : ''}
-                        ${profile.telegram_user && user.telegram_estado !== 'vinculado' ? `<button type="button" class="font-bold text-blue-700 dark:text-blue-300" data-telegram-admin="solicitar">${i18n.tgSolicitar}</button>` : ''}
-                        ${profile.telegram_user || user.telegram_estado === 'pendente' ? `<button type="button" class="font-bold text-rose-700 dark:text-rose-300" data-telegram-admin="remover">${i18n.tgRemover}</button>` : ''}
+                        ${profile.telegram_user && user.telegram_estado !== 'vinculado' ? `<button type="button" class="btn tg-acao tg-secundaria w-full" data-telegram-admin="solicitar">${i18n.tgSolicitar}</button>` : ''}
+                        ${profile.telegram_user || user.telegram_estado === 'pendente' ? `<button type="button" class="btn tg-acao tg-remover w-full" data-telegram-admin="remover">${i18n.tgRemover}</button>` : ''}
                     </div>
                 </div>
                 <div id="discord-field-container" class="${notificationSettings.discord_enabled ? '' : 'hidden'}">
@@ -730,7 +731,7 @@ export async function showUserProfileModal(user) {
         modal.querySelectorAll('[data-telegram-admin]').forEach(button => {
             button.onclick = async () => {
                 const acao = button.dataset.telegramAdmin;
-                if (!window.confirm(acao === 'remover' ? i18n.tgConfirmar : i18n.tgEnviar)) return;
+                if (!await confirmarTelegram(button, acao === 'remover' ? i18n.tgConfirmar : i18n.tgEnviar, i18n, acao === 'remover')) return;
                 button.disabled = true;
                 try {
                     const result = await api.administrarTelegram(user.id, acao, data.telegram_revisao, data.telegram_versao);
@@ -775,8 +776,9 @@ export async function showUserProfileModal(user) {
                 profileData.expiration_datetime_local = localDateTimeString;
             }
 
-            if ('telegram_user' in profileData && profile.telegram_user && !window.confirm(i18n.tgConfirmar)) {
+            if ('telegram_user' in profileData && profile.telegram_user && !await confirmarTelegram(saveButton, i18n.tgConfirmar, i18n)) {
                 saveButton.disabled = false;
+                saveButton.focus();
                 return;
             }
             try {

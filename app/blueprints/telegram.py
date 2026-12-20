@@ -20,7 +20,7 @@ from ..extensions import db, limiter
 from ..models import TelegramVinculo, UserProfile
 from ..services import audit, telegram_vinculo
 from ..services.telegram_autoatendimento import (
-    endereco, pedido_de_aprovacao, processar_vinculo, responder, resposta_do_vinculo, segredo, validar_transporte,
+    endereco, pedido_de_aprovacao, processar_vinculo, responder, resposta_do_vinculo, segredo, validar, validar_transporte,
 )
 
 logger = logging.getLogger(__name__)
@@ -30,7 +30,7 @@ telegram_bp = Blueprint('telegram', __name__)
 def _api(config, metodo, **dados):
     try:
         response = requests.post(f"https://api.telegram.org/bot{config['TELEGRAM_BOT_TOKEN']}/{metodo}",
-                                 json=dados, timeout=3 if metodo in ('answerCallbackQuery', 'editMessageText') else 8,
+                                 json=dados, timeout=3 if metodo in ('answerCallbackQuery', 'editMessageText', 'editMessageReplyMarkup') else 8,
                                  allow_redirects=False)
         body = response.json()
         if response.ok and isinstance(body, dict) and body.get('ok'):
@@ -64,23 +64,35 @@ def _tipos(info):
 def diagnostico():
     verificar_origem()
     config = load_or_create_config()
-    status = _("Configuração incompleta")
+    ativo = config.get('TELEGRAM_ENABLED')
+    desativado, habilitado = _("Desabilitado"), _("Habilitado")
+    incompleto, indisponivel = _("Configuração incompleta"), _("Indisponível")
+    status = incompleto if ativo else desativado
+    api = mensagens = callbacks = vinculo = notificacoes = _("Não verificado") if ativo else desativado
+    auto = desativado
+    if ativo and config.get('AUTO_BOT_ENABLED'):
+        auto = incompleto if validar(config) else _("Não verificado")
+    if ativo and not config.get('TELEGRAM_BOT_TOKEN'):
+        notificacoes = vinculo = incompleto
     nome = webhook = modo = erro = "—"
     pendentes = None
-    orientar = False
-    if config.get('TELEGRAM_ENABLED') and config.get('TELEGRAM_BOT_TOKEN'):
+    orientar = fila = False
+    if ativo and config.get('TELEGRAM_BOT_TOKEN'):
         bot = _api(config, 'getMe')
         status = _("Token inválido") if bot == {} else _("Telegram indisponível")
-        if isinstance(bot, dict) and re.fullmatch(r'[a-zA-Z0-9_]{1,32}', bot.get('username', '')):
+        api = notificacoes = vinculo = indisponivel
+        if isinstance(bot, dict) and re.fullmatch(r'[a-zA-Z0-9_]{1,32}', bot.get('username') or ''):
+            api, notificacoes = _("Operacional"), habilitado
             nome = '@' + bot['username']
             info = _api(config, 'getWebhookInfo')
-            if isinstance(info, dict):
+            if isinstance(info, dict) and isinstance(info.get('url'), str):
                 url = info.get('url')
                 proprio = url and config.get('APP_BASE_URL') and url == endereco(config, 'telegram.receber')
-                pendentes = info.get('pending_update_count', 0)
+                pendentes = info.get('pending_update_count')
                 if type(pendentes) is not int:
                     pendentes = None
                 webhook = _("Conectado") if proprio else _("Webhook externo") if url else _("Desconectado")
+                fila = not url
                 modo = _("Webhook") if proprio else _("Externo") if url else _("Fila curta")
                 status = webhook if url else _("Fila congestionada") if (pendentes or 0) >= 100 else _("Conectado")
                 if info.get('last_error_message') or info.get('last_error_date'):
@@ -89,10 +101,22 @@ def diagnostico():
                         erro += ' · ' + datetime.fromtimestamp(info['last_error_date'], timezone.utc).isoformat()
                     except (KeyError, ValueError, TypeError, OverflowError, OSError):
                         pass
-                orientar = bool(proprio and info.get('allowed_updates') and
-                                not {'message', 'callback_query'}.issubset(info['allowed_updates']))
+                mensagem, botao = _tipos(info)
+                orientar = bool(proprio and not (mensagem and botao))
+                if orientar:
+                    webhook = _("Requer reconexão")
+                if proprio or not url:
+                    mensagens = habilitado if mensagem else desativado
+                    callbacks = habilitado if botao else desativado
+                    if mensagem and (url or (pendentes or 0) < 100):
+                        vinculo = habilitado if botao else _("Somente sem aprovação")
+                else:
+                    mensagens = callbacks = indisponivel
+                if auto not in (incompleto, desativado):
+                    auto = habilitado if proprio and mensagem else indisponivel
     return jsonify(bot=status, nome=nome, webhook=webhook, metodo=modo,
-                   auto=_("Ativado") if config.get('AUTO_BOT_ENABLED') else _("Desativado"),
+                   api=api, mensagens=mensagens, callbacks=callbacks, vinculo=vinculo,
+                   notificacoes=notificacoes, auto=auto, fila=fila,
                    pendentes=pendentes, erro=erro, verificado=datetime.now(timezone.utc).isoformat(),
                    reconectar=orientar, **telegram_vinculo.inconsistencias())
 
@@ -152,9 +176,18 @@ def _callback(config, dados):
         estado, perfil = telegram_vinculo.confirmar(config, codigo, chat, True, callback=True, recusar=recusar)
     concluido = estado in ('vinculado', 'recusado')
     if isinstance(dados.get('id'), str):
-        aviso = 'Tente novamente.' if estado == 'falha' else 'Solicitação inválida, encerrada ou expirada.'
+        aviso = {
+            'repetido': '✅ Este vínculo já foi confirmado.',
+            'ja_recusado': 'Esta solicitação já foi recusada.',
+            'botao_expirado': '⏳ Este link expirou. Gere um novo no painel.',
+            'substituido': 'Uma solicitação mais recente está disponível.',
+            'falha': 'Não foi possível confirmar agora. Tente novamente.',
+        }.get(estado, 'Solicitação inválida, encerrada ou expirada.')
         _api(config, 'answerCallbackQuery', callback_query_id=dados['id'], **({} if concluido else {'text': aviso}))
     if not concluido:
+        if estado in ('botao_expirado', 'substituido'):
+            _api(config, 'editMessageReplyMarkup', chat_id=chat, message_id=dados['message']['message_id'],
+                 reply_markup={'inline_keyboard': []})
         return
     if estado == 'recusado':
         texto = ('❌ Solicitação recusada\n\nO vínculo não foi realizado. Se você não reconhece '

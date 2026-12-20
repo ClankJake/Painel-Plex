@@ -1,3 +1,4 @@
+import { confirmarTelegram } from '../confirmacao_telegram.js';
 import { conditional } from './conditional.js';
 /**
  * Módulo de Handlers (Manipuladores de Eventos)
@@ -312,16 +313,23 @@ async function handleSaveSettings(event, scope = 'all') {
 }
 
 async function connectChannel(event, button, scope) {
+    if (button.disabled) return;
     button.setAttribute('aria-busy', 'true');
     button.disabled = true;
+    if (scope === 'telegram') {
+        setButtonLoading(button, i18n.saving || 'Salvando...');
+        ui.sincronizarAutoatendimento();
+    }
     try {
         if (await handleSaveSettings(event, scope)) {
             const result = await fetchAPI(button.dataset.url, 'POST', {});
             showToast(result.message, result.success === false ? 'error' : 'success');
+            return result.success !== false;
         }
     } catch (error) {
         showToast(error.message, 'error');
     } finally {
+        if (scope === 'telegram') restoreButtonState(button);
         button.removeAttribute('aria-busy');
         ui.sincronizarAutoatendimento();
     }
@@ -354,8 +362,9 @@ export function initializeEventListeners() {
     const diagnostico = document.getElementById('diagnostico-telegram');
     diagnostico?.addEventListener('click', async () => {
         const resultado = document.getElementById('resultado-telegram');
-        diagnostico.disabled = true;
-        resultado.querySelector('[data-erro]').textContent = '';
+        setButtonLoading(diagnostico, i18n.testing || 'Verificando...');
+        const erro = resultado.querySelector('[data-erro]');
+        erro.classList.add('hidden');
         try {
             const resposta = await fetch(diagnostico.dataset.url, { method: 'POST', cache: 'no-store' });
             if (!resposta.ok) throw new Error();
@@ -364,18 +373,33 @@ export function initializeEventListeners() {
                 const chave = dd.dataset.campo;
                 dd.textContent = chave === 'verificado' ? new Date(dados[chave]).toLocaleString(document.documentElement.lang || 'pt-BR') : dados[chave] ?? '—';
             }
-            resultado.querySelector('dl').classList.remove('hidden');
-            resultado.querySelector('[data-reconectar]').classList.toggle('hidden', !dados.reconectar);
+            conditional(diagnostico, resultado.querySelector('dl'), true);
+            conditional(diagnostico, resultado.querySelector('[data-reconectar]'), dados.reconectar);
+            conditional(diagnostico, resultado.querySelector('[data-fila]'), dados.fila);
         } catch {
-            resultado.querySelector('[data-erro]').textContent = diagnostico.dataset.falha;
+            for (const painel of resultado.querySelectorAll('dl,[data-reconectar],[data-fila]')) {
+                conditional(diagnostico, painel, false);
+            }
+            erro.textContent = diagnostico.dataset.falha;
+            erro.classList.remove('hidden');
         } finally {
-            diagnostico.disabled = false;
+            restoreButtonState(diagnostico);
         }
     });
     const conectarBot = document.getElementById('conectar-auto-bot');
-    conectarBot?.addEventListener('click', (event) => {
-        connectChannel(event, conectarBot, 'telegram');
+    const atualizar = document.getElementById('atualizar-telegram');
+    const conectar = async event => {
+        if (await connectChannel(event, conectarBot, 'telegram') && diagnostico.closest('details').open) {
+            diagnostico.click();
+        }
+    };
+    conectarBot?.addEventListener('click', conectar);
+    atualizar?.addEventListener('click', async event => {
+        if (await confirmarTelegram(atualizar, atualizar.dataset.confirmar, atualizar.dataset, false)) {
+            await conectar(event);
+        }
     });
+    document.getElementById('AUTO_BOT_TRIAL')?.addEventListener('change', ui.sincronizarAutoatendimento);
     for (const atendimento of document.querySelectorAll('[data-agente]')) {
         const agente = document.getElementById(atendimento.dataset.agente);
         agente.addEventListener('change', ui.sincronizarAutoatendimento);
