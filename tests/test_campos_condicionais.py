@@ -71,12 +71,18 @@ def test_troca_de_foco(tela,campo,area,valor,aba,subaba):
     if subaba:
         page.click(f'[data-subtab="{subaba}"]')
     original=page.input_value('#'+campo)
+    page.locator('#'+campo).scroll_into_view_if_needed()
+    folder = os.getenv('PAINEL_TRACES')
+    if folder:
+        page.context.tracing.start(screenshots=True, snapshots=False, sources=False)
     for abrir_grupo in (True, False):
         r=mudar(page,campo,area,valor if abrir_grupo else original,50)
         assert r['hidden'] != abrir_grupo and (r['final']>0) == abrir_grupo, r
         if r['advanced']:
             assert r['same'] and abs(r['mid']-r['after'])<=1, r
             assert 0 < r['opacity'] < 1 and 0 < r['mid'] < max(r['initial'],r['final']), r
+    if folder:
+        page.context.tracing.stop(path=Path(folder)/f'{campo}.zip')
     assert not posts
 
 
@@ -94,11 +100,14 @@ def test_recolher_com_foco_interno(tela):
     header = group.locator(':scope > summary')
     header.focus()
     page.keyboard.press('Enter')
-    terminou(page)
-    group.locator('input').first.focus()
-    assert group.evaluate('el=>el.contains(document.activeElement)')
+    settle(group)
+    field = group.locator('input').first
+    field.wait_for(state='visible')
+    field.focus()
+    assert field.evaluate('el=>el===document.activeElement')
     header.evaluate('el=>el.click()')
-    terminou(page)
+    settle(group)
+    assert field.is_hidden()
     assert header.evaluate('el=>el===document.activeElement')
     page.keyboard.press('Tab')
     assert group.evaluate('el=>!el.contains(document.activeElement)')
@@ -270,3 +279,40 @@ def test_fluxo_visual(tela, admin, width, height, dark):
     if record:
         page.context.tracing.stop(path=Path(folder)/f'{width}.zip')
     assert not posts
+
+
+def test_salvar_apos_alternar(tela):
+    page, abrir, posts = tela
+    abrir()
+    tab(page, 'gamificacao')
+    page.click('[data-subtab="referral"]')
+    reward = page.locator('#REFERRAL_REWARD_TYPE')
+    reward.select_option('credit')
+    page.fill('#REFERRAL_REWARD_CREDIT', '12')
+    for value in ('days', 'credit'):
+        reward.select_option(value)
+        terminou(page)
+    page.click('#saveButton')
+    page.wait_for_selector('#save-bar', state='hidden')
+    assert len(posts) == 1 and posts[0]['REFERRAL_REWARD_TYPE'] == 'credit'
+    assert float(posts[0]['REFERRAL_REWARD_CREDIT']) == 12
+
+
+def test_rotacao_intermediaria(tela):
+    page, abrir, _ = tela
+    abrir()
+    tab(page, 'gamificacao')
+    header = page.locator('#achievement-goals > summary')
+    for _ in range(2):
+        samples = header.evaluate("""async el => {
+            const transform = () => getComputedStyle(el,'::after').transform;
+            const frames = [transform()];
+            el.click();
+            const end = performance.now()+420;
+            while(performance.now() < end){
+                await new Promise(requestAnimationFrame);
+                frames.push(transform());
+            }
+            return frames;
+        }""")
+        assert samples[0] != samples[-1] and len(set(samples)) > 2, samples
