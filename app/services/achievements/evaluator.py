@@ -70,7 +70,17 @@ def normalize(item, source):
     year = str(item.get('year'))
     directors = item.get('directors')
     added = str(item.get('added_at'))
-    return dict(id=eid, media=str(key).strip(), kind=kind, start=start, seconds=seconds,
+    # A projeção usa [] e o próprio ID como padrões. Não os confundir com
+    # uma lista vazia confirmada nem com uma referência enviada pela fonte.
+    missing = []
+    if not isinstance(directors, list) or (directors and not any(
+            isinstance(d, str) and d.strip() for d in directors)):
+        missing.append('directors')
+    if not (item.get('reference_id') or item.get('session_key')):
+        missing.append('reference')
+    if item.get('watched_status') is None:
+        missing.append('watched_status')
+    return dict(_missing=missing, id=eid, media=str(key).strip(), kind=kind, start=start, seconds=seconds,
                 runtime=runtime, **({'reset_confirmed': True} if reset and not runtime else {}),
                 percent=percent, position=position, stop=stop, source=source,
                 reference=str(item.get('reference_id') or item.get('session_key') or eid),
@@ -78,6 +88,48 @@ def normalize(item, source):
                 directors=[d.strip() for d in directors if isinstance(d, str) and d.strip()]
                 if isinstance(directors, list) else [],
                 added=int(added) if added.isdecimal() and len(added) <= 12 else None)
+
+
+def merge_evidence(previous, incoming):
+    """Mescla uma linha já isolada por conta e servidor pela transação."""
+    row = incoming.copy()
+    missing = row.pop('_missing', ())
+    if row.get('invalid'):
+        return row
+    if previous and not previous.get('invalid') and not previous.get('archived') and all(
+            previous.get(k) == row[k] for k in ('id', 'source', 'kind', 'media', 'start')):
+        if not row['runtime']:
+            row['runtime'] = previous['runtime']
+            if previous.get('requires_runtime'):
+                row['requires_runtime'] = True
+        for field in ('year', 'added'):
+            if not row[field]:
+                row[field] = previous[field]
+        for field in ('directors', 'reference'):
+            if field in missing:
+                row[field] = previous[field]
+        # O ponto final e a confirmação pertencem à sessão medida, não ao
+        # título. Uma correção de tempo não herda a conclusão anterior.
+        if (previous['seconds'] == row['seconds'] and previous['stop'] == row['stop']
+                and previous['reference'] == row['reference']):
+            if row['percent'] is None:
+                row['percent'] = previous['percent']
+            if row['position'] is None:
+                row['position'] = previous['position']
+            if (previous.get('reset_confirmed') and 'watched_status' in missing
+                    and row['percent'] == 100 and row['position'] == 0):
+                row['reset_confirmed'] = True
+    if row['runtime']:
+        row.pop('requires_runtime', None)
+        if row.pop('reset_confirmed', False):
+            row['position'] = row['runtime']
+        # Playback Reporting calcula a porcentagem com a duração do catálogo.
+        if row['source'] == 'reporting':
+            row['percent'] = min(100, row['seconds'] * 100 // row['runtime'])
+        if row['position'] is not None and row['position'] > row['runtime']:
+            return dict(id=row['id'], source=row['source'], start=row['start'], invalid='invalid',
+                        requires_runtime=True)
+    return row
 
 
 def split_days(start, end, zone):

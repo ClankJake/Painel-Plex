@@ -29,7 +29,7 @@ from ..xp.ledger import transaction
 from .definitions import definitions, server_key, windows
 from . import metadata
 from .rarity import SYSTEM_IDS
-from .evaluator import metrics, normalize
+from .evaluator import merge_evidence, metrics, normalize
 from .progress import award, snapshot
 
 log = logging.getLogger(__name__)
@@ -92,24 +92,20 @@ def recover_pending(uid, source, first, stage, lookup, provider):
             else:
                 if source == 'reporting':
                     runtime = provider._inteiro(item.get('RunTimeTicks')) // 10_000_000
-                    row.update(percent=provider._percentagem(row['seconds'], runtime, item),
-                               directors=provider._realizadores(item),
-                               year=provider._inteiro(item.get('ProductionYear')) or row['year'])
+                    if 'People' in item:
+                        row['directors'] = provider._realizadores(item)
+                    row['year'] = provider._inteiro(item.get('ProductionYear')) or row['year']
                     added = provider._data_iso(item.get('DateCreated'))
                     if added:
                         row['added'] = int(added.timestamp())
                 else:
                     runtime = item.get('duracao')
                     for target, key in [('added','adicionado'), ('year','ano'), ('directors','realizadores')]:
-                        row[target] = item.get(key) or row[target]
+                        if key in item:
+                            row[target] = item[key]
                 if type(runtime) is not int or not 0 < runtime <= 86400:
                     continue
                 row['runtime'] = runtime
-                row.pop('requires_runtime', None)
-                if row.pop('reset_confirmed', False):
-                    row['position'] = runtime
-                if (row['position'] or 0) > runtime:
-                    row = dict(id=row['id'], source=source, invalid='invalid')
             changes.append((row['id'], json.dumps(row)))
         stage.executemany('INSERT INTO events VALUES (?, ?)', changes)
         if final:
@@ -161,17 +157,20 @@ def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None
                 raise ValueError('Usuário incorreto')
             meta = details.get(str(item.get('rating_key')))
             if meta:
-                item = dict(item, is_extra=item.get('is_extra') or meta.get('extra'),
-                            runtime=meta.get('duracao') or item.get('runtime'),
-                            year=meta.get('ano') or item.get('year'),
-                            directors=meta.get('realizadores') or item.get('directors'),
-                            added_at=meta.get('adicionado') or item.get('added_at'))
+                item = dict(item, is_extra=item.get('is_extra') or meta.get('extra'))
+                for target, key in [('runtime','duracao'), ('year','ano'),
+                                    ('directors','realizadores'), ('added_at','adicionado')]:
+                    if key in meta and (item.get(target) is None or
+                            (target != 'directors' and not item[target])):
+                        item[target] = meta[key]
             row = normalize(item, source)
             if not row:
                 bad = invalidation(item, source)
                 if bad:
                     current_page.setdefault(bad['id'], bad)
                 continue
+            if item.get('removed') is False:
+                row['_present'] = True
             if not row['runtime'] and config.get('ACHIEVEMENT_STRICT_COMPLETION') is True:
                 row['requires_runtime'] = True
             if row['stop'] <= lower:
@@ -252,14 +251,20 @@ def store(session, uid, stage, stats):
     cursor = stage.execute('SELECT id, data FROM events')
     while block := cursor.fetchmany(400):
         events = {eid: json.loads(raw) for eid, raw in block}
-        known = dict(session.execute(select(Play.event_id, Play.evidence).where(
-            Play.media_user_id == uid, Play.event_id.in_(list(events)))).all())
+        # A chave composta separa as contas. _sync confere o servidor do
+        # marcador antes e depois da rede, na mesma transação desta gravação.
+        known = {eid: (data, archived) for eid, data, archived in session.execute(
+            select(Play.event_id, Play.evidence, Play.archived).where(
+                Play.media_user_id == uid, Play.event_id.in_(list(events))))}
         changes = []
         for eid, row in events.items():
-            old = known.get(eid)
+            old, archived = known.get(eid, (None, False))
             if row.pop('existing_only', False) and not old:
                 continue
-            if old and old.get('archived'):
+            if archived or (old and old.get('archived')):
+                continue
+            present = row.pop('_present', False)
+            if old and old.get('invalid') == 'removed' and not present:
                 continue
             if row.get('invalid'):
                 if not old:
@@ -269,11 +274,14 @@ def store(session, uid, stage, stats):
                     # Dado malformado e início contraditório não confirmam remoção.
                     continue
                 row['start'] = old['start']
+                if old.get('runtime') or old.get('requires_runtime'):
+                    row['requires_runtime'] = True
             if old and not old.get('invalid'):
                 old.setdefault('stop', old['start'] + old['seconds'])
-                old.setdefault('source', row['source'])
-                if old.get('requires_runtime') and not row.get('invalid') and not row['runtime']:
-                    row['requires_runtime'] = True
+            elif old and old.get('requires_runtime') and not row.get('invalid') and not row['runtime']:
+                # Uma página parcial não desfaz uma invalidação confirmada.
+                continue
+            row = merge_evidence(old, row)
             if old == row:
                 continue
             stats['invalidated' if row.get('invalid') else 'corrected' if old else 'new'] += 1
