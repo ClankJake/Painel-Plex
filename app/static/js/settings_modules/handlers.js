@@ -362,7 +362,7 @@ export function initializeEventListeners() {
             const dados = await resposta.json();
             for (const dd of resultado.querySelectorAll('[data-campo]')) {
                 const chave = dd.dataset.campo;
-                dd.textContent = chave === 'verificado' ? new Date(dados[chave]).toLocaleString() : dados[chave] ?? '—';
+                dd.textContent = chave === 'verificado' ? new Date(dados[chave]).toLocaleString(document.documentElement.lang || 'pt-BR') : dados[chave] ?? '—';
             }
             resultado.querySelector('dl').classList.remove('hidden');
             resultado.querySelector('[data-reconectar]').classList.toggle('hidden', !dados.reconectar);

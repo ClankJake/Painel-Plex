@@ -1,4 +1,4 @@
-{% set botao = 'btn rounded-xl px-3 py-2.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50 motion-safe:transition-colors' %}
+{% set botao = 'btn rounded-xl min-h-11 min-w-0 whitespace-normal px-3 py-2.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:opacity-50 motion-safe:transition-colors' %}
 {% set secundario = botao ~ ' bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100' %}
 <section data-telegram data-estado="{{ telegram_estado or 'disponivel' }}"
     data-url="{{ url_for('invites_api.vincular_telegram_do_resgate' if convite else 'telegram.vincular') }}"
@@ -15,6 +15,7 @@
     data-envio="{{ _('Não foi possível confirmar o envio. Tente reenviar em um minuto.') }}"
     data-vinculado="{{ _('Telegram vinculado com sucesso!') }}"
     data-expirado="{{ _('Link expirado. Gere um novo link para continuar.') }}"
+    data-recusado="{{ _('Solicitação recusada. Você pode gerar um novo link.') }}"
     data-cancelado="{{ _('Solicitação cancelada.') }}"
     data-sessao="{{ _('Esta sessão expirou. Entre em Minha conta para continuar.') }}"
     data-conflito="{{ _('O chat não corresponde à conta. Verifique o vínculo em Minha conta.') }}"
@@ -36,7 +37,7 @@
     <div class="flex items-center gap-2 min-h-10">
         <span data-progresso class="hidden shrink-0 rounded-full border-2 border-blue-500 border-t-transparent w-4 h-4 motion-safe:animate-spin" aria-hidden="true"></span>
         <p data-mensagem role="status" aria-live="polite" tabindex="-1" class="text-sm font-medium text-gray-700 dark:text-gray-200"></p>
-        <span data-tempo aria-live="off" class="text-xs tabular-nums font-semibold text-gray-700 dark:text-gray-200"></span>
+        <span data-tempo aria-live="off" class="shrink-0 text-sm tabular-nums font-semibold text-gray-700 dark:text-gray-200"></span>
     </div>
     <div data-qr class="hidden">
         <figure class="hidden md:block text-center">
@@ -44,8 +45,8 @@
             <figcaption class="mt-2 text-xs text-gray-600 dark:text-gray-300">{{ _('Escaneie com o celular. Não compartilhe este código.') }}</figcaption>
         </figure>
     </div>
-    <div class="flex flex-wrap gap-2">
-        <a data-abrir class="hidden {{ botao }} bg-blue-600 hover:bg-blue-700 text-white" target="_blank" rel="noopener noreferrer">{{ _('Abrir Telegram') }}</a>
+    <div class="flex flex-col sm:flex-row sm:flex-wrap gap-2">
+        <a data-abrir class="hidden text-center {{ botao }} bg-blue-600 hover:bg-blue-700 text-white" target="_blank" rel="noopener noreferrer">{{ _('Abrir Telegram') }}</a>
         <button type="button" data-acao="gerar" class="{{ botao }} bg-blue-600 hover:bg-blue-700 text-white"
             data-inicial="{{ _('Vincular Telegram') }}" data-novo="{{ _('Gerar novo link') }}" data-erro="{{ _('Tentar novamente') }}">{{ _('Vincular Telegram') if telegram_estado != 'vinculado' else '' }}</button>
         <button type="button" data-acao="verificar" class="hidden {{ secundario }}">{{ _('Verificar agora') }}</button>

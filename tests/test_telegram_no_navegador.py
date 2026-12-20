@@ -6,10 +6,23 @@ import pytest
 
 from tests.test_estatisticas_no_navegador import _ficheiros_servidos
 from tests.test_pagina_de_convite import servidor
-from tests.test_usuarios_no_navegador import navegador
+from tests.test_usuarios_no_navegador import navegador, pagina
+from tests.test_configuracoes_painel import admin, tela
+from tests.test_expansao_visual import tab
+
+LARGURAS = [360, 390, 768, 1024, 1440]
 
 
-@pytest.mark.parametrize('largura', [360, 768, 1024, 1440])
+def capturar(page, alvo, nome, largura):
+    alvo.evaluate("el => el.scrollIntoView({block:'center'})")
+    page.wait_for_timeout(330)
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert alvo.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    if pasta := os.environ.get('CAPTURAS_TELEGRAM'):
+        page.screenshot(path=f'{pasta}/{nome}-{largura}.png')
+
+
+@pytest.mark.parametrize('largura', LARGURAS)
 def test_card_telegram(navegador, largura, client, db_session, servidor, config_file):
     from app.blueprints.telegram import _qr
     config_file(IS_CONFIGURED=True)
@@ -56,9 +69,9 @@ def test_card_telegram(navegador, largura, client, db_session, servidor, config_
         assert card.evaluate('el => el.scrollWidth <= el.clientWidth')
         card.evaluate("el => el.scrollIntoView({block:'center'})")
         pasta = os.environ.get('CAPTURAS_TELEGRAM')
-        if largura == 360:
+        if largura < 768:
             if pasta:
-                pagina.screenshot(path=f'{pasta}/convite-{largura}.png')
+                capturar(pagina, card, 'convite', largura)
             with pagina.expect_request('https://t.me/**'):
                 card.locator('[data-acao=gerar]').click()
             assert not card.locator('img').is_visible()
@@ -73,7 +86,7 @@ def test_card_telegram(navegador, largura, client, db_session, servidor, config_
             assert card.get_attribute('aria-busy') == 'false'
             card.evaluate("el => el.scrollIntoView({block:'center'})")
             if pasta:
-                pagina.screenshot(path=f'{pasta}/convite-{largura}.png')
+                capturar(pagina, card, 'convite', largura)
             estado = 'expirado'
             card.locator('[data-acao=verificar]').click()
             imagem.wait_for(state='hidden')
@@ -87,13 +100,14 @@ def test_card_telegram(navegador, largura, client, db_session, servidor, config_
             pagina.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             assert len(consultas) == 2
             if pasta and largura == 1024:
-                pagina.screenshot(path=f'{pasta}/sucesso.png')
+                capturar(pagina, card, 'sucesso', largura)
         assert not erros
     finally:
         pagina.close()
 
 
-def test_minha_conta_desvincula_com_confirmacao(navegador, client, data_manager, config_file):
+@pytest.mark.parametrize('largura', LARGURAS)
+def test_minha_conta_desvincula_com_confirmacao(navegador, client, data_manager, config_file, largura):
     from tests.test_telegram_autoatendimento import entrar
 
     config_file(IS_CONFIGURED=True, TELEGRAM_ENABLED=True, XP_ENABLED=False)
@@ -101,7 +115,7 @@ def test_minha_conta_desvincula_com_confirmacao(navegador, client, data_manager,
     entrar(client, '22')
     html = client.get('/account').text
     arquivos = _ficheiros_servidos(None)
-    pagina = navegador.new_page(viewport={'width': 1024, 'height': 920}, service_workers='block')
+    pagina = navegador.new_page(viewport={'width': largura, 'height': 920}, service_workers='block')
     pagina.set_default_timeout(7000)
     erros = []
     pagina.on('pageerror', lambda erro: erros.append(str(erro)))
@@ -129,6 +143,8 @@ def test_minha_conta_desvincula_com_confirmacao(navegador, client, data_manager,
         pagina.goto('http://127.0.0.1/account')
         card = pagina.locator('[data-telegram]')
         card.wait_for()
+        pagina.evaluate("d=>document.documentElement.classList.toggle('dark', d)", largura in (390, 1024))
+        capturar(pagina, card, 'conta', largura)
         assert '987654321' not in html
         assert 'Apenas notificações' in card.inner_text()
         botao = card.locator('[data-acao=remover]')
@@ -200,6 +216,8 @@ def test_reconexao_sem_perder_qr(navegador, client, config_file, servidor, db_se
         if falha == 'timeout':
             pagina.clock.fast_forward(21000)
         pagina.get_by_text('Tentando reconectar...').wait_for()
+        if falha == 'rede' and (pasta := os.environ.get('CAPTURAS_TELEGRAM')):
+            card.screenshot(path=f'{pasta}/reconectando.png', animations='disabled')
         assert card.locator('img').get_attribute('src') == qr
         assert card.locator('[data-tempo]').text_content()
         if falha == 429:
@@ -210,3 +228,102 @@ def test_reconexao_sem_perder_qr(navegador, client, config_file, servidor, db_se
         assert len(chamadas) == 2 and chamadas[0]['codigo'] == chamadas[1]['codigo']
     finally:
         pagina.close()
+
+
+@pytest.mark.parametrize('largura', LARGURAS)
+def test_perfil_administrativo(pagina, largura):
+    pagina.set_viewport_size({'width': largura, 'height': 920})
+    pagina.evaluate("d=>document.documentElement.classList.toggle('dark', d)", largura in (390, 1024))
+    pagina.route('**/api/users/profile/2', lambda r: r.fulfill(json=dict(
+        success=True, profile=dict(telegram_user='123456'), notification_settings=dict(telegram_enabled=True))))
+    pagina.locator('article[aria-label="Pessoa 2"] [data-action="manage-profile"]').click()
+    pagina.wait_for_selector('#profileTelegram')
+    capturar(pagina, pagina.locator('#telegram-field-container'), 'usuarios', largura)
+
+
+@pytest.mark.parametrize('largura', LARGURAS)
+def test_configuracoes_telegram(tela, largura):
+    page, abrir, _ = tela
+    page.set_viewport_size(dict(width=largura, height=920))
+    page.route('**/api/telegram/diagnostico', lambda r: r.fulfill(json=dict(
+        bot='Conectado', nome='@ExemploBot', metodo='Webhook', webhook='Conectado', auto='Ativado',
+        pendentes=0, erro='—', verificado='2026-11-01T12:00:00Z', duplicados=0, divergentes=0, invalidos=0)))
+    abrir()
+    page.evaluate("d=>document.documentElement.classList.toggle('dark', d)", largura in (390, 1024))
+    tab(page, 'notificacoes')
+    page.click('#subtab-telegram [data-msg-tab="auto"]')
+    page.click('#diagnostico-telegram')
+    page.get_by_text('@ExemploBot').wait_for()
+    capturar(page, page.locator('#resultado-telegram'), 'configuracoes', largura)
+
+
+def test_retomada_e_estados_do_convite(navegador, client, config_file, data_manager, servidor, db_session):
+    from datetime import datetime, timezone
+    from hashlib import sha256
+    from app.services import telegram_vinculo as tv
+    servidor(cria_contas=True)
+    config = config_file(IS_CONFIGURED=True, TELEGRAM_ENABLED=True, TELEGRAM_BOT_TOKEN='123:teste')
+    data_manager.set_user_profile('22', dict(username='Ana'))
+    tv.autorizar_resgate('22', 'segredo', {})
+    tv.solicitar(config, '22', 'segredo', 'webhook')
+    with client.session_transaction() as sessao:
+        sessao['resgate_recente'] = dict(media_user_id='22', autorizacao_telegram='segredo',
+                                          em=datetime.now(timezone.utc).isoformat(),
+                                          convite_hash=sha256(b'ABC').hexdigest())
+    html = client.get('/invite/ABC').text
+    assert 'loading-spinner" role' not in html and 'loading-spinner" role' in client.get('/invite/XYZ').text
+    arquivos = _ficheiros_servidos(None)
+    page = navegador.new_page(viewport=dict(width=390, height=920), service_workers='block', reduced_motion='reduce')
+    page.set_default_timeout(6000)
+    erros, chamadas = [], []
+    page.on('pageerror', lambda e: erros.append(str(e)))
+    page.on('console', lambda msg: erros.append(msg.text) if msg.type == 'error' else None)
+    estado, fila = 'aprovar', False
+
+    def responder(route):
+        caminho = urlsplit(route.request.url).path
+        if caminho == '/invite/ABC':
+            route.fulfill(content_type='text/html', body=html)
+        elif caminho.endswith('/telegram/status'):
+            chamadas.append(route.request.post_data_json)
+            if estado != 'aguardar':
+                route.fulfill(json=dict(estado=estado, verificar_fila=fila, versao='nova',
+                                        segundos=412 if estado == 'aprovar' else 0))
+        elif arquivos.get(caminho):
+            route.fulfill(path=arquivos[caminho])
+        else:
+            route.fulfill(status=204)
+
+    page.route('**/*', responder)
+    try:
+        page.goto('http://127.0.0.1/invite/ABC')
+        card = page.locator('[data-telegram]')
+        page.wait_for_selector('[data-estado=aprovar]')
+        assert '06:52' in card.inner_text() and chamadas == [{'acao': 'status'}]
+        assert not card.evaluate('el=>el.getAnimations().length')
+        capturar(page, card, 'aprovar', 390)
+        estado = 'recusado'
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.wait_for_selector('[data-estado=recusado]')
+        assert card.locator('[data-acao=verificar]').is_hidden()
+        assert card.locator('img').is_hidden()
+        capturar(page, card, estado, 390)
+        for estado in ['cancelado', 'expirado', 'conflito', 'indisponivel']:
+            page.reload()
+            page.wait_for_selector(f'[data-estado={estado}]')
+            capturar(page, card, estado, 390)
+        fila, estado = True, 'aprovar'
+        page.reload()
+        page.get_by_text('Para continuar sem webhook', exact=False).wait_for()
+        assert 'Gerar novo link' in card.inner_text()
+        assert not card.locator('[data-acao=reenviar]').is_visible()
+        estado = 'aguardar'
+        with page.expect_request('**/telegram/status'):
+            card.locator('[data-acao=verificar]').click()
+        antes = len(chamadas)
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        with page.expect_event('requestfailed', predicate=lambda r: r.url.endswith('/telegram/status')):
+            card.evaluate('el=>el.remove()')
+        assert len(chamadas) == antes and not erros
+    finally:
+        page.close()

@@ -19,7 +19,7 @@ from ..config import load_or_create_config
 from ..extensions import db, limiter
 from ..models import TelegramVinculo, UserProfile
 from ..services import audit, telegram_vinculo
-from ..services.telegram_autoatendimento import endereco, pedido_de_aprovacao, processar_vinculo, responder, segredo
+from ..services.telegram_autoatendimento import endereco, pedido_de_aprovacao, processar_vinculo, responder, resposta_do_vinculo, segredo
 
 logger = logging.getLogger(__name__)
 telegram_bp = Blueprint('telegram', __name__)
@@ -28,7 +28,8 @@ telegram_bp = Blueprint('telegram', __name__)
 def _api(config, metodo, **dados):
     try:
         response = requests.post(f"https://api.telegram.org/bot{config['TELEGRAM_BOT_TOKEN']}/{metodo}",
-                                 json=dados, timeout=8, allow_redirects=False)
+                                 json=dados, timeout=3 if metodo in ('answerCallbackQuery', 'editMessageText') else 8,
+                                 allow_redirects=False)
         body = response.json()
         if response.ok and isinstance(body, dict) and body.get('ok'):
             return body.get('result')
@@ -97,7 +98,7 @@ def conectar():
         return jsonify(success=False, message='Webhook externo em uso. Configure um bot exclusivo para o painel.'), 409
     if not bot or not isinstance(info, dict) or not _api(
             config, 'setWebhook', url=endereco(config, 'telegram.receber'),
-            secret_token=segredo(config), allowed_updates=['message']):
+            secret_token=segredo(config), allowed_updates=['message', 'callback_query']):
         return jsonify(success=False, message='Confira o token e a URL pública HTTPS do painel.'), 502
     logger.info("Telegram conectado: webhook registrado.")
     return jsonify(success=True, message=f"Bot conectado: @{bot['username']}.")
@@ -124,18 +125,53 @@ def verificar_origem():
         abort(403)
 
 
+def _callback(config, dados):
+    decisao = telegram_vinculo.ler_callback(dados)
+    estado, perfil = 'expirado', None
+    if decisao:
+        chat, codigo, recusar = decisao
+        estado, perfil = telegram_vinculo.confirmar(config, codigo, chat, True, callback=True, recusar=recusar)
+    concluido = estado in ('vinculado', 'recusado')
+    if isinstance(dados.get('id'), str):
+        aviso = 'Tente novamente.' if estado == 'falha' else 'Solicitação inválida, encerrada ou expirada.'
+        _api(config, 'answerCallbackQuery', callback_query_id=dados['id'], **({} if concluido else {'text': aviso}))
+    if not concluido:
+        return
+    if estado == 'recusado':
+        texto = ('❌ Solicitação recusada\n\nO vínculo não foi realizado. Se você não reconhece '
+                 'essa solicitação, nenhuma ação adicional é necessária.')
+    else:
+        texto = '✅ Solicitação confirmada.'
+    editada = _api(config, 'editMessageText', chat_id=chat, message_id=dados['message']['message_id'],
+                   text=texto, reply_markup={'inline_keyboard': []})
+    if estado == 'vinculado':
+        # O chat pode ter sido removido durante a chamada de edição.
+        vinculo = TelegramVinculo.query.filter_by(chat_id=chat).populate_existing().first()
+        if not vinculo:
+            return
+        atual = db.session.get(UserProfile, vinculo.media_user_id, populate_existing=True)
+        if atual is not perfil or not telegram_vinculo.confirmado(atual, vinculo):
+            return
+        resposta, botoes = resposta_do_vinculo(config, estado, perfil)
+        _api(config, 'sendMessage', chat_id=chat, text=resposta, reply_markup=botoes)
+    elif not editada:
+        _api(config, 'sendMessage', chat_id=chat, text=texto)
+
+
 def _verificar_fila(config, uid, codigo, aprovacao):
     resultado = telegram_vinculo.verificar_fila(config, uid, codigo, aprovacao)
     if resultado.motivo:
         return resultado.motivo
+    if resultado.callback:
+        return _callback(config, resultado.callback)
     if resultado.chat_id:
-        texto = ('/confirmar_' if aprovacao else '/start vincular_') + (resultado.codigo or codigo)
+        texto = ('/confirmar_' if aprovacao else '/start vincular_') + codigo
         resposta, botoes = processar_vinculo(config, resultado.chat_id, texto)
         if resposta:
             # Envio único, depois do commit. Um timeout não comprova a não entrega.
             entregue = _api(config, 'sendMessage', chat_id=resultado.chat_id, text=resposta, reply_markup=botoes)
-            if not entregue and botoes and botoes.get('one_time_keyboard'):
-                telegram_vinculo.falhou_envio(config, botoes['keyboard'][0][0].split('_', 1)[1])
+            if not entregue and botoes and botoes.get('inline_keyboard'):
+                telegram_vinculo.falhou_envio(config, botoes['inline_keyboard'][0][0]['callback_data'][5:])
 
 
 def _qr(link):
@@ -236,7 +272,10 @@ def administrar(media_user_id):
     if not perfil:
         abort(404)
     if dados.get('acao') == 'remover':
-        telegram_vinculo.desvincular(media_user_id)
+        try:
+            telegram_vinculo.desvincular(media_user_id, dados.get('telegram_revisao'))
+        except telegram_vinculo.ConflitoTelegram:
+            return jsonify(success=False, message=_("Telegram alterado em outra sessão. Recarregue o perfil.")), 409
         return jsonify(success=True)
     # O administrador não recebe o desafio. Apenas o titular autenticado
     # poderá gerá-lo em Minha conta.
@@ -266,6 +305,9 @@ def receber():
         logger.warning("Telegram: webhook recusado por assinatura inválida.")
         abort(403)
     update = request.get_json(silent=True)
+    if isinstance(update, dict) and isinstance(update.get('callback_query'), dict):
+        _callback(config, update['callback_query'])
+        return '', 204
     msg = update.get('message') if isinstance(update, dict) else None
     if not isinstance(msg, dict):
         return '', 204

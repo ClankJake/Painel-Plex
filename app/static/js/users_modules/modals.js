@@ -733,13 +733,13 @@ export async function showUserProfileModal(user) {
                 if (!window.confirm(acao === 'remover' ? i18n.tgConfirmar : i18n.tgEnviar)) return;
                 button.disabled = true;
                 try {
-                    const result = await api.administrarTelegram(user.id, acao);
+                    const result = await api.administrarTelegram(user.id, acao, data.telegram_revisao);
                     if (!result.success) throw new Error(i18n.syncError);
                     showToast(i18n.tgSucesso, 'success');
                     modal.classList.add('hidden');
                     document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                } catch {
-                    showToast(i18n.syncError, 'error');
+                } catch (error) {
+                    showToast(error.message || i18n.syncError, 'error');
                 } finally {
                     button.disabled = false;
                 }

@@ -1,5 +1,4 @@
 """Menu privado do bot de autoatendimento."""
-from datetime import datetime, timezone
 import hashlib
 import logging
 import hmac
@@ -12,7 +11,7 @@ from .. import extensions
 from . import telegram_vinculo
 from ..models import TelegramVinculo, UserProfile
 from . import convites_autoatendimento as convites
-from .resumo_da_conta import dados_da_conta
+from .resumo_da_conta import dados_da_conta, dados_da_confirmacao
 
 logger = logging.getLogger(__name__)
 
@@ -36,8 +35,8 @@ MENSAGENS = {
     'limite': ('Limite de convites', 'O limite de novos convites foi atingido. Tente novamente mais tarde.'),
     'falha': ('Falha ao emitir convite', 'Não foi possível emitir o convite. Fale com o suporte.'),
     'vincular': ('Conta sem vínculo', 'Acesse Minha conta no painel e toque em Vincular Telegram para confirmar sua identidade.'),
-    'confirmar': ('Confirmação no chat', 'Você resgatou o convite da conta {usuario}? Confirme somente se for sua.'),
-    'vinculado': ('Conta vinculada', '✅ Conta vinculada com sucesso!\n\n👤 Usuário: {usuario}\n📺 Telas: {telas}\n📅 Vencimento: {vencimento}\n🟢 Status: {situacao}\n\nVocê receberá os avisos da assinatura por aqui.'),
+    'confirmar': ('Confirmação no chat', '🔐 Confirmação de vínculo\n\nIdentificamos uma solicitação para vincular seu Telegram.\n\n👤 Conta: {usuario}\n⏳ Validade: {validade}\n\nConfirme somente se reconhecer essa solicitação.'),
+    'vinculado': ('Conta vinculada', '✅ Conta vinculada com sucesso!\n\nOlá, {usuario}!\n\n👤 Usuário: {usuario}\n📺 Telas: {telas}\n📅 Vencimento: {vencimento}\n⏳ Tempo restante: {tempo_restante}\n{indicador} Status: {situacao}\n\nVocê receberá os avisos da assinatura por aqui.'),
     'conflito': ('Telegram em uso', 'Este Telegram já está vinculado a outra conta.'),
     'expirado': ('Link de vínculo expirado', 'Link inválido ou expirado. Gere outro em Minha conta no painel.'),
 }
@@ -121,11 +120,15 @@ def teste(config, chat, confirmar):
 
 def pedido_de_aprovacao(config, dados):
     dado, codigo, minutos = dados
-    nome = dado[:2] + '…' + (dado[-2:] if len(dado) > 5 else '')
-    texto = mensagem(config, 'confirmar', usuario=nome)
+    nome = dado[:2] + '•••' + dado[-2:] if len(dado) > 5 else dado[:1] + '•••'
+    validade = '1 minuto' if minutos == 1 else f'{minutos} minutos'
+    texto = mensagem(config, 'confirmar', usuario=nome, validade=validade)
     if nome not in texto:
         texto = f'{nome} · {texto}'[:4096]
-    return texto, {'keyboard': [['/confirmar_' + codigo]], 'one_time_keyboard': True, 'resize_keyboard': True}
+    return texto, {'inline_keyboard': [
+        [{'text': '✅ Confirmar vínculo', 'callback_data': 'tv:a:' + codigo}],
+        [{'text': '❌ Recusar solicitação', 'callback_data': 'tv:r:' + codigo}],
+    ]}
 
 
 def processar_vinculo(config, chat, texto):
@@ -134,6 +137,10 @@ def processar_vinculo(config, chat, texto):
         return None
     codigo = match[2]
     estado, dado = telegram_vinculo.confirmar(config, codigo, chat, match[1] == '/confirmar_')
+    return resposta_do_vinculo(config, estado, dado)
+
+
+def resposta_do_vinculo(config, estado, dado):
     botoes = BOTOES if config.get('AUTO_BOT_ENABLED') else {'remove_keyboard': True}
     if estado == 'aprovar':
         return pedido_de_aprovacao(config, dado)
@@ -142,16 +149,11 @@ def processar_vinculo(config, chat, texto):
     if estado == 'falha':
         return 'Não foi possível confirmar agora. Tente novamente.', botoes
     if estado == 'vinculado':
-        dados = dados_da_conta(dado)
-        if dado.expiration_date and dados['situacao'] == 'Ativa':
-            try:
-                fim = datetime.fromisoformat(dado.expiration_date)
-                if (fim if fim.tzinfo else fim.replace(tzinfo=timezone.utc)) < datetime.now(timezone.utc):
-                    dados['situacao'] = 'Expirada'
-            except ValueError:
-                pass
-        # sendMessage sem parse_mode: o nome não é interpretado como HTML ou Markdown.
-        return mensagem(config, estado, usuario=dado.username, **dados), botoes
+        dados = dados_da_confirmacao(dado, config)
+        texto = mensagem(config, estado, usuario=dado.username, **dados)
+        if not config.get('AUTO_BOT_MESSAGES', {}).get(estado):
+            texto = '\n'.join(linha for linha in texto.split('\n') if not linha.endswith(': '))
+        return texto, botoes
     return mensagem(config, estado), botoes
 
 

@@ -38,6 +38,7 @@ const ROTULOS = {
     'telegram.confirmar': 'acaoTelegramConfirmar',
     'telegram.desvincular': 'acaoTelegramDesvincular',
     'telegram.expirado': 'acaoTelegramExpirado',
+    'telegram.recusado': 'acaoTelegramRecusado',
     'telegram.cancelado': 'acaoTelegramCancelado',
     'telegram.conflito': 'acaoTelegramConflito',
     'telegram.falha': 'acaoTelegramFalha',

@@ -25,7 +25,12 @@ export function acompanharTelegram(card, consultar, atualizarTempo) {
         if (limite) {
             const restante = Math.max(0, Math.ceil((limite - agora) / 1000));
             atualizarTempo(restante);
-            if (!restante) return parar();
+            if (!restante) {
+                parar();
+                // Pode ter confirmado no aplicativo enquanto a aba estava oculta.
+                if (!requisicao) consultar('status');
+                return;
+            }
         }
         if (agora >= proxima && !requisicao) {
             proxima = Infinity;
