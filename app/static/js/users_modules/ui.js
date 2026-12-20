@@ -420,6 +420,8 @@ function renderUserCard(entry) {
         user.is_blocked ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' :
         tabs.trial(entry) ? 'bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300' :
         'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+    const telegram = { vinculado: i18n.tgVinculado, notificacoes: i18n.tgNotificacoes,
+        pendente: i18n.tgPendente, disponivel: i18n.tgDisponivel }[user.telegram_estado];
     const screens = Number(user.screen_limit);
     const limit = screens > 0 ? `${screens} ${screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : i18n.unlimited;
 
@@ -453,6 +455,7 @@ function renderUserCard(entry) {
         </div>
         <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-2.5 border-y border-gray-100 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300">
             <span class="tabular-nums">${expirationInfo(entry)}</span>
+            ${telegram ? `<span class="rounded-full bg-gray-100 dark:bg-gray-700 px-2 py-1">Telegram · ${escapeHTML(telegram)}</span>` : ''}
             <span class="inline-flex items-center gap-1.5">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}

@@ -157,6 +157,9 @@
 
     </div>
 
+<template id="telegram-template">
+    {% with convite=true %}{% include 'partials/telegram.html' %}{% endwith %}
+</template>
 <script id="invite-script"
     type="module"
     src="{{ url_for('static', filename='js/invite.js') }}"
@@ -215,7 +218,6 @@
        (que é o padrão) o que a pessoa perderia era o lembrete de vencimento e o
        link de pagamento. #}
     data-url-claim-contacts="{{ url_for('invites_api.guardar_contactos_do_resgate') }}"
-    data-url-claim-telegram="{{ url_for('invites_api.vincular_telegram_do_resgate') }}"
     data-config-default-country-code="{{ config.WHATSAPP_DEFAULT_COUNTRY_CODE or '55' }}"
     data-i18n-contacts-title="{{ _('Como falamos com você?') }}"
     data-i18n-contacts-why="{{ _('Para avisarmos você do vencimento e enviarmos o link de pagamento.') }}"
@@ -223,9 +225,6 @@
     data-i18n-contacts-name="{{ _('Seu nome') }}"
     data-i18n-contacts-whatsapp="{{ _('WhatsApp') }}"
     data-i18n-contacts-discord="{{ _('ID de usuário do Discord') }}"
-    data-i18n-contacts-telegram="{{ _('Telegram') }}"
-    data-i18n-contacts-telegram-open="{{ _('Abrir o bot no Telegram') }}"
-    data-i18n-contacts-telegram-check="{{ _('Já toquei em Começar') }}"
     data-i18n-contacts-save="{{ _('Salvar') }}"
     data-i18n-contacts-saving="{{ _('Salvando...') }}"
     data-i18n-contacts-linked="{{ _('Telegram vinculado') }}"

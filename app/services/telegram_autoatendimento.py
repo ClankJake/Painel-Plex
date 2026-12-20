@@ -1,4 +1,5 @@
 """Menu privado do bot de autoatendimento."""
+from datetime import datetime, timezone
 import hashlib
 import logging
 import hmac
@@ -6,9 +7,9 @@ import re
 from urllib.parse import urlsplit
 
 from flask import current_app, url_for
-from . import telegram_vinculo
 
 from .. import extensions
+from . import telegram_vinculo
 from ..models import TelegramVinculo, UserProfile
 from . import convites_autoatendimento as convites
 from .resumo_da_conta import dados_da_conta
@@ -35,8 +36,8 @@ MENSAGENS = {
     'limite': ('Limite de convites', 'O limite de novos convites foi atingido. Tente novamente mais tarde.'),
     'falha': ('Falha ao emitir convite', 'Não foi possível emitir o convite. Fale com o suporte.'),
     'vincular': ('Conta sem vínculo', 'Acesse Minha conta no painel e toque em Vincular Telegram para confirmar sua identidade.'),
-    'confirmar': ('Confirmação no painel', 'Volte ao painel para confirmar o vínculo.'),
-    'vinculado': ('Conta vinculada', 'Conta vinculada. Escolha uma opção.'),
+    'confirmar': ('Confirmação no chat', 'Você resgatou o convite da conta {usuario}? Confirme somente se for sua.'),
+    'vinculado': ('Conta vinculada', '✅ Conta vinculada com sucesso!\n\n👤 Usuário: {usuario}\n📺 Telas: {telas}\n📅 Vencimento: {vencimento}\n🟢 Status: {situacao}\n\nVocê receberá os avisos da assinatura por aqui.'),
     'conflito': ('Telegram em uso', 'Este Telegram já está vinculado a outra conta.'),
     'expirado': ('Link de vínculo expirado', 'Link inválido ou expirado. Gere outro em Minha conta no painel.'),
 }
@@ -126,13 +127,27 @@ def processar_vinculo(config, chat, texto):
     estado, dado = telegram_vinculo.confirmar(config, codigo, chat, match[1] == '/confirmar_')
     botoes = BOTOES if config.get('AUTO_BOT_ENABLED') else {'remove_keyboard': True}
     if estado == 'aprovar':
-        nome = dado[:2] + '…' + dado[-1:]
-        return (f'Você resgatou o convite da conta {nome}? Confirme somente se for sua.',
+        nome = dado[:2] + '…' + (dado[-2:] if len(dado) > 5 else '')
+        texto = mensagem(config, 'confirmar', usuario=nome)
+        if nome not in texto:
+            texto = f'{nome} · {texto}'[:4096]
+        return (texto,
                 {'keyboard': [['/confirmar_' + codigo]], 'one_time_keyboard': True, 'resize_keyboard': True})
     if estado == 'repetido':
         return '', None
     if estado == 'falha':
         return 'Não foi possível confirmar agora. Tente novamente.', botoes
+    if estado == 'vinculado':
+        dados = dados_da_conta(dado)
+        if dado.expiration_date and dados['situacao'] == 'Ativa':
+            try:
+                fim = datetime.fromisoformat(dado.expiration_date)
+                if (fim if fim.tzinfo else fim.replace(tzinfo=timezone.utc)) < datetime.now(timezone.utc):
+                    dados['situacao'] = 'Expirada'
+            except ValueError:
+                pass
+        # sendMessage sem parse_mode: o nome não é interpretado como HTML ou Markdown.
+        return mensagem(config, estado, usuario=dado.username, **dados), botoes
     return mensagem(config, estado), botoes
 
 

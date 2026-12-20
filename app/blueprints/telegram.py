@@ -1,8 +1,11 @@
 """Rotas para o bot de autoatendimento."""
+import base64
 import hmac
+import io
 import logging
 from sqlalchemy.exc import SQLAlchemyError
 
+import qrcode
 import requests
 from flask import Blueprint, abort, flash, jsonify, redirect, request, url_for
 from flask_login import current_user, login_required
@@ -10,6 +13,7 @@ from flask_login import current_user, login_required
 from .auth import admin_required
 from ..config import load_or_create_config
 from ..extensions import db, limiter
+from ..models import UserProfile
 from ..services import audit, telegram_vinculo
 from ..services.telegram_autoatendimento import endereco, processar_vinculo, responder, segredo
 
@@ -88,6 +92,14 @@ def _verificar_fila(config, uid, codigo, aprovacao):
                 return telegram_vinculo.FALHOU
 
 
+def _qr(link):
+    if not link:
+        return None
+    imagem = io.BytesIO()
+    qrcode.make(link, box_size=6).save(imagem, format='PNG')
+    return 'data:image/png;base64,' + base64.b64encode(imagem.getvalue()).decode('ascii')
+
+
 def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
     verificar_origem()
     config = load_or_create_config()
@@ -128,7 +140,7 @@ def operacao(uid, segredo=None, redirecionar=False, somente_consulta=False):
             response = redirect(link, 303)
         else:
             response = jsonify(success=estado not in ('sessao', 'conflito'), estado=estado,
-                               vinculado=estado == 'vinculado', segundos=segundos, link=link,
+                               vinculado=estado == 'vinculado', segundos=segundos, link=link, qr=_qr(link),
                                verificar_fila=bool(link and modo == 'fila'))
             response.status_code = {'sessao': 403, 'conflito': 409}.get(estado, 200)
         response.headers['Cache-Control'] = 'no-store'
@@ -149,6 +161,38 @@ def desvincular():
         return jsonify(success=True, estado='disponivel')
     flash('Vínculo de autoatendimento removido.', 'success')
     return redirect(url_for('main.account_page'), 303)
+
+
+@telegram_bp.post('/admin/<media_user_id>')
+@login_required
+@admin_required
+@limiter.limit("10 per minute", override_defaults=False)
+def administrar(media_user_id):
+    verificar_origem()
+    dados = request.get_json(silent=True)
+    if not isinstance(dados, dict):
+        abort(400)
+    perfil = db.session.get(UserProfile, media_user_id)
+    if not perfil:
+        abort(404)
+    if dados.get('acao') == 'remover':
+        telegram_vinculo.desvincular(media_user_id)
+        return jsonify(success=True)
+    # O administrador não recebe o desafio. Apenas o titular autenticado
+    # poderá gerá-lo em Minha conta.
+    config = load_or_create_config()
+    if (dados.get('acao') != 'solicitar' or not config.get('TELEGRAM_ENABLED')
+            or not config.get('TELEGRAM_BOT_TOKEN') or not config.get('APP_BASE_URL', '').startswith('https://')
+            or not (perfil.telegram_user or '').isdigit()):
+        return jsonify(success=False), 400
+    enviado = _api(config, 'sendMessage', chat_id=perfil.telegram_user,
+                   text='Para confirmar seu Telegram, entre em Minha conta e escolha Vincular Telegram.',
+                   reply_markup={'inline_keyboard': [[{'text': 'Minha conta',
+                                                       'url': endereco(config, 'main.account_page')}]]})
+    if not enviado:
+        return jsonify(success=False), 502
+    audit.registar('telegram.solicitar_admin')
+    return jsonify(success=True)
 
 
 @telegram_bp.post('/webhook')

@@ -14,6 +14,8 @@ from sqlalchemy.exc import IntegrityError
 from apscheduler.jobstores.base import JobLookupError
 
 from ... import extensions
+from ...models import TelegramVinculo
+from ...services.telegram_vinculo import situacao
 from ...config import load_or_create_config
 from ..auth import admin_required, login_required
 from .decorators import user_lookup_by_id, validate_json
@@ -242,7 +244,7 @@ def get_account_details():
         },
         "profile_details": { 
             "name": profile.get("name"), 
-            "telegram_user": profile.get("telegram_user"), 
+            "telegram_user": profile.get("telegram_user") if e_administrador else None,
             "discord_user_id": profile.get("discord_user_id"), 
             "phone_number": profile.get("phone_number"), 
             "overseerr_access": profile.get("overseerr_access", False) 
@@ -407,6 +409,12 @@ def get_status():
     config = load_or_create_config()
     all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'), versoes)
 
+    if config.get('TELEGRAM_ENABLED'):
+        estados = {p.media_user_id: situacao(p, v) for p, v in
+                   extensions.db.session.query(UserProfile, TelegramVinculo).outerjoin(TelegramVinculo)}
+        for usuario in all_users_to_return:
+            usuario['telegram_estado'] = estados.get(str(usuario['id']), 'disponivel')
+
     return jsonify({
         'users': sorted(all_users_to_return, key=lambda u: (u.get('username') or '').lower()),
         'libraries': extensions.media_server.get_libraries(),
@@ -476,8 +484,10 @@ def user_profile_route(media_user_id):
         config = load_or_create_config()
         
         is_on_trial = teste_a_decorrer(profile)
-
+        vinculo = extensions.db.session.get(TelegramVinculo, media_user_id)
+        confirmado = vinculo.confirmado_em if vinculo else None
         return jsonify({
+            "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
             "notification_settings": {
                 "telegram_enabled": config.get("TELEGRAM_ENABLED", False), 

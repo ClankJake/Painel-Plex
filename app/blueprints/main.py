@@ -229,10 +229,12 @@ def settings_page():
 def account_page():
     """Página de gestão da conta, onde o utilizador logado vê o seu status."""
     settings = load_or_create_config()
-    autoatendimento = settings.get('AUTO_BOT_ENABLED', False) and not current_user.is_admin()
-    vinculo = extensions.db.session.get(TelegramVinculo, current_user.id) if autoatendimento else None
-    return render_template('account.html', xp_enabled=settings.get('XP_ENABLED', True), autoatendimento=autoatendimento,
-                           telegram_vinculado=vinculo.chat_id if vinculo else None)
+    from ..services.telegram_vinculo import situacao
+    mostrar = settings.get('TELEGRAM_ENABLED') and not current_user.is_admin()
+    perfil = extensions.db.session.get(UserProfile, current_user.id) if mostrar else None
+    vinculo = extensions.db.session.get(TelegramVinculo, current_user.id) if mostrar else None
+    return render_template('account.html', xp_enabled=settings.get('XP_ENABLED', True),
+                           telegram_estado=situacao(perfil, vinculo) if mostrar else None)
 
 @main_bp.route('/password/forgot')
 def password_forgot_page():

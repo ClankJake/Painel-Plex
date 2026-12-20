@@ -664,6 +664,11 @@ export async function showUserProfileModal(user) {
                 <div id="telegram-field-container" class="${notificationSettings.telegram_enabled ? '' : 'hidden'}">
                     <label for="profileTelegram" class="block mb-1.5 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.telegramUser}</label>
                     <input type="text" id="profileTelegram" class="w-full p-2.5 text-sm bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white transition-shadow">
+                    <div class="flex flex-wrap gap-2 mt-2 text-xs">
+                        ${data.telegram_confirmado_em ? `<span>${i18n.tgData} · ${formatarDataHora(data.telegram_confirmado_em)}</span>` : ''}
+                        ${profile.telegram_user && user.telegram_estado !== 'vinculado' ? `<button type="button" class="font-bold text-blue-700 dark:text-blue-300" data-telegram-admin="solicitar">${i18n.tgSolicitar}</button>` : ''}
+                        ${profile.telegram_user || user.telegram_estado === 'pendente' ? `<button type="button" class="font-bold text-rose-700 dark:text-rose-300" data-telegram-admin="remover">${i18n.tgRemover}</button>` : ''}
+                    </div>
                 </div>
                 <div id="discord-field-container" class="${notificationSettings.discord_enabled ? '' : 'hidden'}">
                     <label for="profileDiscord" class="block mb-1.5 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.discordUserId}</label>
@@ -722,6 +727,24 @@ export async function showUserProfileModal(user) {
         modal.querySelector('#profileExpiration').value = expirationDateValue;
         modal.querySelector('#profileExpirationTime').value = expirationTimeValue;
 
+        modal.querySelectorAll('[data-telegram-admin]').forEach(button => {
+            button.onclick = async () => {
+                const acao = button.dataset.telegramAdmin;
+                if (!window.confirm(acao === 'remover' ? i18n.tgConfirmar : i18n.tgEnviar)) return;
+                button.disabled = true;
+                try {
+                    const result = await api.administrarTelegram(user.id, acao);
+                    if (!result.success) throw new Error(i18n.syncError);
+                    showToast(i18n.tgSucesso, 'success');
+                    modal.classList.add('hidden');
+                    document.dispatchEvent(new CustomEvent('data-refresh-requested'));
+                } catch {
+                    showToast(i18n.syncError, 'error');
+                } finally {
+                    button.disabled = false;
+                }
+            };
+        });
         const expirationTimeInput = modal.querySelector('#profileExpirationTime');
         saveButton.disabled = false;
         saveButton.onclick = async () => {
@@ -752,6 +775,10 @@ export async function showUserProfileModal(user) {
                 profileData.expiration_datetime_local = localDateTimeString;
             }
 
+            if ('telegram_user' in profileData && profile.telegram_user && !window.confirm(i18n.tgConfirmar)) {
+                saveButton.disabled = false;
+                return;
+            }
             try {
                 const result = await api.updateUserProfile(user.id, profileData);
                 showToast(result.message, result.success ? 'success' : 'error');

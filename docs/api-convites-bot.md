@@ -1,11 +1,11 @@
-# API de Convites para Bots — Vínculo automático de contato
+# API de Convites para Bots
 
-Endpoint dedicado a integrações automatizadas (bots do Telegram e do Discord,
-scripts, n8n, etc.) que precisam de gerar convites já vinculados a uma pessoa.
+Bots e integrações podem criar convites destinados a um contato do Telegram ou do Discord.
+Os campos da API e a autenticação permanecem os mesmos.
 
-Quando o convite é resgatado, o perfil do novo usuário é criado **já com o
-contato associado**, dispensando qualquer vinculação manual posterior — é por
-ele que os avisos de vencimento e o link de pagamento chegam.
+Nos novos convites com `telegram_id`, o ID reserva o destinatário. Depois de resgatar o convite, o usuário abre o bot do painel e confirma a conta pelo chat original. Essa etapa libera os avisos e, quando habilitado, o autoatendimento. O Discord mantém a associação no resgate.
+
+Se o bot da integração usar seu próprio webhook, utilize outro bot no painel. O ID de usuário das conversas privadas deve corresponder ao informado na criação. Veja [como configurar e confirmar o Telegram](telegram.md).
 
 ---
 

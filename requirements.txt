@@ -36,3 +36,4 @@ bleach==6.4.0
 filelock
 Pillow
 pyTelegramBotAPI
+qrcode>=8.2,<9

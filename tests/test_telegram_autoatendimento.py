@@ -414,3 +414,98 @@ def test_desvincular_invalida_autorizacao(client, resgate, enviar):
     assert client.post('/api/telegram/desvincular', json={}).json['success']
     assert 'expirado' in enviar(inicio).json['text']
     assert client.post(CLAIM, json={'acao': 'gerar'}).status_code == 403
+
+
+@pytest.mark.parametrize('servidor', ['plex', 'jellyfin'])
+def test_teste_interno_do_pedido_ate_a_renovacao(servidor, client, enviar, db_session, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app import extensions
+    from app.blueprints.api import invites
+    from app.services.media_server.plex.invite_manager import PlexInviteManager
+    from app.services.media_server.jellyfin.account_manager import JellyfinAccountManager
+
+    extensions.limiter.reset()
+    monkeypatch.setattr('app.extensions.media_server.get_libraries', lambda: [{'title': 'Filmes'}])
+    convite = url(enviar('Confirmar teste')).split('/')[-1]
+    assert Invitation.query.one().origem_convite == 'autoatendimento'
+    uid = '88' if servidor == 'plex' else 'd' * 32
+    conta = SimpleNamespace(id=uid, username='ana', email='ana@example.test', password='senha-de-teste')
+    if servidor == 'plex':
+        gestor = PlexInviteManager(None, Mock(), extensions.data_manager, Mock(), None, None)
+        monkeypatch.setattr(gestor, 'send_invite', Mock(return_value={'success': True}))
+        monkeypatch.setattr(gestor, '_accept_invite_v2', Mock(return_value={'success': True}))
+        monkeypatch.setattr(gestor, '_apply_online_media_preferences', Mock())
+    else:
+        gestor = JellyfinAccountManager(SimpleNamespace(api=SimpleNamespace(base_url='https://jellyfin.example')),
+                                        Mock(), extensions.data_manager, Mock())
+        monkeypatch.setattr(gestor, 'create_account', Mock(return_value={'success': True, 'user_id': uid}))
+    monkeypatch.setattr(invites, 'media_server', gestor)
+    monkeypatch.setattr(invites, 'notifier_manager', Mock())
+    monkeypatch.setattr(gestor, 'conta_a_partir_de_credenciais', lambda dados: (conta, None))
+    monkeypatch.setattr('app.blueprints.telegram._api', lambda *a, **kw: {'username': 'TesteBot', 'url': ''})
+    resposta = client.post('/api/invites/claim', json={'code': convite})
+    assert resposta.json['success']
+    assert 'telegram_user' not in resposta.json['user_data']
+    client.post('/api/invites/claim/contacts', json={'telegram': '45'})
+    assert not db_session.get(UserProfile, uid).telegram_user
+    comando = gerar(client)
+    assert 'outra conta' in enviar(comando, chat=45).json['text']
+    confirmar = enviar(comando).json['reply_markup']['keyboard'][0][0]
+    assert 'Em teste' in enviar(confirmar).json['text']
+    assert enviar(confirmar).status_code == 204
+    assert db_session.get(UserProfile, uid).telegram_user == '44'
+    assert 'ana' in enviar('/conta').json['text']
+    assert url(enviar('/renovar')).startswith('https://painel.example/pay/')
+
+
+def test_administrador_nao_recebe_o_desafio(client, config_bot, data_manager, monkeypatch):
+    from unittest.mock import Mock
+    api = Mock(return_value=True)
+    monkeypatch.setattr('app.blueprints.telegram._api', api)
+    data_manager.set_user_profile('22', {'username': 'Ana', 'telegram_user': '44'})
+    caminho = '/api/telegram/admin/22'
+    entrar(client, '22')
+    assert client.post(caminho, json={'acao': 'remover'}).status_code != 200
+    entrar(client, '1', 'admin')
+    assert client.post(caminho, json={'acao': 'solicitar'}).json == {'success': True}
+    assert api.call_args.kwargs['reply_markup']['inline_keyboard'][0][0]['url'].endswith('/account')
+    assert not TelegramVinculo.query.first()
+    assert client.post(caminho, json={'acao': 'remover'}).json['success']
+    assert UserProfile.query.one().telegram_user is None
+
+
+def test_qr_nao_e_republicado(client, resgate, monkeypatch):
+    from app.extensions import cache
+    from unittest.mock import Mock
+    monkeypatch.setattr(cache, 'get', Mock(side_effect=TimeoutError()))
+    resgate()
+    primeiro, segundo = [client.post(CLAIM, json={'acao': 'gerar'}).json for _ in range(2)]
+    assert primeiro['qr'].startswith('data:image/png;base64,')
+    assert primeiro['qr'] != segundo['qr']
+    assert client.post(CLAIM + '/status').json['qr'] is None
+
+
+def test_aba_anterior_nao_cancela_novo_codigo(resgate, client, enviar):
+    anterior = resgate().split('vincular_')[1]
+    novo = gerar(client)
+    resposta = client.post(CLAIM, json={'acao': 'cancelar', 'codigo': anterior})
+    assert resposta.json['estado'] == 'expirado'
+    assert 'Conta vinculada' in enviar(novo).json['text']
+
+
+def test_copia_antiga_do_perfil_nao_desfaz_vinculo(resgate, enviar, data_manager):
+    inicio = resgate()
+    copia = data_manager.get_user_profile('22')
+    enviar(inicio)
+    data_manager.set_user_profile('22', copia)
+    assert 'assinante' in enviar('/conta').json['text']
+    assert UserProfile.query.one().telegram_user == '44'
+
+
+def test_canal_desligado_nao_confirma(client, resgate, enviar, config_file):
+    inicio = resgate()
+    config_file(TELEGRAM_ENABLED=False)
+    assert enviar(inicio).status_code == 204
+    assert client.post(CLAIM).status_code == 503
+    assert not UserProfile.query.one().telegram_user
