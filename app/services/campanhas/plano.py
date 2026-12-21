@@ -1,6 +1,6 @@
 """Validação, elegibilidade e prévia sobre a mesma fotografia do servidor."""
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import html
@@ -16,6 +16,7 @@ from tzlocal import get_localzone
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
+from ..boletim_whatsapp import telefone
 from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
 from ..notifier_manager import _PLACEHOLDER_RE, substitute_placeholders
 
@@ -44,8 +45,8 @@ def assinatura(dados):
 
 
 def identificador(valor):
-    uid = normalize_user_id(valor)
-    if type(valor) not in (str, int) or not uid or not re.fullmatch(
+    uid = normalize_user_id(valor) if type(valor) in (str, int) else None
+    if not uid or not re.fullmatch(
             r'(?:[1-9][0-9]{0,63}|[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})', uid):
         raise Invalida(_('Identificador de usuário inválido.'))
     return uid
@@ -55,7 +56,8 @@ def validar(dados):
     if not isinstance(dados, dict) or dados.get('target_audience') not in PUBLICOS:
         raise Invalida(_('Público inválido.'))
     texto = dados.get('message')
-    if not isinstance(texto, str) or not texto.strip() or len(texto) > 8000 or '\0' in texto:
+    if (not isinstance(texto, str) or not texto.strip() or len(texto) > 8000
+            or re.search(r'[\x00\ud800-\udfff]', texto)):
         raise Invalida(_('Escreva uma mensagem de até 8.000 caracteres.'))
     if SEGREDO.search(texto):
         raise Invalida(_('Remova credenciais e links privados. Para pagamentos, use {payment_link}.'))
@@ -98,7 +100,7 @@ def _aparelhos(config, usuarios):
 
 
 def _motivo(canal, config, aparelhos, modelo):
-    if not config.get(canal.upper() + '_ENABLED'):
+    if config.get(canal.upper() + '_ENABLED') is not True:
         return _('Desativado nas configurações')
     if canal == 'push':
         if not ext.push_manager or not ext.push_manager.disponivel:
@@ -106,11 +108,16 @@ def _motivo(canal, config, aparelhos, modelo):
         if not aparelhos:
             return _('Nenhuma inscrição válida')
     elif canal == 'telegram':
-        if not (config.get('TELEGRAM_BOT_TOKEN') or '').strip():
-            return _('Token ausente')
+        if not re.fullmatch(r'[0-9]+:[^\s:]+', config.get('TELEGRAM_BOT_TOKEN') or ''):
+            return _('Token ausente ou inválido')
     elif canal == 'whatsapp':
         if not _url(config.get('WHATSAPP_API_URL')):
             return _('Endereço da API inválido')
+        provedor = (config.get('WHATSAPP_PROVIDER') or 'evolution').lower()
+        if provedor not in ('evolution', 'gowa', 'waha', 'custom'):
+            return _('Provedor inválido')
+        if provedor == 'evolution' and not (config.get('WHATSAPP_API_KEY') or '').strip():
+            return _('Chave de API ausente')
         try:
             ext.notifier_manager._build_whatsapp_request(config, '5511999999999', '...')
         except ValueError:
@@ -131,9 +138,12 @@ class Catalogo:
         self.usuarios = {}
         for u in ext.media_server.get_all_users(force_refresh=atualizar) or []:
             uid = identificador(u.get('id'))
-            self.usuarios[uid] = dict(u, id=uid)
+            self.usuarios[uid] = dict(id=uid, username=u.get('username'), email=u.get('email'),
+                                      is_disabled=u.get('is_disabled'))
+        tipo = self.config.get('MEDIA_SERVER_TYPE')
         self.perfis = {normalize_user_id(p['media_user_id']): p
-                       for p in ext.data_manager.get_all_user_profiles()}
+                       for p in ext.data_manager.perfis_para_campanha()
+                       if not p.get('media_server_type') or p['media_server_type'] == tipo}
         self.aparelhos = _aparelhos(self.config, self.usuarios)
         resolver = ext.notifier_manager._resolve_template
         self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
@@ -144,7 +154,7 @@ class Catalogo:
         p = self.perfis.get(uid, {})
         return dict(telegram=p.get('telegram_id') or p.get('telegram_user'),
                     discord=p.get('discord_user_id'),
-                    whatsapp=ext.notifier_manager.normalize_phone(p.get('phone_number'), self.config),
+                    whatsapp=telefone(p.get('phone_number'), self.config),
                     webhook=p.get('phone_number') if '{phone_number}' in self.modelos['webhook'] else True,
                     push=sorted(a['endpoint'] for a in self.aparelhos.get(uid, ())))
 
@@ -160,6 +170,7 @@ class Catalogo:
         if alvo == 'all':
             return list(self.usuarios)
         bloqueados = {normalize_user_id(u['media_user_id']) for u in ext.data_manager.get_blocked_users_list()}
+        bloqueados.update(uid for uid, u in self.usuarios.items() if u['is_disabled'])
         return [uid for uid in self.usuarios if (uid in bloqueados) == (alvo == 'blocked')]
 
 
@@ -201,8 +212,11 @@ class Plano(Catalogo):
         # também participam dela para não trocar o destino depois da confirmação.
         contatos = {uid: {c: v for c, v in self.contatos(uid).items() if c in cs}
                     for uid, cs in self.destinos.items()}
-        config = {k: v for k, v in self.config.items() if k.startswith(
-            tuple(c.upper() + '_' for c in canais)) and isinstance(v, (str, int, bool))}
+        prefixos = tuple(c.upper() + '_' for c in canais)
+        config = {k: v for k, v in self.config.items() if k.startswith(prefixos)
+                  and isinstance(v, (str, int, bool))}
+        for chave in ('MEDIA_SERVER_TYPE', 'PLEX_URL', 'JELLYFIN_URL', 'APP_BASE_URL', 'SCREEN_PRICES', 'RENEWAL_PRICE'):
+            config[chave] = self.config.get(chave)
         self.assinatura = assinatura([self.dados, sorted(ids), contatos, self.modelos_usados, config])
 
     def usados(self, uid):
@@ -233,7 +247,7 @@ class Plano(Catalogo):
                 preco = fmt
         data = dias = None
         if exemplo:
-            data, dias = '31/12/2030', 7
+            data, dias = (agora + timedelta(days=7)).strftime('%d/%m/%Y'), 7
         elif p.get('expiration_date'):
             try:
                 fim = datetime.fromisoformat(p['expiration_date'])
@@ -277,7 +291,7 @@ class Plano(Catalogo):
         for uid in self.destinos:
             usados = self.usados(uid)
             p = self.perfis.get(uid, {})
-            link = '...' if p.get('payment_token') and self.config.get('APP_BASE_URL') else None
+            link = '...' if p.get('tem_link') and _url(self.config.get('APP_BASE_URL')) else None
             avisos.update(usados - self.valores(uid, link=link).keys() - {'message'})
         avisos.update(set(_PLACEHOLDER_RE.findall(self.dados['message'])) - set(VARIAVEIS))
         return dict(totals=self.totais, confirmation=self.assinatura, audience=self.dados['target_audience'],

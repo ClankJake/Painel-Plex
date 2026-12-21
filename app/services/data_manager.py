@@ -805,6 +805,15 @@ class DataManager:
             return {p.username: self._row_to_dict(p) for p in profiles}
         except Exception: return {}
 
+    def perfis_para_campanha(self):
+        """Projeção em lote sem bibliotecas, preferências, tokens ou dados de XP."""
+        p = UserProfile
+        consulta = db.session.query(p.media_user_id, p.media_server_type, p.name, p.email,
+                                    p.telegram_user, p.discord_user_id, p.phone_number,
+                                    p.expiration_date, p.screen_limit,
+                                    (p.payment_token.isnot(None) & (p.payment_token != '')).label('tem_link'))
+        return (dict(linha._mapping) for linha in consulta.yield_per(400))
+
     def get_all_user_profiles(self):
         profiles = UserProfile.query.all()
         return [self._row_to_dict(p) for p in profiles]

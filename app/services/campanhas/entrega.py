@@ -8,7 +8,7 @@ import requests
 from telebot.apihelper import ApiTelegramException
 
 from ... import extensions as ext
-from .. import web_push
+from .. import web_push, boletim_whatsapp
 from ..notifier_manager import HTTP_TIMEOUT, TELEGRAM_MAX_MESSAGE_LEN, _xp_rejected
 from .plano import LINKS, _url
 
@@ -45,7 +45,7 @@ class Transporte:
         base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
         if _url(base):
             ids = [uid for uid in plano.destinos if LINKS & plano.usados(uid)
-                   and plano.perfis.get(uid, {}).get('payment_token')]
+                   and plano.perfis.get(uid, {}).get('tem_link')]
             if ids:
                 tokens = ext.data_manager.tokens_para_campanha(ids, self.config)
                 self.links = {uid: f'{base}/pay/{token}' for uid, token in tokens.items()}
@@ -83,6 +83,8 @@ class Transporte:
         if not partes:
             raise Recusada()
         for indice, parte in enumerate(partes):
+            if indice:
+                self.pausa(0)
             for i in range(3):
                 try:
                     resultado = bot.send_message(chat_id=chat, text=parte, parse_mode='HTML',
@@ -104,7 +106,9 @@ class Transporte:
     def _push(self, uid, payload):
         aceitos = 0
         incerta = False
-        for aparelho in self.plano.aparelhos[uid]:
+        for indice, aparelho in enumerate(self.plano.aparelhos[uid]):
+            if indice:
+                self.pausa(0)
             try:
                 ext.push_manager.entregar_campanha(aparelho, dict(payload, tag=self.tarefa, url='/account'),
                                                     self, self.config)
@@ -136,6 +140,15 @@ class Transporte:
             headers = self.gestor._webhook_headers(self.config)
             headers['Idempotency-Key'] = f'{self.tarefa}-{uid}'
         resposta = self.post(url, json=corpo, headers=headers, timeout=HTTP_TIMEOUT)
+        if canal == 'whatsapp':
+            provedor = (self.config.get('WHATSAPP_PROVIDER') or 'evolution').lower()
+            if provedor != 'custom':
+                try:
+                    return boletim_whatsapp.confirmar_envio(provedor, resposta)
+                except boletim_whatsapp.RecusaDoProvedor:
+                    raise Recusada() from None
+                except boletim_whatsapp.RespostaInconclusiva:
+                    raise Incerta() from None
         try:
             resultado = resposta.json()
         except ValueError:
