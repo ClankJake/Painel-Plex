@@ -30,6 +30,14 @@ def classify(error, source):
         return 'temporary', 'write'
     if isinstance(error, (Timeout, TimeoutError)) or isinstance(error.__cause__, (Timeout, TimeoutError)):
         return 'temporary', 'timeout'
+    from .history import HistoryError
+    if isinstance(error, HistoryError):
+        return 'temporary', {
+            'repeated_page': 'repeated', 'overlapping_pages': 'repeated',
+            'incomplete_page': 'incomplete', 'history_changed': 'incomplete',
+            'invalid_activity_payload': 'incomplete', 'invalid_history_payload': 'incomplete',
+            'user_mismatch': 'user', 'configuration_error': 'config', 'metadata_unavailable': 'metadata',
+        }.get(error.reason, 'invalid')
     text = str(error).lower()
     if 'repetida' in text:
         return 'temporary', 'repeated'

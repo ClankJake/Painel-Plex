@@ -3,24 +3,52 @@
 <p class="xp-caption">{{ (_('A cada minuto') if interval == 1 else _('A cada %(n)d minutos', n=interval)) if enabled else _('Desativado') }}</p>
 {% if auto %}
 {% set r = auto.result %}
-<p>{{ _('Finalizado com pendências') if r.pending and (auto.done or r.deferred) else states[auto.status] }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
+{% set outcomes = {'completed':_('Concluído'), 'pending':_('Concluído com pendências'),
+    'partial':_('Falha parcial'), 'failed':_('Falha geral'), 'offline':_('Provedor indisponível'),
+    'waiting':_('Aguardando nova tentativa')} %}
+<p>{{ outcomes.get(r.outcome, states[auto.status]) }} · {{ auto.at }} · {{ _('Contas analisadas') }} {{ auto.done }} · {{ _('Falhas') }} {{ auto.result.get('failed', 0) }}</p>
 {% if r.found is defined %}
 <details data-expand class="mt-2">
-    <summary class="cursor-pointer font-semibold">{{ _('Relatório da última execução') }}</summary>
+    <summary class="cursor-pointer font-semibold">{{ _('Diagnóstico da última execução') }}</summary>
     <div class="disclosure-body">
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-2" data-report>
         {% for label,value in [
             (_('Encontradas'),r.found), (_('Com alterações'),r.changed), (_('Sem alterações'),r.unchanged),
-            (_('Inativas'),r.inactive), (_('Fora da configuração'),r.excluded), (_('Adiadas por concorrência'),r.deferred),
+            (_('Inativas'),r.inactive), (_('Fora da configuração'),r.excluded), (_('Adiadas'),r.deferred),
             (_('Tempo de resposta excedido'),r.timeouts), (_('Falhas temporárias'),r.temporary),
             (_('Falhas definitivas'),r.permanent), (_('Novas tentativas'),r.retries),
-            (_('Duração'),(r.elapsed_ms|format_achievement) ~ ' ms'), (_('Consultas à fonte'),r.queries),
+            (_('Processadas'),auto.done), (_('Tentativas recuperadas'),r.get('recovered',0)),
+            (_('Sessões incompletas'),r.get('incomplete_sessions',0)), (_('Eventos pendentes'),r.get('pending_events',0)),
+            (_('Eventos processados'),r.get('events',0)), (_('Duração'),(r.elapsed_ms|format_achievement) ~ ' ms'), (_('Consultas à fonte'),r.queries),
             (_('Eventos recebidos'),r.received), (_('Novos'),r.new), (_('Corrigidos'),r.corrected),
             (_('Invalidados'),r.invalidated), (_('Medalhas concedidas'),r.medals),
             (_('XP creditado'),auto.xp), (_('Evidências compactadas'),r.archived)] %}
             <div class="rounded-lg p-3 bg-gray-50 dark:bg-gray-900/60">{{ label }} <strong>{{ value }}</strong></div>
         {% endfor %}
     </div>
+    {% if r.reasons %}
+    {% set labels = {
+        'invalid_session_start':_('Sessões sem início válido'), 'unidentified_session':_('Sessões sem conta identificada'),
+        'invalid_activity_payload':_('Atividade incompleta'), 'invalid_history_payload':_('Histórico inválido'),
+        'history_changed':_('Histórico alterado durante a paginação'), 'incomplete_page':_('Página incompleta'),
+        'repeated_page':_('Página repetida'), 'overlapping_pages':_('Páginas sobrepostas'),
+        'conflicting_event':_('Reproduções conflitantes'), 'user_mismatch':_('Conta divergente'),
+        'metadata_unavailable':_('Metadados indisponíveis'), 'provider_timeout':_('Tempo limite excedido'),
+        'provider_connection_error':_('Falha de conexão'), 'provider_http_error':_('Erro HTTP do provedor'),
+        'rate_limited':_('Limite de consultas atingido'), 'invalid_json':_('JSON inválido'),
+        'database_busy':_('Banco de dados ocupado'), 'lock_timeout':_('Processamento concorrente'),
+        'concurrent_update':_('Processamento concorrente'), 'configuration_error':_('Verifique a configuração da API.'),
+        'authentication_error':_('Autenticação inválida'), 'unexpected_error':_('Erro inesperado'),
+        'provider_error':_('Erro do provedor'), 'invalid_response':_('Resposta inesperada'),
+        'temporary_error':_('Falha temporária'), 'page_limit':_('Limite de páginas atingido'),
+        'database_error':_('Falha no banco de dados')} %}
+    <h5 class="mt-3 font-semibold">{{ _('Falha no processamento') if r.failed and not auto.done else _('Ocorrências por causa') }}</h5>
+    <ul class="xp-caption">
+        {% for reason, count in r.reasons.items() %}
+        <li>{{ labels.get(reason, _('Erro inesperado')) }} · {{ count }}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
     </div>
 </details>
 {% endif %}
@@ -28,7 +56,7 @@
 {% else %}<p>{{ _('Ainda não houve execução.') }}</p>{% endif %}
 {% if task %}
 <h4 class="font-bold mt-3">{{ _('Simulação') if task.action == 'simulate' else _('Recálculo') }} · {{ states[task.status] }}</h4>
-<p class="xp-caption">{{ task.at }} · {{ _('Contas analisadas') }} {{ task.done }} / {{ task.total }}</p>
+<p class="xp-caption">{{ task.at }} · {{ _('Contas analisadas') }} <span data-done>{{ task.done }}</span> / {{ task.total }}</p>
 <progress class="w-full accent-indigo-600" value="{{ task.done }}" max="{{ task.total or 1 }}" aria-label="{{ _('Contas analisadas') }}"></progress>
 <div class="xp-grid mt-2">
 {% for label,n in [(_('Medalhas elegíveis'),task.result.eligible), (_('Já existentes'),task.result.existing),

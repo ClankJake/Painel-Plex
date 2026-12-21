@@ -30,7 +30,7 @@ def sync(api, manager, uid, username, c):
             seconds, completed, base, bonus = score(item, c)
             gained += base+bonus
             newest, ids[key] = max(newest,ts), ts
-    newest = newest or datetime.now(timezone.utc).timestamp()
+    newest = previous if activity.incomplete else newest or datetime.now(timezone.utc).timestamp()
     if activity.earliest:
         newest = min(newest, activity.earliest)
     whole, fraction = divmod(gained + p.get('xp_remainder',0), UNIT)

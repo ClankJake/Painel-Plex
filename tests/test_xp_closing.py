@@ -221,3 +221,21 @@ def test_falha_ao_enfileirar_aviso_reverte_classificacao(setup, monkeypatch):
     assert db.session.get(XPSeason, sid).status == 'closing'
     assert closing.finalize(sid, MANUAL)
     assert XPResult.query.one().units == UNIT
+
+
+def test_sessao_sem_inicio_aguarda_e_nao_duplica_xp(setup, monkeypatch):
+    sync(setup, [], MANUAL)
+    sid = seasons.current().id
+    seasons.reset(MANUAL, True, sid)
+
+    class Source(History):
+        def xp_activity(self):
+            return dict(sessions=[dict(user_id=2, started='0')])
+
+    closing.process(MANUAL, lambda uid, name: sync(setup, Source([play()]), MANUAL, uid))
+    assert XPClosingSync.query.one().failure == 'active' and not XPResult.query.count()
+    assert profile().lifetime_xp == 1
+    clock(monkeypatch, NOW + timedelta(minutes=16))
+    closing.process(MANUAL, lambda uid, name: sync(setup, [play(), play(2, 180)], MANUAL, uid))
+    assert XPResult.query.one().units == 4*UNIT
+    assert profile().lifetime_xp == 4 and XPEvent.query.count() == 2

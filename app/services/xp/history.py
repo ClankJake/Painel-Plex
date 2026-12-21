@@ -23,34 +23,111 @@ def event_key(source, item):
     return digest([source, str(identity) if native else identity])
 
 
-class Activity:
-    """Limita o avanço da janela enquanto há uma sessão sem registro final."""
-    earliest = None
-    report = None
+class HistoryError(ValueError):
+    """O código é interno e nunca contém a resposta da fonte."""
 
-    def observe(self, item):
-        start = float(item.get('started') or item.get('date') or 0)
-        if not 0 < start < 253402300800:
-            raise ValueError('Início de sessão inválido')
+    def __init__(self, reason, message=None):
+        self.reason = reason
+        super().__init__(message or reason)
+
+
+def session_start(item):
+    for key in ('started', 'date'):
+        value = item.get(key)
+        if isinstance(value, bool):
+            continue
+        try:
+            start = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 0 < start < 253402300800:
+            return start
+    return None
+
+
+def session_owner(item):
+    # O Plex usa IDs numéricos. Um identificador provisório não permite
+    # atribuir a sessão com segurança a nenhuma das contas do lote.
+    uid = str(item.get('user_id', '')).strip()
+    if uid.isascii() and uid.isdecimal() and uid.lstrip('0'):
+        return uid.lstrip('0')
+
+
+def is_active(item):
+    state = str(item.get('state') or '').strip().lower()
+    if state and state not in ('stopped', 'completed', 'ended'):
+        return True
+    if item.get('stopped') in (0, '0', ''):
+        return True
+    # Uma chave de sessão provisória não é um identificador do histórico.
+    saved = item.get('row_id') or item.get('history_id')
+    return bool(item.get('session_key') and not item.get('stopped') and not state and
+                (not saved or str(saved) in ('0', '-1', 'temp', 'null')))
+
+
+class Activity:
+    """Se a origem não delimita a janela, mantenha o marcador anterior."""
+
+    def __init__(self, report=None):
+        self.report = report
+        self.earliest = None
+        self.pending = set()
+        self.incomplete = set()
+        self.unidentified = set()
+
+    def observe(self, item, *, anonymous=False):
+        key = digest(item)
+        if key in self.pending:
+            return
+        self.pending.add(key)
         if self.report:
             self.report.counts['pending'] += 1
-        self.earliest = min(self.earliest or start, start)
+        start = session_start(item) if isinstance(item, dict) else None
+        if anonymous:
+            self.unidentified.add(key)
+        if start is None or anonymous:
+            self.incomplete.add(key)
+        if start is not None:
+            self.earliest = min(self.earliest or start, start)
 
     def completed(self, rows, uid):
         for item in rows:
-            if item.get('user_id') is not None and str(item['user_id']) != str(uid):
-                raise ValueError('Usuário incorreto')
-            if str(item.get('state')).lower() in ('playing', 'paused', 'buffering'):
+            if not item:
+                raise HistoryError('invalid_history_payload')
+            if is_active(item):
+                owner = session_owner(item)
+                if owner and owner != str(uid):
+                    raise HistoryError('user_mismatch')
+                if self.report and not owner and not session_start(item):
+                    # Linha sem conta nem data no histórico de XP. Não pode
+                    # servir de evidência para o fechamento de uma temporada.
+                    raise HistoryError('invalid_session_start')
                 self.observe(item)
                 continue
+            if item.get('user_id') is not None and str(item['user_id']) != str(uid):
+                raise HistoryError('user_mismatch')
+            if item.get('media_type') in ('episode', 'movie') and not item.get('removed'):
+                # Uma linha truncada não é uma correção da evidência local.
+                if not session_start(item) or item.get('duration') is None:
+                    raise HistoryError('invalid_history_payload')
             yield item
+
+
+def page_count(data, key):
+    value = data.get(key)
+    if value is None:
+        return None
+    text = str(value)
+    if not (text.isascii() and text.isdigit() and len(text) <= 18):
+        raise HistoryError('invalid_history_payload')
+    return int(text)
 
 
 def pages(api, uid, after, source, activity=None, metadata=None):
     activity = activity or Activity()
     start = 0
-    total = None
-    previous = None
+    totals = None
+    fingerprints = set()
     for _ in range(100000):
         params = dict(user_id=uid, start=start, length=SIZE)
         if after:
@@ -62,29 +139,34 @@ def pages(api, uid, after, source, activity=None, metadata=None):
                 params['metadata'] = metadata
             data = api.xp_page(source, **params)
         if not isinstance(data, dict) or data.get('unavailable') or not isinstance(data.get('data'), list):
-            raise ValueError('Histórico inválido')
+            raise HistoryError('invalid_history_payload')
         rows = data['data']
-        count = data.get('recordsFiltered')
-        if count is not None:
-            if not str(count).isdigit() or total not in (None, int(count)):
-                raise ValueError('O histórico mudou durante a consulta')
-            total = int(count)
-        elif total is not None:
-            raise ValueError('Total ausente')
+        if any(not isinstance(row, dict) for row in rows):
+            raise HistoryError('invalid_history_payload')
+        filtered = page_count(data, 'recordsFiltered')
+        overall = page_count(data, 'recordsTotal')
+        if totals is not None and totals != (filtered, overall):
+            raise HistoryError('history_changed')
+        totals = filtered, overall
+        total = filtered if filtered is not None else overall
+        if overall is not None and total > overall:
+            raise HistoryError('invalid_history_payload')
         scanned = data.get('scanned', len(rows)) if source in ('plex', 'jellyfin') else len(rows)
+        if type(scanned) is not int:
+            raise HistoryError('invalid_history_payload')
         if activity.report:
             activity.report.counts['scanned'] += scanned
         start += scanned
         if not len(rows) <= scanned <= SIZE or (total is not None and (
                 start > total or (start < total and scanned < SIZE))):
-            raise ValueError('Página incompleta')
+            raise HistoryError('incomplete_page')
         # O deslocamento e recordsFiltered incluem as linhas ativas que uma
         # versão antiga do servidor pode devolver mesmo com include_activity=0.
         if source == 'tautulli':
             fingerprint = digest(rows)
-            if fingerprint == previous:
-                raise ValueError('Página repetida')
-            previous = fingerprint
+            if fingerprint in fingerprints:
+                raise HistoryError('repeated_page')
+            fingerprints.add(fingerprint)
             yield list(activity.completed(rows, uid))
         else:
             yield rows
@@ -92,7 +174,7 @@ def pages(api, uid, after, source, activity=None, metadata=None):
             return
         if start == total or (total is None and scanned < SIZE):
             return
-    raise ValueError('Excesso de páginas')
+    raise HistoryError('page_limit')
 
 
 def select_source(api, config, report=None):
@@ -107,26 +189,33 @@ def select_source(api, config, report=None):
     if report and native is not None:
         report.source = 'plex' if api is native else 'tautulli'
     if api is None or getattr(api, 'is_configured', None) is False:
-        raise ValueError('API não configurada')
+        raise HistoryError('configuration_error')
     source = api.xp_source() if hasattr(type(api), 'xp_source') else 'tautulli'
     if report:
         report.source = source
     return api, source, native, plex
 
 
+def valid_snapshot(snapshot):
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('sessions'), list):
+        return False
+    count = snapshot.get('stream_count')
+    return count is None or str(count) == str(len(snapshot['sessions']))
+
+
 def prepare_pages(api, uid, source, since, report=None, *, snapshot=None):
-    activity = Activity()
-    activity.report = report
+    activity = Activity(report)
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
         # Consultar antes do histórico evita perder uma sessão que termine
         # entre os dois pedidos. O histórico normal exclui sessões ativas.
         if snapshot is None:
             snapshot = api.xp_activity()
-        if not isinstance(snapshot, dict) or not isinstance(snapshot.get('sessions'), list):
-            raise ValueError('Atividade do Tautulli inválida')
+        if not valid_snapshot(snapshot):
+            raise HistoryError('invalid_activity_payload')
         for item in snapshot['sessions']:
-            if str(item['user_id']) == uid:
-                activity.observe(item)
+            owner = session_owner(item) if isinstance(item, dict) else None
+            if owner is None or owner == str(uid):
+                activity.observe(item, anonymous=owner is None)
     after = None
     if since:
         # "after" pode ser exclusivo e usar o fuso da máquina remota.
@@ -180,4 +269,4 @@ def history(api, uid, since, config, report=None):
                     # Um deslocamento que repete uma linha pode ter pulado outra.
                     raise ValueError('Página repetida ou sobreposta') from None
         cursor = stage.execute('SELECT ts,key,payload FROM plays ORDER BY ts,key')
-        yield source, cursor, manifests, activity.earliest
+        yield source, cursor, manifests, activity

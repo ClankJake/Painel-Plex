@@ -82,6 +82,8 @@ def lookup(config, now, keys, load, *, retry=False):
     missing = [key for key in keys if key not in found]
     if missing:
         items = load(missing, strict=True)
+        if not isinstance(items, dict) or any(not isinstance(value, dict) for value in items.values()):
+            raise ValueError('Metadados inválidos')
         rows = []
         for key in missing:
             data, expires = refresh(cached.get(key), items.get(key) or {}, now, retry)

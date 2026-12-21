@@ -39,13 +39,13 @@ def due(s, uid, now):
                                           XPSeason.final_sync_at <= now)).all()
 
 
-def confirm(s, uid, checks, active_since):
+def confirm(s, uid, checks, active_since, *, incomplete=False):
     # Só uma leitura iniciada depois da tolerância pode quitar a pendência.
     for sid, _, end in checks:
         row = s.get(Pending, (sid, uid))
         if row is None or s.get(XPSeason, sid).status != 'closing':
             continue
-        if active_since and active_since < end.replace(tzinfo=timezone.utc).timestamp():
+        if incomplete or (active_since and active_since < end.replace(tzinfo=timezone.utc).timestamp()):
             row.failure = 'active'
             row.next_attempt = seasons.agora_utc() + timedelta(minutes=15)
         else:

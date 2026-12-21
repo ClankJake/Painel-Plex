@@ -54,7 +54,9 @@ def normalize(item, source):
             or item.get('state') in ('playing', 'paused', 'buffering')):
         return None
     try:
-        raw_start = item.get('started') or item['date']
+        raw_start = item.get('started')
+        if not raw_start or (source == 'tautulli' and raw_start == '0'):
+            raw_start = item['date']
         if isinstance(raw_start, bool):
             return None
         start = instant(raw_start)

@@ -1372,6 +1372,30 @@ def test_tautulli_connection():
 
     return jsonify(stats_manager.test_connection(url, api_key))
 
+
+@system_api_bp.post('/test/tautulli-diagnostics')
+@login_required
+@admin_required
+@limiter.limit('5 per minute', override_defaults=False)
+def tautulli_diagnostics():
+    from ...services.tautulli.diagnostics import diagnose
+    if not request.is_json or request.headers.get('Sec-Fetch-Site') == 'cross-site':
+        return jsonify(message=_('Acesso negado.')), 403
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(message=_('URL é obrigatória.')), 400
+    url, key = data.get('url'), data.get('api_key')
+    if not isinstance(url, str) or not url.startswith(('http://', 'https://')):
+        return jsonify(message=_('URL é obrigatória.')), 400
+    if isinstance(key, str) and key and not key.strip('*'):
+        config = load_or_create_config()
+        key = config.get('TAUTULLI_API_KEY') if url.rstrip('/') == config.get('TAUTULLI_URL', '').rstrip('/') else None
+    if not isinstance(key, str) or not key:
+        return jsonify(message=_('Chave da API é obrigatória.')), 400
+    plex = getattr(stats_manager.api_client, 'servidor', None)
+    return jsonify(results=diagnose(url, key, plex))
+
+
 def _credencial_com_placeholder(recebida, chave_guardada):
     """Devolve a credencial a usar no teste.
 

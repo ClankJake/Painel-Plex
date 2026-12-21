@@ -215,7 +215,7 @@ class RepeatSuppressFilter(logging.Filter):
         except Exception:
             return True
 
-        key = (record.name, record.levelno, message)
+        key = (record.name, record.levelno, getattr(record, 'repeat_group', message))
         now = time.monotonic()
 
         with self._lock:

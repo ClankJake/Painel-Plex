@@ -4,7 +4,9 @@ import logging
 import time
 import os
 import pytz
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from functools import wraps
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_ERROR, EVENT_JOB_MISSED, EVENT_JOB_MAX_INSTANCES
 from apscheduler.triggers.cron import CronTrigger
 from tzlocal import get_localzone_name
 from app.extensions import db
@@ -680,7 +682,61 @@ def xp_notices():
         deliver()
 
 
+def timed_queue(func):
+    @wraps(func)
+    def measured():
+        started = datetime.now(timezone.utc)
+        clock = time.monotonic()
+        try:
+            func()
+        except Exception as exc:
+            exc.queue_timing = (started, time.monotonic() - clock)
+            raise
+        return started, time.monotonic() - clock
+    return measured
+
+
+def queue_event(event):
+    if event.job_id not in ('achievement_review', 'xp_tasks'):
+        return
+    now = datetime.now(timezone.utc)
+    if event.code == EVENT_JOB_MAX_INSTANCES:
+        scheduled = event.scheduled_run_times[-1]
+        logger.warning('job=%s result=busy scheduled=%s observed=%s skipped=%d',
+                       event.job_id, scheduled.isoformat(), now.isoformat(), len(event.scheduled_run_times))
+        return
+    scheduled = event.scheduled_run_time
+    if event.code == EVENT_JOB_MISSED or not (event.retval or event.exception):
+        # O lock entre processos também pode recusar a execução.
+        logger.warning('job=%s result=%s scheduled=%s observed=%s delay_ms=%d', event.job_id,
+                       'missed' if event.code == EVENT_JOB_MISSED else 'locked',
+                       scheduled.isoformat(), now.isoformat(), (now-scheduled).total_seconds()*1000)
+        return
+    timing = event.retval or getattr(event.exception, 'queue_timing', None)
+    if not timing:
+        return
+    started, duration = timing
+    delay = (started - scheduled).total_seconds()
+    level = logging.WARNING if delay >= 2 or duration >= 10 or event.exception else logging.DEBUG
+    logger.log(level, 'job=%s result=%s scheduled=%s started=%s delay_ms=%d duration_ms=%d',
+               event.job_id, 'error' if event.exception else 'executed', scheduled.isoformat(),
+               started.isoformat(), delay*1000, duration*1000)
+
+
+def schedule_queues(scheduler):
+    scheduler.remove_listener(queue_event)
+    scheduler.add_listener(queue_event, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR |
+                           EVENT_JOB_MISSED | EVENT_JOB_MAX_INSTANCES)
+    # Ambas as filas reservam escrita SQLite ao tomar a tarefa, mesmo vazias.
+    now = datetime.now(timezone.utc)
+    for func, offset in ((xp_tasks, 5), (achievement_review, 10)):
+        scheduler.add_job(id=func.__name__, func=func, trigger='interval', seconds=10,
+                          start_date=now + timedelta(seconds=offset), misfire_grace_time=30,
+                          replace_existing=True, coalesce=True, max_instances=1)
+
+
 @single_instance_job('xp_tasks')
+@timed_queue
 def xp_tasks():
     with _app.app_context():
         from .services.xp.maintenance import run_task
@@ -703,6 +759,7 @@ def xp_calendar():
 
 
 @single_instance_job('achievement_review')
+@timed_queue
 def achievement_review():
     with _app.app_context():
         from .services.achievements.admin import run_task
@@ -722,11 +779,15 @@ def sync_achievements_job():
         api = extensions.stats_manager.api_client
         if api.is_configured:
             # Quem ainda não entrou no painel pode não ter perfil local.
+            started = time.monotonic()
             try:
                 users = extensions.media_server.get_all_users() or []
             except Exception:
                 logger.warning('Lista do servidor indisponível. Usando os perfis locais.')
                 users = []
+            elapsed = time.monotonic() - started
+            if elapsed >= 2:
+                logger.warning('job=sync_achievements_job stage=profiles duration_ms=%d', elapsed*1000)
         else:
             users = []
         run_batch(api, config, users)
@@ -899,12 +960,9 @@ def setup_scheduler(app):
     extensions.scheduler.add_job(id='sync_achievements_job', func=sync_achievements_job,
                                  trigger='interval', minutes=minutes, max_instances=1,
                                  misfire_grace_time=minutes * 60, replace_existing=True, coalesce=True)
-    extensions.scheduler.add_job(id='achievement_review', func=achievement_review, trigger='interval',
-                                 seconds=10, replace_existing=True, coalesce=True, max_instances=1)
+    schedule_queues(extensions.scheduler)
     extensions.scheduler.add_job(id='xp_notices', func=xp_notices, trigger='interval',
                                  seconds=15, replace_existing=True, coalesce=True)
-    extensions.scheduler.add_job(id='xp_tasks', func=xp_tasks, trigger='interval',
-                                 seconds=10, replace_existing=True, coalesce=True)
     extensions.scheduler.add_job(id='xp_closing', func=xp_closing, trigger='interval',
                                  seconds=30, replace_existing=True, coalesce=True, misfire_grace_time=300)
     extensions.scheduler.add_job(id='xp_calendar', func=xp_calendar, trigger='interval',
