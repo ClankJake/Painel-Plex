@@ -131,7 +131,7 @@ def db_transaction(f):
             return result
         except Exception as e:
             db.session.rollback()
-            if any(k in f.__name__ for k in ('push', 'pix', 'renovacao', 'set_user_profile', 'add_unlocked_achievements')):
+            if any(k in f.__name__ for k in ('campanha', 'push', 'pix', 'renovacao', 'set_user_profile', 'add_unlocked_achievements')):
                 # Os parâmetros SQL podem incluir credenciais, links de convite ou tokens.
                 logger.error("Falha na operação %s (%s)", f.__name__, type(e).__name__)
             else:
