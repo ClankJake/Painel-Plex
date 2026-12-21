@@ -254,3 +254,22 @@ def handle_main_connect():
 def handle_main_disconnect():
     if current_user.is_authenticated:
         logger.debug(f"Socket: Cliente '{current_user.username}' saiu do namespace principal.")
+
+
+@extensions.socketio.on('bulk_watch', namespace='/dashboard')
+def acompanhar_campanha(dados):
+    from flask_socketio import join_room, leave_room, rooms
+    from .services.campanhas.execucao import buscar
+
+    credenciais = _paineis.get(request.sid)
+    if not (current_user.is_authenticated and current_user.is_admin() and credenciais
+            and _autorizado(credenciais, load_or_create_config())):
+        return False
+    for sala in rooms():
+        if sala.startswith('bulk:'):
+            leave_room(sala)
+    tid = dados.get('task_id') if isinstance(dados, dict) else None
+    if isinstance(tid, str) and len(tid) <= 36 and buscar(tid):
+        join_room('bulk:' + tid)
+        return True
+    return False

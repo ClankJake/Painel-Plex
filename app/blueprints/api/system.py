@@ -32,6 +32,7 @@ from ..auth import admin_required, login_required
 from ...services import audit, settings_validation, pendencias
 from ...locks import trava_por_chave
 from .decorators import chave_de_api_necessaria
+from . import campanhas
 
 logger = logging.getLogger(__name__)
 system_api_bp = Blueprint('system_api', __name__)
@@ -1500,59 +1501,7 @@ def get_online_media_sources():
         logger.error(f"Falha ao listar as fontes de mídia online: {e}", exc_info=True)
         return jsonify({"success": False, "message": _("Não foi possível obter as fontes de mídia online."), "sources": [], "account_read": False}), 500
 
-@system_api_bp.route('/bulk-notify', methods=['POST'])
-@login_required
-@admin_required
-def bulk_notify():
-    try:
-        data = request.get_json()
-        message = data.get('message')
-        target_audience = data.get('target_audience', 'active')
-        target_user_ids = data.get('user_ids')
-
-        if not message:
-            return jsonify({"success": False, "message": _("A mensagem não pode estar vazia.")}), 400
-
-        if target_audience == 'specific':
-            if not target_user_ids or not isinstance(target_user_ids, list):
-                return jsonify({"success": False, "message": _("Lista de IDs de usuários inválida ou ausente para o público 'specific'.")}), 400
-            try:
-                target_user_ids = [int(uid) for uid in target_user_ids]
-            except (ValueError, TypeError):
-                 return jsonify({"success": False, "message": _("Lista de IDs de usuários contém valores inválidos.")}), 400
-
-        config = load_or_create_config()
-        is_any_notifier_enabled = (
-            config.get("TELEGRAM_ENABLED", False) or
-            config.get("DISCORD_ENABLED", False) or
-            config.get("WEBHOOK_ENABLED", False) or
-            # Sem isto, um servidor que use APENAS o WhatsApp tinha o envio em
-            # massa bloqueado com a mensagem "nenhum agente ativado".
-            config.get("WHATSAPP_ENABLED", False)
-        )
-        if not is_any_notifier_enabled:
-            return jsonify({"success": False, "message": _("Nenhum agente de notificação (Telegram, Discord, etc.) está ativado nas configurações.")}), 400
-
-        task_payload = {
-            'message': message,
-            'target_audience': target_audience,
-            'user_ids': target_user_ids if target_audience == 'specific' else None 
-        }
-        
-        # 1. Cria a tarefa na base de dados
-        task = data_manager.create_task('bulk_notification', task_payload)
-        task_id = task['id'] if isinstance(task, dict) else task.id
-
-        # 2. Marcamos logo como 'running' para o Agendador antigo ignorar
-        data_manager.update_task(task_id, {'status': 'running'})
-        
-        # 3. Disparamos o envio em massa IMEDIATAMENTE e no ambiente correto
-        notifier_manager.process_bulk_notification_task(task)
-
-        return jsonify({"success": True, "message": _("A tarefa de envio de notificações em massa foi iniciada e está rodando em tempo real!"), "task_id": task_id})
-    except Exception as e:
-        logger.error(f"Erro na rota bulk-notify: {e}", exc_info=True)
-        return jsonify({"success": False, "message": _("Não foi possível iniciar o envio de notificações.")}), 500
+campanhas.registrar(system_api_bp)
 
 
 # ==========================================

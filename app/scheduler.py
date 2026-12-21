@@ -113,11 +113,9 @@ def recuperar_horarios():
 def task_processor_job():
     if not _app: return
     with _app.test_request_context('/'):
-        from . import extensions
-        task_obj = extensions.data_manager.get_next_pending_task('bulk_notification')
-        if task_obj:
-            extensions.data_manager.update_task(task_obj.id, {'status': 'running', 'started_at': datetime.now(timezone.utc)})
-            extensions.notifier_manager.process_bulk_notification_task(task_obj)
+        from .services.campanhas.execucao import processar_fila
+        processar_fila()
+
 
 @single_instance_job('stream_check_job')
 def stream_check_job():

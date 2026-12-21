@@ -170,6 +170,13 @@ class Plano(Catalogo):
         canais = self.dados.setdefault('channels', [c for c in CANAIS if not self.motivos[c]])
         if not canais or any(self.motivos[c] for c in canais):
             raise Invalida(_('Selecione pelo menos um canal disponível.'))
+        if falhas is not None:
+            self.dados['user_ids'] = sorted(set(self.dados['user_ids']) & self.usuarios.keys())
+            canais = sorted({c for uid in self.dados['user_ids'] for c in self.elegiveis(uid)
+                             if c in falhas.get(uid, ()) and c in canais})
+            if not canais:
+                raise Invalida(_('Nenhum contato disponível para reenvio.'))
+            self.dados['channels'] = canais
         ids = self.publico(self.dados)
         if not ids:
             raise Invalida(_('Nenhum usuário encontrado para esse público.'))
