@@ -241,3 +241,18 @@ def test_telegram_apenas_por_id(lote, monkeypatch):
                         lambda: [dict(media_user_id=2, telegram_id='987')])
     assert enviar(lote)['status'] == 'completed'
     assert lote.bot.send_message.call_args.kwargs['chat_id'] == '987'
+
+
+def test_upgrade_preserva_campanhas_antigas(tmp_path):
+    import sqlite3
+    from tests.test_arranque_migracoes import executar
+    executar(tmp_path, '-m', 'flask', 'db', 'upgrade', 'b782a71cf104')
+    arquivo = tmp_path / 'app_data.db'
+    with sqlite3.connect(arquivo) as conn:
+        conn.execute("INSERT INTO tasks(id,name,payload,status,progress_current,progress_total) "
+                     "VALUES ('antiga','bulk_notification','{}','completed',3,3)")
+    executar(tmp_path, '-m', 'flask', 'db', 'upgrade')
+    with sqlite3.connect(arquivo) as conn:
+        assert conn.execute("SELECT status,progress_current FROM tasks WHERE id='antiga'").fetchone() == ('completed', 3)
+        assert conn.execute('SELECT count(*) FROM bulk_deliveries').fetchone() == (0,)
+        assert not conn.execute('PRAGMA foreign_key_check').fetchall()
