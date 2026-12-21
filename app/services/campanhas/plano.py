@@ -150,7 +150,7 @@ class Catalogo:
         self.perfis = {normalize_user_id(p['media_user_id']): p
                        for p in ext.data_manager.perfis_para_campanha()
                        if not p.get('media_server_type') or p['media_server_type'] == tipo}
-        self.aparelhos = _aparelhos(self.config, self.usuarios)
+        self.aparelhos = _aparelhos(self.config, self.usuarios.keys() & self.perfis.keys())
         resolver = ext.notifier_manager._resolve_template
         self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
         self.modelos['title'] = resolver(self.config, 'PUSH', 'bulk', 'TITLE')

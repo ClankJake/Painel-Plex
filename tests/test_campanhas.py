@@ -12,7 +12,7 @@ import pytest
 import requests
 
 from app import extensions as ext
-from app.models import Task, UserProfile, BulkCampaign, BulkDelivery, agora_utc
+from app.models import PushSubscription, Task, UserProfile, BulkCampaign, BulkDelivery, agora_utc
 from app.services import web_push
 from app.services.campanhas import execucao as fila
 from app.services.campanhas.entrega import Transporte, Recusada, Incerta
@@ -128,11 +128,18 @@ def test_somente_push(lote, monkeypatch):
                       auth=web_push.b64url(b'a'*16), p256dh=web_push.gerar_par_de_chaves()['publica'])
     push = Mock(disponivel=True)
     monkeypatch.setattr(ext, 'push_manager', push)
-    monkeypatch.setattr(ext.data_manager, 'get_all_push_subscriptions', lambda: [assinatura])
+    lote.db.add(PushSubscription(**assinatura))
+    lote.db.add(UserProfile(media_user_id=GUID, username='Bia', media_server_type='outro'))
+    lote.db.flush()
+    lote.db.add(PushSubscription(**dict(assinatura, media_user_id=GUID, endpoint=assinatura['endpoint'] + '2')))
+    lote.db.commit()
     contatos = lote.client.get(API+'/contacts').json
     assert contatos['users'] == [dict(id='2', username='Ana', channels=['push'])]
     assert enviar(lote, dict(DADOS, channels=['push']))['status'] == 'completed'
     push.entregar_campanha.assert_called_once()
+    lote.db.expire_all()
+    assert PushSubscription.query.filter_by(media_user_id='2').one().last_success_at
+    assert PushSubscription.query.filter_by(media_user_id=GUID).one().last_success_at is None
     lote.bot.send_message.assert_not_called()
 
 

@@ -45,6 +45,7 @@ class Transporte:
         self.gestor = ext.notifier_manager
         self.links = {}
         self.limites = {}
+        self.aparelhos_aceitos = []
         self.canal = None
         base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
         if _url(base):
@@ -123,6 +124,8 @@ class Transporte:
                 ext.push_manager.entregar_campanha(aparelho, dict(payload, tag=self.tarefa, url='/account'),
                                                     self, self.config)
                 aceitos += 1
+                if aparelho.get('id') is not None:
+                    self.aparelhos_aceitos.append((aparelho['id'], uid))
             except web_push.PushExpirado:
                 ext.data_manager.remover_push_subscription(aparelho['endpoint'], uid, auth=aparelho['auth'])
             except (web_push.PushRecusado, Recusada):

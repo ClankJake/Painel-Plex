@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ... import extensions as ext
 from ...extensions import db
-from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, Task, agora_utc
+from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, PushSubscription, Task, agora_utc
 from .entrega import Transporte, Recusada
 from .plano import Plano, Invalida, Alterada, SEGREDO, assinatura, validar
 
@@ -286,6 +286,15 @@ def executar(tid, dono, plano):
             ext.notifier_manager._sleep(segundos)
         verificar()
 
+    def atualizar_aparelhos():
+        # Apenas metadados da lista de aparelhos. Não salvar URLs nem chaves
+        # no diário e não marcar um aparelho que já mudou de titular.
+        aceitos = transporte.aparelhos_aceitos
+        for i in range(0, len(aceitos), 100):
+            PushSubscription.query.filter(tuple_(PushSubscription.id, PushSubscription.media_user_id).in_(
+                aceitos[i:i+100])).update(dict(last_success_at=agora_utc()), synchronize_session=False)
+        aceitos.clear()
+
     def registrar(anterior, proxima=None, publicar=False):
         # Quando não há intervalo, confirmar a resposta anterior e reservar a
         # próxima chamada no mesmo commit. Nunca esperar na rede com a BD aberta.
@@ -300,6 +309,9 @@ def executar(tid, dono, plano):
             uid, canal, resultado = anterior
             Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal).update(
                 dict(status=resultado), synchronize_session=False)
+        if len(transporte.aparelhos_aceitos) >= 100 or publicar or not alteradas or (
+                proxima is None and totais['processed'] == totais['eligible']):
+            atualizar_aparelhos()
         if publicar and alteradas:
             Task.query.filter_by(id=tid).update(dict(progress_current=totais['processed']), synchronize_session=False)
         if proxima and alteradas:
@@ -360,6 +372,7 @@ def executar(tid, dono, plano):
             'partial' if aceitas else 'failed')
         finalizar(tid, dono, estado, totais)
     except Parar:
+        atualizar_aparelhos()
         finalizar(tid, dono, 'cancelled', None)
     finally:
         transporte.http.close()
