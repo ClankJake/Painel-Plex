@@ -9,7 +9,7 @@ from flask_login import current_user
 from sqlalchemy import func
 
 from ..auth import admin_required, login_required
-from ...extensions import db
+from ...extensions import db, limiter
 from ...models import Task, BulkCampaign
 from ...services import audit
 from ...services.campanhas import execucao
@@ -72,13 +72,14 @@ def contatos():
 
 
 @administrativo
+@limiter.limit('90 per minute')  # O limite padrão de 50/h interromperia o polling.
 def detalhe(tid):
     linha = execucao.buscar(tid)
     if not linha:
         return jsonify(success=False, message=_('Campanha não encontrada.')), 404
     resumo = execucao.resumo(*linha)
     if resumo['status'] not in execucao.ATIVOS:
-        resumo['retry_count'] = sum(map(len, execucao.falhas_de(tid).values()))
+        resumo['retry_count'] = execucao.recusadas(tid).count()
     return jsonify(success=True, **resumo)
 
 

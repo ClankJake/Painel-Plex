@@ -1569,11 +1569,16 @@ class DataManager:
                                                 UserProfile.payment_token.isnot(None),
                                                 UserProfile.payment_token != '')
             vencido = UserProfile.payment_token_expires_at < agora
-            for (uid,) in consulta.filter(vencido).with_entities(UserProfile.media_user_id):
-                consulta.filter_by(media_user_id=uid).filter(vencido).update(
-                    dict(payment_token=secrets.token_urlsafe(32), payment_token_expires_at=validade),
-                    synchronize_session=False)
-            consulta.update(dict(payment_token_expires_at=validade), synchronize_session=False)
+            # Até 300 IDs + 2 parâmetros por ramo, abaixo do limite de 999
+            # do SQLite antigo. Revalidar a data na própria escrita preserva um
+            # token renovado em paralelo entre a leitura e o UPDATE.
+            trocar = {uid: secrets.token_urlsafe(32) for uid, in
+                      consulta.filter(vencido).with_entities(UserProfile.media_user_id)}
+            alteracoes = {UserProfile.payment_token_expires_at: validade}
+            if trocar:
+                novo = case(trocar, value=UserProfile.media_user_id, else_=UserProfile.payment_token)
+                alteracoes[UserProfile.payment_token] = case((vencido, novo), else_=UserProfile.payment_token)
+            consulta.update(alteracoes, synchronize_session=False)
             tokens.update(consulta.with_entities(UserProfile.media_user_id, UserProfile.payment_token).all())
         return tokens
 

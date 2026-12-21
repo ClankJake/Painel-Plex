@@ -67,9 +67,13 @@ def resumo(tarefa, campanha):
                 totals=totais, legacy=not totais)
 
 
+def recusadas(tid, reserva=None):
+    return Entrega.query.filter_by(task_id=tid, status='failed', retry_id=reserva)
+
+
 def falhas_de(tid, reserva=None):
     falhas = defaultdict(list)
-    linhas = Entrega.query.filter_by(task_id=tid, status='failed', retry_id=reserva)
+    linhas = recusadas(tid, reserva)
     for uid, canal in linhas.with_entities(Entrega.media_user_id, Entrega.channel):
         falhas[uid].append(canal)
     return falhas
@@ -78,6 +82,8 @@ def falhas_de(tid, reserva=None):
 def preparar(dados, atualizar=False):
     if 'parent_id' not in dados:
         return Plano(dados, atualizar=atualizar)
+    if set(dados) - {'parent_id', 'confirmation', 'idempotency_key'}:
+        raise Invalida(_('O reenvio aceita apenas a campanha de origem.'))
     pai = dados['parent_id']
     linha = buscar(pai) if isinstance(pai, str) else None
     if not linha or not linha[1] or linha[1].status in ATIVOS:
@@ -108,10 +114,10 @@ def criar(dados, admin, chave):
     if existente():
         return tid, False
     plano = preparar(dados, atualizar=True)
-    if dados.get('confirmation') != plano.assinatura:
-        raise Alterada(_('Confira a nova prévia e confirme o público novamente.'))
     if not plano.destinos:
         raise Invalida(_('Nenhum destinatário elegível.'))
+    if dados.get('confirmation') != plano.assinatura:
+        raise Alterada(_('Confira a nova prévia e confirme o público novamente.'))
     pai = plano.dados.get('parent_id')
     try:
         db.session.add(Task(id=tid, name=NOME, progress_total=len(plano.destinos),
@@ -256,7 +262,11 @@ def executar(tid, dono, plano):
                                 totals=totais, heartbeat=agora_utc()), synchronize_session=False):
         db.session.rollback()
         return finalizar(tid, dono, 'cancelled', totais)
-    Task.query.filter_by(id=tid).update(dict(progress_total=len(plano.destinos)))
+    # Uma campanha em execução nunca é reiniciada. Descartar a lista com
+    # identificadores e a assinatura agora reduz também o custo do polling.
+    Task.query.filter_by(id=tid).update(dict(progress_total=len(plano.destinos),
+        payload=json.dumps(dict(message=plano.dados['message'], target_audience=plano.dados['target_audience']),
+                           ensure_ascii=False)))
     db.session.commit()
     emitir(tid, 'start', 'running', totais)
 
@@ -276,7 +286,7 @@ def executar(tid, dono, plano):
             ext.notifier_manager._sleep(segundos)
         verificar()
 
-    def registrar(anterior, proxima=None):
+    def registrar(anterior, proxima=None, publicar=False):
         # Quando não há intervalo, confirmar a resposta anterior e reservar a
         # próxima chamada no mesmo commit. Nunca esperar na rede com a BD aberta.
         alteradas = controle.update(dict(heartbeat=agora_utc(), totals=totais), synchronize_session=False)
@@ -290,6 +300,8 @@ def executar(tid, dono, plano):
             uid, canal, resultado = anterior
             Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal).update(
                 dict(status=resultado), synchronize_session=False)
+        if publicar and alteradas:
+            Task.query.filter_by(id=tid).update(dict(progress_current=totais['processed']), synchronize_session=False)
         if proxima and alteradas:
             uid, canal = proxima
             db.session.add(Entrega(task_id=tid, media_user_id=uid, channel=canal,
@@ -336,7 +348,7 @@ def executar(tid, dono, plano):
             totais[classificar(resultados, len(canais))] += 1
             publicar = time.monotonic() - ultimo >= .75
             if intervalo or publicar:
-                registrar(anterior)
+                registrar(anterior, publicar=publicar)
                 anterior = None
             if publicar:
                 emitir(tid, 'progress', 'running', totais)
@@ -384,6 +396,10 @@ def disparar(tid, plano=None):
         try:
             with app.test_request_context('/'):
                 consumir(tid, plano)
+        except Exception as erro:
+            # Erros de banco podem carregar os parâmetros SQL. A fila ou a
+            # reconciliação de heartbeat resolverá a pendência.
+            logger.error('Execução de %s indisponível (%s)', tid, type(erro).__name__)
         finally:
             VAGAS.release()
 
@@ -406,11 +422,19 @@ def processar_fila():
         if Task.query.filter_by(id=tarefa.id, status='running').update(
                 dict(status='failed', result='interrupted', completed_at=agora_utc())):
             db.session.add(Campanha(task_id=tarefa.id, status='interrupted'))
-    # Após 90 dias conservar apenas o resumo e a chave de idempotência.
-    expirar = consulta().filter(Campanha.retained.is_(True), Task.completed_at < agora_utc()-timedelta(days=90))
-    for tarefa, campanha in expirar.limit(10).all():
-        Entrega.query.filter_by(task_id=tarefa.id).delete(synchronize_session=False)
-        tarefa.payload, campanha.retained = None, False
     db.session.commit()
-    for tid, in Task.query.filter_by(name=NOME, status='pending').order_by(Task.created_at).with_entities(Task.id).limit(2):
+    pendentes = Task.query.filter_by(name=NOME, status='pending').order_by(Task.created_at)
+    for tid, in pendentes.with_entities(Task.id).limit(2).all():
         disparar(tid)
+
+
+def limpar_historico():
+    # Após 90 dias conservar apenas o resumo e a chave de idempotência.
+    expirar = consulta().filter(Campanha.retained.is_(True), Task.completed_at < agora_utc()-timedelta(days=90),
+                                ~Campanha.status.in_(ATIVOS))
+    while lote := expirar.with_entities(Task.id).limit(50).all():
+        ids = [tid for tid, in lote]
+        Entrega.query.filter(Entrega.task_id.in_(ids)).delete(synchronize_session=False)
+        Task.query.filter(Task.id.in_(ids)).update(dict(payload=None), synchronize_session=False)
+        Campanha.query.filter(Campanha.task_id.in_(ids)).update(dict(retained=False), synchronize_session=False)
+        db.session.commit()

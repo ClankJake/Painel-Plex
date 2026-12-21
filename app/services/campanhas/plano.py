@@ -16,6 +16,7 @@ from tzlocal import get_localzone
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
+from .. import audit
 from ..boletim_whatsapp import telefone
 from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
 from ..notifier_manager import _PLACEHOLDER_RE, substitute_placeholders
@@ -125,9 +126,10 @@ def _motivo(canal, config, aparelhos, modelo):
     else:
         if not _url(config.get('DISCORD_WEBHOOK_URL' if canal == 'discord' else 'WEBHOOK_URL')):
             return _('Endereço do webhook inválido')
-        if not isinstance(ext.notifier_manager._format_template(modelo, {}, is_json=True), dict):
+        if not isinstance(modelo, str) or not isinstance(
+                ext.notifier_manager._format_template(modelo, {}, is_json=True), dict):
             return _('Modelo JSON inválido')
-    if '{message}' not in modelo:
+    if not isinstance(modelo, str) or '{message}' not in modelo:
         return _('Inclua {message} no modelo')
     return None
 
@@ -230,7 +232,7 @@ class Plano(Catalogo):
             p = dict(name='Ana', screen_limit=2, media_user_id='123', phone_number='5500000000000',
                      discord_user_id='456', telegram_user='ana', telegram_id='789')
             usuario = dict(username='ana', email='ana@example.org')
-            link = 'https://example.org/pay'
+            link = 'https://example.org/renovar'
         valores = ext.notifier_manager._build_placeholders(usuario, p, {})
         telas = p.get('screen_limit')
         preco = plano = None
@@ -294,5 +296,11 @@ class Plano(Catalogo):
             link = '...' if p.get('tem_link') and _url(self.config.get('APP_BASE_URL')) else None
             avisos.update(usados - self.valores(uid, link=link).keys() - {'message'})
         avisos.update(set(_PLACEHOLDER_RE.findall(self.dados['message'])) - set(VARIAVEIS))
+        amostras = {}
+        for canal in self.dados['channels']:
+            amostra = audit._serializavel(self.render(canal, exemplo))
+            if SEGREDO.search(json.dumps(amostra, ensure_ascii=False)):
+                amostra = _('Modelo com dados protegidos.')
+            amostras[canal] = amostra
         return dict(totals=self.totais, confirmation=self.assinatura, audience=self.dados['target_audience'],
-                    warnings=sorted(avisos), samples={c: self.render(c, exemplo) for c in self.dados['channels']})
+                    warnings=sorted(avisos), samples=amostras)

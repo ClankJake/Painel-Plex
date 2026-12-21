@@ -484,6 +484,13 @@ def cleanup_job():
             days_links = config.get("SHORT_LINK_MAX_AGE_DAYS", 30)
             extensions.data_manager.delete_old_short_links(days_links)
 
+        try:
+            from .services.campanhas.execucao import limpar_historico
+            limpar_historico()
+        except Exception as erro:
+            extensions.db.session.rollback()
+            logger.warning('Falha na limpeza das campanhas (%s)', type(erro).__name__)
+
         # Convites que expiraram ou foram removidos e que NINGUÉM resgatou.
         # ⚠️ Os que foram resgatados ficam, tenham a idade que tiverem: são eles
         # que respondem ao "membro desde" de quem entrou por eles. O que sai
