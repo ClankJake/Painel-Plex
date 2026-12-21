@@ -414,6 +414,28 @@ def test_novidades_por_tipo_e_modal_acessivel(pagina):
     assert perfil.evaluate('el => document.activeElement === el')
 
 
+@pytest.mark.parametrize("largura,altura", [(1440, 900), (390, 844), (640, 320)])
+def test_analise_de_perfil_centralizada(pagina, largura, altura):
+    original = pagina.viewport_size
+    pagina.set_viewport_size({"width": largura, "height": altura})
+    try:
+        pagina.locator('#leaderboard-list [data-plex-user-id="9"]').press('Enter')
+        pagina.wait_for_selector('#userDetailsModal #contentTypeChart')
+        # O dialog ocupa a tela inteira. Medir a janela visível dentro dele.
+        caixa = pagina.locator('#userDetailsModal > div').bounding_box()
+        assert abs(caixa['x'] + caixa['width']/2 - largura/2) <= 1
+        assert abs(caixa['y'] + caixa['height']/2 - altura/2) <= 1
+        assert caixa['x'] >= 0 and caixa['y'] >= 0
+        pagina.locator('#modalBody').evaluate('el => el.scrollTop = el.scrollHeight')
+        assert pagina.locator('#modalCloseBtn').bounding_box()['y'] >= caixa['y']
+        pagina.mouse.click(4, 4)
+        pagina.wait_for_selector('#userDetailsModal', state='hidden')
+    finally:
+        if pagina.locator('#userDetailsModal[open]').count():
+            pagina.keyboard.press('Escape')
+        pagina.set_viewport_size(original)
+
+
 def test_sem_erros_de_javascript(pagina):
     """Um `TypeError` num módulo ES não aparece no log do servidor.
 
