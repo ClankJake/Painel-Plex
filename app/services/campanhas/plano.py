@@ -1,0 +1,277 @@
+"""Validação, elegibilidade e prévia sobre a mesma fotografia do servidor."""
+from collections import defaultdict
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import html
+import json
+import math
+import re
+from urllib.parse import urlsplit
+
+from flask import current_app
+from flask_babel import gettext as _
+from tzlocal import get_localzone
+
+from ... import extensions as ext
+from ...config import load_or_create_config
+from ...utils.identity import normalize_user_id, normalize_user_ids
+from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
+from ..notifier_manager import _PLACEHOLDER_RE, substitute_placeholders
+
+CANAIS = ('whatsapp', 'telegram', 'discord', 'webhook', 'push')
+PUBLICOS = ('active', 'blocked', 'all', 'specific')
+VARIAVEIS = ('name', 'username', 'email', 'greeting', 'server_name', 'payment_link',
+             'paymentlink', 'price', 'plan_name', 'planname', 'date_time', 'days_left',
+             'date', 'phone_number', 'media_user_id', 'discord_user_id', 'telegram_user', 'telegram_id')
+LINKS = {'paymentlink', 'payment_link'}
+SEGREDO = re.compile(
+    r'(?i)\b(?:bearer\s+\S+|(?:token|password|senha|api[_-]?key|secret)\s*[:=]\s*\S+|'
+    r'https?://(?:[^\s/]*@|\S*?/(?:pay|api/webhooks|reset-password|bot\d+)\S*|\S*?[?&](?:key|auth|sig|token)=\S*))')
+
+
+class Invalida(ValueError):
+    pass
+
+
+class Alterada(Invalida):
+    pass
+
+
+def assinatura(dados):
+    bruto = json.dumps(dados, sort_keys=True, separators=(',', ':')).encode()
+    return hmac.new(current_app.secret_key.encode(), bruto, hashlib.sha256).hexdigest()
+
+
+def identificador(valor):
+    uid = normalize_user_id(valor)
+    if type(valor) not in (str, int) or not uid or not re.fullmatch(
+            r'(?:[1-9][0-9]{0,63}|[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})', uid):
+        raise Invalida(_('Identificador de usuário inválido.'))
+    return uid
+
+
+def validar(dados):
+    if not isinstance(dados, dict) or dados.get('target_audience') not in PUBLICOS:
+        raise Invalida(_('Público inválido.'))
+    texto = dados.get('message')
+    if not isinstance(texto, str) or not texto.strip() or len(texto) > 8000 or '\0' in texto:
+        raise Invalida(_('Escreva uma mensagem de até 8.000 caracteres.'))
+    if SEGREDO.search(texto):
+        raise Invalida(_('Remova credenciais e links privados. Para pagamentos, use {payment_link}.'))
+    ids = dados.get('user_ids')
+    if dados['target_audience'] == 'specific':
+        if not isinstance(ids, list) or not 0 < len(ids) <= 20000:
+            raise Invalida(_('Selecione entre 1 e 20.000 usuários.'))
+        ids = normalize_user_ids(identificador(v) for v in ids)
+    elif ids not in (None, []):
+        raise Invalida(_('Lista de usuários incompatível com o público.'))
+    canais = dados.get('channels')
+    if 'channels' in dados and (not isinstance(canais, list) or not 0 < len(canais) <= len(CANAIS)
+                               or any(c not in CANAIS for c in canais) or len(set(canais)) != len(canais)):
+        raise Invalida(_('Selecione canais válidos.'))
+    return dict(message=texto, target_audience=dados['target_audience'], user_ids=ids,
+                **({'channels': canais} if canais else {}))
+
+
+def _url(valor):
+    try:
+        url = urlsplit((valor or '').strip())
+        return url.scheme in ('http', 'https') and bool(url.hostname)
+    except ValueError:
+        return False
+
+
+def _aparelhos(config, usuarios):
+    aparelhos = defaultdict(list)
+    if config.get('PUSH_ENABLED') and ext.push_manager and ext.push_manager.disponivel:
+        from ...blueprints.api.schemas import SubscricaoPushSchema
+        for item in ext.data_manager.get_all_push_subscriptions():
+            uid = normalize_user_id(item.get('media_user_id'))
+            if uid in usuarios:
+                try:
+                    SubscricaoPushSchema(endpoint=item.get('endpoint'), keys=item)
+                except ValueError:
+                    continue
+                aparelhos[uid].append(item)
+    return aparelhos
+
+
+def _motivo(canal, config, aparelhos, modelo):
+    if not config.get(canal.upper() + '_ENABLED'):
+        return _('Desativado nas configurações')
+    if canal == 'push':
+        if not ext.push_manager or not ext.push_manager.disponivel:
+            return _('Serviço indisponível')
+        if not aparelhos:
+            return _('Nenhuma inscrição válida')
+    elif canal == 'telegram':
+        if not (config.get('TELEGRAM_BOT_TOKEN') or '').strip():
+            return _('Token ausente')
+    elif canal == 'whatsapp':
+        if not _url(config.get('WHATSAPP_API_URL')):
+            return _('Endereço da API inválido')
+        try:
+            ext.notifier_manager._build_whatsapp_request(config, '5511999999999', '...')
+        except ValueError:
+            return _('Verifique a instância e o modelo da API')
+    else:
+        if not _url(config.get('DISCORD_WEBHOOK_URL' if canal == 'discord' else 'WEBHOOK_URL')):
+            return _('Endereço do webhook inválido')
+        if not isinstance(ext.notifier_manager._format_template(modelo, {}, is_json=True), dict):
+            return _('Modelo JSON inválido')
+    if '{message}' not in modelo:
+        return _('Inclua {message} no modelo')
+    return None
+
+
+class Catalogo:
+    def __init__(self, atualizar=False):
+        self.config = load_or_create_config()
+        self.usuarios = {}
+        for u in ext.media_server.get_all_users(force_refresh=atualizar) or []:
+            uid = identificador(u.get('id'))
+            self.usuarios[uid] = dict(u, id=uid)
+        self.perfis = {normalize_user_id(p['media_user_id']): p
+                       for p in ext.data_manager.get_all_user_profiles()}
+        self.aparelhos = _aparelhos(self.config, self.usuarios)
+        resolver = ext.notifier_manager._resolve_template
+        self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
+        self.modelos['title'] = resolver(self.config, 'PUSH', 'bulk', 'TITLE')
+        self.motivos = {c: _motivo(c, self.config, self.aparelhos, self.modelos[c]) for c in CANAIS}
+
+    def contatos(self, uid):
+        p = self.perfis.get(uid, {})
+        return dict(telegram=p.get('telegram_id') or p.get('telegram_user'),
+                    discord=p.get('discord_user_id'),
+                    whatsapp=ext.notifier_manager.normalize_phone(p.get('phone_number'), self.config),
+                    webhook=p.get('phone_number') if '{phone_number}' in self.modelos['webhook'] else True,
+                    push=sorted(a['endpoint'] for a in self.aparelhos.get(uid, ())))
+
+    def elegiveis(self, uid):
+        return [c for c, v in self.contatos(uid).items() if v and str(v).strip() and not self.motivos[c]]
+
+    def publico(self, dados):
+        alvo = dados['target_audience']
+        if alvo == 'specific':
+            if not set(dados['user_ids']).issubset(self.usuarios):
+                raise Invalida(_('Há usuários fora deste servidor. Confira a seleção.'))
+            return dados['user_ids']
+        if alvo == 'all':
+            return list(self.usuarios)
+        bloqueados = {normalize_user_id(u['media_user_id']) for u in ext.data_manager.get_blocked_users_list()}
+        return [uid for uid in self.usuarios if (uid in bloqueados) == (alvo == 'blocked')]
+
+
+class Plano(Catalogo):
+    def __init__(self, dados, falhas=None, atualizar=False):
+        self.dados = validar(dados)
+        super().__init__(atualizar)
+        canais = self.dados.setdefault('channels', [c for c in CANAIS if not self.motivos[c]])
+        if not canais or any(self.motivos[c] for c in canais):
+            raise Invalida(_('Selecione pelo menos um canal disponível.'))
+        ids = self.publico(self.dados)
+        if not ids:
+            raise Invalida(_('Nenhum usuário encontrado para esse público.'))
+        self.destinos = {}
+        contagem = dict.fromkeys(canais, 0)
+        for uid in ids:
+            permitidos = falhas.get(uid, ()) if falhas is not None else canais
+            destino = [c for c in self.elegiveis(uid) if c in canais and c in permitidos]
+            if destino:
+                self.destinos[uid] = destino
+                for c in destino:
+                    contagem[c] += 1
+        self.totais = dict(selected=len(ids), eligible=len(self.destinos), ignored=len(ids)-len(self.destinos),
+                           processed=0, accepted=0, partial=0, failed=0, unknown=0,
+                           channels={c: dict(total=n, accepted=0, failed=0, unknown=0) for c, n in contagem.items()})
+        self.modelos_usados = {c: self.modelos[c] for c in canais}
+        if 'push' in canais:
+            self.modelos_usados['title'] = self.modelos['title']
+        self.campos = {c: set(_PLACEHOLDER_RE.findall(self.dados['message'] + ' ' + self.modelos[c]
+                        + (' ' + self.modelos['title'] if c == 'push' else ''))) for c in canais}
+        # A prévia só expõe o resumo e a assinatura. O contato e a configuração
+        # também participam dela para não trocar o destino depois da confirmação.
+        contatos = {uid: {c: v for c, v in self.contatos(uid).items() if c in cs}
+                    for uid, cs in self.destinos.items()}
+        config = {k: v for k, v in self.config.items() if k.startswith(
+            tuple(c.upper() + '_' for c in canais)) and isinstance(v, (str, int, bool))}
+        self.assinatura = assinatura([self.dados, sorted(ids), contatos, self.modelos_usados, config])
+
+    def usados(self, uid):
+        return set().union(*(self.campos[c] for c in self.destinos[uid]))
+
+    def valores(self, uid, exemplo=False, link=None):
+        agora = datetime.now(get_localzone())
+        p = self.perfis.get(uid, {})
+        usuario = self.usuarios.get(uid, {})
+        if exemplo:
+            p = dict(name='Ana', screen_limit=2, media_user_id='123', phone_number='5500000000000',
+                     discord_user_id='456', telegram_user='ana', telegram_id='789')
+            usuario = dict(username='ana', email='ana@example.org')
+            link = 'https://example.org/pay'
+        valores = ext.notifier_manager._build_placeholders(usuario, p, {})
+        telas = p.get('screen_limit')
+        preco = plano = None
+        if telas is not None:
+            valor = self.config.get('SCREEN_PRICES', {}).get(str(telas)) or self.config.get('RENEWAL_PRICE')
+            if exemplo:
+                valor = '29.90'
+            try:
+                numero = float(str(valor).replace(',', '.'))
+            except ValueError:
+                numero = 0
+            fmt, plano = ext.notifier_manager._get_price_and_plan({'RENEWAL_PRICE': str(numero)}, telas)
+            if numero > 0 and math.isfinite(numero):
+                preco = fmt
+        data = dias = None
+        if exemplo:
+            data, dias = '31/12/2030', 7
+        elif p.get('expiration_date'):
+            try:
+                fim = datetime.fromisoformat(p['expiration_date'])
+                fim = (fim if fim.tzinfo else fim.replace(tzinfo=timezone.utc)).astimezone(get_localzone())
+                data, dias = fim.strftime('%d/%m/%Y'), (fim.date() - agora.date()).days
+            except (ValueError, TypeError):
+                pass
+        valores.update(payment_link=link, paymentlink=link, price=preco, plan_name=plano, planname=plano,
+                       date=data, days_left=dias, date_time=agora.strftime('%d/%m/%Y %H:%M'))
+        return {k: str(valores[k]) for k in VARIAVEIS if valores.get(k) not in (None, '')}
+
+    def render(self, canal, valores):
+        gestor = ext.notifier_manager
+        modelo = self.modelos[canal]
+        texto = self.dados['message']
+        if canal == 'telegram':
+            # Converta apenas marcação do modelo, nunca os valores do usuário.
+            marcadores = []
+            def proteger(match):
+                marcadores.append(match.group())
+                return f'\x01{len(marcadores)-1}\x01'
+            protegido = _PLACEHOLDER_RE.sub(proteger, modelo)
+            modelo = re.sub(r'\x01(\d+)\x01', lambda m: marcadores[int(m[1])],
+                            gestor._convert_md_to_html(protegido))
+            valores = {k: html.escape(v) for k, v in valores.items()}
+            texto = html.escape(texto)
+        mensagem = substitute_placeholders(texto, valores)
+        campos = dict(valores, message=mensagem)
+        corpo = gestor._format_template(modelo, campos, is_json=canal in ('discord', 'webhook'))
+        if canal == 'push':
+            return dict(title=_cortar(gestor._format_template(self.modelos['title'], campos), MAXIMO_DO_TITULO),
+                        body=_cortar(corpo, MAXIMO_DO_CORPO))
+        if canal == 'discord' and corpo:
+            corpo['allowed_mentions'] = {'parse': [], 'users': [valores['discord_user_id']]}
+            return gestor._enforce_discord_limits(corpo)
+        return corpo
+
+    def previa(self):
+        exemplo = self.valores(None, exemplo=True)
+        avisos = set()
+        for uid in self.destinos:
+            usados = self.usados(uid)
+            p = self.perfis.get(uid, {})
+            link = '...' if p.get('payment_token') and self.config.get('APP_BASE_URL') else None
+            avisos.update(usados - self.valores(uid, link=link).keys() - {'message'})
+        avisos.update(set(_PLACEHOLDER_RE.findall(self.dados['message'])) - set(VARIAVEIS))
+        return dict(totals=self.totais, confirmation=self.assinatura, audience=self.dados['target_audience'],
+                    warnings=sorted(avisos), samples={c: self.render(c, exemplo) for c in self.dados['channels']})

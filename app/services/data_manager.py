@@ -52,7 +52,7 @@ EXPORT_BATCH_SIZE = 500
 DIAS_DE_VALIDADE_DO_PAYMENT_TOKEN = 30
 
 
-def _validade_do_payment_token():
+def _validade_do_payment_token(config=None):
     """A partir de quando um link de pagamento deixa de servir.
 
     `0` (ou um valor sem sentido) quer dizer SEM VALIDADE, que é o
@@ -62,7 +62,7 @@ def _validade_do_payment_token():
     """
     try:
         from ..config import load_or_create_config
-        dias = int(load_or_create_config().get(
+        dias = int((config if config is not None else load_or_create_config()).get(
             'PAYMENT_TOKEN_VALIDITY_DAYS', DIAS_DE_VALIDADE_DO_PAYMENT_TOKEN))
     except (TypeError, ValueError):
         dias = DIAS_DE_VALIDADE_DO_PAYMENT_TOKEN
@@ -1548,6 +1548,25 @@ class DataManager:
             return None
 
         return perfil
+
+    @db_transaction
+    def tokens_para_campanha(self, ids, config):
+        """Renova a validade somente para quem receberá um link, em lotes."""
+        tokens = {}
+        agora = agora_utc()
+        validade = _validade_do_payment_token(config)
+        for inicio in range(0, len(ids), 300):
+            consulta = UserProfile.query.filter(UserProfile.media_user_id.in_(ids[inicio:inicio + 300]),
+                                                UserProfile.payment_token.isnot(None),
+                                                UserProfile.payment_token != '')
+            vencido = UserProfile.payment_token_expires_at < agora
+            for (uid,) in consulta.filter(vencido).with_entities(UserProfile.media_user_id):
+                consulta.filter_by(media_user_id=uid).filter(vencido).update(
+                    dict(payment_token=secrets.token_urlsafe(32), payment_token_expires_at=validade),
+                    synchronize_session=False)
+            consulta.update(dict(payment_token_expires_at=validade), synchronize_session=False)
+            tokens.update(consulta.with_entities(UserProfile.media_user_id, UserProfile.payment_token).all())
+        return tokens
 
     @db_transaction
     def garantir_payment_token(self, media_user_id):

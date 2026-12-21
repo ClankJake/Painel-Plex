@@ -86,9 +86,9 @@ class PushManager:
             and self.data_manager is not None
         )
 
-    def _assunto_do_jwt(self):
+    def _assunto_do_jwt(self, config=None):
         # A Apple recusa um JWT que identifica o remetente como localhost.
-        origem = self.assunto or (load_or_create_config().get('APP_BASE_URL') or '').strip().rstrip('/')
+        origem = self.assunto or ((config if config is not None else load_or_create_config()).get('APP_BASE_URL') or '').strip().rstrip('/')
         if origem.startswith('mailto:') and '@' in origem:
             return origem
         try:
@@ -206,6 +206,13 @@ class PushManager:
             if self._entregar(aparelho, payload, privada, assunto, urgencia):
                 entregues += 1
         return entregues
+
+    def entregar_campanha(self, aparelho, payload, sessao, config):
+        """Expõe a recusa do serviço sem confundir erro de rede com falha definitiva."""
+        if not self.disponivel:
+            raise web_push.PushRecusado()
+        return web_push.enviar(aparelho, payload, self._chave_privada,
+                               self._assunto_do_jwt(config), sessao=sessao)
 
     def _entregar(self, aparelho, payload, privada, assunto, urgencia):
         endpoint = aparelho.get('endpoint')

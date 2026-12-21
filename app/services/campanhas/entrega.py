@@ -1,0 +1,144 @@
+"""Transporte sequencial sem repetir POST de resultado incerto."""
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from http.cookiejar import DefaultCookiePolicy
+import math
+
+import requests
+from telebot.apihelper import ApiTelegramException
+
+from ... import extensions as ext
+from .. import web_push
+from ..notifier_manager import HTTP_TIMEOUT, TELEGRAM_MAX_MESSAGE_LEN, _xp_rejected
+from .plano import LINKS, _url
+
+
+def espera(valor, tentativa):
+    try:
+        segundos = float(valor)
+    except (ValueError, TypeError):
+        try:
+            segundos = (parsedate_to_datetime(valor) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, AttributeError, OverflowError):
+            segundos = 2 ** tentativa
+    return max(0, segundos) if math.isfinite(segundos) else 60
+
+
+class Incerta(Exception):
+    pass
+
+
+class Recusada(Exception):
+    pass
+
+
+class Transporte:
+    def __init__(self, plano, tarefa, pausa):
+        self.plano = plano
+        self.config = plano.config
+        self.tarefa = tarefa
+        self.pausa = pausa
+        self.http = requests.Session()
+        self.http.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+        self.gestor = ext.notifier_manager
+        self.links = {}
+        base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
+        if _url(base):
+            ids = [uid for uid in plano.destinos if LINKS & plano.usados(uid)
+                   and plano.perfis.get(uid, {}).get('payment_token')]
+            if ids:
+                tokens = ext.data_manager.tokens_para_campanha(ids, self.config)
+                self.links = {uid: f'{base}/pay/{token}' for uid, token in tokens.items()}
+
+    def post(self, url, **kwargs):
+        """Também usado como sessão de web_push, sem os retries de leitura do urllib3."""
+        kwargs['allow_redirects'] = False
+        for i in range(3):
+            try:
+                resposta = self.http.post(url, **kwargs)
+            except requests.ConnectTimeout:
+                if i == 2:
+                    raise Recusada() from None
+                self.pausa(2 ** i)
+                continue
+            except requests.RequestException:
+                raise Incerta() from None
+            codigo = resposta.status_code
+            if 200 <= codigo < 300:
+                return resposta
+            if codigo == 429:
+                atraso = espera(resposta.headers.get('Retry-After'), i)
+                if i < 2 and atraso <= 30:
+                    self.pausa(atraso)
+                    continue
+            if codigo >= 500 or codigo == 408:
+                raise Incerta()
+            if codigo in (404, 410) and 'data' in kwargs:
+                raise web_push.PushExpirado()
+            raise Recusada()
+
+    def _telegram(self, chat, texto):
+        bot = self.gestor._get_bot(self.config)
+        partes = self.gestor._split_message(texto, TELEGRAM_MAX_MESSAGE_LEN)
+        if not partes:
+            raise Recusada()
+        for indice, parte in enumerate(partes):
+            for i in range(3):
+                try:
+                    resultado = bot.send_message(chat_id=chat, text=parte, parse_mode='HTML',
+                                                 disable_web_page_preview=True, timeout=30)
+                    if _xp_rejected(resultado):
+                        raise Incerta() if indice else Recusada()
+                    break
+                except ApiTelegramException as e:
+                    if e.error_code == 429:
+                        atraso = espera((e.result_json or {}).get('parameters', {}).get('retry_after'), i)
+                        if i < 2 and atraso <= 30:
+                            self.pausa(atraso)
+                            continue
+                    # A primeira parte já aceita não pode ser repetida.
+                    if indice or e.error_code >= 500:
+                        raise Incerta() from None
+                    raise Recusada() from None
+
+    def _push(self, uid, payload):
+        aceitos = 0
+        incerta = False
+        for aparelho in self.plano.aparelhos[uid]:
+            try:
+                ext.push_manager.entregar_campanha(aparelho, dict(payload, tag=self.tarefa, url='/account'),
+                                                    self, self.config)
+                aceitos += 1
+            except web_push.PushExpirado:
+                ext.data_manager.remover_push_subscription(aparelho['endpoint'], uid, auth=aparelho['auth'])
+            except (web_push.PushRecusado, Recusada):
+                continue
+            except Incerta:
+                incerta = True
+        if not aceitos:
+            raise Incerta() if incerta else Recusada()
+
+    def enviar(self, uid, canal, valores):
+        corpo = self.plano.render(canal, valores)
+        contato = self.plano.contatos(uid)[canal]
+        if not corpo:
+            raise Recusada()
+        if canal == 'telegram':
+            return self._telegram(contato, corpo)
+        if canal == 'push':
+            return self._push(uid, corpo)
+        if canal == 'whatsapp':
+            url, headers, corpo = self.gestor._build_whatsapp_request(self.config, contato, corpo)
+        elif canal == 'discord':
+            url, headers = self.config['DISCORD_WEBHOOK_URL'], {}
+        else:
+            url = self.config['WEBHOOK_URL']
+            headers = self.gestor._webhook_headers(self.config)
+            headers['Idempotency-Key'] = f'{self.tarefa}-{uid}'
+        resposta = self.post(url, json=corpo, headers=headers, timeout=HTTP_TIMEOUT)
+        try:
+            resultado = resposta.json()
+        except ValueError:
+            return
+        if _xp_rejected(resultado):
+            raise Recusada()
