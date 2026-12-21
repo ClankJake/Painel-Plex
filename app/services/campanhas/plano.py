@@ -117,10 +117,14 @@ def _motivo(canal, config, aparelhos, modelo):
         provedor = (config.get('WHATSAPP_PROVIDER') or 'evolution').lower()
         if provedor not in ('evolution', 'gowa', 'waha', 'custom'):
             return _('Provedor inválido')
-        if provedor == 'evolution' and not (config.get('WHATSAPP_API_KEY') or '').strip():
-            return _('Chave de API ausente')
+        if provedor == 'custom':
+            modelo_api = config.get('WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE')
+            if modelo_api and not all(campo in modelo_api for campo in ('{phone}', '{message}')):
+                return _('Inclua {phone} e {message} no modelo da API')
         try:
-            ext.notifier_manager._build_whatsapp_request(config, '5511999999999', '...')
+            _url_api, _cabecalhos, payload = ext.notifier_manager._build_whatsapp_request(config, '5511999999999', '...')
+            if not isinstance(payload, dict):
+                raise ValueError()
         except ValueError:
             return _('Verifique a instância e o modelo da API')
     else:
