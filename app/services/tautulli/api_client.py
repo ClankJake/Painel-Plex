@@ -1,4 +1,6 @@
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
@@ -7,9 +9,50 @@ from requests.exceptions import RequestException, ConnectionError, Timeout
 
 from flask_babel import gettext as _
 from app.config import load_or_create_config
-from app.utils.log_formatting import describe
 
 logger = logging.getLogger(__name__)
+
+# Apenas durante o lote. A política normal de retries das outras chamadas
+# continua no adaptador compartilhado, inclusive em outras threads.
+_batch_session = ContextVar('tautulli_batch_session', default=None)
+
+
+@contextmanager
+def batch_requests():
+    with requests.Session() as session:
+        session.headers.update({'User-Agent': 'PainelPlex/1.0'})
+        token = _batch_session.set(session)
+        try:
+            yield
+        finally:
+            _batch_session.reset(token)
+
+
+class ProviderError(RequestException):
+    def __init__(self, reason, response):
+        self.reason = reason
+        message = _('chave inválida') if reason == 'authentication_error' else reason
+        super().__init__(message, response=response)
+
+
+def read_response(response):
+    try:
+        response.raise_for_status()
+    except requests.HTTPError:
+        raise ProviderError('provider_http_error', response) from None
+    try:
+        payload = response.json()
+    except ValueError:
+        raise ProviderError('invalid_json', response) from None
+    envelope = payload.get('response') if isinstance(payload, dict) else None
+    if not isinstance(envelope, dict) or envelope.get('result') not in ('success', 'error'):
+        raise ProviderError('invalid_response', response)
+    if envelope['result'] == 'error':
+        message = str(envelope.get('message', '')).casefold()
+        auth = any(word in message for word in ('api key', 'apikey', 'chave inválida', 'unauthorized', 'authentication'))
+        raise ProviderError('authentication_error' if auth else 'provider_error', response)
+    return envelope.get('data')
+
 
 class TautulliApiClient:
     """Cliente robusto para realizar chamadas diretas e otimizadas à API do Tautulli."""
@@ -18,7 +61,7 @@ class TautulliApiClient:
         self.base_url: Optional[str] = None
         self.api_key: Optional[str] = None
         self.is_configured: bool = False
-        
+
         # Inicia uma sessão HTTP partilhada para Connection Pooling
         self.session = self._create_resilient_session()
         self.reload_config()
@@ -45,7 +88,7 @@ class TautulliApiClient:
         self.base_url = config.get("TAUTULLI_URL", "").rstrip('/')
         self.api_key = config.get("TAUTULLI_API_KEY")
         self.is_configured = bool(self.base_url and self.api_key)
-        
+
         if self.is_configured:
             logger.info("Configuração do TautulliApiClient carregada com sucesso.")
         elif self.base_url or self.api_key:
@@ -69,32 +112,20 @@ class TautulliApiClient:
         api_url = f"{self.base_url}/api/v2"
         params['apikey'] = self.api_key
 
+        session = _batch_session.get() or self.session
         try:
             if method.upper() == 'GET':
-                response = self.session.get(api_url, params=params, timeout=timeout)
+                response = session.get(api_url, params=params, timeout=timeout)
             elif method.upper() == 'POST':
-                response = self.session.post(api_url, params=params, data=data, timeout=timeout)
+                response = session.post(api_url, params=params, data=data, timeout=timeout)
             else:
-                raise ValueError(f"Método HTTP não suportado: {method}")
-
-            response.raise_for_status()
-            
-            # Validação segura do JSON (caso o Tautulli devolva uma página HTML de erro 500)
-            try:
-                response_json = response.json()
-            except ValueError:
-                raise RequestException(_("O servidor do Tautulli não retornou um JSON válido."))
-
-            api_response = response_json.get("response", {})
-            if api_response.get("result") != "success":
-                error_message = api_response.get("message", _("Erro desconhecido do Tautulli."))
-                raise RequestException(error_message)
-
-            return api_response.get("data")
-
-        except (ConnectionError, Timeout) as e:
-            logger.warning(f"Falha de rede ao contactar Tautulli ({params.get('cmd')}): {describe(e)}")
-            raise RequestException(_("Falha de comunicação com o servidor Tautulli.")) from e
+                raise ValueError('Método HTTP não suportado')
+        except RequestException as exc:
+            # Os consumidores legados podem mostrar a mensagem. Preservar
+            # o tipo e o HTTP para o diagnóstico, nunca a URL com apikey.
+            exc.args = (_("Falha de comunicação com o servidor Tautulli."),)
+            raise exc from None
+        return read_response(response)
 
     # --- MÉTODOS DA API PÚBLICA ---
 
@@ -115,7 +146,7 @@ class TautulliApiClient:
         params.update(kwargs)
         # Um timeout maior (20s) é necessário aqui porque histórico extenso pode demorar a gerar no Tautulli
         return self._make_request(params, timeout=20)
-        
+
     def get_recently_added(self, **kwargs) -> Any:
         params = {"cmd": "get_recently_added"}
         params.update(kwargs)
@@ -143,29 +174,23 @@ class TautulliApiClient:
         """Testa uma ligação com credenciais temporárias do ecrã de configurações."""
         if not url or not api_key:
             return {'success': False, 'message': _('A URL e a Chave da API são obrigatórias.')}
-            
+
         try:
             api_url = f"{url.rstrip('/')}/api/v2"
-            logger.info(_("Testando a conexão de configuração com o Tautulli em: %(url)s", url=api_url))
-            
+
             # Como é um teste isolado e único, usa requests base sem polling para testar a rota "crua"
             response = requests.get(
-                api_url, 
-                params={"apikey": api_key, "cmd": "status"}, 
-                headers={'User-Agent': 'PainelPlex/1.0'}, 
+                api_url,
+                params={"apikey": api_key, "cmd": "status"},
+                headers={'User-Agent': 'PainelPlex/1.0'},
                 timeout=10
             )
-            response.raise_for_status()
-            
-            data = response.json()
-            if data.get("response", {}).get("result") == "success":
-                logger.info("Ligação de teste com Tautulli bem-sucedida.")
-                return {'success': True, 'message': _('Conexão com Tautulli bem-sucedida!')}
-            else:
-                error_message = data.get("response", {}).get("message", _('As credenciais do Tautulli parecem inválidas.'))
-                logger.warning(f"Falha na autenticação do Tautulli: {error_message}")
-                return {'success': False, 'message': error_message}
-                
+            read_response(response)
+            return {'success': True, 'message': _('Conexão com Tautulli bem-sucedida!')}
+        except ProviderError as exc:
+            if exc.reason == 'authentication_error' or exc.response.status_code in (401, 403):
+                return {'success': False, 'message': _('chave inválida')}
+            return {'success': False, 'message': _('Não foi possível testar a conexão com o Tautulli.')}
         except ConnectionError:
             return {'success': False, 'message': _('Falha de conexão. Verifique a URL e se o servidor Tautulli está online e sem bloqueios de rede.')}
         except Timeout:

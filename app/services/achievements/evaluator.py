@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from math import isfinite
 from unicodedata import normalize as unicode_normalize
 
-from ..xp.history import event_key
+from ..xp.history import event_key, session_start
 from ..xp.intervals import Timeline, epoch, instant
 from .definitions import number
 
@@ -54,8 +54,8 @@ def normalize(item, source):
             or item.get('state') in ('playing', 'paused', 'buffering')):
         return None
     try:
-        raw_start = item.get('started') or item['date']
-        if isinstance(raw_start, bool):
+        raw_start = session_start(item) if source == 'tautulli' else item.get('started') or item['date']
+        if raw_start is None or isinstance(raw_start, bool):
             return None
         start = instant(raw_start)
         seconds = integer(item['duration'])

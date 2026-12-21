@@ -209,7 +209,7 @@ def _sync(api, uid, username, config, now, report):
     since = max(0, (last or 0) - config.get('XP_LOOKBACK_HOURS', 48) * 3600)
     if checks:
         since = min(since, min(start.replace(tzinfo=timezone.utc).timestamp() for _, start, _ in checks))
-    with history(api, uid, since, config, report) as (source, cursor, manifests, pending), transaction() as session:
+    with history(api, uid, since, config, report) as (source, cursor, manifests, activity), transaction() as session:
         profile = session.get(UserProfile, uid)
         if not profile:
             if existed or session.get(ExclusaoDePerfil, uid):
@@ -224,12 +224,16 @@ def _sync(api, uid, username, config, now, report):
             return profile.xp
         previous = profile.xp, profile.lifetime_xp
         before = profile.lifetime_xp * UNIT + state.lifetime_remainder
+        checkpoint = profile.xp_last_sync_at
         apply(session, profile, state, source, cursor, config, now, manifests, report)
         report.counts['units'] = profile.lifetime_xp * UNIT + state.lifetime_remainder - before
         report.finish(session)
-        closing.confirm(session, uid, checks, pending)
-        if pending and state.synced_at == now:
-            profile.xp_last_sync_at = min(profile.xp_last_sync_at, pending)
+        closing.confirm(session, uid, checks, activity.earliest, unknown_start=bool(activity.unknown_start))
+        if state.synced_at == now:
+            if activity.incomplete:
+                profile.xp_last_sync_at = checkpoint
+            if activity.earliest and profile.xp_last_sync_at:
+                profile.xp_last_sync_at = min(profile.xp_last_sync_at, activity.earliest)
     if not existed or previous != (profile.xp, profile.lifetime_xp):
         invalidate()
     else:

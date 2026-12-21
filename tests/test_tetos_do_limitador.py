@@ -38,6 +38,7 @@ APP = RAIZ / 'app'
 # vermelho, que é exatamente o que falta ao código de hoje.
 ACIMA_DO_PADRAO_DE_PROPOSITO = {
     # Polling do navegador: o teto diário mataria o fluxo a meio.
+    'monitor': 'GET administrativo de conquistas, atualização a cada 5–15 s por administrador',
     'situacao_telegram_do_resgate': 'consulta protegida pela sessão do resgate por até 15 minutos',
     'situacao_telegram_da_conta': 'mesma consulta com login em Minha conta',
     'check_plex_pin': 'o navegador faz polling de 3 em 3 segundos durante o login',

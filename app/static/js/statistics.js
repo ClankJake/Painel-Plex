@@ -762,7 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!dom.userDetailsModal) return;
         
         dom.userDetailsModal.innerHTML = `
-            <div class="w-full max-w-4xl mx-auto my-4 bg-white dark:bg-gray-800 rounded-xl">
+            <div class="modal-content flex flex-col w-full max-w-4xl max-h-full p-0 sm:p-0 bg-white dark:bg-gray-800">
                 <div class="flex gap-3 justify-between items-center pt-4 px-4 sm:px-6">
                     <h3 class="text-xl font-bold break-all">${escapeHTML(i18n.analysisOf)} ${escapeHTML(username)}</h3>
                     <button type="button" id="modalCloseBtn" aria-label="${escapeHTML(i18n.close)}" class="shrink-0 w-11 h-11 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-3xl">&times;</button>

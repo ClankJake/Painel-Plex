@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ...models import UserProfile, XPSyncStatus, XPAccount
 
 LOG = logging.getLogger(__name__)
-FAILURES = ('temporary', 'configuration', 'unavailable')
+FAILURES = ('temporary', 'permanent', 'configuration', 'unavailable')
 CACHE = 'xp:monitor:v3'
 
 
@@ -22,6 +22,7 @@ def messages():
                 user=_('Usuário não encontrado na fonte.'), library=_('Biblioteca desconhecida.'),
                 config=_('Verifique a configuração da API.'), write=_('Falha ao gravar a sincronização.'),
                 invalid=_('Evento com dados inválidos.'), interrupted=_('Sincronização interrompida.'),
+                invalid_history_time=_('Horário inválido no histórico. O marcador foi preservado.'),
                 active=_('Há sessões em andamento.'))
 
 
@@ -30,6 +31,16 @@ def classify(error, source):
         return 'temporary', 'write'
     if isinstance(error, (Timeout, TimeoutError)) or isinstance(error.__cause__, (Timeout, TimeoutError)):
         return 'temporary', 'timeout'
+    from .history import HistoryError
+    if isinstance(error, HistoryError):
+        if error.reason == 'invalid_history_time':
+            return 'permanent', error.reason
+        return 'temporary', {
+            'repeated_page': 'repeated', 'overlapping_pages': 'repeated',
+            'incomplete_page': 'incomplete', 'history_changed': 'incomplete',
+            'invalid_activity_payload': 'incomplete', 'invalid_history_payload': 'incomplete',
+            'user_mismatch': 'user', 'configuration_error': 'config', 'metadata_unavailable': 'metadata',
+        }.get(error.reason, 'invalid')
     text = str(error).lower()
     if 'repetida' in text:
         return 'temporary', 'repeated'

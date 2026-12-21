@@ -412,6 +412,28 @@ export function initializeEventListeners() {
     }
     
 
+    const diagnose = document.getElementById('diagnoseTautulli');
+    diagnose?.addEventListener('click', async () => {
+        const output = document.getElementById('tautulli-diagnostics');
+        output.replaceChildren();
+        setButtonLoading(diagnose, i18n.testing);
+        try {
+            const data = await fetchAPI(diagnose.dataset.url, 'POST', {
+                url: document.getElementById('TAUTULLI_URL').value,
+                api_key: document.getElementById('TAUTULLI_API_KEY').value
+            });
+            for (const check of data.results) {
+                const row = document.createElement('li');
+                row.textContent = check.operation + ' · ' + check.result;
+                output.append(row);
+            }
+        } catch (error) {
+            showToast(error.message, 'error');
+        } finally {
+            restoreButtonState(diagnose);
+        }
+    });
+
     if (dom.testTautulliButton) {
         dom.testTautulliButton.addEventListener('click', () => handleTestConnection(dom.testTautulliButton, 'testTautulli', () => ({ 
             url: document.getElementById('TAUTULLI_URL')?.value, 

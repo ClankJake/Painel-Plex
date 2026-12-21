@@ -1,3 +1,4 @@
+import {monitor} from './achievement_monitor.js';
 import {achievementIcon, renderAchievementIcons, node} from '../xp_ui.js';
 
 // O formulário geral continua responsável por detectar e salvar apenas as alterações.
@@ -47,7 +48,7 @@ function tools(panel) {
     const more = find('[data-more]');
     const records = find('[data-records]');
     const labels = panel.dataset;
-    let poll, timer, request = 0, page = 0, historyRequest = 0;
+    let page = 0, historyRequest = 0;
     const api = async (url, body) => {
         const response = await fetch(url, body ? {method:'POST',headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {});
         const data = await response.json();
@@ -60,27 +61,7 @@ function tools(panel) {
         records.replaceChildren();
         more.hidden = true;
     }
-    async function refresh() {
-        clearTimeout(poll);
-        const seq = ++request;
-        try {
-            const data = await api(labels.url+'?search='+encodeURIComponent(find('[data-search-user]').value));
-            if (request !== seq) return;
-            const previous = account.value;
-            account.replaceChildren(account.options[0],...data.users.map(row=>new window.Option(row.name,row.id)));
-            if (data.users.some(row=>row.id===previous)) account.value = previous;
-            const jobs = find('[data-jobs]');
-            const expanded = jobs.querySelector('details')?.open;
-            const focused = jobs.querySelector('summary:focus');
-            jobs.innerHTML = data.html;
-            const report = jobs.querySelector('details');
-            if (report && expanded) report.open = true;
-            if (focused) report?.querySelector('summary')?.focus({preventScroll:true});
-            if (data.running && panel.open) poll = setTimeout(refresh, 2500);
-        } catch { find('[data-jobs]').textContent = labels.error; }
-    }
-    panel.ontoggle = () => panel.open ? refresh() : clearTimeout(poll);
-    find('[data-refresh]').onclick = refresh;
+    const refresh = monitor(panel, clear);
     find('[data-preview]').onclick = async () => {
         const days = document.getElementById('ACHIEVEMENT_RETENTION_DAYS');
         if (!days.reportValidity()) return;
@@ -90,13 +71,6 @@ function tools(panel) {
             const data = await api(labels.storage+'?days='+encodeURIComponent(days.value));
             volume.innerHTML = data.html;
         } catch { volume.textContent = labels.error; }
-    };
-    find('[data-search-user]').oninput = () => {
-        clear();
-        clearTimeout(timer);
-        request++;
-        account.value = '';
-        timer = setTimeout(refresh,300);
     };
     account.onchange = clear;
     async function history() {

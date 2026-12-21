@@ -2177,3 +2177,171 @@ msgstr "Strict playback validation"
 
 msgid "Exige a duração total confiável do conteúdo para confirmar o percentual realmente assistido. Reproduções com informações incompletas poderão permanecer pendentes até a recuperação dos metadados."
 msgstr "Requires a reliable total runtime to verify the percentage actually watched. Incomplete plays may remain pending until metadata is recovered."
+
+msgid "Adiadas"
+msgstr "Deferred"
+
+msgid "Aguardando nova tentativa"
+msgstr "Awaiting retry"
+
+msgid "Atividade incompleta"
+msgstr "Incomplete activity"
+
+msgid "Autenticação inválida"
+msgstr "Invalid authentication"
+
+msgid "Banco de dados ocupado"
+msgstr "Database busy"
+
+msgid "Concluído com pendências"
+msgstr "Completed with pending items"
+
+msgid "Concluído"
+msgstr "Completed"
+
+msgid "Conta divergente"
+msgstr "Account mismatch"
+
+msgid "Diagnóstico da última execução"
+msgstr "Last run diagnostics"
+
+msgid "Erro HTTP do provedor"
+msgstr "Provider HTTP error"
+
+msgid "Erro do provedor"
+msgstr "Provider error"
+
+msgid "Erro inesperado"
+msgstr "Unexpected error"
+
+msgid "Eventos pendentes"
+msgstr "Pending events"
+
+msgid "Eventos processados"
+msgstr "Processed events"
+
+msgid "Falha de conexão"
+msgstr "Connection failed"
+
+msgid "Falha geral"
+msgstr "Run failed"
+
+msgid "Falha no banco de dados"
+msgstr "Database error"
+
+msgid "Falha parcial"
+msgstr "Partial failure"
+
+msgid "Histórico alterado durante a paginação"
+msgstr "History changed during pagination"
+
+msgid "Histórico inválido"
+msgstr "Invalid history"
+
+msgid "JSON inválido"
+msgstr "Invalid JSON"
+
+msgid "Limite de consultas atingido"
+msgstr "Request limit reached"
+
+msgid "Limite de páginas atingido"
+msgstr "Page limit reached"
+
+msgid "Metadados indisponíveis"
+msgstr "Metadata unavailable"
+
+msgid "Ocorrências por causa"
+msgstr "Occurrences by cause"
+
+msgid "Processadas"
+msgstr "Processed"
+
+msgid "Processamento concorrente"
+msgstr "Concurrent processing"
+
+msgid "Provedor indisponível"
+msgstr "Provider unavailable"
+
+msgid "Página incompleta"
+msgstr "Incomplete page"
+
+msgid "Página repetida"
+msgstr "Repeated page"
+
+msgid "Páginas sobrepostas"
+msgstr "Overlapping pages"
+
+msgid "Reproduções conflitantes"
+msgstr "Conflicting plays"
+
+msgid "Resposta inesperada"
+msgstr "Unexpected response"
+
+msgid "Sessões incompletas"
+msgstr "Incomplete sessions"
+
+msgid "Sessões sem conta identificada"
+msgstr "Sessions without an identified account"
+
+msgid "Sessões sem início válido"
+msgstr "Sessions without a valid start time"
+
+msgid "Tempo limite excedido"
+msgstr "Timed out"
+
+msgid "Tentativas recuperadas"
+msgstr "Successful retries"
+
+msgid "chave inválida"
+msgstr "Invalid key"
+
+msgid "Disponível"
+msgstr "Available"
+
+msgid "Disponível com dados incompletos"
+msgstr "Available with incomplete data"
+
+msgid "Indisponível"
+msgstr "Unavailable"
+
+msgid "Chave da API é obrigatória."
+msgstr "An API key is required."
+
+msgid "URL é obrigatória."
+msgstr "A URL is required."
+
+msgid "Acesso negado."
+msgstr "Access denied."
+
+msgid "A URL e a Chave da API são obrigatórias."
+msgstr "A URL and API key are required."
+
+msgid "A conexão expirou. O servidor pode estar sobrecarregado ou offline."
+msgstr "The connection timed out. The server may be overloaded or offline."
+
+msgid "Conexão com Tautulli bem-sucedida!"
+msgstr "Connected to Tautulli!"
+
+msgid "Falha de conexão. Verifique a URL e se o servidor Tautulli está online e sem bloqueios de rede."
+msgstr "Connection failed. Check the URL and make sure Tautulli is online and reachable."
+
+msgid "Não foi possível testar a conexão com o Tautulli."
+msgstr "Could not test the Tautulli connection."
+
+msgid "As configurações do Tautulli (URL, Chave de API) estão incompletas."
+msgstr "The Tautulli URL or API key is missing."
+
+msgid "Falha de comunicação com o servidor Tautulli."
+msgstr "Failed to communicate with the Tautulli server."
+
+msgid "Horário inválido no histórico. O marcador foi preservado."
+msgstr "Invalid time in history. The checkpoint was preserved."
+
+msgid "Falha definitiva"
+msgstr "Permanent failure"
+
+msgid "Sessões ativas normais"
+msgstr "Normal active sessions"
+
+msgid "Eventos aguardando recuperação"
+msgstr "Events awaiting recovery"

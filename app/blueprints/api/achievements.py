@@ -1,16 +1,18 @@
 """Central pessoal e operações administrativas de conquistas."""
 import json
 import re
+import time
 from datetime import datetime, timezone
 
 from flask import Blueprint, abort, jsonify, render_template, request
 from flask_babel import gettext as _
+from flask_limiter.util import get_remote_address
 from flask_login import current_user, login_required
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..auth import admin_required
 from ...config import load_or_create_config
-from ...extensions import db
+from ...extensions import db, limiter
 from ...models import AchievementBlock, Task, XPEvent, UnlockedAchievement as Medal, UserProfile
 from ...services.achievements import admin, hub
 from ...services.achievements.definitions import definitions, server_key, tier_name, TIERS
@@ -26,6 +28,8 @@ def format_achievement(value):
 
 @achievements_bp.after_request
 def private(response):
+    if response.status_code == 429 and limiter.current_limit:
+        response.headers['Retry-After'] = str(max(1, limiter.current_limit.reset_at - int(time.time())))
     response.headers['Cache-Control'] = 'private, no-store'
     return response
 
@@ -63,26 +67,51 @@ def job_data(task, key):
                 action=data.get('action'), xp=hub.xp_text(result.get('units')), result=result)
 
 
-@achievements_bp.get('/admin')
-@login_required
-@admin_required
-def monitor():
-    config = load_or_create_config()
-    key = server_key(config)
+def monitor_key():
+    if current_user.is_authenticated and current_user.is_admin():
+        return 'admin:' + str(current_user.get_id())
+    return get_remote_address()
+
+
+def account_options(config):
     query = admin.accounts(config)
     search = request.args.get('search', '').strip()[:80]
     if search:
         query = query.where(UserProfile.username.contains(search, autoescape=True))
     options = db.session.execute(query.with_only_columns(UserProfile.media_user_id, UserProfile.username)
                                  .order_by(UserProfile.username).limit(51)).all()
-    jobs = select(Task).order_by(Task.created_at.desc())
-    auto = db.session.scalar(jobs.where(Task.name == admin.AUTO, Task.payload == key).limit(1))
-    job = db.session.scalar(jobs.where(Task.name == admin.JOB).limit(1))
-    return jsonify(users=[dict(id=uid, name=name) for uid, name in options[:50]], more=len(options)>50,
-        running=bool(job and job.status in ('pending', 'running')),
-        html=render_template('partials/achievement_jobs.html', auto=job_data(auto, key),
+    return dict(users=[dict(id=uid, name=name) for uid, name in options[:50]], more=len(options)>50)
+
+
+@achievements_bp.get('/admin')
+@login_required
+@admin_required
+@limiter.limit('30 per minute; 900 per hour', key_func=monitor_key, override_defaults=True)
+def monitor():
+    config = load_or_create_config()
+    view = request.args.get('view', 'full')
+    if view == 'users':
+        return jsonify(account_options(config))
+    key = server_key(config)
+    jobs = select(Task).order_by(Task.created_at.desc(), Task.id.desc()).limit(1)
+    if view == 'progress':
+        jobs = jobs.with_only_columns(Task.id, Task.status, Task.progress_current, Task.progress_total)
+    auto = db.session.execute(jobs.where(Task.name == admin.AUTO, Task.payload == key)).first()
+    job = db.session.execute(jobs.where(Task.name == admin.JOB,
+        func.json_extract(Task.payload, '$.server') == key)).first()
+    if view != 'progress':
+        auto, job = auto and auto[0], job and job[0]
+    active = [item for item in (job, auto) if item and item.status in ('pending', 'running')]
+    result = dict(running=bool(active), done=job.progress_current if job else 0,
+                  total=job.progress_total if job else 0,
+                  version=[(item.id, item.status) if item else None for item in (auto, job)])
+    if view != 'progress':
+        result['html'] = render_template('partials/achievement_jobs.html', auto=job_data(auto, key),
             task=job_data(job, key), enabled=config.get('ACHIEVEMENT_ENABLED', True),
-            interval=config.get('ACHIEVEMENT_SYNC_MINUTES', 30)))
+            interval=config.get('ACHIEVEMENT_SYNC_MINUTES', 30))
+        if view != 'report':
+            result.update(account_options(config))
+    return jsonify(result)
 
 
 @achievements_bp.get('/retention')

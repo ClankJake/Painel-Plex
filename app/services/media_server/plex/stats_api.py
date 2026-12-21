@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional
 from plexapi.exceptions import NotFound
 
 from ....utils.log_formatting import describe
+from ...xp.history import HistoryError
 
 logger = logging.getLogger(__name__)
 
@@ -139,13 +140,15 @@ class PlexStatsApi:
             raise ValueError("Conta Plex indisponível")
         entradas, total = self._history.entradas(conta, start, length, strict=True)
         if total is not None and len(entradas) < length and start + len(entradas) < total:
-            raise ValueError("Página do Plex incompleta")
+            raise HistoryError('incomplete_page', "Página do Plex incompleta")
         limite = self._para_instante(after) or 0
         recentes = []
         for entrada in entradas:
             data = int(entrada.attrib['viewedAt'])
-            if data <= 0 or str(entrada.attrib.get('accountID')) != str(conta):
-                raise ValueError("Data ou conta divergente no histórico do Plex")
+            if data <= 0:
+                raise HistoryError('invalid_history_payload')
+            if str(entrada.attrib.get('accountID')) != str(conta):
+                raise HistoryError('user_mismatch')
             if data >= limite:
                 recentes.append(entrada)
         linhas = self._traduzir(recentes, xp=True)
@@ -246,7 +249,7 @@ class PlexStatsApi:
             if xp and not chave:
                 raise ValueError('Histórico sem identificador do conteúdo')
             if xp and item and not item['duracao']:
-                raise ValueError('Metadados do Plex sem duração')
+                raise HistoryError('metadata_unavailable', 'Metadados do Plex sem duração')
 
             conta = str(atributos.get('accountID') or '')
             aparelho = aparelhos.get(str(atributos.get('deviceID') or ''), {})
@@ -334,26 +337,28 @@ class PlexStatsApi:
                 itens[chave] = {'thumb': item.get('thumb'), 'media_type': item.get('type')}
         return itens
 
-    def _metadados_xp(self, bloco):
+    def _metadados_xp(self, bloco, on_query=None):
         """Só uma resposta completa ou um 404 individual comprova remoção."""
         if not all(k.isascii() and k.isdecimal() for k in bloco):
             raise ValueError('Identificador Plex inválido')
+        if on_query:
+            on_query()
         try:
             dados = self._plex.query('/library/metadata/' + ','.join(bloco))
         except NotFound:
             if len(bloco) == 1:
                 return []
             meio = len(bloco) // 2
-            return self._metadados_xp(bloco[:meio]) + self._metadados_xp(bloco[meio:])
+            return self._metadados_xp(bloco[:meio], on_query) + self._metadados_xp(bloco[meio:], on_query)
         if dados is None or dados.tag != 'MediaContainer':
-            raise ValueError('Resposta de metadados do Plex inválida')
+            raise HistoryError('metadata_unavailable', 'Resposta de metadados do Plex inválida')
         chaves = {e.get('ratingKey') for e in dados}
         if (not chaves.issubset(bloco) or len(chaves) != len(dados)
                 or any(int(dados.get(k, len(dados))) != len(dados) for k in ('size', 'totalSize'))):
-            raise ValueError('Metadados do Plex incompletos')
+            raise HistoryError('metadata_unavailable', 'Metadados do Plex incompletos')
         return [e for e in dados if not _inteiro(e.get('deletedAt'))]
 
-    def _detalhes(self, chaves: List[Any], *, strict=False) -> Dict[str, Dict[str, Any]]:
+    def _detalhes(self, chaves: List[Any], *, strict=False, on_query=None) -> Dict[str, Dict[str, Any]]:
         """A duração, o ano, os géneros e o realizador de cada item.
 
         Nada disto vem no histórico — ele traz o título e pouco mais. O Plex
@@ -369,7 +374,7 @@ class PlexStatsApi:
         for i in range(0, len(unicos), BLOCO_DE_METADADOS):
             bloco = unicos[i:i + BLOCO_DE_METADADOS]
             try:
-                dados = self._metadados_xp(bloco) if strict else self._plex.query('/library/metadata/' + ','.join(bloco))
+                dados = self._metadados_xp(bloco, on_query) if strict else self._plex.query('/library/metadata/' + ','.join(bloco))
             except Exception as e:
                 if strict:
                     raise
