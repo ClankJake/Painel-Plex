@@ -2,7 +2,7 @@
 import { dom, state } from './config.js';
 import { getChartColors, formatCurrency, escapeHtml } from './formatters.js';
 import { getUsersForSelection } from './api.js';
-import { updateSendButtonText } from './handlers.js';
+import { focarDialogo, selecionados } from './campanhas.js';
 
 // ==========================================
 // CONSTANTES E ÍCONES SVG
@@ -169,15 +169,15 @@ function _getModalHtmlParts(i18n) {
     
     const body = `
         <div class="relative mb-3">
-            <input type="search" id="${searchId}" placeholder="${i18n.searchUsers}" class="w-full p-2 pl-8 text-sm rounded-lg border bg-gray-50 border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white">
+            <input type="search" aria-label="${i18n.searchUsers}" id="${searchId}" placeholder="${i18n.searchUsers}" class="w-full p-2 pl-8 text-sm rounded-lg border bg-gray-50 border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white">
             <div class="absolute inset-y-0 left-0 pl-2 flex items-center pointer-events-none">${ICONS.search}</div>
         </div>
-        <div id="${listId}" class="overflow-y-auto bg-gray-100 dark:bg-gray-900/50 p-2 rounded-lg border border-gray-300 dark:border-gray-600" style="max-height: 40vh;">
+        <div id="${listId}" class="overflow-y-auto bg-gray-100 dark:bg-gray-900/50 p-2 rounded-lg border border-gray-300 dark:border-gray-600 max-h-[40vh]">
             <p class="text-gray-400 text-sm p-2">${i18n.loadingUsers}</p>
         </div>
-        <div class="flex justify-between items-center text-xs mt-2 px-1">
+        <div class="flex flex-wrap gap-2 justify-between items-center text-xs mt-2 px-1">
             <button type="button" id="bulk-notify-select-all" class="text-blue-500 hover:underline">${i18n.selectAll}</button>
-            <span id="bulk-notify-selected-count">0 ${i18n.selected}</span>
+            <span aria-live="polite" id="bulk-notify-selected-count">0 ${i18n.selected}</span>
             <button type="button" id="bulk-notify-deselect-all" class="text-blue-500 hover:underline">${i18n.deselectAll}</button>
         </div>
     `;
@@ -219,7 +219,7 @@ export function openUserSelectionModal() {
         userList.innerHTML = users.map(user => `
             <label class="flex items-center p-2 rounded cursor-pointer gap-2 hover:bg-gray-200 dark:hover:bg-gray-700">
                 <input type="checkbox" value="${escapeHtml(user.id)}" class="h-4 w-4 rounded border-gray-300 text-yellow-600 focus:ring-yellow-500" ${tempSelectedIds.has(user.id) ? 'checked' : ''}>
-                <span class="text-sm text-gray-700 dark:text-gray-300">${escapeHtml(user.username)}</span>
+                <span class="text-sm text-gray-700 dark:text-gray-300 break-all">${escapeHtml(user.username)}</span>
             </label>
         `).join('');
         updateModalCount();
@@ -231,22 +231,22 @@ export function openUserSelectionModal() {
             const targetActive = document.getElementById('target_active');
             if (targetActive) targetActive.checked = true;
             if (dom.openUserSelectionBtn) dom.openUserSelectionBtn.disabled = true;
-            updateSendButtonText();
         }
     };
 
     $('bulk-notify-confirm').onclick = () => {
         state.selectedUserIds = tempSelectedIds;
         updateSpecificUserLabel(state.selectedUserIds.size);
-        updateSendButtonText();
         closeModal();
     };
     
     $('bulk-notify-cancel').onclick = () => closeModal(true);
     modal.querySelector('.modal-close').onclick = () => closeModal(true);
 
-    getUsersForSelection().then(allUsers => {
+    getUsersForSelection(selecionados()).then(allUsers => {
+        if (!userList.isConnected) return;
         renderUserList(allUsers);
+        updateModalCount();
         
         $('bulk-notify-search-input')?.addEventListener('input', (e) => {
             const term = e.target.value.toLowerCase();
@@ -254,12 +254,12 @@ export function openUserSelectionModal() {
         });
 
         $('bulk-notify-select-all')?.addEventListener('click', () => {
-            userList.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; tempSelectedIds.add(parseInt(cb.value)); });
+            userList.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; tempSelectedIds.add(cb.value); });
             updateModalCount();
         });
 
         $('bulk-notify-deselect-all')?.addEventListener('click', () => {
-            userList.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; tempSelectedIds.delete(parseInt(cb.value)); });
+            userList.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; tempSelectedIds.delete(cb.value); });
             updateModalCount();
         });
         
@@ -267,11 +267,12 @@ export function openUserSelectionModal() {
 
     userList?.addEventListener('change', (e) => {
         if (e.target.type === 'checkbox') {
-            const id = parseInt(e.target.value);
+            const id = e.target.value;
             e.target.checked ? tempSelectedIds.add(id) : tempSelectedIds.delete(id);
             updateModalCount();
         }
     });
 
     modal.classList.remove('hidden');
+    focarDialogo(modal, () => closeModal(true));
 }

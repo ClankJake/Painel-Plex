@@ -11,7 +11,6 @@ export const state = {
     streamCount: undefined,
     allUsersForSelection: [], // Cache para lista de usuários
     selectedUserIds: new Set(), // Estado para armazenar IDs selecionados
-    safetyTimeout: null, // **NOVO**: Temporizador de segurança para o envio em massa
 };
 
 // Referências do DOM
@@ -107,4 +106,3 @@ export function initConfig() {
     dom.activeStreamsContainer = document.getElementById('activeStreamsContainer');
     dom.userSelectionModal = document.getElementById('userSelectionModal');
 }
-

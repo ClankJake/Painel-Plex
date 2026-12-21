@@ -24,21 +24,8 @@ export function startDashboardRequests() {
     };
 }
 
-/**
- * Busca a lista de usuários para o modal de seleção, usando cache se disponível.
- * @returns {Promise<Array>} - Uma promessa que resolve com a lista de usuários.
- */
-export async function getUsersForSelection() {
-    const { urls, i18n } = state;
-    if (state.allUsersForSelection.length === 0) {
-        const result = await fetchAPI(urls.listUsersUrl);
-        if (result.success && result.users) {
-            state.allUsersForSelection = result.users;
-        } else {
-            throw new Error(result.message || i18n.errorLoadingUsers);
-        }
-    }
-    return state.allUsersForSelection;
+export async function getUsersForSelection(canais) {
+    return state.allUsersForSelection.filter(u => u.channels.some(c => canais.includes(c)));
 }
 
 /**
@@ -70,4 +57,3 @@ export async function sendBulkNotification(payload) {
     const { urls } = state;
     return await fetchAPI(urls.bulkNotifyUrl, 'POST', payload);
 }
-
