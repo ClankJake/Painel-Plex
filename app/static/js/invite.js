@@ -1,3 +1,4 @@
+import { iniciarTelegram } from './telegram.js';
 /**
  * invite.js
  * Lógica para a página de resgate de convites.
@@ -227,29 +228,7 @@ function secaoDeContatos(userData) {
             </div>
         </div>` : '';
 
-    // ⚠️ O Telegram NÃO tem campo de texto, e não é esquecimento: o painel manda
-    // `chat_id = telegram_id or telegram_user` direto para a API, e um @username
-    // não endereça uma conversa privada — só um canal. E mesmo com o id numérico
-    // certo, um bot não pode INICIAR uma conversa: enquanto a pessoa não abrir o
-    // bot e tocar em Começar, qualquer envio devolve 403. O botão resolve os
-    // dois de uma vez: ela toca, o Telegram abre o bot, e o `/start <código>`
-    // que ele recebe traz o chat.id que o painel precisa.
-    const telegramHref = canais.includes('telegram') ? safeUrl(userData.telegram_link) : null;
-    const telegramHtml = telegramHref ? `
-        <div>
-            <span class="${rotulo}">${escapeHTML(i18n.contactsTelegram || 'Telegram')}</span>
-            <div class="flex flex-wrap gap-2">
-                <a href="${telegramHref}" target="_blank" rel="noopener noreferrer" id="contact-telegram-open"
-                   class="btn bg-sky-600 hover:bg-sky-500 text-white text-sm px-4 py-2 rounded-lg">
-                    ${escapeHTML(i18n.contactsTelegramOpen || 'Abrir o bot no Telegram')}
-                </a>
-                <button type="button" id="contact-telegram-check"
-                        class="btn bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-sm px-4 py-2 rounded-lg">
-                    ${escapeHTML(i18n.contactsTelegramCheck || 'Já toquei em Começar')}
-                </button>
-            </div>
-            <p id="contact-telegram-status" class="text-xs text-gray-500 dark:text-gray-400 mt-1"></p>
-        </div>` : '';
+    const telegramHtml = canais.includes('telegram') ? '<div id="telegram-slot"></div>' : '';
 
     const discordHtml = canais.includes('discord') ? `
         <div>
@@ -327,31 +306,11 @@ function ligarSecaoDeContatos(userData) {
         }
     });
 
-    const verificar = document.getElementById('contact-telegram-check');
-    if (!verificar) return;
-
-    const estadoTelegram = document.getElementById('contact-telegram-status');
-    verificar.addEventListener('click', async () => {
-        const original = verificar.textContent;
-        verificar.disabled = true;
-        let vinculado = false;
-        verificar.textContent = i18n.contactsChecking || 'Verificando...';
-
-        try {
-            const resposta = await fetch(urls.claimTelegram, { method: 'POST', signal: window.AbortSignal?.timeout?.(25000) });
-            const resultado = await resposta.json();
-            // ⚠️ `vinculado: false` num 200 é "ainda não chegou", e não um erro:
-            // a pessoa pode simplesmente não ter tocado em Começar ainda.
-            aviso(estadoTelegram, resultado.message || '', !resultado.success);
-            estadoTelegram.classList.add('text-xs');
-            vinculado = resposta.ok && resultado.success && resultado.vinculado;
-        } catch {
-            aviso(estadoTelegram, i18n.contactsFail || 'Não foi possível confirmar agora. Tente novamente.', true);
-        } finally {
-            verificar.textContent = vinculado ? (i18n.contactsLinked || 'Telegram vinculado') : original;
-            verificar.disabled = Boolean(vinculado);
-        }
-    });
+    const slot = document.getElementById('telegram-slot');
+    if (slot) {
+        slot.append(document.getElementById('telegram-template').content.cloneNode(true));
+        iniciarTelegram(slot.querySelector('[data-telegram]'), userData.telegram_estado);
+    }
 }
 
 
@@ -668,6 +627,8 @@ async function registarEResgatar(evento) {
 }
 
 async function validateInvite() {
+    const retomada = document.querySelector('#main-container [data-telegram]');
+    if (retomada) return iniciarTelegram(retomada);
     try {
         const response = await fetch(urls.validateInvite);
         const data = await response.json();

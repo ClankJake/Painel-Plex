@@ -65,17 +65,9 @@
                     <div class="msg-subtab-panel" data-msg-group="telegram" data-msg-panel="sub">
 
                     
-                    <div class="flex items-center justify-between p-4 bg-gray-50 dark:bg-gray-800/50 rounded-xl border border-gray-200 dark:border-gray-700/50 shadow-sm">
-                        <div class="flex flex-col">
-                            <span class="font-bold text-gray-900 dark:text-white">{{ _('Habilitar Agente Telegram') }}</span>
-                            <span class="text-xs text-gray-500 dark:text-gray-400">{{ _('Permite enviar notificações diretamente para os usuários via Bot do Telegram.') }}</span>
-                        </div>
-                        <label class="relative inline-flex items-center cursor-pointer">
-                            <input id="TELEGRAM_ENABLED" aria-label="{{ _('Ativar Telegram') }}" type="checkbox" class="sr-only peer">
-                            <div class="w-11 h-6 bg-gray-200 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-500"></div>
-                        </label>
-                    </div>
-
+                    {% from 'settings/campos_autoatendimento.html' import chave %}
+                    {{ chave('TELEGRAM_ENABLED', _('Habilitar Agente Telegram'), _('Permite enviar notificações e vincular contas pelo bot do Telegram.')) }}
+                    <div id="telegram-assinatura" class="hidden space-y-5 pt-4">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 disablable-input pl-1">
                         <div>
                             <label for="TELEGRAM_BOT_TOKEN" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-1">{{ _('Token do Bot') }}</label>
@@ -182,7 +174,8 @@
                     </div>
                 
                     
-                                    </div>
+                    </div>
+                    </div>
                     <div class="msg-subtab-panel hidden" data-msg-group="telegram" data-msg-panel="auto">
                     {% include 'settings/telegram_autoatendimento.html' %}
                     </div>

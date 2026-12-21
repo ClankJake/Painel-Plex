@@ -389,7 +389,7 @@ class NotifierManager:
         # Um pedaco vazio (bloco so com espacos) seria recusado pela API.
         return [p for p in pedacos if p.strip()]
 
-    def _telegram_call(self, action, request_id, media_user_id=None, max_retries=3):
+    def _telegram_call(self, action, request_id, media_user_id=None, max_retries=3, chat=None):
         """
         Executa uma chamada à API do Telegram tratando o limite de ritmo (429) e
         o bloqueio do bot pelo utilizador (403).
@@ -417,7 +417,7 @@ class NotifierManager:
                     logger.warning("[ID: %s] Telegram recusou o envio: bot bloqueado (403).", request_id)
                     if media_user_id:
                         from .. import extensions
-                        extensions.data_manager.update_user_profile(media_user_id, {'telegram_id': None, 'telegram_user': None})
+                        extensions.data_manager.remover_telegram_bloqueado(media_user_id, chat)
                     raise NotificationError(_("O usuário bloqueou o bot no Telegram."))
 
                 logger.error("[ID: %s] Telegram recusou o envio (código %s).", request_id, e.error_code)
@@ -450,7 +450,7 @@ class NotifierManager:
             try:
                 self._telegram_call(
                     lambda: bot.send_photo(chat_id=chat_id, photo=photo_url),
-                    request_id, media_user_id
+                    request_id, media_user_id, chat=chat_id
                 )
             except NotificationError as e:
                 # A capa é acessória: se falhar, a mensagem ainda tem de sair.
@@ -463,7 +463,7 @@ class NotifierManager:
                     chat_id=chat_id, photo=photo_url, caption=html_message,
                     parse_mode='HTML', reply_markup=reply_markup
                 ),
-                request_id, media_user_id
+                request_id, media_user_id, chat=chat_id
             )
             logger.info("[ID: %s] Telegram aceitou a notificação com imagem.", request_id)
             return
@@ -480,7 +480,7 @@ class NotifierManager:
                     raise NotificationError('Telegram: envio recusado')
                 return result
 
-            self._telegram_call(enviar, request_id, media_user_id)
+            self._telegram_call(enviar, request_id, media_user_id, chat=chat_id)
         if pedacos:
             logger.info("[ID: %s] Telegram aceitou a notificação de texto (%d parte(s)).", request_id, len(pedacos))
 

@@ -420,6 +420,8 @@ function renderUserCard(entry) {
         user.is_blocked ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' :
         tabs.trial(entry) ? 'bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300' :
         'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
+    const telegram = { vinculado: i18n.tgVinculado, notificacoes: i18n.tgNotificacoes,
+        pendente: i18n.tgPendente, disponivel: i18n.tgDisponivel }[user.telegram_estado];
     const screens = Number(user.screen_limit);
     const limit = screens > 0 ? `${screens} ${screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : i18n.unlimited;
 
@@ -457,6 +459,7 @@ function renderUserCard(entry) {
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}
             </span>
+            ${telegram ? `<span class="tg-estado" data-tipo="${escapeHTML(user.telegram_estado)}">Telegram · ${escapeHTML(telegram)}</span>` : ''}
         </div>
         <div class="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
             ${inactive ? action('reactivate', i18n.reactivate, primary) : action('manage-profile', i18n.profile, primary)}

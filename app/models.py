@@ -167,6 +167,7 @@ class CouponUsage(db.Model):
 class Invitation(db.Model):
     __tablename__ = 'invitations'
     # Identifica quem pediu o teste, independentemente de quem resgatar o link.
+    origem_convite = db.Column(db.String(20))
     origem_autoatendimento = db.Column(db.String, nullable=True)
     whatsapp_numero = db.Column(db.String(15), nullable=True)
     whatsapp_sessao_gowa = db.Column(db.String, nullable=True)
@@ -724,6 +725,15 @@ class StreamTerminationLog(db.Model):
 
 class TelegramVinculo(db.Model):
     __tablename__ = 'telegram_vinculos'
+    consumido = db.Column(db.String(64))
+    aprovacao = db.Column(db.String(64), unique=True, index=True)
+    enviada_em = db.Column(db.DateTime)
+    falha_envio = db.Column(db.Boolean)
+    resgate = db.Column(db.String(64))
+    esperado = db.Column(db.String)
+    confirmado_em = db.Column(db.DateTime)
+    estado = db.Column(db.String(20))
+    modo = db.Column(db.String(20))
     media_user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id',
                               ondelete='CASCADE', onupdate='CASCADE'), primary_key=True)
     chat_id = db.Column(db.String, unique=True)

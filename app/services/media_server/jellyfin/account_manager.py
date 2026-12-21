@@ -322,6 +322,7 @@ class JellyfinAccountManager(InvitationLifecycle):
         acesso_aos_pedidos = self._dar_acesso_aos_pedidos(user_id, username, email, invitation)
         perfil['overseerr_access'] = acesso_aos_pedidos
         gravado = self.data_manager.set_user_profile(user_id, perfil, whatsapp_do_convite=invitation.get('whatsapp_numero')) or {}
+        gravado.pop('telegram_user', None)
         if invitation.get('whatsapp_numero'):
             # A página de resgate é pública e pode ser aberta por quem recebeu um link encaminhado.
             gravado.pop('phone_number', None)

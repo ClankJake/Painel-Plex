@@ -331,6 +331,7 @@ class InvitationLifecycle:
             "use_count": 0,
             "claimed_by_users": [],
             "note": (kwargs.get('note') or '').strip() or None,
+            "origem_convite": kwargs.get("origem_convite", "publico"),
             "origem_autoatendimento": kwargs.get("origem_autoatendimento"),
             "whatsapp_numero": kwargs.get("whatsapp_numero"),
             "whatsapp_sessao_gowa": kwargs.get("whatsapp_sessao_gowa"),
@@ -384,6 +385,12 @@ class InvitationLifecycle:
         """
         resolvidos = {}
         for contacto in CONTACTOS:
+            # Convites novos só liberam avisos após a prova no chat original.
+            # Convites antigos da API preservam o contato de notificações.
+            if contacto.canal == 'telegram' and (
+                    invitation.get('origem_convite') in ('api', 'admin', 'autoatendimento')
+                    or (invitation.get('origem_autoatendimento') or '').startswith('telegram:')):
+                continue
             valor = normalizar_contacto(invitation.get(contacto.no_convite))
             if not valor:
                 continue

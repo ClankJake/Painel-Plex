@@ -1,4 +1,5 @@
 """Configurações reais do Flask em um navegador com serviços externos simulados."""
+from itertools import count
 from urllib.parse import urlsplit
 
 import pytest
@@ -10,6 +11,7 @@ from tests.test_usuarios_no_navegador import navegador  # noqa: F401
 
 
 API = '/api/system/settings'
+_clientes_visuais = count(1)
 
 
 @pytest.fixture()
@@ -52,8 +54,9 @@ def test_precos_e_credenciais_apos_salvar(admin):
 @pytest.fixture()
 def tela(admin, navegador, monkeypatch):
     monkeypatch.setattr('app.estatisticas_disponiveis', lambda: True)
-    # As páginas simuladas têm um cliente próprio, sem consumir a cota das rotas de outros testes.
-    admin.environ_base['REMOTE_ADDR'] = '192.0.2.104'
+    # Cada cenário representa um navegador independente. Manter o mesmo IP
+    # dentro dele, sem compartilhar a cota horária com os demais módulos.
+    admin.environ_base['REMOTE_ADDR'] = f'2001:db8:104::{next(_clientes_visuais):x}'
     html = admin.get('/settings').get_data(as_text=True)
     config = admin.get(API).get_json()
     arquivos = _ficheiros_servidos(None)

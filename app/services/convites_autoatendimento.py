@@ -118,7 +118,7 @@ def _emitir_se_disponivel(config, prefixo, origem, tem_conta, telegram_id, libs,
     resultado = extensions.media_server.create_invitation(
         library_titles=libs, screens=config[prefixo + '_SCREENS'], allow_downloads=False,
         expires_in_minutes=config[prefixo + '_VALIDITY'], trial_duration_minutes=config[prefixo + '_DURATION'],
-        max_uses=1, telegram_id=telegram_id, origem_autoatendimento=origem,
+        max_uses=1, origem_convite='autoatendimento', telegram_id=telegram_id, origem_autoatendimento=origem,
         whatsapp_numero=whatsapp_numero, whatsapp_sessao_gowa=sessao_gowa,
         note='Autoatendimento no Telegram' if telegram_id else 'Autoatendimento no WhatsApp')
     if resultado.get('success'):

@@ -128,8 +128,7 @@ def guardar_contactos(data_manager, media_user_id, dados, config):
     if not mudancas:
         return Resultado()
 
-    perfil.update(mudancas)
-    data_manager.set_user_profile(media_user_id, perfil)
+    data_manager.set_user_profile(media_user_id, mudancas)
     logger.info(
         f"Contactos escolhidos no resgate por '{perfil.get('username')}': "
         f"{', '.join(gravados) or 'apenas o nome'}."

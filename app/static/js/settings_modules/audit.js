@@ -34,6 +34,15 @@ const estado = {
  * auditoria com buracos é pior do que uma auditoria feia.
  */
 const ROTULOS = {
+    'telegram.solicitar': 'acaoTelegramSolicitar',
+    'telegram.confirmar': 'acaoTelegramConfirmar',
+    'telegram.desvincular': 'acaoTelegramDesvincular',
+    'telegram.expirado': 'acaoTelegramExpirado',
+    'telegram.recusado': 'acaoTelegramRecusado',
+    'telegram.cancelado': 'acaoTelegramCancelado',
+    'telegram.conflito': 'acaoTelegramConflito',
+    'telegram.falha': 'acaoTelegramFalha',
+    'telegram.solicitar_admin': 'acaoTelegramSolicitarAdmin',
     'xp.adjust': 'acaoXpAdjust',
     'xp.export': 'acaoXpExport',
     'xp.preview': 'acaoXpPreview',

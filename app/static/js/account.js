@@ -1,3 +1,4 @@
+import { iniciarTelegram } from './telegram.js';
 import { initWatchHistory, loadDevices, loadPayments, loadSection, offerRetry } from './account_lists.js';
 import { fetchAPI, showToast, createModal, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
          soDigitos, separarCodigoDoPais, paisesComOPadrao, juntarTelefone } from './utils.js';
@@ -787,8 +788,6 @@ const initContactForm = (details) => {
 
     if (details) {
         document.getElementById('profileName').value = details.name || '';
-        const telegram = document.getElementById('profileTelegram');
-        telegram.value = details.telegram_user || telegram.defaultValue;
         document.getElementById('profileDiscord').value = details.discord_user_id || '';
 
         const separado = separarCodigoDoPais(details.phone_number, codigosConhecidos, ddiPadrao);
@@ -815,7 +814,7 @@ const initContactForm = (details) => {
     });
     btn.addEventListener('click', async () => {
         const payload = {};
-        const names = { profileName: 'name', profileTelegram: 'telegram_user', profileDiscord: 'discord_user_id' };
+        const names = { profileName: 'name', profileDiscord: 'discord_user_id' };
         for (const field of fields.filter(dirty)) {
             if (names[field.id]) payload[names[field.id]] = field.value.trim();
         }
@@ -1058,7 +1057,4 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-// O navegador pode restaurar a página anterior ao vínculo ao voltar do Telegram.
-window.addEventListener('pageshow', (event) => {
-    if (event.persisted && document.getElementById('telegram-vincular')) window.location.reload();
-});
+iniciarTelegram(document.querySelector("[data-telegram]"));

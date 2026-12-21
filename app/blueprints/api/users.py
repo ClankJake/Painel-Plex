@@ -14,6 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from apscheduler.jobstores.base import JobLookupError
 
 from ... import extensions
+from ...models import TelegramVinculo
+from ...services.telegram_vinculo import situacao
+from ...services.resumo_da_conta import estado_do_vencimento
 from ...config import load_or_create_config
 from ..auth import admin_required, login_required
 from .decorators import user_lookup_by_id, validate_json
@@ -21,7 +24,7 @@ from .schemas import RenewSubscriptionSchema, UpdateProfileSchema, UpdateAccount
 from ...models import UserProfile
 from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
-from ...services import audit
+from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
@@ -242,7 +245,7 @@ def get_account_details():
         },
         "profile_details": { 
             "name": profile.get("name"), 
-            "telegram_user": profile.get("telegram_user"), 
+            "telegram_user": profile.get("telegram_user") if e_administrador else None,
             "discord_user_id": profile.get("discord_user_id"), 
             "phone_number": profile.get("phone_number"), 
             "overseerr_access": profile.get("overseerr_access", False) 
@@ -260,8 +263,6 @@ def update_account_profile(validated_data):
     # o `username` faz falta para o perfil ser reconhecível na base de dados.
     if not extensions.data_manager.get_user_profile(media_user_id):
         data.update(username=current_user.username, email=current_user.email)
-    if load_or_create_config().get('AUTO_BOT_ENABLED') and not current_user.is_admin():
-        data.pop('telegram_user', None)
     extensions.data_manager.set_user_profile(media_user_id, data)
     return jsonify({"success": True, "message": _("Perfil atualizado com sucesso.")})
 
@@ -407,6 +408,12 @@ def get_status():
     config = load_or_create_config()
     all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'), versoes)
 
+    if config.get('TELEGRAM_ENABLED'):
+        estados = {p.media_user_id: situacao(p, v) for p, v in
+                   extensions.db.session.query(UserProfile, TelegramVinculo).outerjoin(TelegramVinculo)}
+        for usuario in all_users_to_return:
+            usuario['telegram_estado'] = estados.get(str(usuario['id']), 'disponivel')
+
     return jsonify({
         'users': sorted(all_users_to_return, key=lambda u: (u.get('username') or '').lower()),
         'libraries': extensions.media_server.get_libraries(),
@@ -476,8 +483,12 @@ def user_profile_route(media_user_id):
         config = load_or_create_config()
         
         is_on_trial = teste_a_decorrer(profile)
-
+        vinculo = extensions.db.session.get(TelegramVinculo, media_user_id)
+        confirmado = vinculo.confirmado_em if vinculo else None
         return jsonify({
+            "telegram_revisao": telegram_vinculo.revisao(media_user_id, (profile or {}).get("telegram_user"), vinculo),
+            "telegram_versao": telegram_vinculo.referencia(vinculo),
+            "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
             "notification_settings": {
                 "telegram_enabled": config.get("TELEGRAM_ENABLED", False), 
@@ -511,6 +522,16 @@ def user_profile_route(media_user_id):
     data = validated_data.model_dump(exclude_unset=True) if hasattr(validated_data, 'model_dump') else validated_data.dict(exclude_unset=True)
     local_datetime_str = data.pop('expiration_datetime_local', None)
     perfil_antes = extensions.data_manager.get_user_profile(media_user_id) or {}
+    if 'telegram_user' in data and data['telegram_user'] != perfil_antes.get('telegram_user'):
+        try:
+            telegram_vinculo.validar_formulario(media_user_id, payload)
+            data['telegram_user'] = telegram_vinculo.validar_edicao(media_user_id, data['telegram_user'])
+        except telegram_vinculo.ConflitoTelegram:
+            extensions.db.session.rollback()
+            return jsonify(success=False, message=_("Telegram em uso ou alterado em outra sessão. Recarregue o perfil.")), 409
+        except ValueError:
+            extensions.db.session.rollback()
+            return jsonify(success=False, message=_("Informe um ID numérico de chat privado do Telegram.")), 400
     profile_to_update = dict(perfil_antes)
     for campo, valor in data.items():
         if (valor or '') != (perfil_antes.get(campo) or ''):
@@ -965,14 +986,8 @@ def _get_expiration_details(profile, config):
             exp_dt_local = exp_dt_aware.astimezone(local_tz)
             expiration_info["date"] = format_date(exp_dt_local.date(), 'd \'de\' MMMM \'de\' yyyy')
             
-            now_local = datetime.now(local_tz)
-            if exp_dt_local < now_local:
-                expiration_info["status"] = "expired"
-            else:
-                days_left = (exp_dt_local.date() - now_local.date()).days
-                expiration_info["days_left"] = days_left
-                if days_left < int(config.get("DAYS_TO_NOTIFY_EXPIRATION", 7)):
-                    expiration_info["status"] = "expiring"
+            expiration_info["status"], expiration_info["days_left"] = estado_do_vencimento(
+                exp_dt_local, datetime.now(local_tz), config)
         except (ValueError, TypeError): 
             pass
     return expiration_info

@@ -65,3 +65,6 @@ export const updateAllLibraries = (libraries) => fetchAPI(urls.apiUsersUpdateAll
 export const paymentLink = id => fetchAPI(
     urls.apiPaymentLink.replace('__USER_ID__', encodeURIComponent(id)), 'POST'
 );
+
+export const administrarTelegram = (id, acao, telegram_revisao, telegram_versao) =>
+    fetchAPI(urls.apiTelegramAdmin.replace('__ID__', encodeURIComponent(id)), 'POST', { acao, telegram_revisao, telegram_versao });

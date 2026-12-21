@@ -170,7 +170,7 @@ class TestAPalavraPasse:
     # um 'x' de faz-de-conta chegava ao perfil como NULL e o teste passava a
     # medir o caso oposto ao que diz medir — "sem contacto nenhum".
     @pytest.mark.parametrize('contacto, valor', [
-        ('telegram_user', 'ana'),
+        ('telegram_user', '12345'),
         ('discord_user_id', '123456789012345678'),
         ('phone_number', '5511999999999'),
     ])

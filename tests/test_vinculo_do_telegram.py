@@ -30,6 +30,7 @@ pytestmark = pytest.mark.integration
 
 class ChatFalso:
     def __init__(self, chat_id):
+        self.type = "private"
         self.id = chat_id
 
 
@@ -37,6 +38,7 @@ class MensagemFalsa:
     def __init__(self, texto, chat_id):
         self.text = texto
         self.chat = ChatFalso(chat_id)
+        self.from_user = ChatFalso(chat_id)
 
 
 class AtualizacaoFalsa:
@@ -227,3 +229,39 @@ class TestOQueOPainelNuncaFaz:
         assert encontrado == [], (
             f"{encontrado} tomaria conta do bot que o administrador já tem a correr"
         )
+
+
+def test_nao_avanca_fila_cheia_nem_aceita_remetente_falso(app, monkeypatch):
+    from app.services import telegram_vinculo
+    falso = AtualizacaoFalsa('/start codigo', 22)
+    falso.message.from_user.id = 33
+    bot = BotFalso([falso] * 100)
+    _com_bot(monkeypatch, bot)
+    assert telegram_vinculo.procurar_chat(LIGADO, 'codigo').motivo == 'fila'
+    assert all('offset' not in chamada for chamada in bot.chamadas)
+
+
+def test_timeout_nao_expoe_detalhes(app, monkeypatch):
+    from app.services import telegram_vinculo
+    _com_bot(monkeypatch, BotFalso(erro=TimeoutError('segredo')))
+    assert telegram_vinculo.procurar_chat(LIGADO, 'codigo').motivo == 'falhou'
+
+
+@pytest.mark.parametrize('status, motivo', [(200, None), (409, 'ocupado'), (429, 'falhou')])
+def test_transporte_sem_espera_e_sem_offset(monkeypatch, status, motivo):
+    from unittest.mock import Mock
+    from app.services import telegram_vinculo as tv
+
+    resposta = Mock(ok=status == 200)
+    resposta.json.return_value = {
+        'ok': status == 200, 'error_code': status, 'description': 'erro',
+        'result': [{'update_id': 3, 'message': {'message_id': 4, 'date': 12,
+                    'chat': {'id': 22, 'type': 'private'}, 'text': '/start teste',
+                    'from': {'id': 22, 'first_name': 'Ana', 'is_bot': False}}}]}
+    post = Mock(return_value=resposta)
+    monkeypatch.setattr(tv.requests, 'post', post)
+    resultado = tv.procurar_chat(dict(LIGADO, TELEGRAM_BOT_TOKEN='teste'), 'teste')
+    assert post.call_args.kwargs['json'] == {'timeout': 0, 'limit': 100}
+    assert post.call_args.kwargs['timeout'] <= 5
+    assert resultado.motivo == motivo
+    assert resultado.chat_id == ('22' if status == 200 else None)

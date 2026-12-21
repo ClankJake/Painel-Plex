@@ -1,3 +1,4 @@
+import { confirmarTelegram } from '../confirmacao_telegram.js';
 import { createModal, showToast, sanitizeHTML, copyToClipboard, formatarDataHora, comDeslocamentoLocal } from '../utils.js';
 import { i18n } from './config.js';
 import * as state from './state.js';
@@ -664,6 +665,11 @@ export async function showUserProfileModal(user) {
                 <div id="telegram-field-container" class="${notificationSettings.telegram_enabled ? '' : 'hidden'}">
                     <label for="profileTelegram" class="block mb-1.5 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.telegramUser}</label>
                     <input type="text" id="profileTelegram" class="w-full p-2.5 text-sm bg-gray-50 border border-gray-300 text-gray-900 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white transition-shadow">
+                    <div class="flex flex-wrap gap-2 mt-2 text-xs">
+                        ${data.telegram_confirmado_em ? `<span>${i18n.tgData} · ${formatarDataHora(data.telegram_confirmado_em)}</span>` : ''}
+                        ${profile.telegram_user && user.telegram_estado !== 'vinculado' ? `<button type="button" class="btn tg-acao tg-secundaria w-full" data-telegram-admin="solicitar">${i18n.tgSolicitar}</button>` : ''}
+                        ${profile.telegram_user || user.telegram_estado === 'pendente' ? `<button type="button" class="btn tg-acao tg-remover w-full" data-telegram-admin="remover">${i18n.tgRemover}</button>` : ''}
+                    </div>
                 </div>
                 <div id="discord-field-container" class="${notificationSettings.discord_enabled ? '' : 'hidden'}">
                     <label for="profileDiscord" class="block mb-1.5 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.discordUserId}</label>
@@ -722,6 +728,24 @@ export async function showUserProfileModal(user) {
         modal.querySelector('#profileExpiration').value = expirationDateValue;
         modal.querySelector('#profileExpirationTime').value = expirationTimeValue;
 
+        modal.querySelectorAll('[data-telegram-admin]').forEach(button => {
+            button.onclick = async () => {
+                const acao = button.dataset.telegramAdmin;
+                if (!await confirmarTelegram(button, acao === 'remover' ? i18n.tgConfirmar : i18n.tgEnviar, i18n, acao === 'remover')) return;
+                button.disabled = true;
+                try {
+                    const result = await api.administrarTelegram(user.id, acao, data.telegram_revisao, data.telegram_versao);
+                    if (!result.success) throw new Error(i18n.syncError);
+                    showToast(i18n.tgSucesso, 'success');
+                    modal.classList.add('hidden');
+                    document.dispatchEvent(new CustomEvent('data-refresh-requested'));
+                } catch (error) {
+                    showToast(error.message || i18n.syncError, 'error');
+                } finally {
+                    button.disabled = false;
+                }
+            };
+        });
         const expirationTimeInput = modal.querySelector('#profileExpirationTime');
         saveButton.disabled = false;
         saveButton.onclick = async () => {
@@ -752,7 +776,16 @@ export async function showUserProfileModal(user) {
                 profileData.expiration_datetime_local = localDateTimeString;
             }
 
+            if ('telegram_user' in profileData && profile.telegram_user && !await confirmarTelegram(saveButton, i18n.tgConfirmar, i18n)) {
+                saveButton.disabled = false;
+                saveButton.focus();
+                return;
+            }
             try {
+                if ('telegram_user' in profileData) {
+                    profileData.telegram_revisao = data.telegram_revisao;
+                    profileData.telegram_versao = data.telegram_versao;
+                }
                 const result = await api.updateUserProfile(user.id, profileData);
                 showToast(result.message, result.success ? 'success' : 'error');
                 if (result.success) { 

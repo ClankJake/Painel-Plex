@@ -1,17 +1,18 @@
 """Menu privado do bot de autoatendimento."""
 import hashlib
+import ipaddress
 import logging
 import hmac
 import re
 from urllib.parse import urlsplit
 
 from flask import current_app, url_for
-from sqlalchemy.exc import IntegrityError
 
 from .. import extensions
-from ..models import TelegramVinculo, UserProfile, agora_utc
+from . import telegram_vinculo
+from ..models import TelegramVinculo, UserProfile
 from . import convites_autoatendimento as convites
-from .resumo_da_conta import dados_da_conta
+from .resumo_da_conta import dados_da_conta, dados_da_confirmacao
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,8 @@ MENSAGENS = {
     'limite': ('Limite de convites', 'O limite de novos convites foi atingido. Tente novamente mais tarde.'),
     'falha': ('Falha ao emitir convite', 'Não foi possível emitir o convite. Fale com o suporte.'),
     'vincular': ('Conta sem vínculo', 'Acesse Minha conta no painel e toque em Vincular Telegram para confirmar sua identidade.'),
-    'confirmar': ('Confirmação no painel', 'Volte ao painel para confirmar o vínculo.'),
-    'vinculado': ('Conta vinculada', 'Conta vinculada. Escolha uma opção.'),
+    'confirmar': ('Confirmação no chat', '🔐 Confirmação de vínculo\n\nIdentificamos uma solicitação para vincular seu Telegram.\n\n👤 Conta: {usuario}\n⏳ Validade: {validade}\n\nConfirme somente se reconhecer essa solicitação.'),
+    'vinculado': ('Conta vinculada', '✅ Conta vinculada com sucesso!\n\nOlá, {usuario}!\n\n👤 Usuário: {usuario}\n📺 Telas: {telas}\n📅 Vencimento: {vencimento}\n⏳ Tempo restante: {tempo_restante}\n{indicador} Status: {situacao}\n\nVocê receberá os avisos da assinatura por aqui.'),
     'conflito': ('Telegram em uso', 'Este Telegram já está vinculado a outra conta.'),
     'expirado': ('Link de vínculo expirado', 'Link inválido ou expirado. Gere outro em Minha conta no painel.'),
 }
@@ -58,6 +59,30 @@ def endereco(config, endpoint, **kwargs):
     return config['APP_BASE_URL'].rstrip('/') + url_for(endpoint, **kwargs)
 
 
+def validar_transporte(config):
+    """Requisitos do webhook, independentes das opções do menu privado."""
+    token = config.get('TELEGRAM_BOT_TOKEN')
+    if not isinstance(token, str) or not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]{20,}', token):
+        return 'Confira o Token do Bot na aba Telegram. Copie o token completo fornecido pelo BotFather.'
+    url = config.get('APP_BASE_URL')
+    erro = 'Configure a URL pública HTTPS do painel.'
+    if not isinstance(url, str) or re.search(r'[\s\\?#]', url):
+        return erro
+    try:
+        base = urlsplit(url)
+        if (base.scheme != 'https' or not base.hostname or base.username is not None
+                or base.port not in (None, 443, 80, 88, 8443)):
+            return erro
+    except ValueError:
+        return erro
+    try:
+        if not ipaddress.ip_address(base.hostname).is_global:
+            return erro
+    except ValueError:
+        if '.' not in base.hostname or base.hostname.endswith(('.local', '.localhost')):
+            return erro
+
+
 def validar(config):
     textos = config.get('AUTO_BOT_MESSAGES', {})
     if not isinstance(textos, dict):
@@ -77,16 +102,8 @@ def validar(config):
     for key in ('TELEGRAM_BOT_TOKEN', 'AUTO_BOT_SUPPORT', 'AUTO_BOT_LIBRARIES', 'APP_BASE_URL'):
         if not isinstance(config.get(key, ''), str):
             return 'Confira os campos de texto do autoatendimento.'
-    try:
-        base = urlsplit(config.get('APP_BASE_URL') or '')
-        base.port  # Valida também uma porta explícita.
-    except ValueError:
-        return 'Confira a URL pública HTTPS do painel.'
-    if base.scheme != 'https' or not base.hostname or base.query or base.fragment or base.username:
-        return 'Configure a URL pública HTTPS do painel.'
-    token = config.get('TELEGRAM_BOT_TOKEN') or ''
-    if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{20,}', token):
-        return 'Confira o Token do Bot na aba Telegram. Copie o token completo fornecido pelo BotFather.'
+    if erro := validar_transporte(config):
+        return erro
     if not re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{4,31}', config.get('AUTO_BOT_SUPPORT') or ''):
         return 'Informe o nome de usuário do suporte no Telegram.'
     if config.get('AUTO_BOT_TRIAL'):
@@ -118,60 +135,46 @@ def teste(config, chat, confirmar):
     return mensagem(config, 'convite'), link('Ativar meu teste', endereco(config, 'main.claim_invite_page', code=code))
 
 
-def vincular_chat_confirmado(media_user_id, chat, desafio=None):
-    """Grava a prova do chat e o destinatário de notificações na mesma transação."""
-    session = extensions.db.session
-    dono = extensions.data_manager.get_user_profile_by_telegram(chat)
-    if dono and dono['media_user_id'] != media_user_id:
-        return 'conflito'
-    try:
-        if desafio:
-            consumido = TelegramVinculo.query.filter(
-                TelegramVinculo.media_user_id == media_user_id, TelegramVinculo.desafio == desafio,
-                TelegramVinculo.validade > agora_utc()
-            ).update({'chat_id': chat, 'desafio': None, 'validade': None}, synchronize_session=False)
-            if not consumido:
-                session.rollback()
-                return 'expirado'
-        else:
-            vinculo = session.get(TelegramVinculo, media_user_id)
-            if vinculo and vinculo.chat_id and vinculo.chat_id != chat:
-                return 'conflito'
-            if not vinculo:
-                vinculo = TelegramVinculo(media_user_id=media_user_id)
-                session.add(vinculo)
-            vinculo.chat_id = chat
-            vinculo.desafio = vinculo.validade = None
-        perfil = session.get(UserProfile, media_user_id)
-        if not perfil:
-            session.rollback()
-            return 'expirado'
-        perfil.telegram_user = chat
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        return 'conflito'
-    logger.info("Telegram: vínculo confirmado e contato salvo no perfil.")
-    return 'vinculado'
+def pedido_de_aprovacao(config, dados):
+    dado, codigo, minutos = dados
+    nome = dado[:2] + '•••' + dado[-2:] if len(dado) > 5 else dado[:1] + '•••'
+    validade = '1 minuto' if minutos == 1 else f'{minutos} minutos'
+    texto = mensagem(config, 'confirmar', usuario=nome, validade=validade)
+    if nome not in texto:
+        texto = f'{nome} · {texto}'[:4096]
+    return texto, {'inline_keyboard': [
+        [{'text': '✅ Confirmar vínculo', 'callback_data': 'tv:a:' + codigo}],
+        [{'text': '❌ Recusar solicitação', 'callback_data': 'tv:r:' + codigo}],
+    ]}
 
 
-def confirmar_vinculo(config, chave, chat):
-    digest = hashlib.sha256(chave.encode()).hexdigest()
-    desafio = TelegramVinculo.query.filter_by(desafio=digest).first()
-    if desafio:
-        resultado = vincular_chat_confirmado(desafio.media_user_id, chat, desafio=digest)
-        if resultado == 'vinculado':
-            return mensagem(config, 'vinculado'), BOTOES
-        if resultado == 'conflito':
-            logger.info("Telegram: vínculo recusado: chat já associado a outra conta.")
-            return mensagem(config, 'conflito'), BOTOES
-    logger.info("Telegram: pedido de vínculo recusado: link inválido ou expirado.")
-    return mensagem(config, 'expirado'), BOTOES
+def processar_vinculo(config, chat, texto):
+    match = re.fullmatch(r'(/start vincular_|/confirmar_)([A-Za-z0-9_-]{32})', texto)
+    if not match:
+        return None
+    codigo = match[2]
+    estado, dado = telegram_vinculo.confirmar(config, codigo, chat, match[1] == '/confirmar_')
+    return resposta_do_vinculo(config, estado, dado)
+
+
+def resposta_do_vinculo(config, estado, dado):
+    botoes = BOTOES if config.get('AUTO_BOT_ENABLED') else {'remove_keyboard': True}
+    if estado == 'aprovar':
+        return pedido_de_aprovacao(config, dado)
+    if estado == 'repetido':
+        return '', None
+    if estado == 'falha':
+        return 'Não foi possível confirmar agora. Tente novamente.', botoes
+    if estado == 'vinculado':
+        dados = dados_da_confirmacao(dado, config)
+        texto = mensagem(config, estado, usuario=dado.username, **dados)
+        if not config.get('AUTO_BOT_MESSAGES', {}).get(estado):
+            texto = '\n'.join(linha for linha in texto.split('\n') if not linha.endswith(': '))
+        return texto, botoes
+    return mensagem(config, estado), botoes
 
 
 def responder(config, chat, texto):
-    if texto.startswith('/start vincular_'):
-        return confirmar_vinculo(config, texto.removeprefix('/start vincular_'), chat)
     comando = ACOES.get(texto, texto)
     if comando in ('/teste', 'Confirmar teste'):
         return teste(config, chat, comando == 'Confirmar teste')
@@ -183,7 +186,7 @@ def responder(config, chat, texto):
         return mensagem(config, 'menu'), BOTOES
     vinculo = TelegramVinculo.query.filter_by(chat_id=chat).first()
     perfil = extensions.db.session.get(UserProfile, vinculo.media_user_id) if vinculo else None
-    if not perfil:
+    if not telegram_vinculo.confirmado(perfil, vinculo):
         logger.info("Telegram: consulta de conta ou renovação requer vínculo com o painel.")
         return (mensagem(config, 'vincular'),
                 link('Abrir Minha conta', endereco(config, 'main.account_page')))
