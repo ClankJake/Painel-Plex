@@ -66,7 +66,7 @@ export const copyToClipboard = async (text) => {
  * @returns {Promise<any>} A resposta JSON da API.
  * @throws {Error} Lança um erro se a requisição falhar ou a resposta não for OK.
  */
-export async function fetchAPI(endpoint, method = 'GET', body = null) {
+export async function fetchAPI(endpoint, method = 'GET', body = null, signal = undefined) {
     if (!endpoint) {
         const errorMsg = 'Erro de configuração: URL da API não encontrada.';
         console.error('Fetch API Error: Endpoint is undefined.');
@@ -74,7 +74,7 @@ export async function fetchAPI(endpoint, method = 'GET', body = null) {
         throw new Error(errorMsg);
     }
 
-    const options = { method, headers: { 'Content-Type': 'application/json' } };
+    const options = { method, signal, headers: { 'Content-Type': 'application/json' } };
     if (body) {
         options.body = JSON.stringify(body);
     }

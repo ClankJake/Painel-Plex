@@ -10,7 +10,7 @@ const ativo = status => ['pending', 'running'].includes(status);
 const dataLocal = valor => valor ? new Date(valor).toLocaleString() : '—';
 const canais = {};
 let t, pagina = 1, pesquisa = 0, enviando = false;
-let socket, atual, timer, falhas = 0, versao = 0;
+let socket, atual, timer, consulta, falhas = 0, versao = 0;
 const chave = 'painel.bulk.task';
 const pedido = 'painel.bulk.request';
 
@@ -36,7 +36,8 @@ export function focarDialogo(modal, fechar) {
         if (evento.key !== 'Tab') return;
         const lista = focaveis();
         const primeiro = lista[0], ultimo = lista.at(-1);
-        if (document.activeElement === (evento.shiftKey ? primeiro : ultimo)) {
+        if (document.activeElement === (evento.shiftKey ? primeiro : ultimo) ||
+                (evento.shiftKey && document.activeElement.classList.contains('modal-body'))) {
             evento.preventDefault();
             (evento.shiftKey ? ultimo : primeiro).focus();
         }
@@ -76,6 +77,33 @@ const contadores = n => [
     [t.accepted, n.accepted], [t.partialCount, n.partial], [t.failedCount, n.failed], [t.unknown, n.unknown]
 ].filter(([, v]) => v != null).map(([k, v]) => k + ' ' + v).join(' · ');
 
+function exemplo(item, canal, valor) {
+    if (canal === 'push' && typeof valor === 'object') {
+        item.append(elemento('h4', valor.title, 'mt-2 font-bold'), elemento('p', valor.body));
+    } else if (canal === 'telegram') {
+        // Exibir somente a formatação gerada pelo painel. Nenhuma tag da
+        // mensagem ou do perfil é interpretada pelo navegador.
+        const texto = elemento('div', '', 'mt-2 whitespace-pre-wrap');
+        const entidades = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'" };
+        let pai = texto;
+        for (const parte of valor.split(/(<\/?(?:b|i|code)>)/)) {
+            if (/^<(b|i|code)>$/.test(parte)) {
+                const filho = elemento(parte.slice(1, -1), '');
+                pai.append(filho);
+                pai = filho;
+            } else if (parte === '</' + pai.localName + '>' && pai !== texto) {
+                pai = pai.parentElement;
+            } else {
+                pai.append(parte.replace(/&(?:amp|lt|gt|quot|#x27);/g, e => entidades[e]));
+            }
+        }
+        item.append(texto);
+    } else {
+        item.append(elemento('pre', typeof valor === 'string' ? valor : JSON.stringify(valor, null, 2),
+            'mt-2 text-xs'));
+    }
+}
+
 function totais(corpo, dados) {
     const n = dados.totals;
     if (!n?.channels) return corpo.append(elemento('p', t.legacy));
@@ -86,11 +114,8 @@ function totais(corpo, dados) {
     for (const [canal, valor] of Object.entries(n.channels)) {
         const item = elemento('div', '', 'rounded-xl p-3 bg-gray-100 dark:bg-gray-900');
         item.append(elemento('strong', canais[canal] + ' · ' + valor.total));
-        if (previa) {
-            const texto = dados.samples[canal];
-            item.append(elemento('pre', typeof texto === 'string' ? texto : JSON.stringify(texto, null, 2),
-                'mt-2 text-xs'));
-        } else item.append(elemento('p', contadores(valor), 'text-xs'));
+        if (previa) exemplo(item, canal, dados.samples[canal]);
+        else item.append(elemento('p', contadores(valor), 'text-xs'));
         corpo.append(item);
     }
     corpo.append(elemento('p', t.note, 'text-xs'));
@@ -111,6 +136,7 @@ async function revisar(dados) {
             if (previa.warnings.length) corpo.append(elemento('p',
                 t.unavailable + ' ' + previa.warnings.map(v => '{' + v + '}').join(', '),
                 'text-amber-800 dark:text-amber-300'));
+            if (!previa.totals.eligible) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
             corpo.append(elemento('p', t.example));
             totais(corpo, previa);
         }, acoes);
@@ -211,8 +237,12 @@ async function consultar() {
     if (!atual) return;
     clearTimeout(timer);
     const id = atual, numero = ++versao;
+    consulta?.abort();
+    const controle = consulta = new AbortController();
+    const limite = setTimeout(() => controle.abort(), 15000);
     try {
-        const dados = await api('/' + encodeURIComponent(id));
+        const dados = await fetchAPI(state.urls.bulkNotifyUrl + '/' + encodeURIComponent(id),
+            'GET', null, controle.signal);
         if (numero !== versao) return;
         falhas = 0;
         progresso(dados);
@@ -220,6 +250,9 @@ async function consultar() {
         if (numero !== versao) return;
         falhas++;
         el('bulk-connection').textContent = t.lost;
+    } finally {
+        clearTimeout(limite);
+        if (consulta === controle) consulta = null;
     }
     if (atual === id && numero === versao) {
         const intervalo = falhas ? Math.min(30000, 2000 * 2 ** falhas) : socket?.connected ? 12000 : 3000;
@@ -370,6 +403,7 @@ export function iniciarCampanhas() {
     window.addEventListener('pagehide', e => {
         clearTimeout(timer);
         versao++;
+        consulta?.abort();
         if (!e.persisted) vincularSocket(null);
     });
 }

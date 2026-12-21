@@ -5,6 +5,7 @@
     processed=_('Processados'), accepted=_('Aceitos'), failedCount=_('Falhas'), unknown=_('Incerto'),
     partialCount=_('Parciais'), empty=_('Nenhuma campanha encontrada.'), loading=_('Carregando…'),
     error=_('Não foi possível carregar as campanhas.'), preview=_('Prévia do envio'), close=_('Fechar'),
+    noContacts=_('Nenhum destinatário elegível nos canais selecionados.'),
     example=_('Exemplos com dados fictícios'), unavailable=_('Variáveis desconhecidas ou indisponíveis para parte do público ficam como foram digitadas.'),
     retry=_('Reenviar falhas'), attempts=_('Novas tentativas'), details=_('Detalhes da campanha'),
     cancel=_('Cancelar envio'), question=_('Interromper os próximos envios? As tentativas já feitas serão preservadas.'),
@@ -20,7 +21,7 @@
         <svg class="w-6 h-6 shrink-0 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4 0v4l3 2"/></svg>
         {{ _('Histórico de envios') }}
     </h3>
-    {% set campo = 'min-w-0 w-full text-sm rounded-lg bg-white dark:bg-gray-900 border border-gray-300 dark:border-gray-600 px-3 py-2' %}
+    {% set campo = 'min-w-0 w-full text-sm rounded-lg bg-white dark:bg-gray-900 dark:[color-scheme:dark] border border-gray-300 dark:border-gray-600 px-3 py-2' %}
     <form id="bulk-filter" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 items-end">
         <label class="col-span-2 md:col-span-1 min-w-0">{{ _('Pesquisar') }}
             <input type="search" name="q" maxlength="120" class="{{ campo }}" placeholder="{{ _('Mensagem ou ID') }}">

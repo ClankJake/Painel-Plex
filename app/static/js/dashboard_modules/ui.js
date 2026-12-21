@@ -225,14 +225,8 @@ export function openUserSelectionModal() {
         updateModalCount();
     };
 
-    const closeModal = (resetRadio = false) => {
-        modal.classList.add('hidden');
-        if (resetRadio && state.selectedUserIds.size === 0) {
-            const targetActive = document.getElementById('target_active');
-            if (targetActive) targetActive.checked = true;
-            if (dom.openUserSelectionBtn) dom.openUserSelectionBtn.disabled = true;
-        }
-    };
+    // Fechar a lista não pode trocar a seleção específica por todos os ativos.
+    const closeModal = () => modal.classList.add('hidden');
 
     $('bulk-notify-confirm').onclick = () => {
         state.selectedUserIds = tempSelectedIds;
@@ -240,8 +234,8 @@ export function openUserSelectionModal() {
         closeModal();
     };
     
-    $('bulk-notify-cancel').onclick = () => closeModal(true);
-    modal.querySelector('.modal-close').onclick = () => closeModal(true);
+    $('bulk-notify-cancel').onclick = closeModal;
+    modal.querySelector('.modal-close').onclick = closeModal;
 
     getUsersForSelection(selecionados()).then(allUsers => {
         if (!userList.isConnected) return;
@@ -274,5 +268,5 @@ export function openUserSelectionModal() {
     });
 
     modal.classList.remove('hidden');
-    focarDialogo(modal, () => closeModal(true));
+    focarDialogo(modal, closeModal);
 }

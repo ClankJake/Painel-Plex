@@ -48,7 +48,7 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                     dict(id=GUID, username='Bruno <img>', channels=['telegram'])]))
         if path == API + '/preview':
             return route.fulfill(json=dict(success=True, audience='specific', confirmation='assinatura',
-                totals=totais, warnings=[], samples=dict(telegram='Olá Aline <img src=x>')))
+                totals=totais, warnings=[], samples=dict(telegram='<b>Aviso</b> Olá Aline &lt;img src=x&gt;')))
         if path == API and route.request.method == 'POST':
             envios.append(route.request.post_data_json)
             if len(envios) == 1:
@@ -56,6 +56,10 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
             return route.fulfill(json=dict(success=True, task_id='campanha-01'))
         if path == API:
             return route.fulfill(json=dict(page=1, more=False, items=[andamento]))
+        if path == API + '/campanha-01/cancel':
+            assert route.request.post_data_json == dict(confirm=True)
+            andamento.update(status='cancelled')
+            return route.fulfill(json=dict(success=True))
         if path == API + '/campanha-01':
             consultas.append(1)
             return route.fulfill(json=andamento)
@@ -82,6 +86,10 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     p.uncheck('#bulk-channels [value="whatsapp"]')
     p.check('#target_specific')
     p.click('#open-user-selection-modal-btn')
+    assert p.evaluate("document.activeElement.id") == 'bulk-notify-search-input'
+    p.keyboard.press('Escape')
+    assert p.is_checked('#target_specific')
+    p.click('#open-user-selection-modal-btn')
     p.click('#bulk-notify-select-all')
     p.fill('#bulk-notify-search-input', 'ana')
     p.click('#bulk-notify-deselect-all')
@@ -97,6 +105,11 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
         p.click('#send-bulk-notification-btn')
         p.wait_for_selector('#bulk-dialog:not(.hidden)')
         assert not p.locator('#bulk-dialog img').count()
+        assert p.inner_text('#bulk-dialog b') == 'Aviso'
+        assert p.locator('#bulk-dialog .modal-content').evaluate('e => e.scrollWidth <= e.clientWidth')
+        if os.getenv('BULK_CAPTURES') and not tentativa:
+            p.locator('#bulk-dialog .modal-content').screenshot(
+                path=Path(os.environ['BULK_CAPTURES']) / 'previa-360.png')
         p.click('#bulk-dialog button.bg-blue-600')
         if not tentativa:
             p.wait_for_selector('#send-bulk-notification-btn:enabled')
@@ -118,5 +131,11 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     antes = len(consultas)
     p.clock.fast_forward(61000)
     assert len(consultas) == antes
+    andamento.update(status='running', current=1)
+    p.click('#bulk-results button')
+    p.click('#bulk-dialog button.bg-rose-600')
+    assert andamento['status'] == 'running'
+    p.click('#bulk-dialog button.bg-rose-600')
+    p.wait_for_selector('#bulk-results .xp-badge:text("Cancelada")')
     assert not erros
     p.close()
