@@ -30,6 +30,7 @@ def upgrade():
             sa.Column('media_user_id', sa.String(64), primary_key=True),
             sa.Column('channel', sa.String(16), primary_key=True),
             sa.Column('status', sa.String(16), nullable=False),
+            sa.Column('planned', sa.Integer(), nullable=False),
             sa.Column('retry_id', sa.String(36)))
     for table, name, keys in [
             *(('bulk_campaigns', 'ix_bulk_campaigns_' + k, [k]) for k in ('parent_id', 'status', 'heartbeat')),

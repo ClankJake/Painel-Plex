@@ -899,5 +899,6 @@ class BulkDelivery(db.Model):
     media_user_id = db.Column(UserId(), primary_key=True)
     channel = db.Column(db.String(16), primary_key=True)
     status = db.Column(db.String(16), nullable=False)
+    planned = db.Column(db.Integer, nullable=False, default=1)
     retry_id = db.Column(db.String(36))
     __table_args__ = (db.Index('ix_bulk_retry', 'task_id', 'status', 'retry_id'),)

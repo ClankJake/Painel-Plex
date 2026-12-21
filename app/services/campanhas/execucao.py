@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import timedelta
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -18,7 +19,7 @@ from ... import extensions as ext
 from ...extensions import db
 from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, Task, agora_utc
 from .entrega import Transporte, Recusada
-from .plano import Plano, Invalida, Alterada, assinatura
+from .plano import Plano, Invalida, Alterada, SEGREDO, assinatura, validar
 
 logger = logging.getLogger(__name__)
 NOME = 'bulk_notification'
@@ -48,13 +49,16 @@ def resumo(tarefa, campanha):
     inicio = tarefa.started_at
     fim = tarefa.completed_at
     antigos = dados_antigos(tarefa)
+    mensagem = antigos.get('message')
+    if not isinstance(mensagem, str) or SEGREDO.search(mensagem):
+        mensagem = ''
     totais = campanha.totals if campanha else {}
     return dict(task_id=tarefa.id, status=campanha.status if campanha else tarefa.status,
                 admin=campanha.admin if campanha else None,
                 audience=campanha.audience if campanha else antigos.get('target_audience'),
                 channels=campanha.channels.split(',') if campanha and campanha.channels else [],
                 parent_id=campanha.parent_id if campanha else None,
-                message=antigos.get('message') if isinstance(antigos.get('message'), str) else '',
+                message=mensagem,
                 created=tarefa.created_at.isoformat() + 'Z' if tarefa.created_at else None,
                 started=inicio.isoformat() + 'Z' if inicio else None, ended=fim.isoformat() + 'Z' if fim else None,
                 duration=round(max(0, ((fim or agora_utc()) - inicio).total_seconds()), 2) if inicio else None,
@@ -190,15 +194,18 @@ def finalizar(tid, dono, estado, totais, vencida=None):
     if estado in ('interrupted', 'cancelled', 'failed') and totais:
         # A leitura única do diário também cobre quedas entre canais da mesma pessoa.
         grupos = defaultdict(list)
+        previstos = {}
         for canal in totais['channels'].values():
             canal.update(accepted=0, failed=0, unknown=0)
         registros = Entrega.query.filter_by(task_id=tid)
-        for uid, canal, resultado in registros.with_entities(Entrega.media_user_id, Entrega.channel, Entrega.status):
+        for uid, canal, resultado, quantidade in registros.with_entities(
+                Entrega.media_user_id, Entrega.channel, Entrega.status, Entrega.planned).yield_per(500):
+            previstos[uid] = quantidade
             totais['channels'][canal][resultado] += 1
             grupos[uid].append(resultado)
         totais.update(processed=len(grupos), accepted=0, partial=0, failed=0, unknown=0)
-        for resultados in grupos.values():
-            totais[classificar(resultados)] += 1
+        for uid, resultados in grupos.items():
+            totais[classificar(resultados, previstos[uid])] += 1
     campanha.status, campanha.totals = estado, totais
     campanha.cancel_requested = False
     flag_modified(campanha, 'totals')
@@ -234,11 +241,11 @@ class Parar(Exception):
     pass
 
 
-def classificar(resultados):
+def classificar(resultados, previstos):
     if 'unknown' in resultados:
         return 'unknown'
     if 'accepted' in resultados:
-        return 'accepted' if set(resultados) == {'accepted'} else 'partial'
+        return 'accepted' if resultados.count('accepted') == previstos else 'partial'
     return 'failed'
 
 
@@ -253,35 +260,66 @@ def executar(tid, dono, plano):
     db.session.commit()
     emitir(tid, 'start', 'running', totais)
 
+    def verificar():
+        if not controle.update(dict(heartbeat=agora_utc()), synchronize_session=False):
+            db.session.rollback()
+            raise Parar()
+        db.session.commit()
+
     def pausa(segundos):
-        while segundos > 0:
-            fatia = min(1, segundos)
-            ext.notifier_manager._sleep(fatia)
-            segundos -= fatia
-            if fatia == 1:
-                if not controle.update(dict(heartbeat=agora_utc()), synchronize_session=False):
-                    db.session.rollback()
-                    raise Parar()
-                db.session.commit()
+        # Revalidar inclusive entre partes do Telegram e aparelhos de Push.
+        while segundos > 1:
+            ext.notifier_manager._sleep(1)
+            verificar()
+            segundos -= 1
+        if segundos:
+            ext.notifier_manager._sleep(segundos)
+        verificar()
+
+    def registrar(anterior, proxima=None):
+        # Quando não há intervalo, confirmar a resposta anterior e reservar a
+        # próxima chamada no mesmo commit. Nunca esperar na rede com a BD aberta.
+        alteradas = controle.update(dict(heartbeat=agora_utc(), totals=totais), synchronize_session=False)
+        if not alteradas:
+            db.session.rollback()
+            if not Campanha.query.filter_by(task_id=tid, status='running', owner=dono).update(
+                    dict(heartbeat=agora_utc()), synchronize_session=False):
+                db.session.rollback()
+                raise Parar()
+        if anterior:
+            uid, canal, resultado = anterior
+            Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal).update(
+                dict(status=resultado), synchronize_session=False)
+        if proxima and alteradas:
+            uid, canal = proxima
+            db.session.add(Entrega(task_id=tid, media_user_id=uid, channel=canal,
+                                   planned=len(plano.destinos[uid]), status='unknown'))
+        db.session.commit()
+        if not alteradas:
+            raise Parar()
 
     transporte = Transporte(plano, tid, pausa)
     ultimo = time.monotonic()
     try:
-        intervalo = max(0, float(plano.config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
+        try:
+            intervalo = max(0, float(plano.config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
+            if not math.isfinite(intervalo):
+                intervalo = .2
+        except (TypeError, ValueError):
+            intervalo = .2
+        anterior = None
         for indice, (uid, canais) in enumerate(plano.destinos.items()):
-            if indice:
-                pausa(intervalo)
+            if indice and intervalo:
+                if intervalo > 1:
+                    pausa(intervalo)
+                else:
+                    ext.notifier_manager._sleep(intervalo)
+            elif indice and indice % 20 == 0:
+                ext.notifier_manager._sleep(0)
             valores = plano.valores(uid, link=transporte.links.get(uid))
             resultados = []
             for canal in canais:
-                # Um commit antes da chamada. Se o processo morrer, até a chamada
-                # em voo estará nos totais e ficará fora de qualquer reenvio.
-                por_canal = totais['channels'][canal]
-                if not controle.update(dict(heartbeat=agora_utc()), synchronize_session=False):
-                    db.session.rollback()
-                    raise Parar()
-                db.session.add(Entrega(task_id=tid, media_user_id=uid, channel=canal, status='unknown'))
-                db.session.commit()
+                registrar(anterior, (uid, canal))
                 try:
                     transporte.enviar(uid, canal, valores)
                     resultado = 'accepted'
@@ -291,22 +329,20 @@ def executar(tid, dono, plano):
                     raise
                 except Exception:
                     resultado = 'unknown'
+                anterior = (uid, canal, resultado)
                 resultados.append(resultado)
-                por_canal[resultado] += 1
-                if len(resultados) == len(canais):
-                    totais['processed'] += 1
-                    totais[classificar(resultados)] += 1
-                # A posse é verificada também na resposta, antes de substituir a incerteza.
-                if not Campanha.query.filter_by(task_id=tid, status='running', owner=dono).update(
-                        dict(heartbeat=agora_utc(), totals=totais), synchronize_session=False):
-                    db.session.rollback()
-                    return
-                Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal).update(
-                    dict(status=resultado), synchronize_session=False)
-                db.session.commit()
-            if time.monotonic() - ultimo >= .75:
+                totais['channels'][canal][resultado] += 1
+            totais['processed'] += 1
+            totais[classificar(resultados, len(canais))] += 1
+            publicar = time.monotonic() - ultimo >= .75
+            if intervalo or publicar:
+                registrar(anterior)
+                anterior = None
+            if publicar:
                 emitir(tid, 'progress', 'running', totais)
                 ultimo = time.monotonic()
+        if anterior:
+            registrar(anterior)
         aceitas = sum(c['accepted'] for c in totais['channels'].values())
         estado = 'completed' if totais['accepted'] == len(plano.destinos) and aceitas else (
             'partial' if aceitas else 'failed')
@@ -324,6 +360,8 @@ def consumir(tid, plano=None):
     try:
         tarefa, campanha = buscar(tid)
         dados = dados_antigos(tarefa)
+        if plano and validar(dados) != validar(plano.dados):
+            raise Alterada()
         if not plano:
             reserva = falhas_de(campanha.parent_id, tid) if campanha.parent_id else None
             plano = Plano(dados, reserva, atualizar=True)

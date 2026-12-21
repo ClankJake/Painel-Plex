@@ -146,7 +146,7 @@ def test_parcial_e_reenvio(lote, monkeypatch):
     lote.config(WHATSAPP_ENABLED=True, WHATSAPP_API_URL='https://wa.test', WHATSAPP_PROVIDER='waha')
     lote.db.query(UserProfile).update(dict(phone_number='5511999999999'))
     lote.db.commit()
-    post = Mock(side_effect=[Mock(status_code=400), Mock(status_code=201, json=lambda: {})])
+    post = Mock(side_effect=[Mock(status_code=400), Mock(status_code=201, json=lambda: {'id': 'wa-1'})])
     monkeypatch.setattr(requests.Session, 'post', post)
     original = enviar(lote, dict(DADOS, channels=['telegram', 'whatsapp']))
     assert original['status'] == 'partial' and original['totals']['partial'] == 1
@@ -237,7 +237,7 @@ def test_carga_simulada(lote, monkeypatch, n):
 
 
 def test_telegram_apenas_por_id(lote, monkeypatch):
-    monkeypatch.setattr(ext.data_manager, 'get_all_user_profiles',
+    monkeypatch.setattr(ext.data_manager, 'perfis_para_campanha',
                         lambda: [dict(media_user_id=2, telegram_id='987')])
     assert enviar(lote)['status'] == 'completed'
     assert lote.bot.send_message.call_args.kwargs['chat_id'] == '987'
@@ -256,3 +256,117 @@ def test_upgrade_preserva_campanhas_antigas(tmp_path):
         assert conn.execute("SELECT status,progress_current FROM tasks WHERE id='antiga'").fetchone() == ('completed', 3)
         assert conn.execute('SELECT count(*) FROM bulk_deliveries').fetchone() == (0,)
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
+
+
+def test_corrida_entre_inicio_imediato_e_agendador(app, lote, monkeypatch):
+    trabalhos = []
+    monkeypatch.setattr(ext.socketio, 'start_background_task', trabalhos.append)
+    pedido = confirmar(lote)
+    tid = lote.client.post(API, json=pedido).json['task_id']
+    fila.processar_fila()
+    assert len(trabalhos) == 2
+    with ThreadPoolExecutor(2) as pool:
+        resultados = [pool.submit(f) for f in trabalhos]
+        for resultado in resultados:
+            resultado.result()
+    lote.bot.send_message.assert_called_once()
+    assert fila.buscar(tid)[1].status == 'completed'
+    assert BulkDelivery.query.count() == 1
+
+
+def test_chave_simultanea_em_duas_conexoes(app, lote, monkeypatch):
+    pedido = confirmar(lote)
+    barreira = threading.Barrier(2)
+    iniciar = Mock()
+    monkeypatch.setattr(fila, 'disparar', iniciar)
+
+    def criar(_):
+        with app.test_request_context('/'):
+            barreira.wait()
+            return fila.criar(pedido, '1', 'simultanea')
+    with ThreadPoolExecutor(2) as pool:
+        resultados = list(pool.map(criar, range(2)))
+    assert len(set(tid for tid, _nova in resultados)) == 1
+    assert sum(nova for _tid, nova in resultados) == 1
+    iniciar.assert_called_once()
+
+
+def test_salas_separadas_e_revogacao(app, lote, monkeypatch):
+    from app import sockets
+    monkeypatch.setattr(sockets, 'background_task_greenlet', True)
+    monkeypatch.setattr(fila, 'disparar', Mock())
+    a, b = [enviar(lote, chave=chave)['task_id'] for chave in ('primeiro', 'segundo-2')]
+    ns = '/dashboard'
+    conexoes = [ext.socketio.test_client(app, namespace=ns, flask_test_client=lote.client) for _ in range(2)]
+    try:
+        for cliente, tid in zip(conexoes, (a, b)):
+            assert cliente.emit('bulk_watch', dict(task_id=tid), namespace=ns, callback=True)
+        fila.emitir(a, 'end', 'completed', {})
+        eventos = conexoes[0].get_received(ns)
+        assert eventos[0]['args'][0]['task_id'] == a
+        assert not conexoes[1].get_received(ns)
+        lote.config(ADMIN_USER_ID='9')
+        fila.emitir(b, 'progress', 'running', {})
+        assert not any(cliente.is_connected(ns) for cliente in conexoes)
+    finally:
+        for cliente in conexoes:
+            if cliente.is_connected(ns):
+                cliente.disconnect(namespace=ns)
+
+
+def test_cancelar_entre_canais_nao_conta_sucesso_integral(lote, monkeypatch):
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test')
+    UserProfile.query.update(dict(discord_user_id='123'))
+    lote.db.commit()
+    def interromper(transporte, uid, canal, valores):
+        fila.cancelar(transporte.tarefa)
+    monkeypatch.setattr(Transporte, 'enviar', interromper)
+    resumo = enviar(lote, dict(DADOS, channels=['telegram', 'discord']))
+    assert resumo['status'] == 'cancelled'
+    assert resumo['totals']['partial'] == 1 and resumo['totals']['accepted'] == 0
+    assert BulkDelivery.query.count() == 1
+
+
+def test_reenvio_na_fila_nao_repete_telegram(lote, monkeypatch):
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test')
+    UserProfile.query.update(dict(discord_user_id='123'))
+    lote.db.commit()
+    post = Mock(side_effect=[Mock(status_code=400), Mock(status_code=204, json=lambda: {})])
+    monkeypatch.setattr(requests.Session, 'post', post)
+    original = enviar(lote, dict(DADOS, channels=['telegram', 'discord']))
+    with monkeypatch.context() as contexto:
+        contexto.setattr(fila, 'disparar', Mock())
+        pedido = confirmar(lote, dict(parent_id=original['task_id']), 'reenviar')
+        tid = lote.client.post(API, json=pedido).json['task_id']
+        assert lote.client.post(API, json=dict(pedido, idempotency_key='reenviar-2')).status_code == 400
+    fila.processar_fila()
+    assert fila.buscar(tid)[1].status == 'completed'
+    assert lote.bot.send_message.call_count == 1 and post.call_count == 2
+
+
+def test_mensagem_dividida_com_falha_na_segunda_parte(lote):
+    lote.bot.send_message.side_effect = [True, False]
+    dados = enviar(lote, dict(DADOS, message='x'*5000))
+    assert dados['totals']['unknown'] == 1 and dados['retry_count'] == 0
+
+
+def test_filtros_e_retencao(lote):
+    dados = enviar(lote)
+    assert lote.client.get(API+'?channel=push').json['items'] == []
+    assert len(lote.client.get(API+'?channel=telegram&from=2000-01-01&to=2099-01-01&q=Olá').json['items']) == 1
+    Task.query.update(dict(completed_at=agora_utc()-timedelta(days=92)))
+    lote.db.commit()
+    fila.processar_fila()
+    historico = lote.client.get(API+'/'+dados['task_id']).json
+    assert historico['totals'] == dados['totals'] and not historico['message']
+    assert BulkDelivery.query.count() == 0
+
+
+def test_publicos_e_webhook_dependente_de_telefone(lote):
+    lote.usuarios[1]['is_disabled'] = True
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://hook.test',
+                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"to":"{phone_number}","body":"{message}"}')
+    assert not Plano(dict(DADOS, channels=['webhook'])).destinos
+    lote.config(WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
+    assert list(Plano(dict(DADOS, target_audience='active', channels=['webhook'])).destinos) == ['2']
+    assert list(Plano(dict(DADOS, target_audience='blocked', channels=['webhook'])).destinos) == [GUID]
