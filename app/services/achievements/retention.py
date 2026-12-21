@@ -44,13 +44,16 @@ def inspect(config, now):
                 eligible=s.scalar(select(func.count()).select_from(eligible(s, config, now).subquery())))
 
 
-def maintain(config, now, size=200):
+def maintain(config, now, size=200, *, users=None):
     if not number(config, 'RETENTION_DAYS', 0, low=0, high=36500):
         return 0
     with transaction() as s:
         if s.scalar(select(Task.id).where(Task.name == 'achievement_review', Task.status.in_(['pending','running']))):
             return 0
-        keys = eligible(s, config, now).limit(size)
+        keys = eligible(s, config, now)
+        if users is not None:
+            keys = keys.where(Play.media_user_id.in_(users))
+        keys = keys.limit(size)
         n = s.execute(update(Play).where(tuple_(Play.media_user_id, Play.event_id).in_(keys))
             .values(archived=True, evidence={'archived':True})
             .execution_options(synchronize_session=False)).rowcount

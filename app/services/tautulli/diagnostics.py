@@ -68,7 +68,7 @@ def diagnose(url, key, plex):
         if rating.isascii() and rating.isdigit() and 0 < len(rating) <= 18:
             keys.append(rating)
         if (not count or not keys or not session_owner(row) or not session_start(row)
-                or not row.get('media_type') or not row.get('row_id') or not row.get('date')
+                or not row.get('media_type') or not row.get('row_id')
                 or not str(row.get('duration')).isdigit()):
             return incomplete
         return available

@@ -18,7 +18,14 @@
             (_('Tempo de resposta excedido'),r.timeouts), (_('Falhas temporárias'),r.temporary),
             (_('Falhas definitivas'),r.permanent), (_('Novas tentativas'),r.retries),
             (_('Processadas'),auto.done), (_('Tentativas recuperadas'),r.get('recovered',0)),
+            ] + ([
+            (_('Sessões ativas normais'),r.active_sessions),
+            (_('Sessões sem conta identificada'),r.unidentified_sessions),
+            (_('Sessões sem início válido'),r.unknown_starts),
+            (_('Eventos aguardando recuperação'),r.recovery_events),
+            ] if r.active_sessions is defined else [
             (_('Sessões incompletas'),r.get('incomplete_sessions',0)), (_('Eventos pendentes'),r.get('pending_events',0)),
+            ]) + [
             (_('Eventos processados'),r.get('events',0)), (_('Duração'),(r.elapsed_ms|format_achievement) ~ ' ms'), (_('Consultas à fonte'),r.queries),
             (_('Eventos recebidos'),r.received), (_('Novos'),r.new), (_('Corrigidos'),r.corrected),
             (_('Invalidados'),r.invalidated), (_('Medalhas concedidas'),r.medals),
@@ -30,6 +37,7 @@
     {% set labels = {
         'invalid_session_start':_('Sessões sem início válido'), 'unidentified_session':_('Sessões sem conta identificada'),
         'invalid_activity_payload':_('Atividade incompleta'), 'invalid_history_payload':_('Histórico inválido'),
+        'invalid_history_time':_('Horário inválido no histórico. O marcador foi preservado.'),
         'history_changed':_('Histórico alterado durante a paginação'), 'incomplete_page':_('Página incompleta'),
         'repeated_page':_('Página repetida'), 'overlapping_pages':_('Páginas sobrepostas'),
         'conflicting_event':_('Reproduções conflitantes'), 'user_mismatch':_('Conta divergente'),

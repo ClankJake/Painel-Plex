@@ -33,7 +33,7 @@
         <div class="flex flex-wrap gap-2 items-center">
             <input type="search" data-search placeholder="{{ _('Pesquisar usuário') }}" aria-label="{{ _('Pesquisar usuário') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
             <select data-state aria-label="{{ _('Estado') }}" class="max-w-full p-2 border border-gray-300 dark:border-gray-600 bg-white rounded-lg dark:bg-gray-900">
-            {% for id,label in [('',_('Todos os estados')),('waiting',_('Aguardando')),('running',_('Sincronizando')),('synced',_('Sincronizado')),('warnings',_('Sincronizado com avisos')),('temporary',_('Falha temporária')),('configuration',_('Falha de configuração')),('unavailable',_('Fonte indisponível')),('disabled',_('Desativado'))] %}
+            {% for id,label in [('',_('Todos os estados')),('waiting',_('Aguardando')),('running',_('Sincronizando')),('synced',_('Sincronizado')),('warnings',_('Sincronizado com avisos')),('temporary',_('Falha temporária')),('permanent',_('Falha definitiva')),('configuration',_('Falha de configuração')),('unavailable',_('Fonte indisponível')),('disabled',_('Desativado'))] %}
                 <option value="{{ id }}">{{ label }}</option>
             {% endfor %}
             </select>

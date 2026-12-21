@@ -21,7 +21,8 @@ from ..media_server.jellyfin.stats_api import JellyfinStatsApi
 from ..media_server.plex.stats_api import PlexStatsApi
 from ..tautulli.api_client import batch_requests
 from ..xp import seasons
-from ..xp.history import HistoryError, digest, event_key, pages, prepare_pages, select_source, valid_snapshot
+from ..xp.history import (Activity, HistoryError, digest, event_key, index_activity, pages,
+                          prepare_pages, select_source, session_start)
 from ..xp.intervals import epoch
 from ..xp.ledger import transaction
 from .definitions import definitions, server_key, windows
@@ -43,6 +44,7 @@ def lookback(config):
 def invalidation(item, source):
     # A ausência numa página nunca equivale a exclusão. Só a própria
     # fonte pode corrigir a identidade previamente observada.
+    start = session_start(item) if source == 'tautulli' else item.get('started') or item.get('date')
     if item.get('removed'):
         reason = 'removed'
     elif any(item.get(k) for k in ('is_extra', 'extra_type', 'extraType', 'is_trailer', 'trailer')):
@@ -52,12 +54,12 @@ def invalidation(item, source):
     elif item.get('estimated'):
         reason = 'estimated'
     elif (item.get('media_type') and item.get('rating_key') is not None
-          and (item.get('started') or item.get('date')) and item.get('duration') is not None):
+          and start and item.get('duration') is not None):
         reason = 'invalid'
     else:
         return None
     return dict(id=event_key(source, item), source=source, invalid=reason,
-                original_start=item.get('started') or item.get('date'))
+                original_start=int(start) if source == 'tautulli' and start else start)
 
 
 def recover_pending(uid, source, first, stage, lookup, provider):
@@ -117,17 +119,14 @@ def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None
     api, source, native, plex = select_source(api, config)
     attempt.provider = source
     attempt.stage = 'activity'
-    snapshot = None
+    by_owner = None
     if source == 'tautulli' and hasattr(type(api), 'xp_activity'):
         # A lista é global e o limite de tempo é único para todo o lote.
-        snapshot = shared.get('activity')
-        if snapshot is None:
+        by_owner = shared.get('activity')
+        if by_owner is None:
             stats['queries'] += 1
-            snapshot = api.xp_activity()
-            if not valid_snapshot(snapshot):
-                raise HistoryError('invalid_activity_payload')
-            shared['activity'] = snapshot
-    after, activity = prepare_pages(api, uid, source, epoch(since), snapshot=snapshot)
+            shared['activity'] = by_owner = index_activity(api.xp_activity())
+    after, activity = prepare_pages(api, uid, source, epoch(since), by_owner=by_owner)
 
     attempt.activity = activity
 
@@ -213,7 +212,7 @@ def fetch(api, uid, since, now, config, stage, stats, shared, pending_since=None
             if row['stop'] <= lower:
                 row['existing_only'] = True
             if row['stop'] > upper:
-                activity.observe(dict(started=row['start'], user_id=uid, id=row['id']))
+                activity.observe(dict(started=row['start'], user_id=uid, id=row['id']), recovering=True)
                 continue
             previous = current_page.setdefault(row['id'], row)
             if previous.get('invalid'):
@@ -508,9 +507,9 @@ def run_batch(api, config, users=()):
             with batch_requests():
                 _process_profiles(api, config, users, report, retry, resume, now, recovery)
             report.offline = recovery.blocked and not report.counts['changed'] and not report.counts['unchanged']
-            if not report.failures and not report.postponed and not report.counts['pending_events']:
+            if report.retention_users and not recovery.blocked and not report.retention_blocked:
                 attempt.stage = 'retention'
-                report.counts['archived'] = retention.maintain(config, now)
+                report.counts['archived'] = retention.maintain(config, now, users=report.retention_users)
     except Exception as exc:
         report.fatal = True
         reason = classify(exc, attempt.stage, None)
@@ -566,6 +565,7 @@ def _process_profiles(api, config, users, report, retry, resume, now, recovery):
     server = config.get('MEDIA_SERVER_TYPE', 'plex').lower()
     queue = []
     shared = {}
+    idle = set()
 
     def process(uid, name, local, previous=None):
         if recovery.blocked and not local:
@@ -579,6 +579,9 @@ def _process_profiles(api, config, users, report, retry, resume, now, recovery):
         except Exception as exc:
             category, repeat = recovery.decide(exc, attempt, report.causes)
             if repeat:
+                # Uma sessão sem conta continua relevante mesmo que a segunda
+                # leitura não a traga mais.
+                report.pending(attempt)
                 if attempt.stage == 'activity':
                     # Uma única renovação global antes de consultar as demais contas.
                     shared.pop('activity', None)
@@ -590,6 +593,12 @@ def _process_profiles(api, config, users, report, retry, resume, now, recovery):
         else:
             if not local:
                 recovery.streak = 0
+                if result is not None and attempt.activity:
+                    report.remote_success = True
+                    if not attempt.activity.pending:
+                        report.retention_users.add(uid)
+            elif result is not None:
+                idle.add(uid)
             counts['excluded' if result is None else 'changed' if result else 'unchanged'] += 1
             if previous and result is not None:
                 counts['recovered'] += 1
@@ -612,9 +621,52 @@ def _process_profiles(api, config, users, report, retry, resume, now, recovery):
                     and now-reviewed < DAY and (not latest or latest < epoch(now-2*DAY))):
                 # Uma virada de dia ainda exige atualizar a projeção local.
                 if seasons.local(checked).date() == seasons.local(now).date():
+                    idle.add(uid)
                     counts['inactive'] += 1
                     continue
                 local = True
         process(uid, name, local)
     for item in queue:
         process(*item)
+
+    # Contas em frequência reduzida podem ter sessões no snapshot atual.
+    if not idle or recovery.blocked:
+        return
+    by_owner = shared.get('activity', {})
+    if not report.remote_success:
+        if (report.failures or report.postponed or
+                not number(config, 'RETENTION_DAYS', 0, low=0, high=36500)):
+            return
+        # Sem histórico a consultar, ainda é possível compactar o próximo
+        # bloco de 200 registros se a atividade global puder ser conferida.
+        by_owner = _idle_activity(api, config, report, recovery)
+        if by_owner is None:
+            return
+    for uid in (idle | {None}).intersection(by_owner):
+        activity = Activity()
+        for item in by_owner[uid]:
+            activity.observe(item, anonymous=uid is None)
+        report.pending(Attempt(report.job, uid or '', activity=activity))
+    report.retention_users.update(idle.difference(by_owner))
+
+
+def _idle_activity(api, config, report, recovery):
+    for number in (1, 2):
+        attempt = Attempt(report.job, '', number, stage='activity', provider='tautulli')
+        try:
+            provider, source, _, _ = select_source(api, config)
+            if source != 'tautulli' or not hasattr(type(provider), 'xp_activity'):
+                return {}
+            report.counts['queries'] += 1
+            grouped = index_activity(provider.xp_activity())
+        except Exception as exc:
+            _, repeat = recovery.decide(exc, attempt, report.causes)
+            if not repeat:
+                return None
+            report.counts['retries'] += 1
+            reason = repeat[0]
+        else:
+            if number == 2:
+                report.counts['recovered'] += 1
+                attempt.record(reason, result='recovered')
+            return grouped

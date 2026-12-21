@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from flask_babel import gettext as _
 
 from . import UNIT
-from .history import Activity, event_key, pages
+from .history import Activity, event_key, history_start, pages
 from .rules import score
 from .seasons import local, months
 
@@ -23,7 +23,7 @@ def sync(api, manager, uid, username, c):
     activity = Activity()
     for batch in pages(api, uid, after, 'tautulli', activity):
         for item in batch:
-            ts = float(item['date'])
+            ts = history_start(item)
             key = event_key('adapter', item)
             if ts <= cutoff or ts < start or key in ids:
                 continue

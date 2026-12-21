@@ -228,7 +228,7 @@ def _sync(api, uid, username, config, now, report):
         apply(session, profile, state, source, cursor, config, now, manifests, report)
         report.counts['units'] = profile.lifetime_xp * UNIT + state.lifetime_remainder - before
         report.finish(session)
-        closing.confirm(session, uid, checks, activity.earliest, incomplete=bool(activity.incomplete))
+        closing.confirm(session, uid, checks, activity.earliest, unknown_start=bool(activity.unknown_start))
         if state.synced_at == now:
             if activity.incomplete:
                 profile.xp_last_sync_at = checkpoint

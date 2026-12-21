@@ -239,3 +239,74 @@ def test_sessao_sem_inicio_aguarda_e_nao_duplica_xp(setup, monkeypatch):
     closing.process(MANUAL, lambda uid, name: sync(setup, [play(), play(2, 180)], MANUAL, uid))
     assert XPResult.query.one().units == 4*UNIT
     assert profile().lifetime_xp == 4 and XPEvent.query.count() == 2
+
+
+class ActivityHistory(History):
+    def __init__(self, sessions, rows=()):
+        super().__init__(rows)
+        self.sessions = sessions
+
+    def xp_activity(self):
+        return {'sessions': self.sessions}
+
+
+@pytest.mark.parametrize('owner', [2, None, 'temp'])
+@pytest.mark.parametrize('offset,blocked', [(-1, True), (0, False), (900, False), (None, True)])
+def test_fechamento_usa_inicio_e_preserva_marcador_sem_identificacao(setup, monkeypatch, owner, offset, blocked):
+    config = dict(MANUAL, XP_NOTIFY_END_INTERNAL=True, XP_NOTIFY_RANK_INTERNAL=True)
+    sync(setup, [play()], config)
+    sid = seasons.current().id
+    seasons.reset(config, True, sid)
+    clock(monkeypatch, NOW + timedelta(minutes=20))
+    session = dict(started='0', date=TS+offset if offset is not None else None)
+    if owner is not None:
+        session['user_id'] = owner
+    api = ActivityHistory([session], [play()])
+
+    def run():
+        closing.process(config, lambda uid, name: sync(setup, api, config, uid))
+
+    run()
+    assert XPClosingSync.query.count() == int(blocked)
+    assert XPResult.query.count() == int(not blocked)
+    if owner != 2 or offset is None:
+        assert profile().xp_last_sync_at == min(TS, TS+(offset or 0))
+    if blocked:
+        assert XPClosingSync.query.one().failure == 'active'
+        assert not closing.finalize(sid, config)
+    api.sessions = [dict(user_id=3, started=TS-1)]
+    clock(monkeypatch, NOW + timedelta(minutes=36))
+    run()
+    run()
+    assert not closing.finalize(sid, config)
+    assert XPResult.query.one().units == UNIT and profile().lifetime_xp == 1
+    assert Task.query.filter_by(name='xp_notice').count() == 2
+    assert not XPClosingSync.query.count()
+
+
+def test_fechamento_separa_temporadas_e_considera_todas_as_sessoes(setup, monkeypatch):
+    sync(setup, [play()], MANUAL)
+    current = seasons.current()
+    sid = current.id
+    old = XPSeason(name='Anterior', status='closing', start_date=current.start_date-timedelta(days=30),
+                   end_date=current.start_date, final_sync_at=current.start_date)
+    db.session.add(old)
+    db.session.flush()
+    previous = old.id
+    db.session.add(XPClosingSync(season_id=previous, media_user_id='2', next_attempt=old.end_date))
+    db.session.commit()
+    seasons.reset(MANUAL, True, sid)
+    clock(monkeypatch, NOW + timedelta(minutes=20))
+    api = ActivityHistory([dict(user_id=2, started=TS+60), dict(started=TS-60), dict(started=True)])
+    sync(setup, api, MANUAL)
+    assert XPClosingSync.query.count() == 2
+    api.sessions.pop()
+    sync(setup, api, MANUAL)
+    assert XPClosingSync.query.one().season_id == sid
+    assert closing.finalize(previous, MANUAL) and not closing.finalize(sid, MANUAL)
+    api.sessions = [dict(user_id=2, started=TS+60)]
+    api.rows = [play(), play(2, 120, TS-120)]
+    sync(setup, api, MANUAL)
+    assert closing.finalize(sid, MANUAL) and not closing.finalize(previous, MANUAL)
+    assert XPResult.query.one().units == 3*UNIT and profile().lifetime_xp == 3
+    assert XPSeason.query.filter_by(status='closed').count() == 2

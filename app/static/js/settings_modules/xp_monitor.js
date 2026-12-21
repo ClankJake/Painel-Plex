@@ -4,7 +4,7 @@ import {node, metric, badge, progress} from '../xp_ui.js';
 
 const statesUI = {
     synced:['green','check'], warnings:['amber','alert'], running:['indigo','sync'],
-    disabled:['gray','off'], temporary:['amber','clock'], configuration:['red','alert'],
+    disabled:['gray','off'], temporary:['amber','clock'], permanent:['red','alert'], configuration:['red','alert'],
     unavailable:['red','alert'], waiting:['gray','clock']
 };
 

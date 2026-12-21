@@ -2333,3 +2333,15 @@ msgstr "The Tautulli URL or API key is missing."
 
 msgid "Falha de comunicação com o servidor Tautulli."
 msgstr "Failed to communicate with the Tautulli server."
+
+msgid "Horário inválido no histórico. O marcador foi preservado."
+msgstr "Invalid time in history. The checkpoint was preserved."
+
+msgid "Falha definitiva"
+msgstr "Permanent failure"
+
+msgid "Sessões ativas normais"
+msgstr "Normal active sessions"
+
+msgid "Eventos aguardando recuperação"
+msgstr "Events awaiting recovery"

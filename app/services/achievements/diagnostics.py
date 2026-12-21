@@ -158,13 +158,22 @@ class Batch:
             'found', 'changed', 'unchanged', 'inactive', 'excluded', 'deferred', 'timeouts',
             'temporary', 'permanent', 'retries', 'recovered', 'queries', 'received', 'new',
             'corrected', 'invalidated', 'medals', 'units', 'archived', 'events', 'pending_events',
-            'incomplete_sessions'), 0))
+            'incomplete_sessions', 'active_sessions', 'unidentified_sessions',
+            'unknown_starts', 'recovery_events'), 0))
         self.causes = Counter()
         self.failures = []
         self.postponed = []
         self.observed = set()
+        # A lista de contas só existe em memória durante este lote.
+        self.retention_users = set()
+        self.remote_success = False
         self.offline = self.fatal = False
         self.start = time.monotonic()
+
+    @property
+    def retention_blocked(self):
+        return bool(self.counts['unidentified_sessions'] or self.causes['database_error']
+                    or self.causes['database_busy'])
 
     def failure(self, uid, category):
         self.counts[category] += 1
@@ -179,9 +188,14 @@ class Batch:
         new = activity.pending - self.observed
         self.observed.update(new)
         self.counts['pending_events'] += len(new)
+        # pending_events inclui as sessões em curso por compatibilidade.
         self.counts['incomplete_sessions'] += len(new & activity.incomplete)
+        self.counts['active_sessions'] += len(new - activity.incomplete - activity.recovering)
+        self.counts['unidentified_sessions'] += len(new & activity.unidentified)
+        self.counts['unknown_starts'] += len(new & activity.unknown_start)
+        self.counts['recovery_events'] += len(new & activity.recovering)
         for reason, keys in [('unidentified_session', activity.unidentified),
-                             ('invalid_session_start', activity.incomplete - activity.unidentified)]:
+                             ('invalid_session_start', activity.unknown_start - activity.unidentified)]:
             if affected := len(new & keys):
                 self.causes[reason] += affected
                 ref = '' if reason == 'unidentified_session' else attempt.uid
@@ -193,7 +207,7 @@ class Batch:
         counts['elapsed_ms'] = round((time.monotonic()-self.start)*1000)
         counts['failed'] = len(self.failures)
         counts['processed'] = counts['changed'] + counts['unchanged']
-        pending = bool(self.failures or self.postponed or counts['pending_events'])
+        pending = bool(self.failures or self.postponed or counts['incomplete_sessions'] or counts['recovery_events'])
         if self.fatal:
             outcome = 'partial' if counts['processed'] else 'failed'
         elif retry_at > time.time():
@@ -206,10 +220,14 @@ class Batch:
             outcome = 'pending' if pending else 'completed'
         log.info('Processamento de conquistas finalizado job=%s result=%s found=%d processed=%d '
                  'inactive=%d excluded=%d deferred=%d temporary=%d timeouts=%d permanent=%d '
-                 'retries=%d recovered=%d pending_events=%d events=%d medals=%d xp=%s elapsed_ms=%d reasons=%s',
+                 'retries=%d recovered=%d pending_events=%d active_sessions=%d incomplete_sessions=%d '
+                 'unidentified_sessions=%d unknown_starts=%d recovery_events=%d archived=%d '
+                 'events=%d medals=%d xp=%s elapsed_ms=%d reasons=%s',
                  self.job, outcome, counts['found'], counts['processed'], counts['inactive'],
                  counts['excluded'], counts['deferred'], counts['temporary'], counts['timeouts'],
                  counts['permanent'], counts['retries'], counts['recovered'], counts['pending_events'],
-                 counts['events'], counts['medals'], counts['units']/UNIT, counts['elapsed_ms'], dict(self.causes))
+                 counts['active_sessions'], counts['incomplete_sessions'], counts['unidentified_sessions'],
+                 counts['unknown_starts'], counts['recovery_events'], counts['archived'], counts['events'],
+                 counts['medals'], counts['units']/UNIT, counts['elapsed_ms'], dict(self.causes))
         return dict(counts, failures=self.failures, postponed=self.postponed, offline=self.offline,
                     pending=pending, reasons=self.causes, outcome=outcome, retry_at=retry_at)
