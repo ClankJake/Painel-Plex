@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.cookiejar import DefaultCookiePolicy
 import math
+import time
+from uuid import NAMESPACE_URL, uuid5
 
 import requests
 from telebot.apihelper import ApiTelegramException
@@ -42,6 +44,8 @@ class Transporte:
         self.http.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
         self.gestor = ext.notifier_manager
         self.links = {}
+        self.limites = {}
+        self.canal = None
         base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
         if _url(base):
             ids = [uid for uid in plano.destinos if LINKS & plano.usados(uid)
@@ -49,6 +53,16 @@ class Transporte:
             if ids:
                 tokens = ext.data_manager.tokens_para_campanha(ids, self.config)
                 self.links = {uid: f'{base}/pay/{token}' for uid, token in tokens.items()}
+
+    def _limite(self, valor, tentativa):
+        atraso = espera(valor, tentativa)
+        if tentativa < 2 and atraso <= 30:
+            self.pausa(atraso)
+            return True
+        # Não furar o Retry-After com a próxima pessoa. Não bloquear os
+        # outros canais por uma janela longa solicitada por um provedor.
+        self.limites[self.canal] = time.monotonic() + atraso
+        return False
 
     def post(self, url, **kwargs):
         """Também usado como sessão de web_push, sem os retries de leitura do urllib3."""
@@ -67,9 +81,7 @@ class Transporte:
             if 200 <= codigo < 300:
                 return resposta
             if codigo == 429:
-                atraso = espera(resposta.headers.get('Retry-After'), i)
-                if i < 2 and atraso <= 30:
-                    self.pausa(atraso)
+                if self._limite(resposta.headers.get('Retry-After'), i):
                     continue
             if codigo >= 500 or codigo == 408:
                 raise Incerta()
@@ -94,9 +106,7 @@ class Transporte:
                     break
                 except ApiTelegramException as e:
                     if e.error_code == 429:
-                        atraso = espera((e.result_json or {}).get('parameters', {}).get('retry_after'), i)
-                        if i < 2 and atraso <= 30:
-                            self.pausa(atraso)
+                        if self._limite((e.result_json or {}).get('parameters', {}).get('retry_after'), i):
                             continue
                     # A primeira parte já aceita não pode ser repetida.
                     if indice or e.error_code >= 500:
@@ -123,6 +133,12 @@ class Transporte:
             raise Incerta() if incerta else Recusada()
 
     def enviar(self, uid, canal, valores):
+        self.canal = canal
+        restante = self.limites.get(canal, 0) - time.monotonic()
+        if restante > 30:
+            raise Recusada()
+        if restante > 0:
+            self.pausa(restante)
         corpo = self.plano.render(canal, valores)
         contato = self.plano.contatos(uid)[canal]
         if not corpo:
@@ -133,12 +149,14 @@ class Transporte:
             return self._push(uid, corpo)
         if canal == 'whatsapp':
             url, headers, corpo = self.gestor._build_whatsapp_request(self.config, contato, corpo)
+            if self.config.get('WHATSAPP_PROVIDER') == 'gowa' and self.config.get('WHATSAPP_INSTANCE'):
+                headers['X-Device-Id'] = self.config['WHATSAPP_INSTANCE']
         elif canal == 'discord':
             url, headers = self.config['DISCORD_WEBHOOK_URL'], {}
         else:
             url = self.config['WEBHOOK_URL']
             headers = self.gestor._webhook_headers(self.config)
-            headers['Idempotency-Key'] = f'{self.tarefa}-{uid}'
+            headers['Idempotency-Key'] = str(uuid5(NAMESPACE_URL, f'{self.tarefa}/{uid}'))
         resposta = self.post(url, json=corpo, headers=headers, timeout=HTTP_TIMEOUT)
         if canal == 'whatsapp':
             provedor = (self.config.get('WHATSAPP_PROVIDER') or 'evolution').lower()

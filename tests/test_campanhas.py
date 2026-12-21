@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import json
+from itertools import count
 import threading
 import time
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from app.services.campanhas.entrega import Transporte, Recusada, Incerta
 from app.services.campanhas.plano import Plano
 from tests.test_users_api_authorization import _autenticar
 
+CLIENTES = count(1)
 API = '/api/system/bulk-notify'
 GUID = '0c80f9ca-1c75-4d15-8995-7621158429ca'
 DADOS = dict(message='Olá {name}', target_audience='all', channels=['telegram'])
@@ -29,6 +31,8 @@ def lote(client, config_file, db_session, monkeypatch):
     config_file(IS_CONFIGURED=True, ADMIN_USER_ID='1', ADMIN_USER='admin', TELEGRAM_ENABLED=True,
                 TELEGRAM_BOT_TOKEN='123:teste', BULK_SEND_INTERVAL_SECONDS=0,
                 DISCORD_ENABLED=False, WEBHOOK_ENABLED=False, WHATSAPP_ENABLED=False, PUSH_ENABLED=False)
+    # Cada cenário tem um cliente independente, como nas telas de configurações.
+    client.environ_base['REMOTE_ADDR'] = f'2001:db8:504::{next(CLIENTES):x}'
     _autenticar(client, 1, 'admin')
     usuarios = [dict(id=2, username='Ana'), dict(id=GUID, username='Bia')]
     db_session.add(UserProfile(media_user_id=2, username='Ana', telegram_user='222', screen_limit=2))
@@ -356,7 +360,7 @@ def test_filtros_e_retencao(lote):
     assert len(lote.client.get(API+'?channel=telegram&from=2000-01-01&to=2099-01-01&q=Olá').json['items']) == 1
     Task.query.update(dict(completed_at=agora_utc()-timedelta(days=92)))
     lote.db.commit()
-    fila.processar_fila()
+    fila.limpar_historico()
     historico = lote.client.get(API+'/'+dados['task_id']).json
     assert historico['totals'] == dados['totals'] and not historico['message']
     assert BulkDelivery.query.count() == 0
@@ -370,3 +374,64 @@ def test_publicos_e_webhook_dependente_de_telefone(lote):
     lote.config(WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
     assert list(Plano(dict(DADOS, target_audience='active', channels=['webhook'])).destinos) == ['2']
     assert list(Plano(dict(DADOS, target_audience='blocked', channels=['webhook'])).destinos) == [GUID]
+
+
+def test_rotacao_em_lote_e_privacidade(lote):
+    vencido = agora_utc()-timedelta(days=1)
+    UserProfile.query.update(dict(payment_token='antigo', payment_token_expires_at=vencido))
+    lote.db.add(UserProfile(media_user_id=GUID, username='Bia', payment_token='atual',
+                            payment_token_expires_at=agora_utc()+timedelta(days=5)))
+    lote.db.commit()
+    tokens = ext.data_manager.tokens_para_campanha(['2', GUID], {})
+    assert tokens['2'] != 'antigo' and tokens[GUID] == 'atual'
+    assert tokens == ext.data_manager.tokens_para_campanha(['2', GUID], {})
+    assert 'payment_token' not in next(iter(ext.data_manager.perfis_para_campanha()))
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://teste.invalid',
+                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"token":"segredo","text":"{message}"}')
+    previa = lote.client.post(API+'/preview', json=dict(DADOS, channels=['webhook']))
+    assert previa.status_code == 200 and b'segredo' not in previa.data
+    assert lote.client.post(API+'/preview', json=dict(DADOS, message='https://site.test/pay/privado')).status_code == 400
+
+
+def test_cancelamento_pendente_exige_confirmacao(lote, monkeypatch):
+    monkeypatch.setattr(fila, 'disparar', Mock())
+    tid = enviar(lote)['task_id']
+    url = API+'/'+tid+'/cancel'
+    assert lote.client.post(url, json={}).status_code == 400
+    assert lote.client.post(url, json={'confirm': True}).status_code == 200
+    assert not fila.adquirir(tid)
+    assert lote.client.get(API+'/'+tid).json['status'] == 'cancelled'
+
+
+def test_sem_contatos_nao_cria_tarefa(lote):
+    dados = dict(DADOS, target_audience='specific', user_ids=[GUID])
+    assert lote.client.post(API, json=confirmar(lote, dados)).status_code == 400
+    assert not Task.query.count()
+
+
+def test_meio_indisponivel_depois_da_previa(lote):
+    pedido = confirmar(lote)
+    lote.config(TELEGRAM_ENABLED=False)
+    assert lote.client.post(API, json=pedido).status_code == 400
+    assert not Task.query.count()
+
+
+def test_whatsapp_sem_confirmacao_nao_pode_ser_reenviado(lote, monkeypatch):
+    lote.config(WHATSAPP_ENABLED=True, WHATSAPP_API_URL='https://wa.test', WHATSAPP_PROVIDER='waha')
+    UserProfile.query.update(dict(phone_number='5511999999999'))
+    lote.db.commit()
+    monkeypatch.setattr(requests.Session, 'post', Mock(return_value=Mock(status_code=200, json=lambda: {})))
+    resumo = enviar(lote, dict(DADOS, channels=['whatsapp']))
+    assert resumo['totals']['unknown'] == 1 and resumo['retry_count'] == 0
+
+
+def test_polling_de_campanha_longa_nao_esgota_limite_padrao(lote, monkeypatch):
+    monkeypatch.setattr(fila, 'disparar', Mock())
+    tid = enviar(lote)['task_id']
+    assert fila.adquirir(tid)
+    Task.query.update(dict(started_at=agora_utc()-timedelta(minutes=8)))
+    lote.db.commit()
+    for _ in range(55):
+        resposta = lote.client.get(API+'/'+tid)
+        assert resposta.status_code == 200 and resposta.json['status'] == 'running'
+        assert resposta.json['duration'] >= 480
