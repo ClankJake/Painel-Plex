@@ -872,3 +872,32 @@ class XPDelivery(db.Model):
     next_attempt = db.Column(db.DateTime)
     message = db.Column(db.Text)
     __table_args__ = (db.Index('ix_xp_delivery_due', 'status', 'next_attempt'),)
+
+
+class BulkCampaign(db.Model):
+    """Estado detalhado separado do contrato de quatro estados de Task."""
+    __tablename__ = 'bulk_campaigns'
+    task_id = db.Column(db.String(36), db.ForeignKey('tasks.id', ondelete='CASCADE'), primary_key=True)
+    admin = db.Column(db.String(128))
+    parent_id = db.Column(db.String(36), index=True)
+    request_hash = db.Column(db.String(64))
+    audience = db.Column(db.String(16))
+    channels = db.Column(db.String(80))
+    status = db.Column(db.String(16), nullable=False, index=True)
+    heartbeat = db.Column(db.DateTime, index=True)
+    owner = db.Column(db.String(36))
+    cancel_requested = db.Column(db.Boolean, nullable=False, default=False)
+    totals = db.Column(db.JSON, nullable=False, default=dict)
+    retained = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class BulkDelivery(db.Model):
+    """Uma linha por destino e canal. Nunca guarda o contato nem a resposta."""
+    __tablename__ = 'bulk_deliveries'
+    task_id = db.Column(db.String(36), db.ForeignKey('bulk_campaigns.task_id', ondelete='CASCADE'),
+                        primary_key=True)
+    media_user_id = db.Column(UserId(), primary_key=True)
+    channel = db.Column(db.String(16), primary_key=True)
+    status = db.Column(db.String(16), nullable=False)
+    retry_id = db.Column(db.String(36))
+    __table_args__ = (db.Index('ix_bulk_retry', 'task_id', 'status', 'retry_id'),)
