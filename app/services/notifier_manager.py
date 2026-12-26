@@ -376,18 +376,11 @@ class NotifierManager:
         if len(text) <= limit:
             return [text]
 
-        pedacos = []
-        restante = text
-        while len(restante) > limit:
-            corte = restante.rfind('\n', 0, limit)
-            if corte <= limit // 2:  # sem quebra de linha útil: corta no limite
-                corte = limit
-            pedacos.append(restante[:corte].rstrip())
-            restante = restante[corte:].lstrip('\n')
-        if restante:
-            pedacos.append(restante)
-        # Um pedaco vazio (bloco so com espacos) seria recusado pela API.
-        return [p for p in pedacos if p.strip()]
+        from .campanhas.telegram import fragmentos
+        partes = fragmentos(text, limit)
+        if not any(c in text for c in "<&"):
+            return [p.rstrip('\n') for p in partes if p.strip()]
+        return partes
 
     def _telegram_call(self, action, request_id, media_user_id=None, max_retries=3, chat=None):
         """

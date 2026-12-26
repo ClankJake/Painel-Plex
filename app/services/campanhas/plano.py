@@ -16,6 +16,7 @@ from tzlocal import get_localzone
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
+from .telegram import contato
 from .. import audit
 from ..boletim_whatsapp import telefone
 from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
@@ -158,7 +159,7 @@ class Catalogo:
 
     def contatos(self, uid):
         p = self.perfis.get(uid, {})
-        return dict(telegram=p.get('telegram_id') or p.get('telegram_user'),
+        return dict(telegram=contato(p)[0],
                     discord=p.get('discord_user_id'),
                     whatsapp=telefone(p.get('phone_number'), self.config),
                     webhook=p.get('phone_number') if '{phone_number}' in self.modelos['webhook'] else True,
@@ -238,6 +239,7 @@ class Plano(Catalogo):
             usuario = dict(username='ana', email='ana@example.org')
             link = 'https://example.org/renovar'
         valores = ext.notifier_manager._build_placeholders(usuario, p, {})
+        valores['telegram_id'], valores['telegram_user'] = contato(p)
         telas = p.get('screen_limit')
         preco = plano = None
         if telas is not None:

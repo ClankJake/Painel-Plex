@@ -13,6 +13,7 @@ from ... import extensions as ext
 from .. import web_push, boletim_whatsapp
 from ..notifier_manager import HTTP_TIMEOUT, TELEGRAM_MAX_MESSAGE_LEN, _xp_rejected
 from .plano import LINKS, _url
+from .telegram import fragmentos
 
 
 def espera(valor, tentativa):
@@ -92,7 +93,7 @@ class Transporte:
 
     def _telegram(self, chat, texto):
         bot = self.gestor._get_bot(self.config)
-        partes = self.gestor._split_message(texto, TELEGRAM_MAX_MESSAGE_LEN)
+        partes = fragmentos(texto, TELEGRAM_MAX_MESSAGE_LEN)
         if not partes:
             raise Recusada()
         for indice, parte in enumerate(partes):
