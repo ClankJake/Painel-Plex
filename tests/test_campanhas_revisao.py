@@ -418,3 +418,26 @@ def test_webhook_conhecido_compartilhado_nao_aceita_excecao(lote):
     pedido = confirmar(lote, dict(DADOS, channels=['webhook']))
     assert lote.client.post(API, json=pedido).status_code == 400
     requests.Session.post.assert_not_called()
+
+
+@pytest.mark.parametrize('texto', ['/pay/privado', 'https://teste.invalid/s/codigo',
+    'https://hooks.slack.com/services/exemplo', 'https://exemplo.org/?access_token=privado'])
+def test_links_sensiveis_nao_entram_no_historico(lote, texto):
+    from app.models import Task
+    resposta = lote.client.post(API+'/preview', json=dict(DADOS, message=texto))
+    assert resposta.status_code == 400 and texto not in resposta.json['message']
+    assert not Task.query.count()
+
+
+def test_cancelamento_em_espera_conserva_aceites(lote, monkeypatch):
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://exemplo.invalid',
+                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
+    post = Mock(return_value=Mock(status_code=429, headers={'Retry-After':'120'}))
+    monkeypatch.setattr(requests.Session, 'post', post)
+    status = enviar(lote, dict(DADOS, message='Aviso', channels=['telegram','webhook']))
+    url = API+'/'+status['task_id']
+    assert lote.client.post(url+'/cancel', json=dict(confirm=True)).status_code == 200
+    status = lote.client.get(url).json
+    assert status['totals']['partial'] == 1 and status['resume_count'] == 1
+    assert status['totals']['failed'] == 0 and not status['totals'].get('waiting')
+    assert lote.client.get(url+'/deliveries').json['counts'] == {'accepted':1,'cancelled':2}

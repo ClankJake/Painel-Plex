@@ -26,8 +26,9 @@ from ..notifier_manager import _PLACEHOLDER_RE, substitute_placeholders
 CANAIS = ('whatsapp', 'telegram', 'discord', 'webhook', 'push')
 PUBLICOS = ('active', 'blocked', 'all', 'specific')
 SEGREDO = re.compile(
-    r'(?i)\b(?:bearer\s+\S+|(?:token|password|senha|api[_-]?key|secret)\s*[:=]\s*\S+|'
-    r'https?://(?:[^\s/]*@|\S*?/(?:pay|api/webhooks|reset-password|bot\d+)\S*|\S*?[?&](?:key|auth|sig|token)=\S*))')
+    r'(?i)(?:/(?:pay|s|reset-password)/[^\s{}]+|https?://hooks\.slack\.com/services/|'
+    r'\b(?:bearer\s+\S+|(?:token|password|senha|api[_-]?key|secret)\s*[:=]\s*\S+|'
+    r'https?://(?:[^\s/]*@|\S*?/(?:pay|api/webhooks|reset-password|bot\d+)\S*|\S*?[?&](?:key|auth|sig|token|access_token|api_key)=\S*)))')
 
 
 class Alterada(Invalida):
@@ -235,6 +236,7 @@ class Plano(Catalogo):
         contagem = dict.fromkeys(canais, 0)
         incompatibilidade = dict.fromkeys(canais, 0)
         faltas = Counter()
+        impacto = Counter()
         sem_contato = sem_dados = 0
         contatos = {}
         personalizacao = {}
@@ -259,6 +261,7 @@ class Plano(Catalogo):
                 self.destinos.setdefault(uid, []).append(c)
                 contagem[c] += 1
             faltas.update(afetadas)
+            impacto.update(afetadas.union(*(self.bloqueios.get(c, ()) for c in disponiveis)))
             sem_dados += bool(afetadas)
             if uid in self.destinos:
                 contatos[uid] = {c: destinos[c] for c in self.destinos[uid]}
@@ -266,7 +269,7 @@ class Plano(Catalogo):
         self.revisar = bool(self.bloqueios or sem_dados or self.resumir_push)
         self.totais = dict(selected=len(ids), eligible=len(self.destinos), ignored=len(ids)-len(self.destinos),
                            no_contact=sem_contato, missing=sem_dados, incompatible=incompatibilidade,
-                           variables=dict(faltas), processed=0, accepted=0, partial=0, failed=0, unknown=0,
+                           variables=dict(faltas), affected=dict(impacto), processed=0, accepted=0, partial=0, failed=0, unknown=0,
                            channels={c: dict(total=n, accepted=0, failed=0, unknown=0) for c, n in contagem.items()})
         prefixos = tuple(c.upper() + '_' for c in canais)
         config = {k: v for k, v in self.config.items() if k.startswith(prefixos)

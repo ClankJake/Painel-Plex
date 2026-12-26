@@ -115,8 +115,9 @@ function totais(corpo, dados) {
     if (previa && dados.characters != null) {
         corpo.append(elemento('p', t.characters + ' ' + dados.characters + ' · ' + t.estimate + ' ' +
             dados.estimated_seconds + ' s', 'text-xs'));
-        if (n.missing) corpo.append(elemento('p', t.affected + ' · ' +
-            Object.entries(n.variables).map(([k, v]) => '{' + k + '} ' + v).join(' · ')));
+        const afetadas = n.affected || n.variables || {};
+        if (Object.keys(afetadas).length) corpo.append(elemento('p', t.affected + ' · ' +
+            Object.entries(afetadas).map(([k, v]) => '{' + k + '} ' + v).join(' · ')));
     }
     if (!previa) corpo.append(elemento('p', t.processed + ' ' + n.processed + ' · ' + contadores(n)));
     for (const [canal, valor] of Object.entries(n.channels)) {

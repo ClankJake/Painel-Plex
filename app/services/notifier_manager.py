@@ -373,7 +373,7 @@ class NotifierManager:
         """
         if not text:
             return []
-        if len(text) <= limit:
+        if len(text.encode('utf-16-le')) <= 2 * limit:
             return [text]
 
         from .campanhas.telegram import fragmentos
