@@ -117,6 +117,8 @@ def preparar(dados, atualizar=False):
     linha = buscar(pai) if isinstance(pai, str) else None
     if not linha or not linha[1] or linha[1].status in ATIVOS:
         raise Invalida(_('Campanha indisponível para reenvio.'))
+    if not isinstance(dados.get('resume', False), bool):
+        raise Invalida(_('Ação de continuação inválida.'))
     retomar = dados.get('resume') is True
     if linha[1].audience == 'test':
         raise Invalida(_('Use um novo teste administrativo.'))
@@ -128,6 +130,7 @@ def preparar(dados, atualizar=False):
     if not falhas:
         raise Invalida(_('Não há falhas confirmadas disponíveis para reenvio.'))
     original = dados_antigos(linha[0])
+    db.session.commit()  # Encerrar a leitura antes de atualizar o diretório de mídia.
     # Recalcular os contatos, inclusive quando um dos canais originais foi desligado.
     plano = Plano(dict(message=original.get('message'), target_audience='specific',
                        user_ids=list(falhas)), falhas, atualizar)
@@ -151,6 +154,7 @@ def criar(dados, admin, chave):
 
     if existente():
         return tid, False
+    db.session.commit()
     plano = preparar(dados, atualizar=True)
     plano.verificar(dados)
     if plano.teste and dados.get('confirm') is not True:
@@ -192,6 +196,9 @@ def criar(dados, admin, chave):
                 if reservadas != contagem['total']:
                     raise Alterada(_('Reenvio já solicitado.'))
         db.session.commit()
+    except Alterada:
+        db.session.rollback()
+        raise
     except IntegrityError:
         db.session.rollback()
         if existente():
@@ -201,10 +208,10 @@ def criar(dados, admin, chave):
     return tid, True
 
 
-def emitir(tid, evento, estado, totais):
+def emitir(tid, evento, estado, totais, cancelando=False):
     try:
         ext.socketio.emit('bulk_notification_' + evento,
-                          dict(task_id=tid, status=estado, totals=totais, current=totais.get('processed', 0),
+                          dict(task_id=tid, status=estado, totals=totais, cancelling=cancelando, current=totais.get('processed', 0),
                                total=totais.get('eligible', 0)), namespace='/dashboard', to='bulk:' + tid)
     except Exception:
         logger.warning('Falha ao publicar progresso da campanha %s', tid)
@@ -234,14 +241,23 @@ def adquirir(tid, config=None):
         return None
     campanha = db.session.get(Campanha, tid, populate_existing=True)
     if not campanha:
-        campanha = Campanha(task_id=tid, status="pending")
+        campanha = Campanha(task_id=tid, status='pending')
         db.session.add(campanha)
     elif campanha.status != 'pending' or campanha.cancel_requested:
         db.session.rollback()
         return None
     ocupadas = {n for n, in db.session.query(Campanha.slot).filter(Campanha.slot.isnot(None))}
     vaga = next((i for i in range(limite) if i not in ocupadas), None)
-    if vaga is None or len(ocupadas) >= limite:
+    # Mesmo com uma vaga livre, não ultrapassar pendências mais antigas.
+    prontas_antes = prontas(agora).with_entities(Task.id, Task.created_at, Campanha.next_at).limit(limite).all()
+    if prontas_antes:
+        # O UPDATE condicional tirou a própria tarefa da fila nesta transação.
+        atual = db.session.get(Task, tid, populate_existing=True)
+        ordem = (campanha.next_at or atual.created_at or agora, tid)
+        ocupacao = len(ocupadas) + sum(((n or c or agora), t) < ordem for t, c, n in prontas_antes)
+    else:
+        ocupacao = len(ocupadas)
+    if vaga is None or ocupacao >= limite:
         db.session.rollback()
         return None
     campanha.status, campanha.heartbeat, campanha.owner = 'running', agora, dono
@@ -269,6 +285,38 @@ def _liberar(tid, pai):
             dict(retry_id=None), synchronize_session=False)
 
 
+def _reconciliar(tid, totais):
+    # A leitura única do diário também cobre quedas entre canais da mesma pessoa.
+    totais.pop('waiting', None)
+    grupos = defaultdict(list)
+    previstos = {}
+    for canal in totais['channels'].values():
+        canal.update(accepted=0, failed=0, unknown=0)
+    registros = Entrega.query.filter_by(task_id=tid)
+    for uid, canal, resultado, quantidade in registros.with_entities(
+            Entrega.media_user_id, Entrega.channel, Entrega.status, Entrega.planned).yield_per(500):
+        if resultado == 'waiting':
+            continue
+        previstos[uid] = quantidade
+        totais['channels'][canal][resultado] += 1
+        grupos[uid].append(resultado)
+    totais.update(processed=len(grupos), accepted=0, partial=0, failed=0, unknown=0)
+    for uid, resultados in grupos.items():
+        totais[classificar(resultados, previstos[uid])] += 1
+
+
+def _encerrar_plano(tid):
+    # O plano mínimo já contém os pares. O histórico não precisa guardar IDs
+    # duplicados no JSON da tarefa nem a assinatura da prévia.
+    tarefa = db.session.get(Task, tid, populate_existing=True)
+    dados = dados_antigos(tarefa)
+    if 'confirmation' in dados:
+        tarefa.payload = json.dumps(dict(message=dados.get('message'),
+                                        target_audience=dados.get('target_audience')), ensure_ascii=False)
+    Entrega.query.filter_by(task_id=tid, status='waiting').update(
+        dict(status='cancelled', reason=None), synchronize_session=False)
+
+
 def finalizar(tid, dono, estado, totais, vencida=None):
     consulta_dono = Campanha.query.filter_by(task_id=tid, status='running', owner=dono)
     if vencida:
@@ -285,23 +333,8 @@ def finalizar(tid, dono, estado, totais, vencida=None):
     if totais is None:
         totais = campanha.totals
     if estado in ('interrupted', 'cancelled', 'failed') and totais:
-        # A leitura única do diário também cobre quedas entre canais da mesma pessoa.
-        totais.pop('waiting', None)
-        grupos = defaultdict(list)
-        previstos = {}
-        for canal in totais['channels'].values():
-            canal.update(accepted=0, failed=0, unknown=0)
-        registros = Entrega.query.filter_by(task_id=tid)
-        for uid, canal, resultado, quantidade in registros.with_entities(
-                Entrega.media_user_id, Entrega.channel, Entrega.status, Entrega.planned).yield_per(500):
-            if resultado == 'waiting':
-                continue
-            previstos[uid] = quantidade
-            totais['channels'][canal][resultado] += 1
-            grupos[uid].append(resultado)
-        totais.update(processed=len(grupos), accepted=0, partial=0, failed=0, unknown=0)
-        for uid, resultados in grupos.items():
-            totais[classificar(resultados, previstos[uid])] += 1
+        _reconciliar(tid, totais)
+    _encerrar_plano(tid)
     campanha.status, campanha.totals = estado, totais
     campanha.cancel_requested = False
     flag_modified(campanha, 'totals')
@@ -322,7 +355,11 @@ def cancelar(tid):
         if campanha:
             campanha.status = 'cancelled'
             campanha.next_at = None
-            campanha.totals = {k: v for k, v in campanha.totals.items() if k != 'waiting'}
+            if campanha.totals.get('waiting'):
+                _reconciliar(tid, campanha.totals)
+                flag_modified(campanha, 'totals')
+                Task.query.filter_by(id=tid).update(dict(progress_current=campanha.totals['processed']))
+            _encerrar_plano(tid)
         else:
             db.session.add(Campanha(task_id=tid, status='cancelled'))
         db.session.commit()
@@ -330,7 +367,7 @@ def cancelar(tid):
     elif Campanha.query.filter_by(task_id=tid, status='running').update(
             dict(cancel_requested=True), synchronize_session=False):
         db.session.commit()
-        emitir(tid, 'progress', 'running', buscar(tid)[1].totals)
+        emitir(tid, 'progress', 'running', buscar(tid)[1].totals, cancelando=True)
     else:
         db.session.rollback()
         raise Alterada(_('A campanha não está em andamento.'))
@@ -556,7 +593,7 @@ def executar(tid, dono, plano):
         finalizar(tid, dono, estado, totais)
     except Parar:
         atualizar_aparelhos()
-        finalizar(tid, dono, 'cancelled', None)
+        finalizar(tid, dono, 'interrupted', None)
     finally:
         transporte.http.close()
 
@@ -574,6 +611,7 @@ def consumir(tid, plano=None):
             pai = campanha.parent_id
             retomar = dados.get('resume') is True
             reserva = (restantes if retomar else falhas_de)(pai, tid) if pai else None
+            db.session.commit()
             plano = Plano(dados, reserva, atualizar=True)
             if pai:
                 if retomar:
@@ -592,7 +630,10 @@ def consumir(tid, plano=None):
     except Exception as erro:
         db.session.rollback()
         logger.error('Falha na campanha %s (%s)', tid, type(erro).__name__)
-        finalizar(tid, dono, 'failed', None)
+        # Se o contexto mudou durante a espera, não refazer tentativas:
+        # expor só as nunca iniciadas para nova revisão pelo administrador.
+        houve_tentativas = Entrega.query.filter_by(task_id=tid).first() is not None
+        finalizar(tid, dono, 'interrupted' if houve_tentativas else 'failed', None)
 
 
 def disparar(tid, plano=None):
