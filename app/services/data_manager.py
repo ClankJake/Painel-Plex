@@ -811,7 +811,7 @@ class DataManager:
         consulta = db.session.query(p.media_user_id, p.media_server_type, p.name, p.email,
                                     p.telegram_user, p.discord_user_id, p.phone_number,
                                     p.expiration_date, p.screen_limit,
-                                    (p.payment_token.isnot(None) & (p.payment_token != '')).label('tem_link'))
+                                    (p.payment_token.isnot(None) & (func.trim(p.payment_token) != '')).label('tem_link'))
         return (dict(linha._mapping) for linha in consulta.yield_per(400))
 
     def get_all_user_profiles(self):

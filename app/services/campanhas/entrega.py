@@ -12,7 +12,7 @@ from telebot.apihelper import ApiTelegramException
 from ... import extensions as ext
 from .. import web_push, boletim_whatsapp
 from ..notifier_manager import HTTP_TIMEOUT, TELEGRAM_MAX_MESSAGE_LEN, _xp_rejected
-from .plano import LINKS, _url
+from .plano import LINKS, base_pagamento, Alterada
 from .telegram import fragmentos
 
 
@@ -56,14 +56,17 @@ class Transporte:
         self.maximo = min(5, max(1, int(self.config.get('BULK_MAX_ATTEMPTS', 3))))
         self.aparelhos_aceitos = []
         self.canal = None
-        base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
-        if _url(base):
+        base = base_pagamento(self.config)
+        if base:
             anteriores = anteriores or {}
             ids = [uid for uid, canais in plano.destinos.items() if any(
                 LINKS & plano.campos[c] and anteriores.get((uid, c), ('waiting',))[0] == 'waiting'
                 for c in canais) and plano.perfis.get(uid, {}).get('tem_link')]
             if ids:
                 tokens = ext.data_manager.tokens_para_campanha(ids, self.config)
+                if set(tokens) != set(ids) or not all(str(v or '').strip() for v in tokens.values()):
+                    self.http.close()
+                    raise Alterada()
                 self.links = {uid: f'{base}/pay/{token}' for uid, token in tokens.items()}
 
     def _limite(self, valor, tentativa):

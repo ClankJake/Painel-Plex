@@ -80,6 +80,13 @@ def _url(valor):
         return False
 
 
+def base_pagamento(config):
+    base = (config.get('APP_BASE_URL') or '').strip().rstrip('/')
+    if not _url(base) or re.search(r'[\s?#@]', base):
+        return None
+    return base
+
+
 def _aparelhos(config, usuarios):
     aparelhos = defaultdict(list)
     if config.get('PUSH_ENABLED') and ext.push_manager and ext.push_manager.disponivel:
@@ -134,18 +141,20 @@ def _motivo(canal, config, aparelhos, modelo):
 
 
 class Catalogo:
-    def __init__(self, atualizar=False):
+    def __init__(self, atualizar=False, teste=False):
         self.config = load_or_create_config()
         self.usuarios = {}
-        for u in ext.media_server.get_all_users(force_refresh=atualizar) or []:
+        usuarios = [] if teste else ext.media_server.get_all_users(force_refresh=atualizar)
+        for u in usuarios or []:
             uid = identificador(u.get('id'))
             self.usuarios[uid] = dict(id=uid, username=u.get('username'), email=u.get('email'),
                                       is_disabled=u.get('is_disabled'))
         tipo = self.config.get('MEDIA_SERVER_TYPE')
+        perfis = () if teste else ext.data_manager.perfis_para_campanha()
         self.perfis = {normalize_user_id(p['media_user_id']): p
-                       for p in ext.data_manager.perfis_para_campanha()
+                       for p in perfis
                        if not p.get('media_server_type') or p['media_server_type'] == tipo}
-        self.aparelhos = _aparelhos(self.config, self.usuarios.keys() & self.perfis.keys())
+        self.aparelhos = {} if teste else _aparelhos(self.config, self.usuarios.keys() & self.perfis.keys())
         resolver = ext.notifier_manager._resolve_template
         self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
         self.modelos['title'] = resolver(self.config, 'PUSH', 'bulk', 'TITLE')
@@ -179,7 +188,7 @@ class Plano(Catalogo):
     def __init__(self, dados, falhas=None, atualizar=False):
         self.teste = dados.get('test') is True
         self.dados = validar(dados)
-        super().__init__(atualizar)
+        super().__init__(atualizar, self.teste)
         if self.teste:
             chat = chat_privado(self.config.get('TELEGRAM_CHAT_ID'))
             if not chat or self.dados.get('channels') != ['telegram'] or self.dados['target_audience'] != 'all':
@@ -229,7 +238,7 @@ class Plano(Catalogo):
         sem_contato = sem_dados = 0
         contatos = {}
         personalizacao = {}
-        base = self.config.get('APP_BASE_URL')
+        base = base_pagamento(self.config)
         for uid in ids:
             permitidos = falhas.get(uid, ()) if falhas is not None else canais
             destinos = self.contatos(uid)
@@ -238,7 +247,7 @@ class Plano(Catalogo):
                 sem_contato += 1
                 continue
             p = self.perfis.get(uid, {})
-            link = 'disponível' if p.get('tem_link') and _url(base) else None
+            link = 'disponível' if p.get('tem_link') and base else None
             valores = self.valores(uid, link=link) if any(self.campos[c] for c in disponiveis) else {}
             afetadas = set()
             for c in disponiveis:
@@ -268,9 +277,10 @@ class Plano(Catalogo):
                                      personalizacao, self.totais, self.resumir_push])
 
     def identidade(self, uid, canal):
+        chave = {'discord': 'DISCORD_WEBHOOK_URL', 'webhook': 'WEBHOOK_URL',
+                 'whatsapp': 'WHATSAPP_API_URL'}.get(canal)
         return assinatura([uid, canal, self.contatos(uid)[canal], self.config.get('MEDIA_SERVER_TYPE'),
-                           self.config.get('DISCORD_WEBHOOK_URL' if canal == 'discord' else 'WEBHOOK_URL')
-                           if canal in ('discord', 'webhook') else None])
+                           self.config.get('PLEX_URL'), self.config.get('JELLYFIN_URL'), self.config.get(chave)])
 
     def vincular(self, pai, retomar):
         self.dados.update(parent_id=pai, resume=retomar)
@@ -292,11 +302,12 @@ class Plano(Catalogo):
         valores = ext.notifier_manager._build_placeholders(usuario, p, {})
         valores['telegram_id'], valores['telegram_user'] = contato(p)
         if not exemplo:
+            valores['name'] = str(valores.get('name') or '').strip() or usuario.get('username')
             valores['phone_number'] = telefone(p.get('phone_number'), self.config)
         telas = p.get('screen_limit')
         preco = plano = None
-        if telas is not None:
-            valor = self.config.get('SCREEN_PRICES', {}).get(str(telas)) or self.config.get('RENEWAL_PRICE')
+        if isinstance(telas, int) and telas >= 0:
+            valor = self.config.get('SCREEN_PRICES', {}).get(str(telas), self.config.get('RENEWAL_PRICE'))
             if exemplo:
                 valor = '29.90'
             try:

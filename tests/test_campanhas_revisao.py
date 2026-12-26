@@ -389,3 +389,32 @@ def test_push_resumo_financeiro_protege_titulo_e_corpo(lote, monkeypatch):
     assert conteudo['url'] == '/account' and conteudo['body'] == previa['samples']['push']['body']
     assert not any(trecho in str(conteudo) for trecho in ['privado', '{price}', '{date}', 'http'])
     ext.data_manager.tokens_para_campanha.assert_not_called()
+
+
+def test_link_preco_e_variavel_opcional(lote):
+    lote.config(APP_BASE_URL='https://site.invalid?chave=1', RENEWAL_PRICE='40.00', SCREEN_PRICES={'2':''})
+    UserProfile.query.update(dict(payment_token='teste', name='   '))
+    lote.db.commit()
+    previa = lote.client.post(API+'/preview', json=dict(DADOS, message='{price} {paymentlink}')).json
+    assert previa['totals']['variables'] == {'price':1, 'paymentlink':1}
+    assert previa['totals']['eligible'] == 0
+    enviar(lote)
+    assert 'Olá Ana' in lote.bot.send_message.call_args.kwargs['text']
+
+
+def test_mencao_tecnica_so_no_conteudo(lote):
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.invalid',
+                DISCORD_BULK_MESSAGE_TEMPLATE='{"content":"{message}", "url":"<@{discord_user_id}>"}')
+    UserProfile.query.update(dict(discord_user_id='123'))
+    lote.db.commit()
+    pedido = confirmar(lote, dict(DADOS, message='Aviso', channels=['discord']))
+    assert lote.client.post(API, json=pedido).status_code == 400
+    requests.Session.post.assert_not_called()
+
+
+def test_webhook_conhecido_compartilhado_nao_aceita_excecao(lote):
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://hooks.slack.com/services/exemplo',
+                BULK_WEBHOOK_INDIVIDUAL=True, WEBHOOK_BULK_MESSAGE_TEMPLATE='{"id":"{media_user_id}","body":"{message}"}')
+    pedido = confirmar(lote, dict(DADOS, channels=['webhook']))
+    assert lote.client.post(API, json=pedido).status_code == 400
+    requests.Session.post.assert_not_called()
