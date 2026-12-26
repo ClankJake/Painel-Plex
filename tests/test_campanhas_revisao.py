@@ -98,3 +98,24 @@ def test_dados_obrigatorios_e_assinatura(lote):
     erro = lote.client.post(API+'/preview', json=dict(DADOS, message='{paymen_link}'))
     assert erro.status_code == 400 and 'payment_link' in erro.json['message']
     lote.bot.send_message.assert_not_called()
+
+
+def test_upgrade_downgrade_diario_original(tmp_path):
+    import sqlite3
+    from tests.test_arranque_migracoes import executar
+
+    def migrar(*args):
+        executar(tmp_path, '-m', 'flask', 'db', *args)
+    migrar('upgrade', 'c731ba2de045')
+    arquivo = tmp_path / 'app_data.db'
+    with sqlite3.connect(arquivo) as conn:
+        conn.execute("INSERT INTO tasks(id,name,status) VALUES('anterior','bulk_notification','failed')")
+        conn.execute("INSERT INTO bulk_campaigns(task_id,status,cancel_requested,totals,retained) "
+                     "VALUES('anterior','cancelled',0,'{}',1)")
+        conn.execute("INSERT INTO bulk_deliveries(task_id,media_user_id,channel,status,planned) "
+                     "VALUES('anterior','2','telegram','unknown',1)")
+    for passo in [('upgrade',), ('downgrade', 'c731ba2de045'), ('upgrade',)]:
+        migrar(*passo)
+        with sqlite3.connect(arquivo) as conn:
+            assert conn.execute('SELECT status FROM bulk_deliveries').fetchone() == ('unknown',)
+            assert not conn.execute('PRAGMA foreign_key_check').fetchall()

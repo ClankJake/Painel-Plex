@@ -889,6 +889,27 @@ class BulkCampaign(db.Model):
     cancel_requested = db.Column(db.Boolean, nullable=False, default=False)
     totals = db.Column(db.JSON, nullable=False, default=dict)
     retained = db.Column(db.Boolean, nullable=False, default=True)
+    slot = db.Column(db.Integer, index=True, unique=True)
+    next_at = db.Column(db.DateTime, index=True)
+
+
+class BulkProvider(db.Model):
+    """Um provedor configurado por canal na instalação inteira."""
+    __tablename__ = 'bulk_providers'
+    channel = db.Column(db.String(16), primary_key=True)
+    owner = db.Column(db.String(36))
+    expires_at = db.Column(db.DateTime)
+    next_at = db.Column(db.DateTime)
+
+
+class BulkTarget(db.Model):
+    """Pares imutáveis. Apenas a reserva para continuação pode mudar."""
+    __tablename__ = 'bulk_targets'
+    task_id = db.Column(db.String(36), db.ForeignKey('bulk_campaigns.task_id', ondelete='CASCADE'), primary_key=True)
+    media_user_id = db.Column(UserId(), primary_key=True)
+    channel = db.Column(db.String(16), primary_key=True)
+    destination = db.Column(db.String(64), nullable=False)
+    child = db.Column(db.String(36))
 
 
 class BulkDelivery(db.Model):
@@ -900,5 +921,8 @@ class BulkDelivery(db.Model):
     channel = db.Column(db.String(16), primary_key=True)
     status = db.Column(db.String(16), nullable=False)
     planned = db.Column(db.Integer, nullable=False, default=1)
+    attempts = db.Column(db.Integer)
+    attempted_at = db.Column(db.DateTime)
+    reason = db.Column(db.String(32))
     retry_id = db.Column(db.String(36))
     __table_args__ = (db.Index('ix_bulk_retry', 'task_id', 'status', 'retry_id'),)
