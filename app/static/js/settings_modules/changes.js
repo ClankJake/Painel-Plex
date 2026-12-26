@@ -94,7 +94,7 @@ export function watchChanges() {
     });
 }
 
-const bulk = key => key === 'BULK_SEND_INTERVAL_SECONDS' || (key.endsWith('_BULK_MESSAGE_TEMPLATE') && !key.startsWith('PUSH_'));
+const bulk = key => key.startsWith('BULK_') || (key.endsWith('_BULK_MESSAGE_TEMPLATE') && !key.startsWith('PUSH_'));
 
 function inScope(key, scope) {
     if (scope === 'bulk') return bulk(key);

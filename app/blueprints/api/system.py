@@ -517,7 +517,7 @@ def _handle_settings():
             'RECOMMENDATIONS_ENABLED', 'RECOMMENDATIONS_HISTORY_DAYS', 'RECOMMENDATIONS_MIN_PERCENT_WATCHED',
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
             'RECOMMENDATIONS_TRENDING_LIMIT', 'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
-            'BULK_SEND_INTERVAL_SECONDS',
+            'BULK_SEND_INTERVAL_SECONDS', 'BULK_MAX_CAMPAIGNS', 'BULK_MAX_ATTEMPTS', 'BULK_WEBHOOK_INDIVIDUAL',
             'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_AUTO_MESSAGES', 'WHATSAPP_WEBHOOK_SECRET', 'WHATSAPP_GOWA_BUTTONS',
             'WHATSAPP_AUTO_TRIAL', 'WHATSAPP_AUTO_LIBRARIES', 'WHATSAPP_AUTO_DURATION',
             'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
@@ -572,6 +572,7 @@ def _handle_settings():
         ]
         
         numeric_fields = [
+            'BULK_MAX_CAMPAIGNS', 'BULK_MAX_ATTEMPTS',
             'AUTO_BOT_DURATION', 'AUTO_BOT_VALIDITY', 'AUTO_BOT_SCREENS',
             'WHATSAPP_AUTO_DURATION', 'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'DAYS_TO_REMOVE_BLOCKED_USER', 'DAYS_TO_NOTIFY_EXPIRATION',
@@ -604,7 +605,7 @@ def _handle_settings():
             if field in new_data and field not in xp_changes and field not in achievement_changes:
                 value = new_data[field]
                 
-                if (field in ('TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
+                if (field in ('BULK_WEBHOOK_INDIVIDUAL', 'TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
                         and not isinstance(value, bool)):
                     return jsonify(success=False, message=_('Selecione uma opção válida para o canal e o autoatendimento.')), 400
 

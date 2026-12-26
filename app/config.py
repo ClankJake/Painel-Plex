@@ -292,6 +292,9 @@ def load_or_create_config():
             # Retry-After; isto é apenas uma folga extra, ajustável para quem
             # tem bases grandes (0 desativa).
             "BULK_SEND_INTERVAL_SECONDS": 0.2,
+            "BULK_WEBHOOK_INDIVIDUAL": False,
+            "BULK_MAX_CAMPAIGNS": 2,
+            "BULK_MAX_ATTEMPTS": 3,
             "PRORATION_ENABLED": False,
             "PRORATION_MIN_CHARGE": 2.0,
             "PRORATION_MIN_DAYS": 3,
@@ -559,6 +562,9 @@ def load_or_create_config():
             _set_default("WHATSAPP_DEFAULT_COUNTRY_CODE", "55")
             _set_default("WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE", "")
             _set_default("BULK_SEND_INTERVAL_SECONDS", 0.2)
+            _set_default("BULK_WEBHOOK_INDIVIDUAL", False)
+            _set_default("BULK_MAX_CAMPAIGNS", 2)
+            _set_default("BULK_MAX_ATTEMPTS", 3)
             _set_default("PRORATION_ENABLED", False)
             _set_default("PRORATION_MIN_CHARGE", 2.0)
             _set_default("PRORATION_MIN_DAYS", 3)
