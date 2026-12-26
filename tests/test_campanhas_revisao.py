@@ -301,3 +301,91 @@ def test_reservas_concorrentes_de_continuacao(app, lote, monkeypatch):
                 return False
     with ThreadPoolExecutor(2) as pool:
         assert sum(pool.map(retomar, range(2))) == 1
+
+
+def test_continuacao_cancelada_nao_duplica_reserva(lote, monkeypatch):
+    from app.services.campanhas import execucao as fila
+    with monkeypatch.context() as contexto:
+        contexto.setattr(fila, 'disparar', Mock())
+        origem = enviar(lote)
+        fila.cancelar(origem['task_id'])
+        dados = dict(parent_id=origem['task_id'], resume=True)
+        filha = enviar(lote, dados, 'filha-001')
+        fila.cancelar(filha['task_id'])
+    assert lote.client.post(API+'/preview', json=dados).status_code == 400
+    assert enviar(lote, dict(parent_id=filha['task_id'], resume=True), 'filha-002')['status'] == 'completed'
+    lote.bot.send_message.assert_called_once()
+
+
+def test_queda_entre_canais_continua_so_o_nao_iniciado(lote, monkeypatch):
+    from datetime import timedelta
+    from app.models import BulkCampaign, BulkDelivery, agora_utc
+    from app.services.campanhas import execucao as fila
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.invalid',
+                WHATSAPP_ENABLED=True, WHATSAPP_API_URL='https://wa.test', WHATSAPP_PROVIDER='waha')
+    UserProfile.query.update(dict(discord_user_id='123', phone_number='5511999999999'))
+    lote.db.commit()
+    with monkeypatch.context() as contexto:
+        contexto.setattr(fila, 'disparar', Mock())
+        tid = enviar(lote, dict(DADOS, message='Aviso', channels=['telegram','discord','whatsapp']))['task_id']
+        dono = fila.adquirir(tid)
+        for canal, estado in [('telegram','accepted'), ('discord','processing')]:
+            lote.db.add(BulkDelivery(task_id=tid, media_user_id='2', channel=canal, planned=3,
+                                     attempts=1, attempted_at=agora_utc(), status=estado))
+        BulkCampaign.query.update(dict(heartbeat=agora_utc()-timedelta(minutes=6)))
+        lote.db.commit()
+        fila.processar_fila()
+        fila.finalizar(tid, dono, 'completed', {})
+    status = lote.client.get(API+'/'+tid).json
+    assert status['status'] == 'interrupted' and status['totals']['unknown'] == 1
+    assert status['resume_count'] == 1 and status['retry_count'] == 0
+    post = Mock(return_value=Mock(status_code=201, json=lambda: {'id':'id'}))
+    monkeypatch.setattr(requests.Session, 'post', post)
+    dados = dict(parent_id=tid, resume=True)
+    UserProfile.query.update(dict(phone_number='5511988888888'))
+    lote.db.commit()
+    assert lote.client.post(API+'/preview', json=dados).status_code == 409
+    UserProfile.query.update(dict(phone_number='5511999999999'))
+    lote.db.commit()
+    resumo = enviar(lote, dados, 'retomar-queda')
+    assert resumo['channels'] == ['whatsapp'] and resumo['status'] == 'completed'
+    post.assert_called_once()
+    lote.bot.send_message.assert_not_called()
+
+
+def test_privacidade_ao_executar_tarefa_persistida(lote, monkeypatch):
+    from app.services.campanhas import execucao as fila
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.invalid')
+    UserProfile.query.update(dict(discord_user_id='123'))
+    lote.db.commit()
+    with monkeypatch.context() as contexto:
+        contexto.setattr(fila, 'disparar', Mock())
+        tid = enviar(lote, dict(DADOS, channels=['discord'], message='Aviso'))['task_id']
+    lote.config(DISCORD_BULK_MESSAGE_TEMPLATE='{"content":"<@{discord_user_id}> {payment_link} {message}"}')
+    fila.processar_fila()
+    assert fila.buscar(tid)[1].status == 'failed'
+    requests.Session.post.assert_not_called()
+
+
+def test_push_resumo_financeiro_protege_titulo_e_corpo(lote, monkeypatch):
+    from app import extensions as ext
+    from app.models import PushSubscription
+    from app.services import web_push
+    lote.config(PUSH_ENABLED=True, PUSH_BULK_TITLE_TEMPLATE='Vence em {date}', APP_BASE_URL='https://site.invalid')
+    UserProfile.query.update(dict(payment_token='privado'))
+    lote.db.add(PushSubscription(media_user_id='2', endpoint='https://fcm.googleapis.com/wp/teste',
+                auth=web_push.b64url(b'a'*16), p256dh=web_push.gerar_par_de_chaves()['publica']))
+    lote.db.commit()
+    push = Mock(disponivel=True)
+    monkeypatch.setattr(ext, 'push_manager', push)
+    monkeypatch.setattr(ext.data_manager, 'tokens_para_campanha', Mock(side_effect=AssertionError()))
+    dados = dict(DADOS, message='{price} {payment_link}', channels=['push'])
+    previa = lote.client.post(API+'/preview', json=dados).json
+    assert previa['push_summary'] and previa['review'] and 'conta' in previa['samples']['push']['body']
+    pedido = confirmar(lote, dados)
+    assert lote.client.post(API, json=pedido).status_code == 400
+    assert lote.client.post(API, json=dict(pedido, acknowledge=True)).status_code == 202
+    conteudo = push.entregar_campanha.call_args.args[1]
+    assert conteudo['url'] == '/account' and conteudo['body'] == previa['samples']['push']['body']
+    assert not any(trecho in str(conteudo) for trecho in ['privado', '{price}', '{date}', 'http'])
+    ext.data_manager.tokens_para_campanha.assert_not_called()
