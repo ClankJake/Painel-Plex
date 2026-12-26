@@ -119,3 +119,55 @@ def test_upgrade_downgrade_diario_original(tmp_path):
         with sqlite3.connect(arquivo) as conn:
             assert conn.execute('SELECT status FROM bulk_deliveries').fetchone() == ('unknown',)
             assert not conn.execute('PRAGMA foreign_key_check').fetchall()
+
+
+def test_continuar_nao_amplia_e_nao_repete(lote, monkeypatch):
+    from app.services.campanhas import execucao as fila
+    from app.services.campanhas.entrega import Transporte, Incerta
+    from app.models import BulkCampaign
+    lote.db.add(UserProfile(media_user_id=GUID, username='Bia', telegram_user='234'))
+    lote.db.commit()
+    def queda(t, *args):
+        fila.cancelar(t.tarefa)
+        raise Incerta()
+    with monkeypatch.context() as m:
+        m.setattr(Transporte, 'enviar', queda)
+        pai = enviar(lote)
+    assert pai['status'] == 'cancelled' and pai['totals']['unknown'] == 1
+    lote.usuarios.append(dict(id=99, username='Novo'))
+    lote.db.add(UserProfile(media_user_id='99', username='Novo', telegram_user='343'))
+    lote.db.commit()
+    dados = dict(parent_id=pai['task_id'], resume=True)
+    filha = enviar(lote, dados, 'continuar-01')
+    assert filha['totals']['selected'] == 1 and filha['status'] == 'completed'
+    assert lote.bot.send_message.call_args.kwargs['chat_id'] == '234'
+    assert lote.client.post(API+'/preview', json=dados).status_code == 400
+    assert BulkCampaign.query.count() == 2
+
+
+def test_vaga_global_em_processos_distintos(app, lote, monkeypatch):
+    import multiprocessing
+    from app.services.campanhas import execucao as fila
+    from app.models import BulkCampaign, agora_utc
+    from datetime import timedelta
+    monkeypatch.setattr(fila, 'disparar', Mock())
+    lote.config(BULK_MAX_CAMPAIGNS=1)
+    ids = [enviar(lote, chave=f'campanha-{i}')['task_id'] for i in range(2)]
+    contexto = multiprocessing.get_context('fork')
+    resultados = contexto.Queue()
+    def competir(tid):
+        with app.app_context():
+            fila.db.engine.dispose(close=False)
+            resultados.put((tid, bool(fila.adquirir(tid))))
+    processos = [contexto.Process(target=competir, args=(tid,)) for tid in ids]
+    for processo in processos:
+        processo.start()
+    for processo in processos:
+        processo.join(10)
+        assert processo.exitcode == 0
+    assert dict(resultados.get(timeout=2) for p in processos) == {ids[0]: True, ids[1]: False}
+    BulkCampaign.query.update(dict(heartbeat=agora_utc()-timedelta(minutes=8)))
+    lote.db.commit()
+    fila.processar_fila()
+    assert fila.buscar(ids[0])[1].status == 'interrupted'
+    assert fila.adquirir(ids[1])

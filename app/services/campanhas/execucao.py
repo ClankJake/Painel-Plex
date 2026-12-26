@@ -17,6 +17,8 @@ from sqlalchemy.exc import IntegrityError
 
 from ... import extensions as ext
 from ...extensions import db
+from ...config import load_or_create_config
+from ...models import BulkTarget as Alvo, BulkProvider as Provedor
 from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, PushSubscription, Task, agora_utc
 from .entrega import Transporte, Recusada
 from .plano import Plano, Invalida, Alterada, SEGREDO, assinatura, validar
@@ -24,7 +26,7 @@ from .plano import Plano, Invalida, Alterada, SEGREDO, assinatura, validar
 logger = logging.getLogger(__name__)
 NOME = 'bulk_notification'
 ATIVOS = ('pending', 'running')
-VAGAS = threading.BoundedSemaphore(2)
+VAGAS = threading.BoundedSemaphore(8)
 LIMITE = timedelta(minutes=5)
 
 
@@ -79,23 +81,56 @@ def falhas_de(tid, reserva=None):
     return falhas
 
 
+def nao_iniciadas(tid, reserva=None):
+    tentativa = db.session.query(Entrega.task_id).filter(
+        Entrega.task_id == Alvo.task_id, Entrega.channel == Alvo.channel,
+        Entrega.media_user_id == Alvo.media_user_id).exists()
+    return Alvo.query.filter_by(task_id=tid, child=reserva).filter(~tentativa)
+
+
+def restantes(tid, reserva=None):
+    pares = defaultdict(list)
+    for linha in nao_iniciadas(tid, reserva).yield_per(400):
+        pares[linha.media_user_id].append(linha.channel)
+    return pares
+
+
+def verificar_destinos(pai, plano, reserva=None):
+    # Mesmo usuário e canal não bastam se o contato mudou de titular.
+    for alvo in nao_iniciadas(pai, reserva).yield_per(400):
+        uid, canal = alvo.media_user_id, alvo.channel
+        if canal in plano.destinos.get(uid, ()) and alvo.destination != plano.identidade(uid, canal):
+            raise Alterada(_('Um contato mudou. Revise os destinatários em uma nova campanha.'))
+
+
 def preparar(dados, atualizar=False):
     if 'parent_id' not in dados:
+        if 'resume' in dados:
+            raise Invalida(_('Informe a campanha original.'))
         return Plano(dados, atualizar=atualizar)
-    if set(dados) - {'parent_id', 'confirmation', 'idempotency_key', 'acknowledge'}:
+    if set(dados) - {'parent_id', 'confirmation', 'idempotency_key', 'acknowledge', 'resume'}:
         raise Invalida(_('O reenvio aceita apenas a campanha de origem.'))
     pai = dados['parent_id']
     linha = buscar(pai) if isinstance(pai, str) else None
     if not linha or not linha[1] or linha[1].status in ATIVOS:
         raise Invalida(_('Campanha indisponível para reenvio.'))
-    falhas = falhas_de(pai)
+    retomar = dados.get('resume') is True
+    if linha[1].audience == 'test':
+        raise Invalida(_('Use um novo teste administrativo.'))
+    if retomar and linha[1].status not in ('interrupted', 'cancelled'):
+        raise Invalida(_('Apenas campanhas interrompidas ou canceladas permitem continuação.'))
+    falhas = restantes(pai) if retomar else falhas_de(pai)
+    if retomar and not falhas:
+        raise Invalida(_('Não há um plano retido com envios comprovadamente não iniciados.'))
     if not falhas:
         raise Invalida(_('Não há falhas confirmadas disponíveis para reenvio.'))
     original = dados_antigos(linha[0])
     # Recalcular os contatos, inclusive quando um dos canais originais foi desligado.
     plano = Plano(dict(message=original.get('message'), target_audience='specific',
                        user_ids=list(falhas)), falhas, atualizar)
-    plano.dados['parent_id'] = pai
+    if retomar:
+        verificar_destinos(pai, plano)
+    plano.vincular(pai, retomar)
     return plano
 
 
@@ -125,15 +160,30 @@ def criar(dados, admin, chave):
         db.session.add(Campanha(task_id=tid, admin=admin, request_hash=digest, parent_id=pai,
                                  audience=plano.dados['target_audience'], status='pending',
                                  channels=','.join(plano.dados['channels']), totals=plano.totais))
+        db.session.flush()
+        lote = []
+        for uid, canais in plano.destinos.items():
+            for canal in canais:
+                lote.append(dict(task_id=tid, media_user_id=uid, channel=canal,
+                                 destination=plano.identidade(uid, canal)))
+                if len(lote) == 400:
+                    db.session.bulk_insert_mappings(Alvo, lote)
+                    lote = []
+        if lote:
+            db.session.bulk_insert_mappings(Alvo, lote)
         if pai:
             # Compare e reserve o conjunto exato, inclusive contra cliques de dois administradores.
             for canal, contagem in plano.totais['channels'].items():
                 ids = [uid for uid, cs in plano.destinos.items() if canal in cs]
                 reservadas = 0
                 for i in range(0, len(ids), 400):
-                    reservadas += Entrega.query.filter_by(task_id=pai, channel=canal, status='failed',
-                                                          retry_id=None).filter(
-                        Entrega.media_user_id.in_(ids[i:i+400])).update(dict(retry_id=tid), synchronize_session=False)
+                    grupo = ids[i:i+400]
+                    if plano.dados.get('resume'):
+                        reservadas += nao_iniciadas(pai).filter(Alvo.channel == canal, Alvo.media_user_id.in_(
+                            grupo)).update(dict(child=tid), synchronize_session=False)
+                    else:
+                        reservadas += recusadas(pai).filter(Entrega.channel == canal, Entrega.media_user_id.in_(
+                            grupo)).update(dict(retry_id=tid), synchronize_session=False)
                 if reservadas != contagem['total']:
                     raise Alterada(_('Reenvio já solicitado.'))
         db.session.commit()
@@ -155,23 +205,47 @@ def emitir(tid, evento, estado, totais):
         logger.warning('Falha ao publicar progresso da campanha %s', tid)
 
 
-def adquirir(tid):
+def limite_global(config):
+    return min(8, max(1, int(config.get('BULK_MAX_CAMPAIGNS', 2))))
+
+
+def prontas(agora):
+    return consulta().filter(Task.status == 'pending', db.or_(
+        Campanha.next_at.is_(None), Campanha.next_at <= agora)).order_by(
+            db.func.coalesce(Campanha.next_at, Task.created_at), Task.id)
+
+
+def adquirir(tid, config=None):
     """O primeiro comando de escrita decide o dono até no SQLite."""
+    limite = limite_global(config or load_or_create_config())
     agora = agora_utc()
+    # Evitar que novas chegadas imediatas passem à frente de uma fila antiga.
+    elegiveis = prontas(agora).with_entities(Task.id).limit(limite).subquery()
     dono = str(uuid.uuid4())
-    if Task.query.filter_by(id=tid, name=NOME, status='pending').update(
-            dict(status='running', started_at=agora), synchronize_session=False) != 1:
+    if Task.query.filter_by(id=tid, name=NOME, status='pending').filter(
+            Task.id.in_(db.select(elegiveis.c.id))).update(
+            dict(status='running', started_at=db.func.coalesce(Task.started_at, agora)), synchronize_session=False) != 1:
         db.session.rollback()
         return None
     campanha = db.session.get(Campanha, tid, populate_existing=True)
     if not campanha:
-        campanha = Campanha(task_id=tid)
+        campanha = Campanha(task_id=tid, status="pending")
         db.session.add(campanha)
     elif campanha.status != 'pending' or campanha.cancel_requested:
         db.session.rollback()
         return None
+    ocupadas = {n for n, in db.session.query(Campanha.slot).filter(Campanha.slot.isnot(None))}
+    vaga = next((i for i in range(limite) if i not in ocupadas), None)
+    if vaga is None or len(ocupadas) >= limite:
+        db.session.rollback()
+        return None
     campanha.status, campanha.heartbeat, campanha.owner = 'running', agora, dono
-    db.session.commit()
+    campanha.slot, campanha.next_at = vaga, None
+    try:
+        db.session.commit()  # A restrição UNIQUE arbitra processos em bancos com escritores simultâneos.
+    except IntegrityError:
+        db.session.rollback()
+        return None
     return dono
 
 
@@ -179,6 +253,9 @@ def _liberar(tid, pai):
     if pai:
         # A reserva de uma tentativa já iniciada nunca volta ao pai.
         iniciadas = db.session.query(Entrega.media_user_id, Entrega.channel).filter_by(task_id=tid)
+        Alvo.query.filter_by(task_id=pai, child=tid).filter(
+            ~tuple_(Alvo.media_user_id, Alvo.channel).in_(iniciadas)).update(
+            dict(child=None), synchronize_session=False)
         Entrega.query.filter_by(task_id=pai, retry_id=tid).filter(
             ~tuple_(Entrega.media_user_id, Entrega.channel).in_(iniciadas)).update(
             dict(retry_id=None), synchronize_session=False)
@@ -188,7 +265,7 @@ def finalizar(tid, dono, estado, totais, vencida=None):
     consulta_dono = Campanha.query.filter_by(task_id=tid, status='running', owner=dono)
     if vencida:
         consulta_dono = consulta_dono.filter(Campanha.heartbeat < vencida)
-    if consulta_dono.update(dict(owner=None, status=estado), synchronize_session=False) != 1:
+    if consulta_dono.update(dict(owner=None, slot=None, next_at=None, status=estado), synchronize_session=False) != 1:
         db.session.rollback()
         return
     campanha = db.session.get(Campanha, tid, populate_existing=True)
@@ -214,7 +291,9 @@ def finalizar(tid, dono, estado, totais, vencida=None):
     campanha.status, campanha.totals = estado, totais
     campanha.cancel_requested = False
     flag_modified(campanha, 'totals')
-    _liberar(tid, campanha.parent_id)
+    # Se a filha puder continuar, a reserva pertence só a ela.
+    if estado == 'failed':
+        _liberar(tid, campanha.parent_id)
     Task.query.filter_by(id=tid, name=NOME).update(
         dict(status='completed' if estado == 'completed' else 'failed', result=estado,
              completed_at=agora_utc(), progress_current=totais.get('processed', 0)), synchronize_session=False)
@@ -227,7 +306,6 @@ def cancelar(tid):
             dict(status='failed', result='cancelled', completed_at=agora_utc()), synchronize_session=False):
         campanha = db.session.get(Campanha, tid, populate_existing=True)
         if campanha:
-            _liberar(tid, campanha.parent_id)
             campanha.status = 'cancelled'
         else:
             db.session.add(Campanha(task_id=tid, status='cancelled'))
@@ -378,7 +456,7 @@ def executar(tid, dono, plano):
 
 
 def consumir(tid, plano=None):
-    dono = adquirir(tid)
+    dono = adquirir(tid, plano.config if plano else None)
     if not dono:
         return
     try:
@@ -387,8 +465,14 @@ def consumir(tid, plano=None):
         if plano and validar(dados) != validar(plano.dados):
             raise Alterada()
         if not plano:
-            reserva = falhas_de(campanha.parent_id, tid) if campanha.parent_id else None
+            pai = campanha.parent_id
+            retomar = dados.get('resume') is True
+            reserva = (restantes if retomar else falhas_de)(pai, tid) if pai else None
             plano = Plano(dados, reserva, atualizar=True)
+            if pai:
+                if retomar:
+                    verificar_destinos(pai, plano, tid)
+                plano.vincular(pai, retomar)
         plano.verificar(dados)
         if campanha.request_hash and (dados.get('confirmation') != plano.assinatura or
                                       dados.get('parent_id') != campanha.parent_id):
@@ -436,8 +520,10 @@ def processar_fila():
                 dict(status='failed', result='interrupted', completed_at=agora_utc())):
             db.session.add(Campanha(task_id=tarefa.id, status='interrupted'))
     db.session.commit()
-    pendentes = Task.query.filter_by(name=NOME, status='pending').order_by(Task.created_at)
-    for tid, in pendentes.with_entities(Task.id).limit(2).all():
+    limite_fila = limite_global(load_or_create_config())
+    ids = prontas(agora_utc()).with_entities(Task.id).limit(limite_fila).all()
+    db.session.commit()
+    for tid, in ids:
         disparar(tid)
 
 
@@ -447,6 +533,7 @@ def limpar_historico():
                                 ~Campanha.status.in_(ATIVOS))
     while lote := expirar.with_entities(Task.id).limit(50).all():
         ids = [tid for tid, in lote]
+        Alvo.query.filter(Alvo.task_id.in_(ids)).delete(synchronize_session=False)
         Entrega.query.filter(Entrega.task_id.in_(ids)).delete(synchronize_session=False)
         Task.query.filter(Task.id.in_(ids)).update(dict(payload=None), synchronize_session=False)
         Campanha.query.filter(Campanha.task_id.in_(ids)).update(dict(retained=False), synchronize_session=False)

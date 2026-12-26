@@ -258,6 +258,15 @@ class Plano(Catalogo):
         self.assinatura = assinatura([self.dados, sorted(ids), contatos, self.modelos_usados, config,
                                      personalizacao, self.totais, self.resumir_push])
 
+    def identidade(self, uid, canal):
+        return assinatura([uid, canal, self.contatos(uid)[canal], self.config.get('MEDIA_SERVER_TYPE'),
+                           self.config.get('DISCORD_WEBHOOK_URL' if canal == 'discord' else 'WEBHOOK_URL')
+                           if canal in ('discord', 'webhook') else None])
+
+    def vincular(self, pai, retomar):
+        self.dados.update(parent_id=pai, resume=retomar)
+        self.assinatura = assinatura([self.assinatura, pai, retomar])
+
     def usados(self, uid):
         return set().union(*(self.campos[c] for c in self.destinos[uid]))
 
