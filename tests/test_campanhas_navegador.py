@@ -49,6 +49,16 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                 variables=['name', 'price'], users=[dict(id=2, username='Ana', channels=['telegram']),
                     dict(id=GUID, username='Bruno <img>', channels=['telegram'])]))
         if path == API + '/preview':
+            if 'push' in route.request.post_data_json.get('channels', []):
+                plano = dict(selected=2, eligible=2, ignored=0, no_contact=0, missing=1,
+                             affected={'days_left':1}, incompatible={'telegram':1},
+                             channels={'telegram':{'total':1}, 'push':{'total':2}, 'whatsapp':{'total':2}})
+                return route.fulfill(json=dict(success=True, audience='active', confirmation='revisar',
+                    totals=plano, warnings=['days_left'], review=True, push_summary=True,
+                    characters=47, estimated_seconds=2, telegram_parts=1, samples=dict(
+                        telegram='<b>Aviso</b> Olá Ana, a manutenção de hoje começa às 22h. Faltam 7 dias para renovar.',
+                        push=dict(title='Aviso do servidor', body='Acesse sua conta para consultar seus dados.'),
+                        whatsapp='Olá Ana, a manutenção de hoje começa às 22h.')))
             if route.request.post_data_json.get('test'):
                 return route.fulfill(json=dict(success=True, audience='test', confirmation='teste',
                     totals=totais, warnings=[], samples=dict(telegram='Teste de exemplo')))
@@ -93,6 +103,17 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
             if os.getenv('BULK_CAPTURES'):
                 area.evaluate("e => e.scrollIntoView({block:'center',behavior:'instant'})")
                 area.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'{seletor[1:]}-{largura}.png')
+    p.click('#send-bulk-notification-btn')
+    p.wait_for_selector('#bulk-dialog button:has-text("Confirmar apenas")')
+    assert 'days_left' in p.inner_text('#bulk-dialog')
+    assert 'tela bloqueada' in p.inner_text('#bulk-dialog')
+    for largura in [360, 1440]:
+        p.set_viewport_size(dict(width=largura, height=1400))
+        modal = p.locator('#bulk-dialog .modal-content')
+        assert modal.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+        if os.getenv('BULK_CAPTURES'):
+            modal.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'privacidade-{largura}.png')
+    p.keyboard.press('Escape')
     p.set_viewport_size(dict(width=360, height=800))
     assert p.inner_text('#bulk-length').endswith('/ 8000')
     p.click('#bulk-test')
