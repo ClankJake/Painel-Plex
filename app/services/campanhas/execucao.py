@@ -18,9 +18,9 @@ from ... import extensions as ext
 from ...extensions import db
 from ...config import load_or_create_config
 from ...models import BulkTarget as Alvo, BulkProvider as Provedor
-from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, PushSubscription, Task, agora_utc
+from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, PushSubscription, UserProfile, Task, agora_utc
 from .entrega import Transporte, Recusada, Adiar
-from .plano import CANAIS, Plano, Invalida, Alterada, SEGREDO, assinatura, validar
+from .plano import CANAIS, Plano, Invalida, Alterada, SEGREDO, assinatura
 
 logger = logging.getLogger(__name__)
 NOME = 'bulk_notification'
@@ -94,12 +94,9 @@ def restantes(tid, reserva=None):
     return pares
 
 
-def verificar_destinos(pai, plano, reserva=None):
-    # Mesmo usuário e canal não bastam se o contato mudou de titular.
-    for alvo in nao_iniciadas(pai, reserva).yield_per(400):
-        uid, canal = alvo.media_user_id, alvo.channel
-        if canal in plano.destinos.get(uid, ()) and alvo.destination != plano.identidade(uid, canal):
-            raise Alterada(_('Um contato mudou. Revise os destinatários em uma nova campanha.'))
+def destinos_de(tid):
+    return {(uid, canal): destino for uid, canal, destino in db.session.query(
+        Alvo.media_user_id, Alvo.channel, Alvo.destination).filter(Alvo.task_id == tid).yield_per(400)}
 
 
 def preparar(dados, atualizar=False):
@@ -130,12 +127,14 @@ def preparar(dados, atualizar=False):
     if not falhas:
         raise Invalida(_('Não há falhas confirmadas disponíveis para reenvio.'))
     original = dados_antigos(linha[0])
+    originais = destinos_de(pai)
     db.session.commit()  # Encerrar a leitura antes de atualizar o diretório de mídia.
     # Recalcular os contatos, inclusive quando um dos canais originais foi desligado.
     plano = Plano(dict(message=original.get('message'), target_audience='specific',
-                       user_ids=list(falhas)), falhas, atualizar)
-    if retomar:
-        verificar_destinos(pai, plano)
+                       user_ids=list(falhas)), falhas, atualizar, originais)
+    plano.totais.update(selected=len(falhas), ignored=len(falhas)-len(plano.destinos))
+    if retomar and not plano.destinos and plano.alterados:
+        raise Alterada(_('Destinos alterados ou indisponíveis: %(n)s. Crie uma nova campanha.', n=sum(plano.alterados.values())))
     plano.vincular(pai, retomar)
     return plano
 
@@ -159,7 +158,7 @@ def criar(dados, admin, chave):
     plano.verificar(dados)
     if plano.teste and dados.get('confirm') is not True:
         raise Invalida(_('Confirme o envio de teste.'))
-    if dados.get('confirmation') != plano.assinatura:
+    if dados.get('confirmation') != plano.confirmacao:
         raise Alterada(_('Confira a nova prévia e confirme o público novamente.'))
     pai = plano.dados.get('parent_id')
     try:
@@ -385,6 +384,27 @@ def classificar(resultados, previstos):
     return 'failed'
 
 
+def vinculo(plano, uid, canal):
+    """Condição da própria reserva. Não abre uma leitura por destinatário."""
+    if plano.teste:
+        return None
+    if canal == 'push':
+        aparelhos = [(a['id'], a['endpoint'], a['auth'], a['p256dh']) for a in plano.aparelhos[uid]]
+        sub = PushSubscription
+        return db.select(db.func.count()).select_from(sub).where(
+            sub.media_user_id == uid,
+            tuple_(sub.id, sub.endpoint, sub.auth, sub.p256dh).in_(aparelhos)).scalar_subquery() == len(aparelhos)
+    rota = plano.rotas.get(canal)
+    campo = rota.campo if rota else {'whatsapp': 'phone_number', 'telegram': 'telegram_id',
+                                      'discord': 'discord_user_id'}.get(canal)
+    if campo in ('telegram_id', 'phone_number', 'discord_user_id'):
+        perfil = plano.perfis[uid]
+        coluna = 'telegram_user' if campo == 'telegram_id' else campo
+        if coluna in perfil:
+            return db.select(UserProfile.media_user_id).where(
+                UserProfile.media_user_id == uid, getattr(UserProfile, coluna) == perfil[coluna]).exists()
+
+
 def executar(tid, dono, plano):
     """Uma passagem pelos canais prontos. O que aguarda volta à fila sem ocupar vaga."""
     totais = plano.totais
@@ -496,7 +516,9 @@ def executar(tid, dono, plano):
         reservado = False
         if proxima and alteradas:
             uid, canal = proxima
-            if conexao.execute(reservar, dict(via=canal, agora=agora, owner=dono,
+            condicao = vinculo(plano, uid, canal)
+            comando = reservar.where(condicao) if condicao is not None else reservar
+            if conexao.execute(comando, dict(via=canal, agora=agora, owner=dono,
                                                expires_at=agora+LIMITE)).rowcount == 1:
                 tentativa = anteriores.get(proxima, (None, 0))[1] + 1
                 dados = dict(status='processing', attempted_at=agora, attempts=tentativa, reason=None)
@@ -511,6 +533,9 @@ def executar(tid, dono, plano):
                 transporte.atraso = None
                 reservado = True
             else:
+                if condicao is not None and not conexao.scalar(db.select(condicao)):
+                    db.session.commit()  # Preservar o resultado anterior.
+                    raise Alterada()
                 ate = db.session.query(Provedor.next_at).filter_by(channel=canal).scalar()
                 suspender(canal, ate if ate and ate > agora else agora + timedelta(seconds=1))
         db.session.commit()
@@ -605,27 +630,28 @@ def consumir(tid, plano=None):
     try:
         tarefa, campanha = buscar(tid)
         dados = dados_antigos(tarefa)
-        if plano and validar(dados) != validar(plano.dados):
+        # Mesmo o início imediato pode esperar. Releia os vínculos após
+        # adquirir a vaga, sem segurar transação durante a consulta externa.
+        if not campanha.request_hash:
             raise Alterada()
-        if not plano:
-            pai = campanha.parent_id
-            retomar = dados.get('resume') is True
-            reserva = (restantes if retomar else falhas_de)(pai, tid) if pai else None
-            db.session.commit()
-            plano = Plano(dados, reserva, atualizar=True)
-            if pai:
-                if retomar:
-                    verificar_destinos(pai, plano, tid)
-                plano.vincular(pai, retomar)
+        pai = campanha.parent_id
+        retomar = dados.get('resume') is True
+        reserva = (restantes if retomar else falhas_de)(pai, tid) if pai else None
+        originais = destinos_de(pai) if pai else None
+        alvos = destinos_de(tid)
+        totais = campanha.totals
+        db.session.commit()
+        plano = Plano(dados, reserva, atualizar=True, originais=originais)
+        if pai:
+            plano.vincular(pai, retomar)
         plano.verificar(dados)
-        if campanha.request_hash and (dados.get('confirmation') != plano.assinatura or
-                                      dados.get('parent_id') != campanha.parent_id):
+        if (dados.get('confirmation') != plano.assinatura or dados.get('parent_id') != pai or
+                alvos != {(uid, c): plano.identidade(uid, c) for uid, cs in plano.destinos.items() for c in cs}):
             raise Alterada()
-        if campanha.request_hash:
-            alvos = {(uid, c) for uid, c in db.session.query(Alvo.media_user_id, Alvo.channel)
-                     .filter(Alvo.task_id == tid)}
-            if alvos != {(uid, c) for uid, canais in plano.destinos.items() for c in canais}:
-                raise Alterada()
+        if pai:
+            for campo in ('selected', 'ignored', 'changed', 'changed_channels', 'missing', 'no_contact',
+                          'variables', 'affected', 'incompatible'):
+                plano.totais[campo] = totais[campo]
         executar(tid, dono, plano)
     except Exception as erro:
         db.session.rollback()

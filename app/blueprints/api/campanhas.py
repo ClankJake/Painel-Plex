@@ -56,10 +56,10 @@ def bulk_notify():
     chave = request.headers.get('Idempotency-Key') or dados.get('idempotency_key')
     tid, nova = execucao.criar(dados, str(current_user.id), chave)
     if nova:
-        if dados.get('resume') is True:
-            audit.registar('campanha.continuar', 'campanha', tid)
-        elif 'parent_id' in dados:
-            audit.registar('campanha.reenviar', 'campanha', tid)
+        if 'parent_id' in dados:
+            acao = 'campanha.continuar' if dados.get('resume') else 'campanha.reenviar'
+            alterados = db.session.get(BulkCampaign, tid).totals.get('changed', 0)
+            audit.registar(acao, 'campanha', tid, detalhes={'destinos_alterados_ou_indisponiveis': alterados})
         else:
             audit.registar('campanha.criar', 'campanha', tid)
     return jsonify(success=True, task_id=tid, created=nova), 202 if nova else 200

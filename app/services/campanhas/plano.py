@@ -74,10 +74,18 @@ def validar(dados):
                 **({'channels': canais} if canais else {}))
 
 
+def endpoint(valor):
+    if not valor:
+        return None
+    url = urlsplit(valor.strip())
+    porta = url.port or (443 if url.scheme == 'https' else 80)
+    return (url.scheme, url.hostname, porta, url.path or '/', url.query, url.username, url.password)
+
+
 def _url(valor):
     try:
         url = urlsplit((valor or '').strip())
-        return url.scheme in ('http', 'https') and bool(url.hostname)
+        return url.scheme in ('http', 'https') and bool(url.hostname) and url.port != 0
     except ValueError:
         return False
 
@@ -152,6 +160,10 @@ class Catalogo:
             self.usuarios[uid] = dict(id=uid, username=u.get('username'), email=u.get('email'),
                                       is_disabled=u.get('is_disabled'))
         tipo = self.config.get('MEDIA_SERVER_TYPE')
+        servidor = None if teste else ext.media_server.get_server_identifier()
+        self.servidor = (tipo, servidor, endpoint(self.config.get('JELLYFIN_URL' if tipo == 'jellyfin' else 'PLEX_URL')))
+        self._identidades = {}
+        self._rotas_assinadas = {}
         perfis = () if teste else ext.data_manager.perfis_para_campanha()
         self.perfis = {normalize_user_id(p['media_user_id']): p
                        for p in perfis
@@ -191,7 +203,7 @@ class Catalogo:
 
 
 class Plano(Catalogo):
-    def __init__(self, dados, falhas=None, atualizar=False):
+    def __init__(self, dados, falhas=None, atualizar=False, originais=None):
         self.teste = dados.get('test') is True
         self.dados = validar(dados)
         super().__init__(atualizar, self.teste)
@@ -202,18 +214,27 @@ class Plano(Catalogo):
             self.dados['test'] = True
             self.usuarios = {'admin': dict(username='Ana')}
             self.perfis = {'admin': dict(telegram_user=chat)}
+        self.alterados = Counter()
+        if falhas is not None:
+            canais = sorted({c for cs in falhas.values() for c in cs})
+            seguros = defaultdict(list)
+            for uid, lista in falhas.items():
+                disponiveis = self.elegiveis(uid) if uid in self.usuarios else ()
+                for c in lista:
+                    if c not in disponiveis or (originais or {}).get((uid, c)) != self.identidade(uid, c):
+                        self.alterados[c] += 1
+                    else:
+                        seguros[uid].append(c)
+            falhas = seguros
+            self.dados['user_ids'] = sorted(seguros)
+            self.dados.setdefault('channels', sorted({c for cs in seguros.values() for c in cs}) or canais)
         canais = self.dados.setdefault('channels', [c for c in CANAIS if not self.motivos[c]])
         if not canais or any(self.motivos[c] for c in canais):
+            if self.alterados:
+                raise Alterada(_('Destinos alterados ou indisponíveis: %(n)s. Crie uma nova campanha.', n=sum(self.alterados.values())))
             raise Invalida(_('Selecione pelo menos um canal disponível.'))
-        if falhas is not None:
-            self.dados['user_ids'] = sorted(set(self.dados['user_ids']) & self.usuarios.keys())
-            canais = sorted({c for uid in self.dados['user_ids'] for c in self.elegiveis(uid)
-                             if c in falhas.get(uid, ()) and c in canais})
-            if not canais:
-                raise Invalida(_('Nenhum contato disponível para reenvio.'))
-            self.dados['channels'] = canais
         ids = self.publico(self.dados)
-        if not ids:
+        if not ids and not self.alterados:
             raise Invalida(_('Nenhum usuário encontrado para esse público.'))
         self.publico_exibido = 'test' if self.teste else self.dados['target_audience']
         self.destinos = {}
@@ -269,7 +290,7 @@ class Plano(Catalogo):
             impacto.update(afetadas.union(*(self.bloqueios.get(c, ()) for c in disponiveis)))
             sem_dados += bool(afetadas)
             if uid in self.destinos:
-                contatos[uid] = {c: destinos[c] for c in self.destinos[uid]}
+                contatos[uid] = {c: self.identidade(uid, c) for c in self.destinos[uid]}
                 personalizacao[uid] = {k: valores[k] for k in self.usados(uid) - {'date_time', 'greeting'}}
         self.revisar = bool(self.bloqueios or sem_dados or self.resumir_push)
         self.totais = dict(selected=len(ids), eligible=len(self.destinos), ignored=len(ids)-len(self.destinos),
@@ -281,14 +302,44 @@ class Plano(Catalogo):
                   and isinstance(v, (str, int, bool))}
         for chave in ('BULK_WEBHOOK_INDIVIDUAL', 'BULK_SEND_INTERVAL_SECONDS', 'MEDIA_SERVER_TYPE', 'PLEX_URL', 'JELLYFIN_URL', 'APP_BASE_URL', 'SCREEN_PRICES', 'RENEWAL_PRICE'):
             config[chave] = self.config.get(chave)
-        self.assinatura = assinatura([self.dados, sorted(ids), contatos, self.modelos_usados, config,
-                                     personalizacao, self.totais, self.resumir_push])
+        self.totais.update(changed=sum(self.alterados.values()), changed_channels=dict(self.alterados))
+        self.revisar |= bool(self.alterados)
+        # A prévia inclui também as exclusões. Na fila da filha só os pares
+        # efetivamente confirmados terão reserva na campanha original.
+        self.assinatura = assinatura([self.dados['message'], self.publico_exibido, canais,
+                                     sorted(ids) if falhas is None else None,
+                                     contatos, self.modelos_usados, config, personalizacao, self.resumir_push])
+
+    @property
+    def confirmacao(self):
+        return assinatura([self.assinatura, self.totais])
 
     def identidade(self, uid, canal):
-        chave = {'discord': 'DISCORD_WEBHOOK_URL', 'webhook': 'WEBHOOK_URL',
-                 'whatsapp': 'WHATSAPP_API_URL'}.get(canal)
-        return assinatura([uid, canal, self.contatos(uid)[canal], self.config.get('MEDIA_SERVER_TYPE'),
-                           self.config.get('PLEX_URL'), self.config.get('JELLYFIN_URL'), self.config.get(chave)])
+        chave = (uid, canal)
+        if chave not in self._identidades:
+            if canal not in self._rotas_assinadas:
+                config = self.config
+                url = {'discord': 'DISCORD_WEBHOOK_URL', 'webhook': 'WEBHOOK_URL',
+                       'whatsapp': 'WHATSAPP_API_URL'}.get(canal)
+                campos_rota = {
+                    'whatsapp': ('WHATSAPP_PROVIDER', 'WHATSAPP_INSTANCE', 'WHATSAPP_API_KEY',
+                                 'WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE'),
+                    'webhook': ('BULK_WEBHOOK_INDIVIDUAL', 'WEBHOOK_AUTHORIZATION_HEADER'),
+                    'telegram': ('TELEGRAM_BOT_TOKEN',),
+                }
+                caminho = self.rotas.get(canal)
+                self._rotas_assinadas[canal] = assinatura([
+                    self.servidor, canal, endpoint(config.get(url)),
+                    [config.get(k) for k in campos_rota.get(canal, ())],
+                    [caminho.caminho, caminho.campo, caminho.sufixo] if caminho else None,
+                    self.modelos[canal] if canal == 'webhook' else None,
+                ])
+            destino = self.contatos(uid)[canal]
+            if canal == 'push':
+                destino = sorted((a['endpoint'], a['p256dh'], a['auth']) for a in self.aparelhos[uid])
+            # Versão no campo existente. Só o HMAC é gravado no diário.
+            self._identidades[chave] = 'v3:' + assinatura([self._rotas_assinadas[canal], uid, destino])[:61]
+        return self._identidades[chave]
 
     def vincular(self, pai, retomar):
         self.dados.update(parent_id=pai, resume=retomar)
@@ -341,6 +392,8 @@ class Plano(Catalogo):
 
     def verificar(self, dados):
         if not self.destinos:
+            if self.alterados:
+                raise Invalida(_('Os destinos mudaram ou não podem ser verificados. Crie uma nova campanha.'))
             if self.bloqueios:
                 raise Invalida(_('Os canais selecionados não permitem dados pessoais. Confira a prévia.'))
             raise Invalida(_('Nenhum destinatário com contato e dados necessários.'))
@@ -401,7 +454,7 @@ class Plano(Catalogo):
         intervalo = max(0, float(self.config.get('BULK_SEND_INTERVAL_SECONDS', .2)))
         mensagens = sum(len(cs) for cs in self.destinos.values())
         mensagens += max(0, partes-1) * self.totais['channels'].get('telegram', {}).get('total', 0)
-        return dict(totals=self.totais, confirmation=self.assinatura, audience=self.publico_exibido,
+        return dict(totals=self.totais, confirmation=self.confirmacao, audience=self.publico_exibido,
                     warnings=sorted(self.totais['variables']), samples=amostras, privacy=self.bloqueios,
                     truncated=sorted(cortes), characters=len(self.dados['message']), telegram_parts=partes,
                     push_summary=self.resumir_push, review=self.revisar,
