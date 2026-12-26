@@ -239,7 +239,7 @@ class Plano(Catalogo):
                 continue
             p = self.perfis.get(uid, {})
             link = 'disponível' if p.get('tem_link') and _url(base) else None
-            valores = self.valores(uid, link=link)
+            valores = self.valores(uid, link=link) if any(self.campos[c] for c in disponiveis) else {}
             afetadas = set()
             for c in disponiveis:
                 ausentes = self.campos[c] - valores.keys()
@@ -359,7 +359,8 @@ class Plano(Catalogo):
             if limites is not None and (len(corpo.get('content') or '') > 2000 or any(
                     len(e.get('description') or '') > 4096 for e in corpo.get('embeds') or [])):
                 limites.add(canal)
-            corpo['allowed_mentions'] = {'parse': [], 'users': [valores['discord_user_id']]}
+            corpo['allowed_mentions'] = {'parse': [], 'users': [valores['discord_user_id']]
+                                         if 'discord_user_id' in valores else []}
             return gestor._enforce_discord_limits(corpo)
         return corpo
 

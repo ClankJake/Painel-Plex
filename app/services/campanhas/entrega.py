@@ -42,7 +42,7 @@ class Recusada(Exception):
 
 
 class Transporte:
-    def __init__(self, plano, tarefa, pausa):
+    def __init__(self, plano, tarefa, pausa, anteriores=None):
         self.plano = plano
         self.config = plano.config
         self.tarefa = tarefa
@@ -58,8 +58,10 @@ class Transporte:
         self.canal = None
         base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
         if _url(base):
-            ids = [uid for uid in plano.destinos if LINKS & plano.usados(uid)
-                   and plano.perfis.get(uid, {}).get('tem_link')]
+            anteriores = anteriores or {}
+            ids = [uid for uid, canais in plano.destinos.items() if any(
+                LINKS & plano.campos[c] and anteriores.get((uid, c), ('waiting',))[0] == 'waiting'
+                for c in canais) and plano.perfis.get(uid, {}).get('tem_link')]
             if ids:
                 tokens = ext.data_manager.tokens_para_campanha(ids, self.config)
                 self.links = {uid: f'{base}/pay/{token}' for uid, token in tokens.items()}

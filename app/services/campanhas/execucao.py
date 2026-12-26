@@ -10,7 +10,7 @@ import uuid
 
 from flask import current_app
 from flask_babel import gettext as _
-from sqlalchemy import tuple_
+from sqlalchemy import bindparam, tuple_
 from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError
 
@@ -376,9 +376,12 @@ def executar(tid, dono, plano):
     emitir(tid, 'start', 'running', totais)
 
     def verificar():
-        if not controle.update(dict(heartbeat=agora_utc()), synchronize_session=False):
+        agora = agora_utc()
+        if not controle.filter(Campanha.heartbeat >= agora - LIMITE).update(
+                dict(heartbeat=agora), synchronize_session=False):
             db.session.rollback()
             raise Parar()
+        Provedor.query.filter_by(owner=dono).update(dict(expires_at=agora+LIMITE), synchronize_session=False)
         db.session.commit()
 
     def pausa(segundos):
@@ -407,23 +410,48 @@ def executar(tid, dono, plano):
         if faltam:
             espera[canal] = dict(until=ate.isoformat() + 'Z', count=faltam)
 
+    # Reutilizar os comandos no laço de envio. A posse da campanha é conferida
+    # em cada transação. Só o resumo publicado precisa ser serializado em JSON.
+    tabela = Campanha.__table__
+    diario = Entrega.__table__
+    provedor = Provedor.__table__
+    batimento = tabela.update().where(
+        tabela.c.task_id == tid, tabela.c.owner == dono, tabela.c.status == 'running',
+        tabela.c.cancel_requested.is_(False), tabela.c.heartbeat >= bindparam('validade'))
+    registrar_resposta = diario.update().where(
+        diario.c.task_id == tid, diario.c.media_user_id == bindparam('pessoa'),
+        diario.c.channel == bindparam('via'), diario.c.status == 'processing')
+    reservar = provedor.update().where(
+        provedor.c.channel == bindparam('via'),
+        db.or_(provedor.c.next_at.is_(None), provedor.c.next_at <= bindparam('agora')),
+        db.or_(provedor.c.owner.is_(None), provedor.c.expires_at < bindparam('agora'),
+               provedor.c.owner == dono))
+    liberar = provedor.update().where(provedor.c.channel == bindparam('via'), provedor.c.owner == dono)
+    iniciar = diario.insert()
+
     def registrar(anterior, proxima=None, publicar=False):
         # A resposta e a próxima reserva dividem uma transação curta. A reserva
         # passa a incerta se o processo morrer antes de registrar o resultado.
         agora = agora_utc()
-        alteradas = controle.update(dict(heartbeat=agora, totals=totais), synchronize_session=False)
+        conexao = db.session.connection()
+        parametros = dict(heartbeat=agora, validade=agora - LIMITE)
+        if publicar or proxima is None:
+            parametros['totals'] = totais
+        alteradas = conexao.execute(batimento, parametros).rowcount
         if not alteradas:
             db.session.rollback()
-            if not Campanha.query.filter_by(task_id=tid, status='running', owner=dono).update(
-                    dict(heartbeat=agora), synchronize_session=False):
+            if not Campanha.query.filter_by(task_id=tid, status='running', owner=dono,
+                                             cancel_requested=True).update(dict(heartbeat=agora), synchronize_session=False):
                 db.session.rollback()
                 raise Parar()
+            conexao = db.session.connection()
         if anterior:
             uid, canal, resultado, motivo, ate = anterior
-            Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal).update(
-                dict(status=resultado, reason=motivo), synchronize_session=False)
-            Provedor.query.filter_by(channel=canal, owner=dono).update(
-                dict(owner=None, expires_at=None, next_at=ate), synchronize_session=False)
+            if conexao.execute(registrar_resposta, dict(pessoa=uid, via=canal,
+                                                       status=resultado, reason=motivo)).rowcount != 1:
+                raise Alterada()
+            if not alteradas or ate or not proxima or proxima[1] != canal:
+                conexao.execute(liberar, dict(via=canal, owner=None, expires_at=None, next_at=ate))
         if publicar or len(transporte.aparelhos_aceitos) >= 100 or not proxima:
             atualizar_aparelhos()
         if publicar and alteradas:
@@ -431,10 +459,8 @@ def executar(tid, dono, plano):
         reservado = False
         if proxima and alteradas:
             uid, canal = proxima
-            reserva = Provedor.query.filter_by(channel=canal).filter(
-                db.or_(Provedor.next_at.is_(None), Provedor.next_at <= agora),
-                db.or_(Provedor.owner.is_(None), Provedor.expires_at < agora))
-            if reserva.update(dict(owner=dono, expires_at=agora + LIMITE), synchronize_session=False):
+            if conexao.execute(reservar, dict(via=canal, agora=agora, owner=dono,
+                                               expires_at=agora+LIMITE)).rowcount == 1:
                 tentativa = anteriores.get(proxima, (None, 0))[1] + 1
                 dados = dict(status='processing', attempted_at=agora, attempts=tentativa, reason=None)
                 if proxima in anteriores:
@@ -442,8 +468,8 @@ def executar(tid, dono, plano):
                             status='waiting').update(dados, synchronize_session=False):
                         raise Alterada()
                 else:
-                    db.session.add(Entrega(task_id=tid, media_user_id=uid, channel=canal,
-                                           planned=len(plano.destinos[uid]), **dados))
+                    conexao.execute(iniciar, dict(task_id=tid, media_user_id=uid, channel=canal,
+                                                 planned=len(plano.destinos[uid]), **dados))
                 transporte.tentativa = tentativa
                 transporte.atraso = None
                 reservado = True
@@ -455,7 +481,7 @@ def executar(tid, dono, plano):
             raise Parar()
         return reservado
 
-    transporte = Transporte(plano, tid, pausa)
+    transporte = Transporte(plano, tid, pausa, anteriores)
     ultimo = time.monotonic()
     try:
         intervalo = max(0, float(plano.config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
@@ -467,10 +493,13 @@ def executar(tid, dono, plano):
             if not prontos:
                 continue
             if iniciou and intervalo:
-                pausa(intervalo) if intervalo > 1 else ext.notifier_manager._sleep(intervalo)
+                if intervalo > 1:
+                    pausa(intervalo)
+                else:
+                    ext.notifier_manager._sleep(intervalo)
             elif indice and indice % 20 == 0:
                 ext.notifier_manager._sleep(0)
-            valores = plano.valores(uid, link=transporte.links.get(uid))
+            valores = plano.valores(uid, link=transporte.links.get(uid)) if plano.usados(uid) else {}
             for canal in prontos:
                 reservado = registrar(anterior, (uid, canal))
                 anterior = None
