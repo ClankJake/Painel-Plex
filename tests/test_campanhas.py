@@ -97,14 +97,19 @@ def test_plex_jellyfin_e_templates(lote):
     lote.db.add(UserProfile(media_user_id=GUID, username='Bia', name='<B> "{username}"', telegram_user='123'))
     lote.db.commit()
     lote.config(RENEWAL_PRICE='', SCREEN_PRICES={'2': '15.00'}, WEBHOOK_ENABLED=True, WEBHOOK_URL='https://teste.invalid',
-                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
+                BULK_WEBHOOK_INDIVIDUAL=True, WEBHOOK_BULK_MESSAGE_TEMPLATE='{"id":"{media_user_id}","text":"{message}"}')
     plano = Plano(dict(target_audience='specific', user_ids=[2, '2', GUID, GUID],
-                       message='{name} {price} {days_left} {desconhecido}'))
+                       message='{name}', channels=['telegram','webhook']))
     assert list(plano.destinos) == ['2', GUID]
-    assert 'R$ 15,00' in plano.render('telegram', plano.valores('2'))
+    com_preco = Plano(dict(DADOS, message='{price} {days_left}'))
+    assert not com_preco.destinos and 'days_left' in com_preco.previa()['warnings']
+    com_preco = Plano(dict(DADOS, message='{price}'))
+    assert 'R$ 15,00' in com_preco.render('telegram', com_preco.valores('2'))
+    assert list(com_preco.destinos) == ['2']
     assert '&lt;B&gt; &quot;{username}&quot;' in plano.render('telegram', plano.valores(GUID))
-    assert plano.render('webhook', plano.valores(GUID))['text'] == '<B> "{username}" {price} {days_left} {desconhecido}'
-    assert 'desconhecido' in plano.previa()['warnings']
+    assert plano.render('webhook', plano.valores(GUID))['text'] == '<B> "{username}"'
+    invalida = lote.client.post(API+'/preview', json=dict(DADOS, message='{desconhecido}'))
+    assert invalida.status_code == 400 and 'desconhecido' in invalida.json['message']
 
 
 def test_link_unico_sem_efeitos_na_previa(lote, monkeypatch):
@@ -135,7 +140,7 @@ def test_somente_push(lote, monkeypatch):
     lote.db.commit()
     contatos = lote.client.get(API+'/contacts').json
     assert contatos['users'] == [dict(id='2', username='Ana', channels=['push'])]
-    assert enviar(lote, dict(DADOS, channels=['push']))['status'] == 'completed'
+    assert enviar(lote, dict(DADOS, channels=['push'], acknowledge=True))['status'] == 'completed'
     push.entregar_campanha.assert_called_once()
     lote.db.expire_all()
     assert PushSubscription.query.filter_by(media_user_id='2').one().last_success_at
@@ -242,7 +247,7 @@ def test_carga_simulada(lote, monkeypatch, n):
     post = Mock(return_value=Mock(status_code=200, json=lambda: {}))
     monkeypatch.setattr(requests.Session, 'post', post)
     inicio = time.monotonic()
-    resumo = enviar(lote, dict(DADOS, channels=['webhook']))
+    resumo = enviar(lote, dict(DADOS, message='Aviso geral', channels=['webhook']))
     print(n, round(time.monotonic()-inicio, 3))
     assert resumo['current'] == resumo['totals']['accepted'] == post.call_count == n
 
@@ -332,7 +337,7 @@ def test_cancelar_entre_canais_nao_conta_sucesso_integral(lote, monkeypatch):
     def interromper(transporte, uid, canal, valores):
         fila.cancelar(transporte.tarefa)
     monkeypatch.setattr(Transporte, 'enviar', interromper)
-    resumo = enviar(lote, dict(DADOS, channels=['telegram', 'discord']))
+    resumo = enviar(lote, dict(DADOS, message='Aviso geral', channels=['telegram', 'discord']))
     assert resumo['status'] == 'cancelled'
     assert resumo['totals']['partial'] == 1 and resumo['totals']['accepted'] == 0
     assert BulkDelivery.query.count() == 1
@@ -344,7 +349,7 @@ def test_reenvio_na_fila_nao_repete_telegram(lote, monkeypatch):
     lote.db.commit()
     post = Mock(side_effect=[Mock(status_code=400), Mock(status_code=204, json=lambda: {})])
     monkeypatch.setattr(requests.Session, 'post', post)
-    original = enviar(lote, dict(DADOS, channels=['telegram', 'discord']))
+    original = enviar(lote, dict(DADOS, message='Aviso geral', channels=['telegram', 'discord']))
     with monkeypatch.context() as contexto:
         contexto.setattr(fila, 'disparar', Mock())
         pedido = confirmar(lote, dict(parent_id=original['task_id']), 'reenviar')
@@ -377,10 +382,10 @@ def test_publicos_e_webhook_dependente_de_telefone(lote):
     lote.usuarios[1]['is_disabled'] = True
     lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://hook.test',
                 WEBHOOK_BULK_MESSAGE_TEMPLATE='{"to":"{phone_number}","body":"{message}"}')
-    assert not Plano(dict(DADOS, channels=['webhook'])).destinos
+    assert not Plano(dict(DADOS, message='Aviso geral', channels=['webhook'])).destinos
     lote.config(WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
-    assert list(Plano(dict(DADOS, target_audience='active', channels=['webhook'])).destinos) == ['2']
-    assert list(Plano(dict(DADOS, target_audience='blocked', channels=['webhook'])).destinos) == [GUID]
+    assert list(Plano(dict(DADOS, message='Aviso geral', target_audience='active', channels=['webhook'])).destinos) == ['2']
+    assert list(Plano(dict(DADOS, message='Aviso geral', target_audience='blocked', channels=['webhook'])).destinos) == [GUID]
 
 
 def test_rotacao_em_lote_e_privacidade(lote):
@@ -395,7 +400,7 @@ def test_rotacao_em_lote_e_privacidade(lote):
     assert 'payment_token' not in next(iter(ext.data_manager.perfis_para_campanha()))
     lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://teste.invalid',
                 WEBHOOK_BULK_MESSAGE_TEMPLATE='{"token":"segredo","text":"{message}"}')
-    previa = lote.client.post(API+'/preview', json=dict(DADOS, channels=['webhook']))
+    previa = lote.client.post(API+'/preview', json=dict(DADOS, message='Aviso geral', channels=['webhook']))
     assert previa.status_code == 200 and b'segredo' not in previa.data
     assert lote.client.post(API+'/preview', json=dict(DADOS, message='https://site.test/pay/privado')).status_code == 400
 

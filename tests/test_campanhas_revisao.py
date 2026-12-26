@@ -41,3 +41,60 @@ def test_fragmentos_telegram(tag):
         textos.append(''.join(raiz.itertext()))
         assert len(textos[-1].encode('utf-16-le')) <= 8192
     assert ''.join(textos) == original
+
+
+@pytest.mark.parametrize('variavel', ['payment_link', 'email', 'phone_number', 'username', 'name', 'price',
+                                     'telegram_user', 'media_user_id', 'date', 'days_left', 'discord_user_id'])
+def test_discord_privado_bloqueia_inclusive_api_direta(lote, variavel):
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.invalid')
+    UserProfile.query.update(dict(discord_user_id='123', payment_token='ficticio', email='ana@example.org'))
+    lote.db.commit()
+    dados = dict(DADOS, channels=['discord'], message='{'+variavel+'}')
+    pedido = confirmar(lote, dados)
+    assert lote.client.post(API, json=dict(pedido, acknowledge=True)).status_code == 400
+    assert lote.client.post(API+'/preview', json=dados).json['privacy']['discord'] == [variavel]
+    requests.Session.post.assert_not_called()
+
+
+def test_modelo_privado_e_plano_reduzido(lote):
+    lote.config(DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.invalid',
+                DISCORD_BULK_MESSAGE_TEMPLATE='{"content":"<@{discord_user_id}> {email} {message}"}')
+    UserProfile.query.update(dict(discord_user_id='123', email='ana@example.org'))
+    lote.db.commit()
+    pedido = confirmar(lote, dict(DADOS, message='Manutenção', channels=['telegram', 'discord']))
+    assert lote.client.post(API, json=pedido).status_code == 400
+    assert lote.client.post(API, json=dict(pedido, acknowledge=True)).status_code == 202
+    lote.bot.send_message.assert_called_once()
+    requests.Session.post.assert_not_called()
+
+
+def test_webhook_exige_finalidade_e_destino(lote, monkeypatch):
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://teste.invalid',
+                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"to":"{phone_number}","body":"{message}"}')
+    UserProfile.query.update(dict(phone_number='5511999999999'))
+    lote.db.commit()
+    dados = dict(DADOS, channels=['webhook'])
+    assert lote.client.post(API, json=confirmar(lote, dados)).status_code == 400
+    lote.config(BULK_WEBHOOK_INDIVIDUAL=True)
+    post = Mock(return_value=Mock(status_code=204, json=lambda: {}))
+    monkeypatch.setattr(requests.Session, 'post', post)
+    assert enviar(lote, dados)['status'] == 'completed'
+    assert post.call_args.kwargs['json']['body'] == 'Olá Ana'
+
+
+def test_dados_obrigatorios_e_assinatura(lote):
+    lote.db.add(UserProfile(media_user_id=GUID, username='Bia', telegram_user='234', email='bia@example.org'))
+    lote.db.commit()
+    dados = dict(DADOS, message='{email}')
+    previa = lote.client.post(API+'/preview', json=dados).json
+    assert previa['totals']['missing'] == 1 and previa['totals']['variables'] == {'email': 1}
+    pedido = confirmar(lote, dados)
+    assert lote.client.post(API, json=pedido).status_code == 400
+    UserProfile.query.filter_by(username='Bia').update(dict(email='novo@example.org'))
+    lote.db.commit()
+    assert lote.client.post(API, json=dict(pedido, acknowledge=True)).status_code == 409
+    for nome in ('payment_link', 'days_left', 'date'):
+        assert lote.client.post(API, json=confirmar(lote, dict(DADOS, message='{'+nome+'}'))).status_code == 400
+    erro = lote.client.post(API+'/preview', json=dict(DADOS, message='{paymen_link}'))
+    assert erro.status_code == 400 and 'payment_link' in erro.json['message']
+    lote.bot.send_message.assert_not_called()

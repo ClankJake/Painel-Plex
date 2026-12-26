@@ -1,5 +1,5 @@
 """Validação, elegibilidade e prévia sobre a mesma fotografia do servidor."""
-from collections import defaultdict
+from collections import defaultdict, Counter
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -16,7 +16,8 @@ from tzlocal import get_localzone
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
-from .telegram import contato
+from .telegram import contato, fragmentos
+from .privacidade import Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
 from .. import audit
 from ..boletim_whatsapp import telefone
 from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
@@ -24,17 +25,9 @@ from ..notifier_manager import _PLACEHOLDER_RE, substitute_placeholders
 
 CANAIS = ('whatsapp', 'telegram', 'discord', 'webhook', 'push')
 PUBLICOS = ('active', 'blocked', 'all', 'specific')
-VARIAVEIS = ('name', 'username', 'email', 'greeting', 'server_name', 'payment_link',
-             'paymentlink', 'price', 'plan_name', 'planname', 'date_time', 'days_left',
-             'date', 'phone_number', 'media_user_id', 'discord_user_id', 'telegram_user', 'telegram_id')
-LINKS = {'paymentlink', 'payment_link'}
 SEGREDO = re.compile(
     r'(?i)\b(?:bearer\s+\S+|(?:token|password|senha|api[_-]?key|secret)\s*[:=]\s*\S+|'
     r'https?://(?:[^\s/]*@|\S*?/(?:pay|api/webhooks|reset-password|bot\d+)\S*|\S*?[?&](?:key|auth|sig|token)=\S*))')
-
-
-class Invalida(ValueError):
-    pass
 
 
 class Alterada(Invalida):
@@ -63,6 +56,7 @@ def validar(dados):
         raise Invalida(_('Escreva uma mensagem de até 8.000 caracteres.'))
     if SEGREDO.search(texto):
         raise Invalida(_('Remova credenciais e links privados. Para pagamentos, use {payment_link}.'))
+    campos(texto)
     ids = dados.get('user_ids')
     if dados['target_audience'] == 'specific':
         if not isinstance(ids, list) or not 0 < len(ids) <= 20000:
@@ -162,7 +156,7 @@ class Catalogo:
         return dict(telegram=contato(p)[0],
                     discord=p.get('discord_user_id'),
                     whatsapp=telefone(p.get('phone_number'), self.config),
-                    webhook=p.get('phone_number') if '{phone_number}' in self.modelos['webhook'] else True,
+                    webhook=telefone(p.get('phone_number'), self.config) if '{phone_number}' in self.modelos['webhook'] else True,
                     push=sorted(a['endpoint'] for a in self.aparelhos.get(uid, ())))
 
     def elegiveis(self, uid):
@@ -199,32 +193,70 @@ class Plano(Catalogo):
         if not ids:
             raise Invalida(_('Nenhum usuário encontrado para esse público.'))
         self.destinos = {}
+        self.campos = {}
+        self.bloqueios = {}
+        self.resumir_push = False
+        self.modelos_usados = {c: self.modelos[c] for c in canais}
+        mensagem = self.dados['message']
+        for canal in canais:
+            titulo = self.modelos['title'] if canal == 'push' else ''
+            if titulo:
+                self.modelos_usados['title'] = titulo
+            modelo = self.modelos[canal]
+            if SEGREDO.search(modelo + ' ' + titulo):
+                raise Invalida(_('Remova os links privados e credenciais do modelo de %(canal)s.', canal=canal))
+            usados = campos(mensagem) | campos(modelo, True) | campos(titulo, True)
+            privados = restricoes(canal, self.config, modelo, mensagem, titulo)
+            if privados:
+                self.bloqueios[canal] = sorted(privados)
+            if canal == 'push' and usados - PUBLICAS:
+                self.resumir_push = True
+                usados = set()
+            self.campos[canal] = usados
+
         contagem = dict.fromkeys(canais, 0)
+        incompatibilidade = dict.fromkeys(canais, 0)
+        faltas = Counter()
+        sem_contato = sem_dados = 0
+        contatos = {}
+        personalizacao = {}
+        base = self.config.get('APP_BASE_URL')
         for uid in ids:
             permitidos = falhas.get(uid, ()) if falhas is not None else canais
-            destino = [c for c in self.elegiveis(uid) if c in canais and c in permitidos]
-            if destino:
-                self.destinos[uid] = destino
-                for c in destino:
-                    contagem[c] += 1
+            destinos = self.contatos(uid)
+            disponiveis = [c for c in canais if c in permitidos and destinos[c] and str(destinos[c]).strip()]
+            if not disponiveis:
+                sem_contato += 1
+                continue
+            p = self.perfis.get(uid, {})
+            link = 'disponível' if p.get('tem_link') and _url(base) else None
+            valores = self.valores(uid, link=link)
+            afetadas = set()
+            for c in disponiveis:
+                ausentes = self.campos[c] - valores.keys()
+                if c in self.bloqueios or ausentes:
+                    incompatibilidade[c] += 1
+                    afetadas.update(ausentes)
+                    continue
+                self.destinos.setdefault(uid, []).append(c)
+                contagem[c] += 1
+            faltas.update(afetadas)
+            sem_dados += bool(afetadas)
+            if uid in self.destinos:
+                contatos[uid] = {c: destinos[c] for c in self.destinos[uid]}
+                personalizacao[uid] = {k: valores[k] for k in self.usados(uid) - {'date_time', 'greeting'}}
+        self.revisar = bool(self.bloqueios or sem_dados or self.resumir_push)
         self.totais = dict(selected=len(ids), eligible=len(self.destinos), ignored=len(ids)-len(self.destinos),
-                           processed=0, accepted=0, partial=0, failed=0, unknown=0,
+                           no_contact=sem_contato, missing=sem_dados, incompatible=incompatibilidade,
+                           variables=dict(faltas), processed=0, accepted=0, partial=0, failed=0, unknown=0,
                            channels={c: dict(total=n, accepted=0, failed=0, unknown=0) for c, n in contagem.items()})
-        self.modelos_usados = {c: self.modelos[c] for c in canais}
-        if 'push' in canais:
-            self.modelos_usados['title'] = self.modelos['title']
-        self.campos = {c: set(_PLACEHOLDER_RE.findall(self.dados['message'] + ' ' + self.modelos[c]
-                        + (' ' + self.modelos['title'] if c == 'push' else ''))) for c in canais}
-        # A prévia só expõe o resumo e a assinatura. O contato e a configuração
-        # também participam dela para não trocar o destino depois da confirmação.
-        contatos = {uid: {c: v for c, v in self.contatos(uid).items() if c in cs}
-                    for uid, cs in self.destinos.items()}
         prefixos = tuple(c.upper() + '_' for c in canais)
         config = {k: v for k, v in self.config.items() if k.startswith(prefixos)
                   and isinstance(v, (str, int, bool))}
-        for chave in ('MEDIA_SERVER_TYPE', 'PLEX_URL', 'JELLYFIN_URL', 'APP_BASE_URL', 'SCREEN_PRICES', 'RENEWAL_PRICE'):
+        for chave in ('BULK_WEBHOOK_INDIVIDUAL', 'BULK_SEND_INTERVAL_SECONDS', 'MEDIA_SERVER_TYPE', 'PLEX_URL', 'JELLYFIN_URL', 'APP_BASE_URL', 'SCREEN_PRICES', 'RENEWAL_PRICE'):
             config[chave] = self.config.get(chave)
-        self.assinatura = assinatura([self.dados, sorted(ids), contatos, self.modelos_usados, config])
+        self.assinatura = assinatura([self.dados, sorted(ids), contatos, self.modelos_usados, config,
+                                     personalizacao, self.totais, self.resumir_push])
 
     def usados(self, uid):
         return set().union(*(self.campos[c] for c in self.destinos[uid]))
@@ -240,6 +272,8 @@ class Plano(Catalogo):
             link = 'https://example.org/renovar'
         valores = ext.notifier_manager._build_placeholders(usuario, p, {})
         valores['telegram_id'], valores['telegram_user'] = contato(p)
+        if not exemplo:
+            valores['phone_number'] = telefone(p.get('phone_number'), self.config)
         telas = p.get('screen_limit')
         preco = plano = None
         if telas is not None:
@@ -265,9 +299,21 @@ class Plano(Catalogo):
                 pass
         valores.update(payment_link=link, paymentlink=link, price=preco, plan_name=plano, planname=plano,
                        date=data, days_left=dias, date_time=agora.strftime('%d/%m/%Y %H:%M'))
-        return {k: str(valores[k]) for k in VARIAVEIS if valores.get(k) not in (None, '')}
+        return {k: str(valores[k]) for k in VARIAVEIS if valores.get(k) is not None and str(valores[k]).strip()}
 
-    def render(self, canal, valores):
+    def verificar(self, dados):
+        if not self.destinos:
+            if self.bloqueios:
+                raise Invalida(_('Os canais selecionados não permitem dados pessoais. Confira a prévia.'))
+            raise Invalida(_('Nenhum destinatário com contato e dados necessários.'))
+        if self.revisar and dados.get('acknowledge') is not True:
+            raise Invalida(_('Confirme a seleção reduzida ou o resumo de privacidade na prévia.'))
+
+    def render(self, canal, valores, limites=None):
+        if canal in self.bloqueios or self.campos[canal] - valores.keys():
+            raise Invalida(_('Canal incompatível ou dados obrigatórios indisponíveis.'))
+        if canal == 'push' and self.resumir_push:
+            return resumo_push()
         gestor = ext.notifier_manager
         modelo = self.modelos[canal]
         texto = self.dados['message']
@@ -286,27 +332,38 @@ class Plano(Catalogo):
         campos = dict(valores, message=mensagem)
         corpo = gestor._format_template(modelo, campos, is_json=canal in ('discord', 'webhook'))
         if canal == 'push':
-            return dict(title=_cortar(gestor._format_template(self.modelos['title'], campos), MAXIMO_DO_TITULO),
-                        body=_cortar(corpo, MAXIMO_DO_CORPO))
+            titulo = gestor._format_template(self.modelos['title'], campos)
+            if limites is not None and (len(titulo) > MAXIMO_DO_TITULO or len(corpo) > MAXIMO_DO_CORPO):
+                limites.add(canal)
+            return dict(title=_cortar(titulo, MAXIMO_DO_TITULO), body=_cortar(corpo, MAXIMO_DO_CORPO))
         if canal == 'discord' and corpo:
+            if limites is not None and (len(corpo.get('content') or '') > 2000 or any(
+                    len(e.get('description') or '') > 4096 for e in corpo.get('embeds') or [])):
+                limites.add(canal)
             corpo['allowed_mentions'] = {'parse': [], 'users': [valores['discord_user_id']]}
             return gestor._enforce_discord_limits(corpo)
         return corpo
 
     def previa(self):
         exemplo = self.valores(None, exemplo=True)
-        avisos = set()
-        for uid in self.destinos:
-            usados = self.usados(uid)
-            p = self.perfis.get(uid, {})
-            link = '...' if p.get('tem_link') and _url(self.config.get('APP_BASE_URL')) else None
-            avisos.update(usados - self.valores(uid, link=link).keys() - {'message'})
-        avisos.update(set(_PLACEHOLDER_RE.findall(self.dados['message'])) - set(VARIAVEIS))
+        cortes = set()
         amostras = {}
+        partes = 0
         for canal in self.dados['channels']:
-            amostra = audit._serializavel(self.render(canal, exemplo))
+            if canal in self.bloqueios:
+                amostras[canal] = _('Dados privados em destino compartilhado ou não verificado.')
+                continue
+            amostra = audit._serializavel(self.render(canal, exemplo, cortes))
+            if canal == 'telegram':
+                partes = len(fragmentos(amostra))
             if SEGREDO.search(json.dumps(amostra, ensure_ascii=False)):
                 amostra = _('Modelo com dados protegidos.')
             amostras[canal] = amostra
+        intervalo = max(0, float(self.config.get('BULK_SEND_INTERVAL_SECONDS', .2)))
+        mensagens = sum(len(cs) for cs in self.destinos.values())
+        mensagens += max(0, partes-1) * self.totais['channels'].get('telegram', {}).get('total', 0)
         return dict(totals=self.totais, confirmation=self.assinatura, audience=self.dados['target_audience'],
-                    warnings=sorted(avisos), samples=amostras)
+                    warnings=sorted(self.totais['variables']), samples=amostras, privacy=self.bloqueios,
+                    truncated=sorted(cortes), characters=len(self.dados['message']), telegram_parts=partes,
+                    push_summary=self.resumir_push, review=self.revisar,
+                    estimated_seconds=math.ceil(mensagens * .2 + max(0, len(self.destinos)-1)*intervalo))

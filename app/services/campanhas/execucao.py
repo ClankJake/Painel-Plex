@@ -82,7 +82,7 @@ def falhas_de(tid, reserva=None):
 def preparar(dados, atualizar=False):
     if 'parent_id' not in dados:
         return Plano(dados, atualizar=atualizar)
-    if set(dados) - {'parent_id', 'confirmation', 'idempotency_key'}:
+    if set(dados) - {'parent_id', 'confirmation', 'idempotency_key', 'acknowledge'}:
         raise Invalida(_('O reenvio aceita apenas a campanha de origem.'))
     pai = dados['parent_id']
     linha = buscar(pai) if isinstance(pai, str) else None
@@ -114,14 +114,13 @@ def criar(dados, admin, chave):
     if existente():
         return tid, False
     plano = preparar(dados, atualizar=True)
-    if not plano.destinos:
-        raise Invalida(_('Nenhum destinatário elegível.'))
+    plano.verificar(dados)
     if dados.get('confirmation') != plano.assinatura:
         raise Alterada(_('Confira a nova prévia e confirme o público novamente.'))
     pai = plano.dados.get('parent_id')
     try:
         db.session.add(Task(id=tid, name=NOME, progress_total=len(plano.destinos),
-                            payload=json.dumps(dict(plano.dados, confirmation=plano.assinatura), ensure_ascii=False)))
+                            payload=json.dumps(dict(plano.dados, confirmation=plano.assinatura, acknowledge=plano.revisar), ensure_ascii=False)))
         db.session.flush()
         db.session.add(Campanha(task_id=tid, admin=admin, request_hash=digest, parent_id=pai,
                                  audience=plano.dados['target_audience'], status='pending',
@@ -390,6 +389,7 @@ def consumir(tid, plano=None):
         if not plano:
             reserva = falhas_de(campanha.parent_id, tid) if campanha.parent_id else None
             plano = Plano(dados, reserva, atualizar=True)
+        plano.verificar(dados)
         if campanha.request_hash and (dados.get('confirmation') != plano.assinatura or
                                       dados.get('parent_id') != campanha.parent_id):
             raise Alterada()
