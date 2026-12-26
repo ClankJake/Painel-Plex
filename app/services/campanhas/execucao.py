@@ -580,6 +580,12 @@ def executar(tid, dono, plano):
                 ext.notifier_manager._sleep(0)
             valores = plano.valores(uid, link=transporte.links.get(uid)) if plano.usados(uid) else {}
             for canal in prontos:
+                try:
+                    pedido = transporte.montar(uid, canal, valores)
+                except Exception:
+                    if anterior:
+                        registrar(anterior)
+                    raise
                 reservado = registrar(anterior, (uid, canal))
                 anterior = None
                 if not reservado:
@@ -587,7 +593,7 @@ def executar(tid, dono, plano):
                 iniciou = True
                 motivo = ate = None
                 try:
-                    transporte.enviar(uid, canal, valores)
+                    transporte.enviar(uid, canal, pedido)
                     resultado = 'accepted'
                 except Adiar:
                     if transporte.tentativa >= transporte.maximo:

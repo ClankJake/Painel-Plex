@@ -62,7 +62,7 @@ def test_caminho_declarado_e_conferencia_do_payload(lote, monkeypatch, canal):
     transporte = Transporte(dados, 'teste', lambda s: None)
     post = Mock(return_value=Mock(status_code=204, json=lambda: {}))
     monkeypatch.setattr(requests.Session, 'post', post)
-    transporte.enviar('2', canal, dados.valores('2'))
+    transporte.enviar('2', canal, transporte.montar('2', canal, dados.valores('2')))
     payload = post.call_args.kwargs['json']
     if canal == 'webhook':
         assert payload['envelope']['conta'] == '222'
@@ -72,7 +72,7 @@ def test_caminho_declarado_e_conferencia_do_payload(lote, monkeypatch, canal):
         monkeypatch.setattr(transporte.gestor, '_build_whatsapp_request',
                             lambda *a: ('https://wa.test', {}, {'dest': {'tel': 'outro'}}))
     with pytest.raises(plano.Alterada):
-        transporte.enviar('2', canal, dados.valores('2'))
+        transporte.montar('2', canal, dados.valores('2'))
     post.assert_called_once()
 
 
@@ -306,3 +306,19 @@ def test_push_troca_de_titular_antes_da_reserva(lote, monkeypatch):
     status = enviar(lote, dict(DADOS, message='Aviso', channels=['telegram','push']))
     assert status['status'] == 'interrupted' and status['totals']['review_required']
     push.entregar_campanha.assert_not_called()
+
+
+def test_json_divergente_nao_conta_como_tentativa(lote, monkeypatch):
+    from app.models import BulkDelivery
+    gateway(lote)
+    original = plano.Plano.render
+    def adulterar(self, canal, valores, limites=None):
+        corpo = original(self, canal, valores, limites)
+        if valores.get('telegram_id') == '222':
+            corpo['recipient']['id'] = '333'
+        return corpo
+    monkeypatch.setattr(plano.Plano, 'render', adulterar)
+    status = enviar(lote, WEB)
+    requests.Session.post.assert_not_called()
+    assert not BulkDelivery.query.count()
+    assert status['status'] == 'failed' and status['totals']['review_required']

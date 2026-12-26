@@ -149,16 +149,14 @@ class Transporte:
         if not aceitos:
             raise Incerta() if incerta else Recusada()
 
-    def enviar(self, uid, canal, valores):
-        self.canal = canal
+    def montar(self, uid, canal, valores):
+        """Valide o corpo definitivo antes de registrar uma tentativa no diário."""
         corpo = self.plano.render(canal, valores)
         contato = self.plano.contatos(uid)[canal]
         if not corpo:
-            raise Recusada()
-        if canal == 'telegram':
-            return self._telegram(contato, corpo)
-        if canal == 'push':
-            return self._push(uid, corpo)
+            raise Alterada()
+        if canal in ('telegram', 'push'):
+            return contato, corpo, None, None
         if canal == 'whatsapp':
             url, headers, corpo = self.gestor._build_whatsapp_request(self.config, contato, corpo)
             if self.config.get('WHATSAPP_PROVIDER') == 'gowa' and self.config.get('WHATSAPP_INSTANCE'):
@@ -174,6 +172,15 @@ class Transporte:
             autorizado = rota.resolver({'phone_number': contato}) if canal == 'whatsapp' else contato
             if not rota.confere(corpo, autorizado):
                 raise Alterada()
+        return contato, corpo, url, headers
+
+    def enviar(self, uid, canal, pedido):
+        self.canal = canal
+        contato, corpo, url, headers = pedido
+        if canal == 'telegram':
+            return self._telegram(contato, corpo)
+        if canal == 'push':
+            return self._push(uid, corpo)
         resposta = self.post(url, json=corpo, headers=headers, timeout=HTTP_TIMEOUT)
         if canal == 'whatsapp':
             provedor = (self.config.get('WHATSAPP_PROVIDER') or 'evolution').lower()
