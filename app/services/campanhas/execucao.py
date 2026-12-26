@@ -3,7 +3,6 @@ from collections import defaultdict
 from datetime import timedelta
 import json
 import logging
-import math
 import re
 import threading
 import time
@@ -20,8 +19,8 @@ from ...extensions import db
 from ...config import load_or_create_config
 from ...models import BulkTarget as Alvo, BulkProvider as Provedor
 from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, PushSubscription, Task, agora_utc
-from .entrega import Transporte, Recusada
-from .plano import Plano, Invalida, Alterada, SEGREDO, assinatura, validar
+from .entrega import Transporte, Recusada, Adiar
+from .plano import CANAIS, Plano, Invalida, Alterada, SEGREDO, assinatura, validar
 
 logger = logging.getLogger(__name__)
 NOME = 'bulk_notification'
@@ -241,6 +240,9 @@ def adquirir(tid, config=None):
         return None
     campanha.status, campanha.heartbeat, campanha.owner = 'running', agora, dono
     campanha.slot, campanha.next_at = vaga, None
+    existentes = {c for c, in db.session.query(Provedor.channel)}
+    for c in set(CANAIS) - existentes:
+        db.session.add(Provedor(channel=c))
     try:
         db.session.commit()  # A restrição UNIQUE arbitra processos em bancos com escritores simultâneos.
     except IntegrityError:
@@ -271,10 +273,14 @@ def finalizar(tid, dono, estado, totais, vencida=None):
     campanha = db.session.get(Campanha, tid, populate_existing=True)
     if campanha.cancel_requested and not vencida:
         estado = 'cancelled'
+    Provedor.query.filter_by(owner=dono).update(dict(owner=None, expires_at=None), synchronize_session=False)
+    Entrega.query.filter_by(task_id=tid, status='processing').update(
+        dict(status='unknown', reason='uncertain'), synchronize_session=False)
     if totais is None:
         totais = campanha.totals
     if estado in ('interrupted', 'cancelled', 'failed') and totais:
         # A leitura única do diário também cobre quedas entre canais da mesma pessoa.
+        totais.pop('waiting', None)
         grupos = defaultdict(list)
         previstos = {}
         for canal in totais['channels'].values():
@@ -282,6 +288,8 @@ def finalizar(tid, dono, estado, totais, vencida=None):
         registros = Entrega.query.filter_by(task_id=tid)
         for uid, canal, resultado, quantidade in registros.with_entities(
                 Entrega.media_user_id, Entrega.channel, Entrega.status, Entrega.planned).yield_per(500):
+            if resultado == 'waiting':
+                continue
             previstos[uid] = quantidade
             totais['channels'][canal][resultado] += 1
             grupos[uid].append(resultado)
@@ -307,6 +315,8 @@ def cancelar(tid):
         campanha = db.session.get(Campanha, tid, populate_existing=True)
         if campanha:
             campanha.status = 'cancelled'
+            campanha.next_at = None
+            campanha.totals = {k: v for k, v in campanha.totals.items() if k != 'waiting'}
         else:
             db.session.add(Campanha(task_id=tid, status='cancelled'))
         db.session.commit()
@@ -333,17 +343,29 @@ def classificar(resultados, previstos):
 
 
 def executar(tid, dono, plano):
+    """Uma passagem pelos canais prontos. O que aguarda volta à fila sem ocupar vaga."""
     totais = plano.totais
     controle = Campanha.query.filter_by(task_id=tid, owner=dono, status='running', cancel_requested=False)
+    anteriores = {(uid, canal): (estado, vezes or 1) for uid, canal, estado, vezes in
+                  db.session.query(Entrega.media_user_id, Entrega.channel, Entrega.status, Entrega.attempts)
+                  .filter(Entrega.task_id == tid)}
+    completos = defaultdict(list)
+    for (uid, canal), (estado, vezes) in anteriores.items():
+        if estado == 'waiting':
+            continue
+        if estado not in ('accepted', 'failed', 'unknown') or canal not in plano.destinos.get(uid, ()):
+            raise Alterada()
+        totais['channels'][canal][estado] += 1
+        completos[uid].append(estado)
+    for uid, resultados in completos.items():
+        if len(resultados) == len(plano.destinos[uid]):
+            totais['processed'] += 1
+            totais[classificar(resultados, len(resultados))] += 1
     if not controle.update(dict(audience=plano.dados['target_audience'], channels=','.join(plano.dados['channels']),
                                 totals=totais, heartbeat=agora_utc()), synchronize_session=False):
         db.session.rollback()
         return finalizar(tid, dono, 'cancelled', totais)
-    # Uma campanha em execução nunca é reiniciada. Descartar a lista com
-    # identificadores e a assinatura agora reduz também o custo do polling.
-    Task.query.filter_by(id=tid).update(dict(progress_total=len(plano.destinos),
-        payload=json.dumps(dict(message=plano.dados['message'], target_audience=plano.dados['target_audience']),
-                           ensure_ascii=False)))
+    Task.query.filter_by(id=tid).update(dict(progress_total=len(plano.destinos)))
     db.session.commit()
     emitir(tid, 'start', 'running', totais)
 
@@ -354,7 +376,6 @@ def executar(tid, dono, plano):
         db.session.commit()
 
     def pausa(segundos):
-        # Revalidar inclusive entre partes do Telegram e aparelhos de Push.
         while segundos > 1:
             ext.notifier_manager._sleep(1)
             verificar()
@@ -364,79 +385,119 @@ def executar(tid, dono, plano):
         verificar()
 
     def atualizar_aparelhos():
-        # Apenas metadados da lista de aparelhos. Não salvar URLs nem chaves
-        # no diário e não marcar um aparelho que já mudou de titular.
         aceitos = transporte.aparelhos_aceitos
         for i in range(0, len(aceitos), 100):
             PushSubscription.query.filter(tuple_(PushSubscription.id, PushSubscription.media_user_id).in_(
                 aceitos[i:i+100])).update(dict(last_success_at=agora_utc()), synchronize_session=False)
         aceitos.clear()
 
+    bloqueados = {}
+    espera = totais['waiting'] = {}
+
+    def suspender(canal, ate):
+        bloqueados[canal] = ate
+        n = totais['channels'][canal]
+        faltam = n['total'] - n['accepted'] - n['failed'] - n['unknown']
+        if faltam:
+            espera[canal] = dict(until=ate.isoformat() + 'Z', count=faltam)
+
     def registrar(anterior, proxima=None, publicar=False):
-        # Quando não há intervalo, confirmar a resposta anterior e reservar a
-        # próxima chamada no mesmo commit. Nunca esperar na rede com a BD aberta.
-        alteradas = controle.update(dict(heartbeat=agora_utc(), totals=totais), synchronize_session=False)
+        # A resposta e a próxima reserva dividem uma transação curta. A reserva
+        # passa a incerta se o processo morrer antes de registrar o resultado.
+        agora = agora_utc()
+        alteradas = controle.update(dict(heartbeat=agora, totals=totais), synchronize_session=False)
         if not alteradas:
             db.session.rollback()
             if not Campanha.query.filter_by(task_id=tid, status='running', owner=dono).update(
-                    dict(heartbeat=agora_utc()), synchronize_session=False):
+                    dict(heartbeat=agora), synchronize_session=False):
                 db.session.rollback()
                 raise Parar()
         if anterior:
-            uid, canal, resultado = anterior
+            uid, canal, resultado, motivo, ate = anterior
             Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal).update(
-                dict(status=resultado), synchronize_session=False)
-        if len(transporte.aparelhos_aceitos) >= 100 or publicar or not alteradas or (
-                proxima is None and totais['processed'] == totais['eligible']):
+                dict(status=resultado, reason=motivo), synchronize_session=False)
+            Provedor.query.filter_by(channel=canal, owner=dono).update(
+                dict(owner=None, expires_at=None, next_at=ate), synchronize_session=False)
+        if publicar or len(transporte.aparelhos_aceitos) >= 100 or not proxima:
             atualizar_aparelhos()
         if publicar and alteradas:
             Task.query.filter_by(id=tid).update(dict(progress_current=totais['processed']), synchronize_session=False)
+        reservado = False
         if proxima and alteradas:
             uid, canal = proxima
-            db.session.add(Entrega(task_id=tid, media_user_id=uid, channel=canal,
-                                   planned=len(plano.destinos[uid]), status='unknown'))
+            reserva = Provedor.query.filter_by(channel=canal).filter(
+                db.or_(Provedor.next_at.is_(None), Provedor.next_at <= agora),
+                db.or_(Provedor.owner.is_(None), Provedor.expires_at < agora))
+            if reserva.update(dict(owner=dono, expires_at=agora + LIMITE), synchronize_session=False):
+                tentativa = anteriores.get(proxima, (None, 0))[1] + 1
+                dados = dict(status='processing', attempted_at=agora, attempts=tentativa, reason=None)
+                if proxima in anteriores:
+                    if not Entrega.query.filter_by(task_id=tid, media_user_id=uid, channel=canal,
+                            status='waiting').update(dados, synchronize_session=False):
+                        raise Alterada()
+                else:
+                    db.session.add(Entrega(task_id=tid, media_user_id=uid, channel=canal,
+                                           planned=len(plano.destinos[uid]), **dados))
+                transporte.tentativa = tentativa
+                transporte.atraso = None
+                reservado = True
+            else:
+                ate = db.session.query(Provedor.next_at).filter_by(channel=canal).scalar()
+                suspender(canal, ate if ate and ate > agora else agora + timedelta(seconds=1))
         db.session.commit()
         if not alteradas:
             raise Parar()
+        return reservado
 
     transporte = Transporte(plano, tid, pausa)
     ultimo = time.monotonic()
     try:
-        try:
-            intervalo = max(0, float(plano.config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
-            if not math.isfinite(intervalo):
-                intervalo = .2
-        except (TypeError, ValueError):
-            intervalo = .2
+        intervalo = max(0, float(plano.config.get('BULK_SEND_INTERVAL_SECONDS', 0.2)))
         anterior = None
+        iniciou = False
         for indice, (uid, canais) in enumerate(plano.destinos.items()):
-            if indice and intervalo:
-                if intervalo > 1:
-                    pausa(intervalo)
-                else:
-                    ext.notifier_manager._sleep(intervalo)
+            prontos = [c for c in canais if c not in bloqueados and
+                       anteriores.get((uid, c), ('waiting',))[0] == 'waiting']
+            if not prontos:
+                continue
+            if iniciou and intervalo:
+                pausa(intervalo) if intervalo > 1 else ext.notifier_manager._sleep(intervalo)
             elif indice and indice % 20 == 0:
                 ext.notifier_manager._sleep(0)
             valores = plano.valores(uid, link=transporte.links.get(uid))
-            resultados = []
-            for canal in canais:
-                registrar(anterior, (uid, canal))
+            for canal in prontos:
+                reservado = registrar(anterior, (uid, canal))
+                anterior = None
+                if not reservado:
+                    continue
+                iniciou = True
+                motivo = ate = None
                 try:
                     transporte.enviar(uid, canal, valores)
                     resultado = 'accepted'
+                except Adiar:
+                    if transporte.tentativa >= transporte.maximo:
+                        resultado, motivo = 'failed', 'exhausted'
+                    else:
+                        resultado, motivo = 'waiting', 'backoff'
                 except Recusada:
-                    resultado = 'failed'
+                    resultado, motivo = 'failed', 'rejected'
                 except Parar:
                     raise
                 except Exception:
-                    resultado = 'unknown'
-                anterior = (uid, canal, resultado)
-                resultados.append(resultado)
-                totais['channels'][canal][resultado] += 1
-            totais['processed'] += 1
-            totais[classificar(resultados, len(canais))] += 1
+                    resultado, motivo = 'unknown', 'uncertain'
+                if resultado != 'waiting':
+                    completos[uid].append(resultado)
+                    totais['channels'][canal][resultado] += 1
+                if transporte.atraso is not None:
+                    ate = agora_utc() + timedelta(seconds=min(transporte.atraso, 315360000))
+                    suspender(canal, ate)
+                anterior = (uid, canal, resultado, motivo, ate)
+            if len(completos[uid]) == len(canais):
+                totais['processed'] += 1
+                totais[classificar(completos[uid], len(canais))] += 1
             publicar = time.monotonic() - ultimo >= .75
-            if intervalo or publicar:
+            if intervalo or publicar or (anterior and anterior[-1]):
                 registrar(anterior, publicar=publicar)
                 anterior = None
             if publicar:
@@ -444,6 +505,16 @@ def executar(tid, dono, plano):
                 ultimo = time.monotonic()
         if anterior:
             registrar(anterior)
+        if espera:
+            proximo = min(bloqueados[c] for c in espera)
+            if not controle.update(dict(status='pending', slot=None, owner=None, next_at=proximo,
+                                        heartbeat=agora_utc(), totals=totais), synchronize_session=False):
+                db.session.rollback()
+                raise Parar()
+            Task.query.filter_by(id=tid).update(dict(status='pending', progress_current=totais['processed']))
+            db.session.commit()
+            emitir(tid, 'progress', 'pending', totais)
+            return
         aceitas = sum(c['accepted'] for c in totais['channels'].values())
         estado = 'completed' if totais['accepted'] == len(plano.destinos) and aceitas else (
             'partial' if aceitas else 'failed')
@@ -477,6 +548,11 @@ def consumir(tid, plano=None):
         if campanha.request_hash and (dados.get('confirmation') != plano.assinatura or
                                       dados.get('parent_id') != campanha.parent_id):
             raise Alterada()
+        if campanha.request_hash:
+            alvos = {(uid, c) for uid, c in db.session.query(Alvo.media_user_id, Alvo.channel)
+                     .filter(Alvo.task_id == tid)}
+            if alvos != {(uid, c) for uid, canais in plano.destinos.items() for c in canais}:
+                raise Alterada()
         executar(tid, dono, plano)
     except Exception as erro:
         db.session.rollback()
@@ -520,6 +596,9 @@ def processar_fila():
                 dict(status='failed', result='interrupted', completed_at=agora_utc())):
             db.session.add(Campanha(task_id=tarefa.id, status='interrupted'))
     db.session.commit()
+    # Durante um adiamento não há dono nem vaga. O agendador dá sinal de vida.
+    Campanha.query.filter(Campanha.status == 'pending', Campanha.next_at > agora_utc()).update(
+        dict(heartbeat=agora_utc()), synchronize_session=False)
     limite_fila = limite_global(load_or_create_config())
     ids = prontas(agora_utc()).with_entities(Task.id).limit(limite_fila).all()
     db.session.commit()

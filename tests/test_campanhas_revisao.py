@@ -171,3 +171,61 @@ def test_vaga_global_em_processos_distintos(app, lote, monkeypatch):
     fila.processar_fila()
     assert fila.buscar(ids[0])[1].status == 'interrupted'
     assert fila.adquirir(ids[1])
+
+
+@pytest.mark.parametrize('segundos', [3, 60, 120])
+def test_espera_persistente_sem_recusar_pendentes(lote, monkeypatch, segundos):
+    from app.services.campanhas import execucao as fila
+    from app.models import BulkDelivery, agora_utc
+    from datetime import timedelta
+    agora = agora_utc()
+    monkeypatch.setattr(fila, 'agora_utc', lambda: agora)
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://teste.invalid',
+                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"body":"{message}"}')
+    lote.usuarios.append(dict(id=4, username='Gui'))
+    post = Mock(side_effect=[Mock(status_code=429, headers={'Retry-After': str(segundos)})] +
+                           [Mock(status_code=204, json=lambda: {})]*6)
+    monkeypatch.setattr(requests.Session, 'post', post)
+    dados = dict(DADOS, channels=['webhook', 'telegram'], message='Manutenção')
+    resumo = enviar(lote, dados)
+    tid = resumo['task_id']
+    assert resumo['status'] == 'pending' and resumo['totals']['failed'] == 0
+    assert resumo['totals']['waiting']['webhook']['count'] == 3
+    assert post.call_count == 1 and lote.bot.send_message.call_count == 1
+    assert BulkDelivery.query.filter_by(channel='webhook').one().status == 'waiting'
+    assert fila.buscar(tid)[1].slot is None
+    outro = enviar(lote, dict(dados, channels=['webhook']), 'outra-429')
+    assert outro['status'] == 'pending' and post.call_count == 1
+    fila.cancelar(outro['task_id'])
+    agora += timedelta(seconds=segundos-1)
+    fila.processar_fila()
+    assert post.call_count == 1 and fila.buscar(tid)[1].heartbeat == agora
+    agora += timedelta(seconds=1)
+    fila.processar_fila()
+    assert fila.buscar(tid)[1].status == 'completed'
+    assert post.call_count == 4 and lote.bot.send_message.call_count == 1
+    assert sorted(d.attempts for d in BulkDelivery.query.filter_by(channel='webhook')) == [1, 1, 2]
+
+
+def test_retry_after_http_date_e_jitter():
+    from datetime import datetime, timezone
+    from app.services.campanhas.entrega import espera
+    assert espera('Sun, 01 Nov 2026 10:02:00 GMT', 0, datetime(2026,11,1,10,tzinfo=timezone.utc)) == 120
+    for valor in (None, 'x', 'nan', '-1'):
+        assert 2 <= espera(valor, 1) <= 2.5
+
+
+def test_esgotamento_de_tentativas_e_reenvio_incompativel(lote, monkeypatch):
+    from app.models import BulkDelivery
+    lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://teste.invalid', BULK_WEBHOOK_INDIVIDUAL=True,
+                BULK_MAX_ATTEMPTS=1, WEBHOOK_BULK_MESSAGE_TEMPLATE='{"to":"{phone_number}","body":"{message}"}')
+    UserProfile.query.update(dict(phone_number='5511999999999'))
+    lote.db.commit()
+    post = Mock(return_value=Mock(status_code=429, headers={'Retry-After':'60'}))
+    monkeypatch.setattr(requests.Session, 'post', post)
+    pai = enviar(lote, dict(DADOS, channels=['webhook']))
+    assert pai['status'] == 'failed' and BulkDelivery.query.one().reason == 'exhausted'
+    lote.config(BULK_WEBHOOK_INDIVIDUAL=False)
+    pedido = confirmar(lote, dict(parent_id=pai['task_id']), 'outra-chave')
+    assert lote.client.post(API, json=dict(pedido, acknowledge=True)).status_code == 400
+    assert post.call_count == 1

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from http.cookiejar import DefaultCookiePolicy
 import math
-import time
+import random
 from uuid import NAMESPACE_URL, uuid5
 
 import requests
@@ -16,15 +16,21 @@ from .plano import LINKS, _url
 from .telegram import fragmentos
 
 
-def espera(valor, tentativa):
+def espera(valor, tentativa, agora=None):
     try:
         segundos = float(valor)
+        if not math.isfinite(segundos) or segundos < 0:
+            raise ValueError
     except (ValueError, TypeError):
         try:
-            segundos = (parsedate_to_datetime(valor) - datetime.now(timezone.utc)).total_seconds()
+            segundos = (parsedate_to_datetime(valor) - (agora or datetime.now(timezone.utc))).total_seconds()
         except (TypeError, ValueError, AttributeError, OverflowError):
-            segundos = 2 ** tentativa
-    return max(0, segundos) if math.isfinite(segundos) else 60
+            segundos = 2 ** min(tentativa, 5) + random.uniform(0, .5)
+    return max(.1, segundos)
+
+
+class Adiar(Exception):
+    """Somente uma recusa explícita ou falha anterior ao envio permite nova tentativa."""
 
 
 class Incerta(Exception):
@@ -45,7 +51,9 @@ class Transporte:
         self.http.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
         self.gestor = ext.notifier_manager
         self.links = {}
-        self.limites = {}
+        self.atraso = None
+        self.tentativa = 1
+        self.maximo = min(5, max(1, int(self.config.get('BULK_MAX_ATTEMPTS', 3))))
         self.aparelhos_aceitos = []
         self.canal = None
         base = (self.config.get('APP_BASE_URL') or '').strip().rstrip('/')
@@ -57,25 +65,22 @@ class Transporte:
                 self.links = {uid: f'{base}/pay/{token}' for uid, token in tokens.items()}
 
     def _limite(self, valor, tentativa):
-        atraso = espera(valor, tentativa)
-        if tentativa < 2 and atraso <= 30:
-            self.pausa(atraso)
-            return True
-        # Não furar o Retry-After com a próxima pessoa. Não bloquear os
-        # outros canais por uma janela longa solicitada por um provedor.
-        self.limites[self.canal] = time.monotonic() + atraso
-        return False
+        if self.canal:
+            # Quem tem diário volta à fila sem repetir partes já aceitas.
+            self.atraso = espera(valor, self.tentativa - 1)
+            raise Adiar()
+        if tentativa + 1 >= self.maximo:
+            raise Recusada()
+        self.pausa(espera(valor, tentativa))
 
     def post(self, url, **kwargs):
         """Também usado como sessão de web_push, sem os retries de leitura do urllib3."""
         kwargs['allow_redirects'] = False
-        for i in range(3):
+        for i in range(self.maximo):
             try:
                 resposta = self.http.post(url, **kwargs)
             except requests.ConnectTimeout:
-                if i == 2:
-                    raise Recusada() from None
-                self.pausa(2 ** i)
+                self._limite(None, i)
                 continue
             except requests.RequestException:
                 raise Incerta() from None
@@ -83,8 +88,8 @@ class Transporte:
             if 200 <= codigo < 300:
                 return resposta
             if codigo == 429:
-                if self._limite(resposta.headers.get('Retry-After'), i):
-                    continue
+                self._limite(resposta.headers.get('Retry-After'), i)
+                continue
             if codigo >= 500 or codigo == 408:
                 raise Incerta()
             if codigo in (404, 410) and 'data' in kwargs:
@@ -99,21 +104,20 @@ class Transporte:
         for indice, parte in enumerate(partes):
             if indice:
                 self.pausa(0)
-            for i in range(3):
-                try:
-                    resultado = bot.send_message(chat_id=chat, text=parte, parse_mode='HTML',
-                                                 disable_web_page_preview=True, timeout=30)
-                    if _xp_rejected(resultado):
-                        raise Incerta() if indice else Recusada()
-                    break
-                except ApiTelegramException as e:
-                    if e.error_code == 429:
-                        if self._limite((e.result_json or {}).get('parameters', {}).get('retry_after'), i):
-                            continue
-                    # A primeira parte já aceita não pode ser repetida.
-                    if indice or e.error_code >= 500:
-                        raise Incerta() from None
-                    raise Recusada() from None
+            try:
+                resultado = bot.send_message(chat_id=chat, text=parte, parse_mode='HTML',
+                                             disable_web_page_preview=True, timeout=30)
+                if _xp_rejected(resultado):
+                    raise Incerta() if indice else Recusada()
+            except ApiTelegramException as e:
+                if e.error_code == 429:
+                    valor = (e.result_json or {}).get('parameters', {}).get('retry_after')
+                    self.atraso = espera(valor, self.tentativa-1)
+                    if not indice:
+                        raise Adiar() from None
+                if indice or e.error_code >= 500 or e.error_code == 408:
+                    raise Incerta() from None
+                raise Recusada() from None
 
     def _push(self, uid, payload):
         aceitos = 0
@@ -127,6 +131,10 @@ class Transporte:
                 aceitos += 1
                 if aparelho.get('id') is not None:
                     self.aparelhos_aceitos.append((aparelho['id'], uid))
+            except Adiar:
+                if incerta or aceitos:
+                    raise Incerta() from None
+                raise
             except web_push.PushExpirado:
                 ext.data_manager.remover_push_subscription(aparelho['endpoint'], uid, auth=aparelho['auth'])
             except (web_push.PushRecusado, Recusada):
@@ -138,11 +146,6 @@ class Transporte:
 
     def enviar(self, uid, canal, valores):
         self.canal = canal
-        restante = self.limites.get(canal, 0) - time.monotonic()
-        if restante > 30:
-            raise Recusada()
-        if restante > 0:
-            self.pausa(restante)
         corpo = self.plano.render(canal, valores)
         contato = self.plano.contatos(uid)[canal]
         if not corpo:
