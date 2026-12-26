@@ -229,3 +229,75 @@ def test_esgotamento_de_tentativas_e_reenvio_incompativel(lote, monkeypatch):
     pedido = confirmar(lote, dict(parent_id=pai['task_id']), 'outra-chave')
     assert lote.client.post(API, json=dict(pedido, acknowledge=True)).status_code == 400
     assert post.call_count == 1
+
+
+def test_teste_exclusivo_administrativo(lote):
+    dados = dict(message='Olá {name} {payment_link}', test=True)
+    lote.config(TELEGRAM_CHAT_ID='-100123')
+    assert lote.client.post(API+'/preview', json=dados).status_code == 400
+    lote.config(TELEGRAM_CHAT_ID='8899')
+    assert lote.client.post(API+'/preview', json=dict(dados, user_ids=['2'])).status_code == 400
+    pedido = confirmar(lote, dados)
+    assert lote.client.post(API+'/test', json=pedido).status_code == 400
+    pedido.update(confirm=True)
+    assert lote.client.post(API, json=pedido).status_code == 400
+    for codigo in (202, 200):
+        resposta = lote.client.post(API+'/test', json=pedido)
+        assert resposta.status_code == codigo
+    assert lote.client.post(API+'/test', json=pedido).status_code == 429
+    lote.bot.send_message.assert_called_once()
+    chamada = lote.bot.send_message.call_args.kwargs
+    assert chamada['chat_id'] == '8899' and 'example.org/renovar' in chamada['text']
+
+
+def test_historico_individual_filtros_e_expiracao(lote, monkeypatch):
+    from app.services.campanhas import execucao as fila
+    from app.models import Task, agora_utc, BulkTarget
+    from datetime import timedelta
+    lote.usuarios[:] = [dict(id=i, username='Pessoa'+str(i)) for i in range(20, 38)]
+    lote.db.add_all([UserProfile(media_user_id=str(u['id']), username=u['username'], telegram_user=str(u['id']))
+                     for u in lote.usuarios])
+    lote.db.commit()
+    lote.bot.send_message.side_effect = [True]*17 + [requests.ReadTimeout('credencial')]
+    tid = enviar(lote)['task_id']
+    url = API+'/'+tid+'/deliveries'
+    resposta = lote.client.get(url).json
+    assert resposta['counts'] == {'accepted':17, 'unknown':1}
+    assert resposta['more'] and len(resposta['items']) == 15
+    assert len(lote.client.get(url+'?page=2').json['items']) == 3
+    filtro = lote.client.get(url+'?channel=telegram&status=unknown&q=Pessoa37')
+    item, = filtro.json['items']
+    assert item['attempts'] == 1 and item['attempted'] and item['reason'] == 'uncertain'
+    assert b'credencial' not in filtro.data and b'telegram_user' not in filtro.data
+    Task.query.update(dict(completed_at=agora_utc()-timedelta(days=91)))
+    lote.db.commit()
+    fila.limpar_historico()
+    assert lote.client.get(url).json['expired'] and not BulkTarget.query.count()
+
+
+def test_visitante_sem_acesso_ao_diario_ou_teste(lote):
+    from tests.test_users_api_authorization import _autenticar
+    url = API+'/campanha/deliveries'
+    _autenticar(lote.client, 2, 'user')
+    assert lote.client.get(url).status_code == lote.client.post(API+'/test', json={}).status_code == 403
+
+
+def test_reservas_concorrentes_de_continuacao(app, lote, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.services.campanhas import execucao as fila
+    from app.services.campanhas.plano import Invalida
+    monkeypatch.setattr(fila, 'disparar', Mock())
+    pai = enviar(lote)
+    fila.cancelar(pai['task_id'])
+    pedido = confirmar(lote, dict(parent_id=pai['task_id'], resume=True))
+    barreira = Barrier(2)
+    def retomar(i):
+        with app.test_request_context('/'):
+            barreira.wait()
+            try:
+                return fila.criar(pedido, '1', 'continuacao-' + str(i))[1]
+            except Invalida:
+                return False
+    with ThreadPoolExecutor(2) as pool:
+        assert sum(pool.map(retomar, range(2))) == 1

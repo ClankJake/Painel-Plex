@@ -16,7 +16,7 @@ from tzlocal import get_localzone
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
-from .telegram import contato, fragmentos
+from .telegram import chat_privado, contato, fragmentos
 from .privacidade import Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
 from .. import audit
 from ..boletim_whatsapp import telefone
@@ -177,8 +177,16 @@ class Catalogo:
 
 class Plano(Catalogo):
     def __init__(self, dados, falhas=None, atualizar=False):
+        self.teste = dados.get('test') is True
         self.dados = validar(dados)
         super().__init__(atualizar)
+        if self.teste:
+            chat = chat_privado(self.config.get('TELEGRAM_CHAT_ID'))
+            if not chat or self.dados.get('channels') != ['telegram'] or self.dados['target_audience'] != 'all':
+                raise Invalida(_('Configure uma conversa privada no Chat ID de Administração do Telegram.'))
+            self.dados['test'] = True
+            self.usuarios = {'admin': dict(username='Ana')}
+            self.perfis = {'admin': dict(telegram_user=chat)}
         canais = self.dados.setdefault('channels', [c for c in CANAIS if not self.motivos[c]])
         if not canais or any(self.motivos[c] for c in canais):
             raise Invalida(_('Selecione pelo menos um canal disponível.'))
@@ -192,6 +200,7 @@ class Plano(Catalogo):
         ids = self.publico(self.dados)
         if not ids:
             raise Invalida(_('Nenhum usuário encontrado para esse público.'))
+        self.publico_exibido = 'test' if self.teste else self.dados['target_audience']
         self.destinos = {}
         self.campos = {}
         self.bloqueios = {}
@@ -271,6 +280,7 @@ class Plano(Catalogo):
         return set().union(*(self.campos[c] for c in self.destinos[uid]))
 
     def valores(self, uid, exemplo=False, link=None):
+        exemplo = exemplo or self.teste
         agora = datetime.now(get_localzone())
         p = self.perfis.get(uid, {})
         usuario = self.usuarios.get(uid, {})
@@ -371,7 +381,7 @@ class Plano(Catalogo):
         intervalo = max(0, float(self.config.get('BULK_SEND_INTERVAL_SECONDS', .2)))
         mensagens = sum(len(cs) for cs in self.destinos.values())
         mensagens += max(0, partes-1) * self.totais['channels'].get('telegram', {}).get('total', 0)
-        return dict(totals=self.totais, confirmation=self.assinatura, audience=self.dados['target_audience'],
+        return dict(totals=self.totais, confirmation=self.assinatura, audience=self.publico_exibido,
                     warnings=sorted(self.totais['variables']), samples=amostras, privacy=self.bloqueios,
                     truncated=sorted(cortes), characters=len(self.dados['message']), telegram_parts=partes,
                     push_summary=self.resumir_push, review=self.revisar,

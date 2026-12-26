@@ -103,6 +103,10 @@ def verificar_destinos(pai, plano, reserva=None):
 
 
 def preparar(dados, atualizar=False):
+    if 'test' in dados:
+        if dados['test'] is not True or set(dados) - {'test', 'message', 'confirmation', 'idempotency_key', 'confirm'}:
+            raise Invalida(_('O teste usa exclusivamente o destino administrativo configurado.'))
+        return Plano(dict(message=dados.get('message'), test=True, target_audience='all', channels=['telegram']))
     if 'parent_id' not in dados:
         if 'resume' in dados:
             raise Invalida(_('Informe a campanha original.'))
@@ -149,6 +153,8 @@ def criar(dados, admin, chave):
         return tid, False
     plano = preparar(dados, atualizar=True)
     plano.verificar(dados)
+    if plano.teste and dados.get('confirm') is not True:
+        raise Invalida(_('Confirme o envio de teste.'))
     if dados.get('confirmation') != plano.assinatura:
         raise Alterada(_('Confira a nova prévia e confirme o público novamente.'))
     pai = plano.dados.get('parent_id')
@@ -157,7 +163,7 @@ def criar(dados, admin, chave):
                             payload=json.dumps(dict(plano.dados, confirmation=plano.assinatura, acknowledge=plano.revisar), ensure_ascii=False)))
         db.session.flush()
         db.session.add(Campanha(task_id=tid, admin=admin, request_hash=digest, parent_id=pai,
-                                 audience=plano.dados['target_audience'], status='pending',
+                                 audience=plano.publico_exibido, status='pending',
                                  channels=','.join(plano.dados['channels']), totals=plano.totais))
         db.session.flush()
         lote = []
@@ -361,7 +367,7 @@ def executar(tid, dono, plano):
         if len(resultados) == len(plano.destinos[uid]):
             totais['processed'] += 1
             totais[classificar(resultados, len(resultados))] += 1
-    if not controle.update(dict(audience=plano.dados['target_audience'], channels=','.join(plano.dados['channels']),
+    if not controle.update(dict(audience=plano.publico_exibido, channels=','.join(plano.dados['channels']),
                                 totals=totais, heartbeat=agora_utc()), synchronize_session=False):
         db.session.rollback()
         return finalizar(tid, dono, 'cancelled', totais)

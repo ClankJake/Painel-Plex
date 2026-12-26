@@ -34,6 +34,8 @@ const estado = {
  * auditoria com buracos é pior do que uma auditoria feia.
  */
 const ROTULOS = {
+    'campanha.teste': 'acaoCampanhaTeste',
+    'campanha.continuar': 'acaoCampanhaContinuar',
     'campanha.criar': 'acaoCampanhaCriar',
     'campanha.reenviar': 'acaoCampanhaReenviar',
     'campanha.cancelar': 'acaoCampanhaCancelar',
