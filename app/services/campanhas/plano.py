@@ -11,18 +11,19 @@ from urllib.parse import urlsplit
 
 from flask import current_app
 from flask_babel import gettext as _
-from tzlocal import get_localzone
 
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
 from .encaminhamento import rota
 from .telegram import chat_privado, contato, fragmentos
-from .privacidade import Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
+from .privacidade import FINANCEIRAS, Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
 from .. import audit
+from ..data_manager import get_app_timezone
+from ...models import PixPayment
 from ..boletim_whatsapp import telefone
 from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
-from ..notifier_manager import _PLACEHOLDER_RE, substitute_placeholders
+from ..notifier_manager import get_greeting, _PLACEHOLDER_RE, substitute_placeholders
 
 CANAIS = ('whatsapp', 'telegram', 'discord', 'webhook', 'push')
 PUBLICOS = ('active', 'blocked', 'all', 'specific')
@@ -202,8 +203,25 @@ class Catalogo:
         return [uid for uid in self.usuarios if (uid in bloqueados) == (alvo == 'blocked')]
 
 
+def pagamentos(ids):
+    # Um pagamento pode ser confirmado antes da atualização do perfil.
+    # Agregue por usuário, inclusive quando a cobrança foi criada há dias.
+    db = ext.db
+    resultado = {}
+    for i in range(0, len(ids), 400):
+        linhas = db.session.query(PixPayment.media_user_id, PixPayment.status, db.func.count(),
+                                  db.func.max(PixPayment.created_at)).filter(
+            PixPayment.media_user_id.in_(ids[i:i+400]),
+            PixPayment.status.in_(('PROCESSANDO', 'CONCLUIDA'))
+        ).group_by(PixPayment.media_user_id, PixPayment.status)
+        for uid, estado, quantidade, ultima in linhas:
+            resultado.setdefault(uid, {})[estado] = (quantidade, ultima)
+    return resultado
+
+
 class Plano(Catalogo):
     def __init__(self, dados, falhas=None, atualizar=False, originais=None):
+        self.fuso = get_app_timezone()
         self.teste = dados.get('test') is True
         self.dados = validar(dados)
         super().__init__(atualizar, self.teste)
@@ -266,6 +284,7 @@ class Plano(Catalogo):
         sem_contato = sem_dados = 0
         contatos = {}
         personalizacao = {}
+        financeiros = []
         base = base_pagamento(self.config)
         for uid in ids:
             permitidos = falhas.get(uid, ()) if falhas is not None else canais
@@ -291,7 +310,11 @@ class Plano(Catalogo):
             sem_dados += bool(afetadas)
             if uid in self.destinos:
                 contatos[uid] = {c: self.identidade(uid, c) for c in self.destinos[uid]}
-                personalizacao[uid] = {k: valores[k] for k in self.usados(uid) - {'date_time', 'greeting'}}
+                usados = self.usados(uid)
+                personalizacao[uid] = {k: valores[k] for k in usados - {'date_time', 'greeting', 'days_left'}}
+                if usados & FINANCEIRAS and not self.teste:
+                    financeiros.append(uid)
+                    personalizacao[uid]['origem'] = (p.get('expiration_date'), p.get('screen_limit'))
         self.revisar = bool(self.bloqueios or sem_dados or self.resumir_push)
         self.totais = dict(selected=len(ids), eligible=len(self.destinos), ignored=len(ids)-len(self.destinos),
                            no_contact=sem_contato, missing=sem_dados, incompatible=incompatibilidade,
@@ -308,7 +331,8 @@ class Plano(Catalogo):
         # efetivamente confirmados terão reserva na campanha original.
         self.assinatura = assinatura([self.dados['message'], self.publico_exibido, canais,
                                      sorted(ids) if falhas is None else None,
-                                     contatos, self.modelos_usados, config, personalizacao, self.resumir_push])
+                                     contatos, self.modelos_usados, config, personalizacao,
+                                     str(self.fuso), pagamentos(financeiros), self.resumir_push])
 
     @property
     def confirmacao(self):
@@ -350,7 +374,7 @@ class Plano(Catalogo):
 
     def valores(self, uid, exemplo=False, link=None):
         exemplo = exemplo or self.teste
-        agora = datetime.now(get_localzone())
+        agora = datetime.now(self.fuso)
         p = self.perfis.get(uid, {})
         usuario = self.usuarios.get(uid, {})
         if exemplo:
@@ -382,11 +406,14 @@ class Plano(Catalogo):
         elif p.get('expiration_date'):
             try:
                 fim = datetime.fromisoformat(p['expiration_date'])
-                fim = (fim if fim.tzinfo else fim.replace(tzinfo=timezone.utc)).astimezone(get_localzone())
+                fim = (fim if fim.tzinfo else fim.replace(tzinfo=timezone.utc)).astimezone(self.fuso)
                 data, dias = fim.strftime('%d/%m/%Y'), (fim.date() - agora.date()).days
             except (ValueError, TypeError):
                 pass
-        valores.update(payment_link=link, paymentlink=link, price=preco, plan_name=plano, planname=plano,
+        # Não transformar um lembrete de prazo em "faltam -1 dias".
+        if dias is not None and dias < 0:
+            dias = None
+        valores.update(greeting=get_greeting(agora), payment_link=link, paymentlink=link, price=preco, plan_name=plano, planname=plano,
                        date=data, days_left=dias, date_time=agora.strftime('%d/%m/%Y %H:%M'))
         return {k: str(valores[k]) for k in VARIAVEIS if valores.get(k) is not None and str(valores[k]).strip()}
 

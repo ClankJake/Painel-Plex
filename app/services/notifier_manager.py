@@ -237,8 +237,8 @@ def _data_local(valor, formato='%d/%m/%Y'):
     return valor.strftime(formato)
 
 
-def get_greeting():
-    current_hour = datetime.now(get_localzone()).hour
+def get_greeting(agora=None):
+    current_hour = (agora or datetime.now(get_localzone())).hour
     if 5 <= current_hour < 12: return _("Bom dia")
     elif 12 <= current_hour < 18: return _("Boa tarde")
     else: return _("Boa noite")

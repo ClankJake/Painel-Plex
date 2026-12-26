@@ -1,11 +1,12 @@
 """Encaminhamento, assinaturas e relógio durante uma espera real no diário SQLite."""
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
 import requests
 
-from app.models import UserProfile, BulkTarget
-from app.services.campanhas import plano
+from app.models import UserProfile, BulkTarget, PixPayment
+from app.services.campanhas import plano, execucao as fila
 from tests.test_campanhas import API, DADOS, GUID, confirmar, enviar, lote
 
 pytestmark = pytest.mark.integration
@@ -137,7 +138,6 @@ def test_reenvio_reduzido_exclui_contato_alterado(lote, monkeypatch):
 def test_reserva_atomica_de_reenvio(app, lote, monkeypatch):
     from threading import Barrier
     from concurrent.futures import ThreadPoolExecutor
-    from app.services.campanhas import execucao as fila
     gateway(lote)
     monkeypatch.setattr(requests.Session, 'post', Mock(return_value=Mock(status_code=400)))
     pai = enviar(lote, WEB)
@@ -156,7 +156,6 @@ def test_reserva_atomica_de_reenvio(app, lote, monkeypatch):
 
 
 def test_mudanca_de_campo_ou_chat_antes_da_execucao(lote, monkeypatch):
-    from app.services.campanhas import execucao as fila
     gateway(lote)
     pedido = confirmar(lote, WEB)
     gateway(lote, '{"to":"{telegram_id}","text":"{message}"}')
@@ -181,3 +180,54 @@ def test_mudanca_entre_dois_envios_preserva_o_primeiro(lote):
     resumo = enviar(lote)
     assert resumo['status'] == 'interrupted' and resumo['totals']['accepted'] == 1
     lote.bot.send_message.assert_called_once()
+
+
+@pytest.mark.parametrize('mudanca', ['relogio', 'pagamento', 'renovacao', 'preco'])
+def test_virada_da_meia_noite(lote, monkeypatch, mudanca):
+    agora = datetime(2026, 6, 8, 2, 59, tzinfo=timezone.utc)
+    class Relogio(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return agora.astimezone(tz)
+    monkeypatch.setenv('TZ', 'America/Sao_Paulo')
+    monkeypatch.setattr(plano, 'datetime', Relogio)
+    monkeypatch.setattr(fila, 'agora_utc', lambda: agora.replace(tzinfo=None))
+    gateway(lote, SCREEN_PRICES={'2':'19.90'})
+    UserProfile.query.update(dict(expiration_date='2026-06-10T10:00:00+00:00'))
+    lote.db.commit()
+    post = Mock(side_effect=[Mock(status_code=429, headers={'Retry-After':'240'}),
+                             Mock(status_code=204, json=lambda: {})])
+    monkeypatch.setattr(requests.Session, 'post', post)
+    pai = enviar(lote, dict(WEB, message='{days_left} dias • {greeting} • {date_time}'))
+    assert pai['status'] == 'pending'
+    assert post.call_args.kwargs['json']['text'].startswith('3 dias')
+    if mudanca == 'pagamento':
+        lote.db.add(PixPayment(txid='pix', media_user_id='2', username='Ana', value=20,
+                               status='CONCLUIDA', created_at=agora.isoformat()))
+    if mudanca == 'renovacao':
+        UserProfile.query.update(dict(expiration_date='2026-07-10T10:00:00+00:00'))
+    if mudanca == 'preco':
+        lote.config(SCREEN_PRICES={'2':'35'})
+    lote.db.commit()
+    agora += timedelta(minutes=4)
+    fila.processar_fila()
+    if mudanca == 'relogio':
+        assert fila.buscar(pai['task_id'])[1].status == 'completed'
+        assert post.call_args.kwargs['json']['text'] == '2 dias • Boa noite • 08/06/2026 00:03'
+    else:
+        assert fila.buscar(pai['task_id'])[1].status == 'interrupted'
+        post.assert_called_once()
+
+
+def test_saudacao_acompanha_o_fuso_sem_invalidar_a_assinatura(lote, monkeypatch):
+    class Relogio(datetime):
+        hora = 14
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 6, 8, cls.hora, tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setenv('TZ', 'America/Sao_Paulo')
+    monkeypatch.setattr(plano, 'datetime', Relogio)
+    pedido = confirmar(lote, dict(DADOS, message='{greeting} {date_time}'))
+    Relogio.hora = 15
+    assert lote.client.post(API, json=pedido).status_code == 202
+    assert 'Boa tarde 08/06/2026 12:00' in lote.bot.send_message.call_args.kwargs['text']
