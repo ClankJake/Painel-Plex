@@ -239,7 +239,7 @@ def test_nao_administrador(lote):
         assert lote.client.post(API + url, json={}).status_code == 403
 
 
-@pytest.mark.parametrize('n', [100, 500, 1000])
+@pytest.mark.parametrize('n', [100, 500, 1000, 5000])
 def test_carga_simulada(lote, monkeypatch, n):
     lote.config(WEBHOOK_ENABLED=True, WEBHOOK_URL='https://mock.invalid',
                 WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
