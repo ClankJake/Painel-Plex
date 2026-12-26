@@ -9,7 +9,7 @@ from flask import render_template
 from app.models import User
 from tests.test_campanhas import API, GUID
 from tests.test_estatisticas_no_navegador import _ficheiros_servidos
-from tests.test_usuarios_no_navegador import navegador  # noqa: F401
+from tests.test_campos_condicionais import navegador  # noqa: F401
 
 
 def test_selecao_previa_progresso_e_reconexao(app, navegador):
