@@ -38,6 +38,7 @@ APP = RAIZ / 'app'
 # vermelho, que é exatamente o que falta ao código de hoje.
 ACIMA_DO_PADRAO_DE_PROPOSITO = {
     # Polling do navegador: o teto diário mataria o fluxo a meio.
+    'estado_da_campanha': 'GET administrativo do envio em massa a cada 3 s quando o WebSocket cai',
     'monitor': 'GET administrativo de conquistas, atualização a cada 5–15 s por administrador',
     'situacao_telegram_do_resgate': 'consulta protegida pela sessão do resgate por até 15 minutos',
     'situacao_telegram_da_conta': 'mesma consulta com login em Minha conta',
@@ -177,6 +178,11 @@ class TestOQueOLimitadorRegistou:
             f'tetos globais, um login de três minutos gasta 60 pedidos e o '
             f'fluxo morre ao fim de três tentativas no mesmo dia.'
         )
+
+    def test_apenas_a_consulta_da_campanha_tem_teto_de_polling(self, app):
+        assert _limites_resolvidos(app, 'system_api.bulk_estado_da_campanha') == {'90 per 1 minute'}
+        for endpoint in ('bulk_notify', 'bulk_cancelar', 'bulk_previa', 'bulk_historico', 'bulk_contatos'):
+            assert _limites_resolvidos(app, 'system_api.' + endpoint) == {'200 per 1 day', '50 per 1 hour'}
 
     def test_uma_rota_sem_decorador_fica_com_o_padrao(self, app):
         """O caso base, que é o que a maioria das rotas do painel tem."""

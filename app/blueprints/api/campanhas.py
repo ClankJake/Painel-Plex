@@ -73,7 +73,7 @@ def contatos():
 
 @administrativo
 @limiter.limit('90 per minute')  # O limite padrão de 50/h interromperia o polling.
-def detalhe(tid):
+def estado_da_campanha(tid):
     linha = execucao.buscar(tid)
     if not linha:
         return jsonify(success=False, message=_('Campanha não encontrada.')), 404
@@ -125,6 +125,6 @@ def historico():
 def registrar(bp):
     for caminho, metodo, funcao in [
             ('', 'POST', bulk_notify), ('/preview', 'POST', previa), ('/contacts', 'GET', contatos),
-            ('/<tid>/cancel', 'POST', cancelar), ('/<tid>', 'GET', detalhe), ('', 'GET', historico)]:
+            ('/<tid>/cancel', 'POST', cancelar), ('/<tid>', 'GET', estado_da_campanha), ('', 'GET', historico)]:
         nome = 'bulk_notify' if not caminho and metodo == 'POST' else 'bulk_' + funcao.__name__
         bp.add_url_rule('/bulk-notify' + caminho, endpoint=nome, methods=[metodo], view_func=funcao)
