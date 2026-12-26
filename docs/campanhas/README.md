@@ -24,9 +24,24 @@ Variáveis desconhecidas bloqueiam o envio. Na ausência do nome, usa-se o usern
 
 Para pagamentos, use `{payment_link}` ou `{paymentlink}`. É preciso ter uma URL pública válida e um perfil com link. Somente a preparação real dos canais que usam o link renova a validade ou troca um token expirado. Não havendo preço ou data, o painel não inventa valores.
 
+### Como conferir um gateway individual
+
+Em **Configurações**, abra a seção de comunicação do envio em massa. Confirme a finalidade individual do webhook somente se o serviço realmente encaminha para uma única conta. O painel recusa os webhooks conhecidos de Slack e Discord nessa modalidade. Para avisos públicos em um canal compartilhado, deixe a opção desmarcada e use um modelo sem dados privados, como `{"text":"{message}"}`.
+
+| Integração | Modelo de exemplo | Campo de destino |
+| --- | --- | --- |
+| Webhook por telefone | `{"phone":"{phone_number}@s.whatsapp.net","message":"{message}"}` | `phone` |
+| Webhook por conversa Telegram | `{"recipient":{"id":"{telegram_id}"},"text":"{message}"}` | `recipient.id` |
+| Webhook por usuário de mídia | `{"conta":{"codigo":"{media_user_id}"},"text":"{message}"}` | `conta.codigo` |
+| WhatsApp personalizado | `{"dest":{"tel":"{phone}@c.us"},"text":"{message}"}` | `dest.tel` |
+
+- Use **Campo de destino do webhook individual** (`BULK_WEBHOOK_DESTINATION_PATH`) ou **Campo de destino do WhatsApp personalizado** (`BULK_WHATSAPP_DESTINATION_PATH`). Separe até oito nomes de campo por pontos. Não use índices de lista. O caminho vazio detecta um campo único na raiz entre `phone`, `number`, `id`, `to`, `chatId`, `chat_id`, `recipient`, `jid`, `destination` ou o caminho `recipient.id`.
+- Use o marcador inteiro. Telefones aceitam também os sufixos `@s.whatsapp.net` e `@c.us`. Para WhatsApp personalizado, use `{phone}` no JSON da API. O texto administrativo continua usando `{phone_number}`.
+- Um identificador nos metadados não comprova o destino. A validação recusa chaves duplicadas, encaminhamento fixo, campos concorrentes conhecidos e listas de destinatários. Antes do POST, o painel compara o valor final ao contato autorizado. Confirme o contrato do serviço externo, pois ele pode ignorar o campo ou redistribuir a mensagem.
+
 ## Acompanhamento e recuperação
 
-O histórico aceita busca, período, situação e canal. Abra uma campanha para consultar totais, horários e duração. Expanda **Resultados individuais** para pesquisar ou filtrar o diário, em páginas de 15. O nome vem do perfil disponível. Ausências, registros antigos e contatos protegidos podem aparecer sem identificação. Os motivos são categorias sanitizadas, sem respostas externas.
+O histórico aceita busca, período, situação e canal. Abra uma campanha para consultar totais, horários e duração. Expanda **Resultados individuais** para pesquisar ou filtrar o diário, em páginas de 15. Os contadores aplicam filtros de situação. **Limpar filtros** recupera a listagem completa. O nome vem do perfil disponível. Ausências, registros antigos e contatos protegidos podem aparecer sem identificação. Os motivos são categorias sanitizadas, sem respostas externas.
 
 | Situação | Interpretação |
 | --- | --- |
@@ -41,8 +56,12 @@ O histórico aceita busca, período, situação e canal. Abra uma campanha para 
 **Aceitação pela API não comprova entrega nem leitura.** No Push, basta a aceitação em um aparelho. Para cada pessoa, qualquer incerteza tem prioridade na classificação. Os processados somam aceitos integralmente, parciais, falhas totais e incertos. Uma campanha interrompida pode ter elegíveis sem tentativa.
 
 - **Reenviar falhas** oferece apenas pares de pessoa e canal com falha confirmada e livres de outra reserva.
-- **Continuar envios não iniciados** exige uma campanha cancelada ou interrompida e um plano retido. Só aceita pares originais sem registro de tentativa. Não adiciona novos usuários. Um contato alterado bloqueia a continuação. Campanhas sem plano não oferecem essa ação.
+- **Continuar envios não iniciados** exige uma campanha cancelada ou interrompida e um plano retido. Só aceita pares originais sem registro de tentativa. Não adiciona novos usuários. O painel exclui os destinos alterados e exige confirmação da seleção reduzida. Se todos mudaram, crie outra campanha. Campanhas sem plano não oferecem essa ação.
 - Ambas exigem prévia e confirmação, revalidam os canais e criam campanhas filhas. A reserva é transacional. Se uma filha for cancelada, seus pares sem tentativa podem ser continuados a partir dela. A campanha original não libera uma segunda continuação dos mesmos pares.
+
+Cada par autorizado recebe uma assinatura HMAC versionada (`v3:`) no campo existente. Ela vincula usuário, servidor, canal e rota efetiva, incluindo campo, endpoint, provedor, instância, conversa, menção ou chaves da inscrição Push conforme o canal. O diário não guarda o contato para fazer essa comparação. Em reenvios e continuações, confira **Destinos alterados**. O total conta pares de usuário e canal, inclusive removidos ou sem assinatura verificável. Só uma nova campanha pode autorizar outro destino.
+
+O painel usa o fuso configurado por `TZ`. Ao retomar após um limite do provedor, ele recalcula `{days_left}`, `{greeting}` e `{date_time}`. Por exemplo, se faltavam três dias às 23h59, faltam dois à 0h03. Um prazo negativo fica indisponível. Mudanças reais no vencimento, plano, preço ou pagamentos de uma campanha financeira impedem o reaproveitamento automático da confirmação. Confira o histórico antes de preparar outra seleção. Uma chamada já iniciada pode finalizar mesmo se os dados mudarem depois da reserva.
 
 O consumidor grava a tentativa antes da rede. Se cair sem registrar a resposta, a tentativa passa a incerta. O agendador reconcilia o diário após cinco minutos sem heartbeat. A aceitação de uma parte do Telegram seguida por falha também impede repetição integral. O webhook recebe uma chave por campanha e pessoa, mas nem todo serviço oferece idempotência. Confira o provedor antes de qualquer nova campanha manual para resultados incertos.
 
@@ -61,15 +80,17 @@ Caminhos relativos a `/api/system/bulk-notify`, com sessão administrativa e CSR
 1. `GET /contacts` lista canais, motivos de indisponibilidade, variáveis e usuários elegíveis.
 2. `POST /preview` recebe `message` de até 8.000 caracteres, `target_audience` entre `active`, `blocked`, `all` e `specific` e, opcionalmente, `channels` entre `whatsapp`, `telegram`, `discord`, `webhook` e `push`. Para `specific`, envie `user_ids` com até 20.000 IDs. Para reenviar, passe `parent_id`. Para continuar, acrescente `resume: true`. Para teste, use apenas `message` e `test: true`.
 3. Após confirmação, faça POST no caminho base com os mesmos dados, `confirmation` da prévia e `idempotency_key` ou o cabeçalho `Idempotency-Key`. Se `review` estiver ativo, confirme explicitamente com `acknowledge: true`. Para teste, use `POST /test`, `confirm: true` e a chave no JSON. Use uma chave aleatória distinta por intenção. Se a resposta se perder, repita a mesma chave e o mesmo corpo. HTTP 202 indica registro na fila, 200 indica repetição e 409 sinaliza mudança de contexto ou conflito de chave.
-4. `GET /<task_id>` consulta a situação. O GET na base aceita `page`, `q`, `from` e `to` em AAAA-MM-DD, `channel` e `status` em páginas de dez. `GET /<task_id>/deliveries` aceita `page`, `q`, `channel` e `status` para os registros individuais. As páginas começam em 1.
+4. `GET /<task_id>` consulta a situação. O GET na base aceita `page`, `q`, `from` e `to` em AAAA-MM-DD, `channel` e `status` em páginas de dez. `GET /<task_id>/deliveries` aceita `page`, `q`, `channel` e `status` para os registros individuais. As páginas começam em 1. A resposta individual inclui `total`, `page`, `pages` e `counts`. Os contadores preservam o filtro de usuário e canal ao alternar a situação.
 5. `POST /<task_id>/cancel` exige `{"confirm": true}`.
 
 ## Atualização e reversão
 
+A terceira rodada mantém a revisão Alembic `f62c97b1ae03`. Ela não exige migração adicional. Campanhas anteriores continuam consultáveis. Para evitar duplicações, não tente continuar ou reenviar pares sem assinatura verificável. Tarefas pendentes com confirmação antiga exigem nova revisão.
+
 1. Conclua ou cancele as campanhas e aguarde a confirmação antes de parar as instâncias. Faça backup consistente do banco e da configuração. Não misture consumidores de versões diferentes. Prévias e tarefas assinadas com as regras anteriores precisam de nova validação.
-2. Atualize o código ou a imagem e os assets. O arranque por `run.py` executa `flask db upgrade`. Em instalação manual, aplique antes de iniciar os processos. A revisão `c731ba2de045` cria o histórico. A revisão incremental `f62c97b1ae03` acrescenta `bulk_targets`, `bulk_providers`, vaga única e próxima execução em `bulk_campaigns` e horário, contagem e motivo em `bulk_deliveries`. Não reconstrói `tasks`.
+2. Atualize o código ou a imagem e os assets. Em instalação manual, execute `python -m pip install -r requirements.txt`, `python -m pip check`, `npm ci` e `npm run build`. O arranque por `run.py` executa `flask db upgrade`. Em instalação manual, aplique antes de iniciar os processos. A revisão `c731ba2de045` cria o histórico. A revisão incremental `f62c97b1ae03` acrescenta `bulk_targets`, `bulk_providers`, vaga única e próxima execução em `bulk_campaigns` e horário, contagem e motivo em `bulk_deliveries`. Não reconstrói `tasks`.
 3. Confira o histórico, a nova finalidade do webhook e a prévia. Um webhook sem confirmação de finalidade individual passa a tratar dados como compartilhados.
-4. Para voltar, esvazie a fila, pare os processos e preserve uma cópia atual. Com o código novo, `flask db downgrade c731ba2de045` retorna à primeira rodada e **remove planos, limites persistidos e os novos metadados**. Para a versão anterior ao PR, `flask db downgrade b782a71cf104` remove também as tabelas de histórico detalhado. Reinstale a versão correspondente e os assets. Avalie alterações posteriores ao backup antes de qualquer restauração. Nunca restaure uma fila sem conferir os envios já realizados.
+4. Para voltar, esvazie a fila, pare os processos e preserve uma cópia atual. Para retornar a `585873a`, reinstale a versão, as dependências e os assets anteriores, sem downgrade de banco. Mantenha o envio em massa desativado operacionalmente até revisar as integrações e as assinaturas. Para versões anteriores, com o código novo, `flask db downgrade c731ba2de045` retorna à primeira rodada e **remove planos, limites persistidos e os novos metadados**. Para a versão anterior ao PR, `flask db downgrade b782a71cf104` remove também as tabelas de histórico detalhado. Reinstale a versão correspondente e os assets. Avalie alterações posteriores ao backup antes de qualquer restauração. Nunca restaure uma fila sem conferir os envios já realizados.
 
 ## Capturas com dados simulados
 
@@ -80,5 +101,7 @@ Caminhos relativos a `/api/system/bulk-notify`, com sessão administrativa e CSR
 | ![Histórico claro](bulk-history-1440.png) | ![Histórico escuro em 390 px](bulk-history-390.png) |
 
 O teste de segurança usa um nome fictício com a sequência literal `<img>` para verificar que o navegador não a interpreta como marcação.
+
+[Prévia em 390 px](privacidade-390.png) · [768 px](privacidade-768.png) · [1.024 px](privacidade-1024.png)
 
 [Diário em 360 px](diario-360.png) · [390 px](diario-390.png) · [768 px](diario-768.png) · [1.024 px](diario-1024.png) · [1.440 px](diario-1440.png) · [Prévia do Telegram](previa-360.png)
