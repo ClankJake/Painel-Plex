@@ -10,7 +10,7 @@ const ativo = status => ['pending', 'running'].includes(status);
 const dataLocal = valor => valor ? new Date(valor).toLocaleString() : '—';
 const canais = {};
 let t, pagina = 1, pesquisa = 0, enviando = false;
-let socket, atual, timer, consulta, falhas = 0, versao = 0;
+let socket, atual, timer, relogio, consulta, falhas = 0, versao = 0;
 const chave = 'painel.bulk.task';
 const pedido = 'painel.bulk.request';
 
@@ -30,7 +30,8 @@ function botao(texto, acao, classe = 'bg-gray-200 dark:bg-gray-700') {
 
 export function focarDialogo(modal, fechar) {
     const origem = document.activeElement;
-    const focaveis = () => [...modal.querySelectorAll('button:not(:disabled), input, summary')];
+    const focaveis = () => [...modal.querySelectorAll('button:not(:disabled), input, select, summary')]
+        .filter(campo => campo.getClientRects().length);
     modal.onkeydown = evento => {
         if (evento.key === 'Escape') fechar();
         if (evento.key !== 'Tab') return;
@@ -54,6 +55,7 @@ export function focarDialogo(modal, fechar) {
 
 function dialogo(titulo, renderizar, acoes = []) {
     const modal = createModal('bulk-dialog', escapeHtml(titulo), '', '');
+    modal.querySelector('.modal-content').classList.add('sm:!max-w-xl');
     modal.querySelector('h3').id = 'bulk-dialog-title';
     const corpo = modal.querySelector('.modal-body');
     corpo.classList.add('space-y-3', 'text-sm');
@@ -108,13 +110,33 @@ function totais(corpo, dados) {
     const n = dados.totals;
     if (!n?.channels) return corpo.append(elemento('p', t.legacy));
     corpo.append(elemento('p', [t[dados.audience], t.selected + ' ' + n.selected,
-        t.eligible + ' ' + n.eligible, t.ignored + ' ' + n.ignored].join(' · '), 'font-semibold'));
+        t.eligible + ' ' + n.eligible, t.ignored + ' ' + (n.no_contact ?? n.ignored), t.missing + ' ' + (n.missing || 0)].join(' · '), 'font-semibold'));
     const previa = Boolean(dados.samples);
+    if (previa && dados.characters != null) {
+        corpo.append(elemento('p', t.characters + ' ' + dados.characters + ' · ' + t.estimate + ' ' +
+            dados.estimated_seconds + ' s', 'text-xs'));
+        if (n.missing) corpo.append(elemento('p', t.affected + ' · ' +
+            Object.entries(n.variables).map(([k, v]) => '{' + k + '} ' + v).join(' · ')));
+    }
     if (!previa) corpo.append(elemento('p', t.processed + ' ' + n.processed + ' · ' + contadores(n)));
     for (const [canal, valor] of Object.entries(n.channels)) {
         const item = elemento('div', '', 'rounded-xl p-3 bg-gray-100 dark:bg-gray-900');
         item.append(elemento('strong', canais[canal] + ' · ' + valor.total));
-        if (previa) exemplo(item, canal, dados.samples[canal]);
+        if (previa) {
+            const aviso = 'mt-1 text-xs font-semibold text-amber-900 dark:text-amber-200';
+            const privados = dados.privacy?.[canal];
+            if (privados?.length || n.incompatible?.[canal]) {
+                item.classList.add('border', 'border-amber-500');
+                item.append(elemento('p', t.incompatible + ' ' + (n.incompatible?.[canal] || 0), aviso));
+                if (privados?.length) item.append(elemento('p', t.privacy + ' · ' +
+                    privados.map(v => '{' + v + '}').join(', '), aviso));
+            }
+            if (canal === 'push' && dados.push_summary) item.append(elemento('p', t.protectedPush, aviso));
+            if (dados.truncated?.includes(canal)) item.append(elemento('p', t.truncated, aviso));
+            const partes = canal === 'telegram' && dados.telegram_parts ? ' · ' + t.parts + ' ' + dados.telegram_parts : '';
+            item.append(elemento('p', t.limits[canal] + partes, 'text-xs mt-1'));
+            exemplo(item, canal, dados.samples[canal]);
+        }
         else item.append(elemento('p', contadores(valor), 'text-xs'));
         corpo.append(item);
     }
@@ -123,27 +145,30 @@ function totais(corpo, dados) {
 
 async function revisar(dados) {
     if (enviando) return;
-    enviando = dom.sendBulkNotificationBtn.disabled = true;
+    enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = true;
     dom.sendBulkBtnText.textContent = t.loading;
     try {
         const previa = await api('/preview', dados);
-        const acoes = previa.totals.eligible ? [[state.i18n.confirmSendButton, () => enviar(dados, previa)]] : [];
+        const confirmar = dados.test ? t.testConfirm : previa.review ? t.reduced : state.i18n.confirmSendButton;
+        const acoes = previa.totals.eligible ? [[confirmar, () => enviar(dados, previa)]] : [];
         dialogo(t.preview, corpo => {
+            if (dados.test) corpo.append(elemento('p', t.testNote, 'font-bold'));
+            if (previa.review) corpo.append(elemento('p', t.reviewNote, 'font-bold text-amber-800 dark:text-amber-200'));
             if (dados.parent_id) {
                 const n = Object.values(previa.totals.channels).reduce((s, c) => s + c.total, 0);
-                corpo.append(elemento('strong', t.attempts + ' ' + n), elemento('p', t.uncertain));
+                corpo.append(elemento('strong', (dados.resume ? t.resume : t.attempts) + ' ' + n), elemento('p', t.uncertain));
             }
             if (previa.warnings.length) corpo.append(elemento('p',
                 t.unavailable + ' ' + previa.warnings.map(v => '{' + v + '}').join(', '),
                 'text-amber-800 dark:text-amber-300'));
-            if (!previa.totals.eligible) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
+            if (!previa.totals.eligible && !previa.review) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
             corpo.append(elemento('p', t.example));
             totais(corpo, previa);
         }, acoes);
     } catch (erro) {
         showToast(erro.message || t.error, 'error');
     } finally {
-        enviando = dom.sendBulkNotificationBtn.disabled = false;
+        enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = false;
         dom.sendBulkBtnText.textContent = t.review;
     }
 }
@@ -157,7 +182,7 @@ export function handleSendBulkNotification() {
 
 async function enviar(dados, previa) {
     if (enviando) return;
-    enviando = dom.sendBulkNotificationBtn.disabled = true;
+    enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = true;
     dom.sendBulkBtnText.textContent = state.i18n.sendingBulkNotification;
     try {
         // Se a resposta se perder, repetir a mesma confirmação conserva a chave.
@@ -167,16 +192,20 @@ async function enviar(dados, previa) {
             idempotency_key: [...crypto.getRandomValues(new Uint32Array(4))].join('-')
         };
         sessionStorage.setItem(pedido, JSON.stringify(registro));
-        const resposta = await sendBulkNotification({ ...dados, ...registro });
+        const resposta = dados.test ? await api('/test', { ...dados, ...registro, confirm: true }) :
+            await sendBulkNotification({ ...dados, ...registro, acknowledge: Boolean(previa.review) });
         if (!resposta?.task_id) throw new Error(t.error);
         sessionStorage.removeItem(pedido);
-        if (dados.message === el('bulk_message').value) el('bulk_message').value = '';
+        if (!dados.test && dados.message === el('bulk_message').value) {
+            el('bulk_message').value = '';
+            contar();
+        }
         acompanhar(resposta.task_id);
         historico(1);
     } catch (erro) {
         showToast(erro.message || t.error, 'error');
     } finally {
-        enviando = dom.sendBulkNotificationBtn.disabled = false;
+        enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = false;
         dom.sendBulkBtnText.textContent = t.review;
     }
 }
@@ -191,7 +220,23 @@ function cancelar(id) {
     }, 'bg-rose-600 text-white']]);
 }
 
+function aguardar(espera = {}) {
+    clearInterval(relogio);
+    const destino = el('bulk-wait');
+    const canaisEmEspera = Object.entries(espera);
+    const atualizar = () => {
+        destino.textContent = canaisEmEspera.map(([canal, info]) => {
+            const segundos = Math.ceil((Date.parse(info.until) - Date.now()) / 1000);
+            return [canais[canal], t.delayed + ' ' + info.count,
+                segundos > 0 ? t.waiting + ' · ' + segundos + ' s' : t.ready].join(' · ');
+        }).join(' / ');
+    };
+    atualizar();
+    if (canaisEmEspera.length) relogio = setInterval(atualizar, 1000);
+}
+
 function acompanhar(id) {
+    aguardar();
     clearTimeout(timer);
     atual = id;
     falhas = 0;
@@ -210,6 +255,7 @@ function acompanhar(id) {
 function progresso(dados) {
     if (!atual || dados.task_id !== atual) return;
     const fim = !ativo(dados.status);
+    aguardar(fim ? {} : dados.totals?.waiting);
     const percentual = dados.total ? Math.floor(100 * dados.current / dados.total) : 0;
     dom.progressBar.style.width = percentual + '%';
     dom.progressBar.setAttribute('aria-valuenow', percentual);
@@ -306,7 +352,11 @@ async function detalhes(id) {
                 acompanhar(id);
                 dom.progressContainer.scrollIntoView({ block: 'center' });
             }], [t.cancel, () => cancelar(id), 'bg-rose-600 text-white']);
-        } else if (dados.retry_count) {
+        }
+        if (dados.resume_count) {
+            acoes.push([t.resume + ' (' + dados.resume_count + ')', () => revisar({ parent_id: id, resume: true })]);
+        }
+        if (dados.retry_count) {
             acoes.push([t.retry + ' (' + dados.retry_count + ')', () => revisar({ parent_id: id })]);
         }
         dialogo(t.details, corpo => {
@@ -317,6 +367,9 @@ async function detalhes(id) {
                 elemento('pre', dados.message || t.retention, 'text-sm'));
             if (dados.parent_id) corpo.append(elemento('p', t.parent + ' ' + dados.parent_id));
             totais(corpo, dados);
+            if (dados.resume_count === 0) corpo.append(elemento('p', t.cannotResume, 'text-sm'));
+            if (dados.expired) corpo.append(elemento('p', t.expired));
+            else diario(corpo, id);
             corpo.append(elemento('p', t.uncertain, 'text-xs'));
         }, acoes);
     } catch (erro) { showToast(erro.message || t.error, 'error'); }
@@ -336,8 +389,7 @@ async function historico(p) {
         for (const item of resultado.items) {
             const linha = botao('', () => detalhes(item.task_id),
                 'w-full !grid grid-cols-1 md:grid-cols-[auto_1fr_auto] gap-2 text-left bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700');
-            const cor = item.status === 'completed' ? 'bg-emerald-100 text-emerald-900' :
-                ativo(item.status) ? 'bg-blue-100 text-blue-900' : 'bg-amber-100 text-amber-900';
+            const cor = corEstado(item.status);
             linha.append(elemento('span', t[item.status], 'xp-badge justify-self-start ' + cor),
                 elemento('span', item.message || t.retention, 'truncate w-full'),
                 elemento('span', dataLocal(item.created), 'text-xs font-normal'),
@@ -375,8 +427,10 @@ async function carregar() {
         el('bulk-variables').replaceChildren(...catalogo.variables.map(v => botao('{' + v + '}', () => {
             const campo = el('bulk_message');
             campo.setRangeText('{' + v + '}', campo.selectionStart, campo.selectionEnd, 'end');
+            contar();
             campo.focus();
         }, 'font-mono !text-xs !py-1 !px-2 bg-indigo-50 dark:bg-indigo-950')));
+        el('bulk-test').disabled = false;
         dom.sendBulkNotificationBtn.disabled = false;
     } catch {
         el('bulk-reload').classList.remove('hidden');
@@ -384,7 +438,13 @@ async function carregar() {
     }
 }
 
+function contar() {
+    el('bulk-length').textContent = el('bulk_message').value.length + ' / 8000';
+}
+
 export function iniciarCampanhas() {
+    el('bulk_message').oninput = contar;
+    el('bulk-test').onclick = () => revisar({ test: true, message: el('bulk_message').value });
     t = JSON.parse(el('bulk-history').dataset.texts);
     for (const campo of el('bulk-channels').querySelectorAll('input')) {
         canais[campo.value] = campo.parentElement.querySelector('strong').textContent;
@@ -402,8 +462,87 @@ export function iniciarCampanhas() {
     });
     window.addEventListener('pagehide', e => {
         clearTimeout(timer);
+        clearInterval(relogio);
         versao++;
         consulta?.abort();
         if (!e.persisted) vincularSocket(null);
     });
+}
+
+function corEstado(estado) {
+    if (['completed', 'accepted'].includes(estado)) return 'bg-emerald-100 text-emerald-900';
+    if (['failed', 'interrupted', 'unknown'].includes(estado)) return 'bg-rose-100 text-rose-900';
+    if (['running', 'processing'].includes(estado)) return 'bg-blue-100 text-blue-900';
+    if (estado === 'cancelled') return 'bg-gray-200 text-gray-900';
+    return 'bg-amber-100 text-amber-900';
+}
+
+function diario(corpo, id) {
+    const painel = elemento('details', '', 'border-t border-gray-200 dark:border-gray-600 pt-3');
+    painel.append(elemento('summary', t.deliveries, 'cursor-pointer font-bold text-indigo-700 dark:text-indigo-300'));
+    corpo.append(painel);
+    painel.ontoggle = () => {
+        if (!painel.open) return;
+        painel.ontoggle = null;
+        const form = elemento('form', '', 'grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3');
+        const campo = 'border px-2 py-2 bg-white rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 min-w-0 w-full text-sm';
+        const busca = elemento('input', '', campo + ' sm:col-span-2');
+        busca.name = 'q';
+        busca.placeholder = t.query;
+        busca.setAttribute('aria-label', t.query);
+        form.append(busca);
+        function filtro(nome, rotulo, opcoes) {
+            const select = elemento('select', '', campo);
+            select.name = nome;
+            select.setAttribute('aria-label', rotulo);
+            select.add(new window.Option(rotulo, ''));
+            for (const [k, v] of Object.entries(opcoes)) select.add(new window.Option(v, k));
+            form.append(select);
+        }
+        filtro('channel', t.allChannels, canais);
+        const estados = ['pending', 'processing', 'waiting', 'accepted', 'failed', 'unknown', 'cancelled'];
+        filtro('status', t.allStates, Object.fromEntries(estados.map(k => [k, t[k]])));
+        const aplicar = botao(t.filter);
+        aplicar.type = 'submit';
+        aplicar.classList.add('sm:col-span-2');
+        form.append(aplicar);
+        const lista = elemento('div', '', 'mt-3 space-y-2');
+        lista.setAttribute('role', 'status');
+        const nav = elemento('div', '', 'flex items-center flex-wrap justify-center gap-2 mt-3');
+        painel.append(form, lista, nav);
+        let versaoBusca = 0;
+        async function buscar(paginaDiario) {
+            const n = ++versaoBusca;
+            const params = new URLSearchParams(new FormData(form));
+            params.set('page', paginaDiario);
+            lista.textContent = t.loading;
+            nav.replaceChildren();
+            try {
+                const dados = await api('/' + encodeURIComponent(id) + '/deliveries?' + params);
+                if (versaoBusca !== n || !lista.isConnected) return;
+                if (!dados.items.length) {
+                    lista.textContent = dados.expired ? t.expired : t.noItems;
+                    return;
+                }
+                lista.replaceChildren(elemento('p', Object.entries(dados.counts)
+                    .map(([k, v]) => t[k] + ' ' + v).join(' · '), 'text-xs font-semibold'));
+                for (const item of dados.items) {
+                    const linha = elemento('div', '', 'bg-gray-100 dark:bg-gray-900 rounded-lg p-3 space-y-1');
+                    const motivo = item.reason === 'uncertain' ? t.unknownReason : t[item.reason];
+                    linha.append(elemento('strong', item.username + ' · ' + canais[item.channel], 'block'),
+                        elemento('div', t[item.status], 'xp-badge w-fit ' + corEstado(item.status)),
+                        elemento('p', [dataLocal(item.attempted), t.attempt + ' ' + (item.attempts ?? '—'),
+                            motivo, item.reserved && t.retryMark].filter(Boolean).join(' · '), 'text-xs'));
+                    lista.append(linha);
+                }
+                if (paginaDiario > 1) nav.append(botao(t.prev, () => buscar(paginaDiario-1)));
+                if (dados.more || paginaDiario > 1) nav.append(elemento('span', paginaDiario));
+                if (dados.more) nav.append(botao(t.next, () => buscar(paginaDiario+1)));
+            } catch {
+                if (versaoBusca === n) lista.textContent = t.error;
+            }
+        }
+        form.onsubmit = e => { e.preventDefault(); buscar(1); };
+        buscar(1);
+    };
 }

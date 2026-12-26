@@ -27,6 +27,8 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     andamento = dict(success=True, task_id='campanha-01', status='running', totals=totais, current=1, total=2,
                      message='Olá {name}', audience='specific', created='2026-01-01T12:00:00Z', channels=['telegram'])
 
+    diarios = []
+
     def responder(route):
         path = urlsplit(route.request.url).path
         if path == '/':
@@ -47,7 +49,11 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                 variables=['name', 'price'], users=[dict(id=2, username='Ana', channels=['telegram']),
                     dict(id=GUID, username='Bruno <img>', channels=['telegram'])]))
         if path == API + '/preview':
+            if route.request.post_data_json.get('test'):
+                return route.fulfill(json=dict(success=True, audience='test', confirmation='teste',
+                    totals=totais, warnings=[], samples=dict(telegram='Teste de exemplo')))
             return route.fulfill(json=dict(success=True, audience='specific', confirmation='assinatura',
+                telegram_parts=1, characters=47, estimated_seconds=1,
                 totals=totais, warnings=[], samples=dict(telegram='<b>Aviso</b> Olá Aline &lt;img src=x&gt;')))
         if path == API and route.request.method == 'POST':
             envios.append(route.request.post_data_json)
@@ -56,6 +62,12 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
             return route.fulfill(json=dict(success=True, task_id='campanha-01'))
         if path == API:
             return route.fulfill(json=dict(page=1, more=False, items=[andamento]))
+        if path == API + '/campanha-01/deliveries':
+            diarios.append(route.request.url)
+            return route.fulfill(json=dict(success=True, counts={'accepted':1,'waiting':1}, more=False, page=1,
+                items=[dict(username='Ana',channel='telegram',status='accepted',attempts=1,attempted=andamento['created']),
+                       dict(username='Bruno <img>',channel='telegram',status='waiting',attempts=1,
+                            attempted=andamento['created'],reason='backoff')]))
         if path == API + '/campanha-01/cancel':
             assert route.request.post_data_json == dict(confirm=True)
             andamento.update(status='cancelled')
@@ -82,6 +94,11 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                 area.evaluate("e => e.scrollIntoView({block:'center',behavior:'instant'})")
                 area.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'{seletor[1:]}-{largura}.png')
     p.set_viewport_size(dict(width=360, height=800))
+    assert p.inner_text('#bulk-length').endswith('/ 8000')
+    p.click('#bulk-test')
+    p.wait_for_selector('#bulk-dialog button:text("Confirmar teste privado")')
+    p.keyboard.press('Escape')
+    assert not envios
     p.uncheck('#bulk-channels [value="push"]')
     p.uncheck('#bulk-channels [value="whatsapp"]')
     p.check('#target_specific')
@@ -118,7 +135,9 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     assert envios[0] == envios[1] and envios[1]['channels'] == ['telegram']
     assert set(envios[0]['user_ids']) == {GUID, '2'}
     p.evaluate("painel.bulk_notification_end({task_id:'outra', status:'completed'})")
+    totais['waiting'] = dict(telegram=dict(count=1, until='2099-01-01T00:00:00Z'))
     p.evaluate("painel.connected=false; painel.disconnect()")
+    p.wait_for_selector('#bulk-wait:has-text("Adiadas")')
     p.clock.fast_forward(65000)
     assert '1/2' in p.inner_text('#bulk-progress-text')
     p.evaluate('painel.connected=true; painel.connect()')
@@ -133,6 +152,23 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     assert len(consultas) == antes
     andamento.update(status='running', current=1)
     p.click('#bulk-results button')
+    assert not diarios
+    p.click('#bulk-dialog details summary')
+    p.wait_for_selector('#bulk-dialog details strong')
+    assert len(diarios) == 1 and not p.locator('#bulk-dialog img').count()
+    for largura in (360, 390, 768, 1024, 1440):
+        p.set_viewport_size(dict(width=largura, height=980))
+        p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
+        modal = p.locator('#bulk-dialog .modal-content')
+        assert modal.evaluate('e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth')
+        if os.getenv('BULK_CAPTURES'):
+            p.locator('#bulk-dialog details').screenshot(
+                path=Path(os.environ['BULK_CAPTURES']) / f'diario-{largura}.png')
+    p.fill('#bulk-dialog input[name=q]', 'Ana')
+    p.select_option('#bulk-dialog select[name=status]', 'accepted')
+    p.click('#bulk-dialog button:text("Filtrar")')
+    p.wait_for_selector('#bulk-dialog details strong')
+    assert 'q=Ana' in diarios[-1] and 'status=accepted' in diarios[-1]
     p.click('#bulk-dialog button.bg-rose-600')
     assert andamento['status'] == 'running'
     p.click('#bulk-dialog button.bg-rose-600')

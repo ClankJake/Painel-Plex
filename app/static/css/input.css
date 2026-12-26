@@ -541,3 +541,23 @@
     
 }
 
+
+/* Controles nativos do envio em massa e seus diálogos. */
+:is(#bulk-dialog, #bulk-card, #bulk-history, #userSelectionModal) :focus-visible {
+    outline: 2px solid #6366f1;
+    outline-offset: 2px;
+}
+#bulk-dialog :is(.btn, .xp-badge, summary, strong) {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+    #bulk-dialog details[open] > form {
+        animation: bulk-filters-in 150ms ease-out;
+    }
+}
+@keyframes bulk-filters-in {
+    from { opacity: 0; transform: translateY(-3px); }
+    to { opacity: 1; transform: translateY(0); }
+}

@@ -167,7 +167,8 @@
                 <div>
                     <label for="bulk_message" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{{ _('Mensagem a ser enviada') }}</label>
                     <textarea id="bulk_message" maxlength="8000" rows="4" class="block w-full p-3 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow resize-none shadow-inner" placeholder="{{ _('Ex: Olá {name}, o servidor entrará em manutenção em 1 hora.') }}"></textarea>
-                    <details class="mt-2 text-sm text-indigo-700 dark:text-indigo-300">
+                    <output for="bulk_message" id="bulk-length" class="block mt-2 text-right text-xs text-gray-600 dark:text-gray-300">0 / 8000</output>
+                    <details class="-mt-4 w-fit text-sm text-indigo-700 dark:text-indigo-300">
                         <summary class="cursor-pointer font-semibold">{{ _('Inserir variável') }}</summary>
                         <div id="bulk-variables" class="mt-2 flex flex-wrap gap-2"></div>
                     </details>
@@ -226,6 +227,7 @@
                         <div id="bulk-progress-bar" role="progressbar" aria-label="{{ _('Progresso do envio') }}" aria-valuemin="0" aria-valuemax="100" class="bg-blue-600 w-0 h-2 rounded-full motion-safe:transition-all duration-300"></div>
                     </div>
                     <p id="bulk-counts" class="text-xs text-gray-700 dark:text-gray-200"></p>
+                    <p id="bulk-wait" class="text-sm text-amber-800 dark:text-amber-300"></p>
                     <p id="bulk-connection" role="status" class="text-xs text-amber-800 dark:text-amber-300"></p>
                     <button type="button" id="bulk-stop" class="btn !py-2 text-sm bg-rose-600 text-white">{{ _('Cancelar envio') }}</button>
                 </div>
@@ -236,6 +238,7 @@
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
                     <span id="send-bulk-btn-text">{{ _('Revisar envio') }}</span>
                 </button>
+                <button type="button" id="bulk-test" disabled class="btn mt-2 w-full text-sm bg-indigo-50 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 disabled:opacity-50">{{ _('Enviar mensagem de teste') }}</button>
             </div>
         </div>
 
