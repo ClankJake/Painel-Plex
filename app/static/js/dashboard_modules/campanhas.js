@@ -55,7 +55,7 @@ export function focarDialogo(modal, fechar) {
 
 function dialogo(titulo, renderizar, acoes = []) {
     const modal = createModal('bulk-dialog', escapeHtml(titulo), '', '');
-    modal.querySelector('.modal-content').classList.add('sm:!max-w-xl');
+    modal.querySelector('.modal-content').classList.add('sm:!max-w-3xl');
     modal.querySelector('h3').id = 'bulk-dialog-title';
     const corpo = modal.querySelector('.modal-body');
     corpo.classList.add('space-y-3', 'text-sm');
@@ -106,12 +106,62 @@ function exemplo(item, canal, valor) {
     }
 }
 
+// Pictogramas lineares no mesmo estilo dos controles do painel.
+function icone(tipo) {
+    const formas = {
+        telegram: 'M3 11 21 3l-6 18-4-8-8-2Zm8 2L21 3',
+        whatsapp: 'M4 16a9 9 0 1 1 4 4l-5 1 1-5ZM8 10h8m-8 4h5',
+        discord: 'M3 4h14v11H9l-5 4V4Zm17 5v11l-4-2h-4',
+        webhook: 'M9 15l6-6M8 10l-3 3a4 4 0 0 0 6 6l3-3m2-2 3-3a4 4 0 0 0-6-6l-3 3',
+        push: 'M5 16h14l-1-4V9a6 6 0 0 0-12 0v3l-1 4Zm5 3q2 3 4 0',
+        accepted: 'M4 12l5 5L20 6', failed: 'M6 6l12 12M6 18 18 6',
+        unknown: 'M8 8a4 4 0 1 1 6 3q-2 1-2 4m0 4h.01',
+        cancelled: 'M6 6h12v12H6z'
+    };
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const path = document.createElementNS(ns, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'w-4 h-4 shrink-0');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('d', formas[tipo] || 'M12 3a9 9 0 1 1-.01 0M12 7v5l3 2');
+    svg.append(path);
+    return svg;
+}
+
+function indicadores(corpo, dados) {
+    const n = dados.totals;
+    const grade = elemento('dl', '', 'bulk-metrics');
+    const envios = Object.values(n.channels).reduce((s, c) => s + c.total, 0)
+        + Math.max(0, (dados.telegram_parts || 1) - 1) * (n.channels.telegram?.total || 0);
+    const campos = [[t.selected, n.selected], [t.eligible, n.eligible, 'text-emerald-700 dark:text-emerald-300'],
+        [t.ignored, n.no_contact ?? n.ignored], [t.missing, n.missing || 0],
+        ...(n.changed ? [[t.changed, n.changed, 'text-amber-800 dark:text-amber-300']] : []),
+        [t.planned, envios, 'text-indigo-700 dark:text-indigo-300']];
+    for (const [nome, valor, cor] of campos) {
+        const item = elemento('div', '', 'rounded-xl bg-gray-100 dark:bg-gray-900 p-3 flex flex-col justify-between');
+        item.append(elemento('dt', nome, 'text-xs font-medium'),
+            elemento('dd', valor, 'text-xl font-bold tabular-nums ' + (cor || 'text-gray-900 dark:text-white')));
+        grade.append(item);
+    }
+    corpo.append(grade);
+    if (n.changed) {
+        const porCanal = Object.entries(n.changed_channels).map(([c, v]) => canais[c] + ' ' + v);
+        corpo.append(elemento('p', t.changedNote + ' ' + porCanal.join(' · '), 'bulk-warning'));
+    }
+}
+
 function totais(corpo, dados) {
     const n = dados.totals;
     if (!n?.channels) return corpo.append(elemento('p', t.legacy));
-    corpo.append(elemento('p', [t[dados.audience], t.selected + ' ' + n.selected,
-        t.eligible + ' ' + n.eligible, t.ignored + ' ' + (n.no_contact ?? n.ignored), t.missing + ' ' + (n.missing || 0)].join(' · '), 'font-semibold'));
     const previa = Boolean(dados.samples);
+    corpo.append(elemento('p', t[dados.audience], 'font-semibold'));
+    indicadores(corpo, dados);
     if (previa && dados.characters != null) {
         corpo.append(elemento('p', t.characters + ' ' + dados.characters + ' · ' + t.estimate + ' ' +
             dados.estimated_seconds + ' s', 'text-xs'));
@@ -120,9 +170,13 @@ function totais(corpo, dados) {
             Object.entries(afetadas).map(([k, v]) => '{' + k + '} ' + v).join(' · ')));
     }
     if (!previa) corpo.append(elemento('p', t.processed + ' ' + n.processed + ' · ' + contadores(n)));
+    if (previa) corpo.append(elemento('h4', t.example, 'font-semibold'));
     for (const [canal, valor] of Object.entries(n.channels)) {
         const item = elemento('div', '', 'rounded-xl p-3 bg-gray-100 dark:bg-gray-900');
-        item.append(elemento('strong', canais[canal] + ' · ' + valor.total));
+        const cabecalho = elemento('div', '', 'flex flex-wrap items-center gap-2');
+        cabecalho.append(icone(canal), elemento('strong', canais[canal], 'text-gray-900 dark:text-gray-100'),
+            elemento('span', t.recipients + ' ' + valor.total, 'ml-auto text-xs font-semibold'));
+        item.append(cabecalho);
         if (previa) {
             const aviso = 'mt-1 text-xs font-semibold text-amber-900 dark:text-amber-200';
             const privados = dados.privacy?.[canal];
@@ -150,11 +204,13 @@ async function revisar(dados) {
     dom.sendBulkBtnText.textContent = t.loading;
     try {
         const previa = await api('/preview', dados);
-        const confirmar = dados.test ? t.testConfirm : previa.review ? t.reduced : state.i18n.confirmSendButton;
+        const acao = dados.resume ? t.reviewResume : dados.parent_id ? t.reviewRetry : state.i18n.confirmSendButton;
+        const confirmar = dados.test ? t.testConfirm : previa.review ? t.reduced : acao;
         const acoes = previa.totals.eligible ? [[confirmar, () => enviar(dados, previa)]] : [];
-        dialogo(t.preview, corpo => {
+        const titulo = dados.test ? t.test : dados.resume ? t.resume : dados.parent_id ? t.retry : t.preview;
+        dialogo(titulo, corpo => {
             if (dados.test) corpo.append(elemento('p', t.testNote, 'font-bold'));
-            if (previa.review) corpo.append(elemento('p', t.reviewNote, 'font-bold text-amber-800 dark:text-amber-200'));
+            if (previa.review) corpo.append(elemento('p', t.reviewNote, 'bulk-warning'));
             if (dados.parent_id) {
                 const n = Object.values(previa.totals.channels).reduce((s, c) => s + c.total, 0);
                 corpo.append(elemento('strong', (dados.resume ? t.resume : t.attempts) + ' ' + n), elemento('p', t.uncertain));
@@ -163,7 +219,6 @@ async function revisar(dados) {
                 t.unavailable + ' ' + previa.warnings.map(v => '{' + v + '}').join(', '),
                 'text-amber-800 dark:text-amber-300'));
             if (!previa.totals.eligible && !previa.review) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
-            corpo.append(elemento('p', t.example));
             totais(corpo, previa);
         }, acoes);
     } catch (erro) {
@@ -366,10 +421,11 @@ async function detalhes(id) {
                 elemento('p', [t.start + ' ' + dataLocal(dados.started), t.end + ' ' + dataLocal(dados.ended),
                     t.duration + ' ' + (dados.duration == null ? '—' : dados.duration + ' s')].join(' · ')),
                 elemento('pre', dados.message || t.retention, 'text-sm'));
-            if (dados.parent_id) corpo.append(elemento('p', t.parent + ' ' + dados.parent_id));
+            if (dados.parent_id) corpo.append(botao(t.parent + ' · ' + dados.parent_id.slice(0, 8),
+                () => detalhes(dados.parent_id)));
             totais(corpo, dados);
             if (dados.resume_count === 0) corpo.append(elemento('p', t.cannotResume, 'text-sm'));
-            if (dados.expired) corpo.append(elemento('p', t.expired));
+            if (dados.expired) corpo.append(elemento('p', t.expired, 'bulk-warning'));
             else diario(corpo, id);
             corpo.append(elemento('p', t.uncertain, 'text-xs'));
         }, acoes);
@@ -394,7 +450,7 @@ async function historico(p) {
             linha.append(elemento('span', t[item.status], 'xp-badge justify-self-start ' + cor),
                 elemento('span', item.message || t.retention, 'truncate w-full'),
                 elemento('span', dataLocal(item.created), 'text-xs font-normal'),
-                elemento('span', [item.task_id.slice(0, 8), ...item.channels.map(c => canais[c]),
+                elemento('span', [item.parent_id ? t.child : t.parent, item.task_id.slice(0, 8), ...item.channels.map(c => canais[c]),
                     contadores(item.totals)].filter(Boolean).join(' · '), 'text-xs font-normal md:col-span-3'));
             lista.append(linha);
         }
@@ -505,8 +561,11 @@ function diario(corpo, id) {
         filtro('status', t.allStates, Object.fromEntries(estados.map(k => [k, t[k]])));
         const aplicar = botao(t.filter);
         aplicar.type = 'submit';
-        aplicar.classList.add('sm:col-span-2');
-        form.append(aplicar);
+        form.append(aplicar, botao(t.clear, () => {
+            form.reset();
+            buscar(1);
+            busca.focus();
+        }));
         const lista = elemento('div', '', 'mt-3 space-y-2');
         lista.setAttribute('role', 'status');
         const nav = elemento('div', '', 'flex items-center flex-wrap justify-center gap-2 mt-3');
@@ -517,30 +576,48 @@ function diario(corpo, id) {
             const params = new URLSearchParams(new FormData(form));
             params.set('page', paginaDiario);
             lista.textContent = t.loading;
+            lista.setAttribute('aria-busy', 'true');
             nav.replaceChildren();
             try {
                 const dados = await api('/' + encodeURIComponent(id) + '/deliveries?' + params);
                 if (versaoBusca !== n || !lista.isConnected) return;
+                const filtros = elemento('div', '', 'flex gap-2 flex-wrap');
+                for (const [k, v] of Object.entries(dados.counts)) {
+                    const ativo = form.elements.status.value === k;
+                    const controle = botao(t[k] + ' ' + v, () => {
+                        form.elements.status.value = ativo ? '' : k;
+                        buscar(1);
+                        form.elements.status.focus();
+                    }, 'xp-badge !py-2 ' + corEstado(k));
+                    controle.setAttribute('aria-pressed', String(ativo));
+                    controle.prepend(icone(k));
+                    filtros.append(controle);
+                }
+                lista.replaceChildren(filtros);
                 if (!dados.items.length) {
-                    lista.textContent = dados.expired ? t.expired : t.noItems;
+                    lista.append(elemento('p', dados.expired ? t.expired : t.noItems, 'rounded-lg p-3 text-center'));
                     return;
                 }
-                lista.replaceChildren(elemento('p', Object.entries(dados.counts)
-                    .map(([k, v]) => t[k] + ' ' + v).join(' · '), 'text-xs font-semibold'));
                 for (const item of dados.items) {
                     const linha = elemento('div', '', 'bg-gray-100 dark:bg-gray-900 rounded-lg p-3 space-y-1');
                     const motivo = item.reason === 'uncertain' ? t.unknownReason : t[item.reason];
-                    linha.append(elemento('strong', item.username + ' · ' + canais[item.channel], 'block'),
-                        elemento('div', t[item.status], 'xp-badge w-fit ' + corEstado(item.status)),
+                    const topo = elemento('div', '', 'flex flex-wrap items-center justify-between gap-2');
+                    const badge = elemento('span', t[item.status], 'xp-badge ' + corEstado(item.status));
+                    badge.prepend(icone(item.status));
+                    topo.append(elemento('strong', item.username + ' · ' + canais[item.channel]), badge);
+                    linha.append(topo,
                         elemento('p', [dataLocal(item.attempted), t.attempt + ' ' + (item.attempts ?? '—'),
                             motivo, item.reserved && t.retryMark].filter(Boolean).join(' · '), 'text-xs'));
                     lista.append(linha);
                 }
                 if (paginaDiario > 1) nav.append(botao(t.prev, () => buscar(paginaDiario-1)));
-                if (dados.more || paginaDiario > 1) nav.append(elemento('span', paginaDiario));
+                nav.append(elemento('span', t.page + ' ' + paginaDiario + ' / ' + dados.pages +
+                    ' · ' + t.records + ' ' + dados.total, 'text-xs font-semibold'));
                 if (dados.more) nav.append(botao(t.next, () => buscar(paginaDiario+1)));
             } catch {
                 if (versaoBusca === n) lista.textContent = t.error;
+            } finally {
+                if (versaoBusca === n) lista.removeAttribute('aria-busy');
             }
         }
         form.onsubmit = e => { e.preventDefault(); buscar(1); };

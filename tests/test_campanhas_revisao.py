@@ -263,9 +263,11 @@ def test_historico_individual_filtros_e_expiracao(lote, monkeypatch):
     url = API+'/'+tid+'/deliveries'
     resposta = lote.client.get(url).json
     assert resposta['counts'] == {'accepted':17, 'unknown':1}
+    assert resposta['total'] == 18 and resposta['pages'] == 2
     assert resposta['more'] and len(resposta['items']) == 15
     assert len(lote.client.get(url+'?page=2').json['items']) == 3
     filtro = lote.client.get(url+'?channel=telegram&status=unknown&q=Pessoa37')
+    assert filtro.json['total'] == filtro.json['pages'] == 1
     item, = filtro.json['items']
     assert item['attempts'] == 1 and item['attempted'] and item['reason'] == 'uncertain'
     assert b'credencial' not in filtro.data and b'telegram_user' not in filtro.data

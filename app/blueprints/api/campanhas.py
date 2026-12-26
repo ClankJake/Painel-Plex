@@ -163,7 +163,7 @@ def entregas(tid):
         return jsonify(success=False, message=_('Campanha não encontrada.')), 404
     campanha = linha[1]
     if campanha and not campanha.retained:
-        return jsonify(success=True, expired=True, items=[], counts={}, page=1, more=False)
+        return jsonify(success=True, expired=True, items=[], counts={}, page=1, pages=0, total=0, more=False)
     pagina = request.args.get('page', 1, type=int)
     if not 1 <= pagina <= 100000:
         raise Invalida(_('Página inválida.'))
@@ -191,11 +191,13 @@ def entregas(tid):
     if request.args.get('channel'):
         consulta = consulta.filter(origem.channel == request.args['channel'])
     contagem = {k: n for k, n in consulta.with_entities(estado, func.count()).group_by(estado)}
-    if request.args.get('status'):
-        consulta = consulta.filter(estado == request.args['status'])
-    linhas = consulta.order_by(nome, origem.media_user_id, origem.channel).offset((pagina-1)*15).limit(16).all()
+    filtro = request.args.get('status')
+    total = contagem.get(filtro, 0) if filtro else sum(contagem.values())
+    if filtro:
+        consulta = consulta.filter(estado == filtro)
+    linhas = consulta.order_by(nome, origem.media_user_id, origem.channel).offset((pagina-1)*15).limit(15).all()
     itens = []
-    for registro in linhas[:15]:
+    for registro in linhas:
         usuario = registro.nome or _('Sem nome')
         if registro.media_user_id == 'admin':
             usuario = _('Teste administrativo')
@@ -208,4 +210,5 @@ def entregas(tid):
                           reason=registro.reason if registro.reason in (
                               'uncertain', 'rejected', 'exhausted', 'backoff') else None,
                           reserved=bool(registro.filho)))
-    return jsonify(success=True, counts=contagem, page=pagina, more=len(linhas) > 15, items=itens)
+    return jsonify(success=True, counts=contagem, page=pagina, pages=(total+14)//15,
+                   total=total, more=pagina*15 < total, items=itens)

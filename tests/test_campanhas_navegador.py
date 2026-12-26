@@ -49,6 +49,11 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                 variables=['name', 'price'], users=[dict(id=2, username='Ana', channels=['telegram']),
                     dict(id=GUID, username='Bruno <img>', channels=['telegram'])]))
         if path == API + '/preview':
+            if route.request.post_data_json.get('parent_id'):
+                plano = dict(selected=2, eligible=1, ignored=1, no_contact=0, changed=1,
+                             changed_channels={'telegram':1}, channels={'telegram':{'total':1}})
+                return route.fulfill(json=dict(success=True, audience='specific', confirmation='revisar',
+                    totals=plano, warnings=[], review=True, samples=dict(telegram='Aviso')))
             if 'push' in route.request.post_data_json.get('channels', []):
                 plano = dict(selected=2, eligible=2, ignored=0, no_contact=0, missing=1,
                              affected={'days_left':1}, incompatible={'telegram':1},
@@ -74,7 +79,7 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
             return route.fulfill(json=dict(page=1, more=False, items=[andamento]))
         if path == API + '/campanha-01/deliveries':
             diarios.append(route.request.url)
-            return route.fulfill(json=dict(success=True, counts={'accepted':1,'waiting':1}, more=False, page=1,
+            return route.fulfill(json=dict(success=True, counts={'accepted':1,'waiting':1}, more=False, page=1, total=2, pages=1,
                 items=[dict(username='Ana',channel='telegram',status='accepted',attempts=1,attempted=andamento['created']),
                        dict(username='Bruno <img>',channel='telegram',status='waiting',attempts=1,
                             attempted=andamento['created'],reason='backoff')]))
@@ -107,12 +112,17 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     p.wait_for_selector('#bulk-dialog button:has-text("Confirmar apenas")')
     assert 'days_left' in p.inner_text('#bulk-dialog')
     assert 'tela bloqueada' in p.inner_text('#bulk-dialog')
-    for largura in [360, 1440]:
+    assert p.locator('#bulk-dialog .bulk-metrics dd').all_text_contents() == ['2', '2', '0', '1', '5']
+    for largura in [360, 390, 768, 1024, 1440]:
+        p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         p.set_viewport_size(dict(width=largura, height=1400))
         modal = p.locator('#bulk-dialog .modal-content')
         assert modal.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
         if os.getenv('BULK_CAPTURES'):
             modal.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'privacidade-{largura}.png')
+    p.set_viewport_size(dict(width=360, height=360))
+    assert p.locator('#bulk-dialog .modal-body').evaluate('e => e.clientHeight > 0 && e.scrollHeight > e.clientHeight')
+    assert p.locator('#bulk-dialog button.bg-blue-600').evaluate('e => e.getBoundingClientRect().bottom <= innerHeight')
     p.keyboard.press('Escape')
     p.set_viewport_size(dict(width=360, height=800))
     assert p.inner_text('#bulk-length').endswith('/ 8000')
@@ -185,6 +195,14 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
         if os.getenv('BULK_CAPTURES'):
             p.locator('#bulk-dialog details').screenshot(
                 path=Path(os.environ['BULK_CAPTURES']) / f'diario-{largura}.png')
+    assert 'Página 1 / 1' in p.inner_text('#bulk-dialog')
+    p.click('#bulk-dialog button:has-text("Aceitos")')
+    p.wait_for_selector('#bulk-dialog [aria-pressed=true]')
+    assert 'status=accepted' in diarios[-1]
+    p.click('#bulk-dialog button:text("Limpar filtros")')
+    p.wait_for_selector('#bulk-dialog details strong')
+    assert p.input_value('#bulk-dialog select[name=status]') == ''
+    assert p.evaluate("document.activeElement.name") == 'q'
     p.fill('#bulk-dialog input[name=q]', 'Ana')
     p.select_option('#bulk-dialog select[name=status]', 'accepted')
     p.click('#bulk-dialog button:text("Filtrar")')
@@ -194,5 +212,14 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     assert andamento['status'] == 'running'
     p.click('#bulk-dialog button.bg-rose-600')
     p.wait_for_selector('#bulk-results .xp-badge:text("Cancelada")')
+    andamento.update(retry_count=2)
+    p.click('#bulk-results button')
+    p.click('#bulk-dialog button:has-text("Reenviar falhas")')
+    p.wait_for_selector('#bulk-dialog .bulk-metrics')
+    assert 'Destinos alterados' in p.inner_text('#bulk-dialog')
+    assert 'crie outra campanha' in p.inner_text('#bulk-dialog')
+    assert p.locator('#bulk-dialog button:has-text("Confirmar apenas")').count() == 1
+    p.keyboard.press('Escape')
+    assert len(envios) == 2
     assert not erros
     p.close()
