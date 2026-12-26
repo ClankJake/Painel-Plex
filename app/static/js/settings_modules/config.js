@@ -115,6 +115,8 @@ export const fieldMap = {
     'XP_PER_MINUTE_WATCHED': { type: 'decimal', default: 1 },
     'BULK_MAX_CAMPAIGNS': { type: 'number', default: 2 },
     'BULK_MAX_ATTEMPTS': { type: 'number', default: 3 },
+    'BULK_WEBHOOK_DESTINATION_PATH': { type: 'text', default: '' },
+    'BULK_WHATSAPP_DESTINATION_PATH': { type: 'text', default: '' },
     'BULK_WEBHOOK_INDIVIDUAL': { type: 'checkbox', default: false },
     'BULK_SEND_INTERVAL_SECONDS': { type: 'decimal', default: 0.2 },
     'WHATSAPP_ENABLED': { type: 'checkbox', default: false },

@@ -169,6 +169,11 @@ class Transporte:
             url = self.config['WEBHOOK_URL']
             headers = self.gestor._webhook_headers(self.config)
             headers['Idempotency-Key'] = str(uuid5(NAMESPACE_URL, f'{self.tarefa}/{uid}'))
+        rota = self.plano.rotas.get(canal)
+        if rota:
+            autorizado = rota.resolver({'phone_number': contato}) if canal == 'whatsapp' else contato
+            if not rota.confere(corpo, autorizado):
+                raise Alterada()
         resposta = self.post(url, json=corpo, headers=headers, timeout=HTTP_TIMEOUT)
         if canal == 'whatsapp':
             provedor = (self.config.get('WHATSAPP_PROVIDER') or 'evolution').lower()

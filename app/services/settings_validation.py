@@ -63,3 +63,19 @@ def validate_schedule_and_prices(data):
     except ValueError:
         return _('Confira a tabela de preços. Use valores não negativos com até duas casas decimais.')
     return None
+
+
+def validar_destinos(config, anterior):
+    """Não impede salvar outra aba por causa de uma integração antiga."""
+    from .campanhas.encaminhamento import individual, rota
+    for canal, chaves in (
+        ('webhook', ('BULK_WEBHOOK_INDIVIDUAL', 'WEBHOOK_URL', 'WEBHOOK_BULK_MESSAGE_TEMPLATE')),
+        ('whatsapp', ('WHATSAPP_PROVIDER', 'WHATSAPP_API_URL', 'WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE')),
+    ):
+        campo = f'BULK_{canal.upper()}_DESTINATION_PATH'
+        if not any(config.get(k) != anterior.get(k) for k in (*chaves, campo, canal.upper() + '_ENABLED')):
+            continue
+        if not isinstance(config.get(campo, ''), str) or len(config.get(campo, '')) > 128:
+            return _('Informe um caminho de destino válido.')
+        if individual(config, canal) and not rota(config, canal):
+            return _('Confira o destino de %(canal)s. Use um único campo de encaminhamento com o identificador individual, sem destinos fixos ou adicionais.', canal=canal)

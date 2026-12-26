@@ -2,7 +2,7 @@
 from difflib import get_close_matches
 import json
 import re
-from urllib.parse import urlsplit
+from .encaminhamento import individual, rota
 
 from flask_babel import gettext as _
 
@@ -48,17 +48,11 @@ def restricoes(canal, config, modelo, mensagem, titulo=''):
     privados = (campos(modelo, True) | campos(titulo, True) | campos(mensagem)) - PUBLICAS
     if canal == 'discord':
         return privados
-    if canal == 'webhook':
-        individual = config.get('BULK_WEBHOOK_INDIVIDUAL') is True
-        host = urlsplit(config['WEBHOOK_URL']).hostname.lower().rstrip('.')
-        if host in ('hooks.slack.com', 'discord.com', 'discordapp.com') or host.endswith('.discord.com'):
-            return privados
-        if not individual or not re.search(r'\{(?:phone_number|media_user_id|telegram_id)\}', modelo):
-            return privados
-    if canal == 'whatsapp' and config.get('WHATSAPP_PROVIDER', '').lower() == 'custom':
-        api = config.get('WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE') or ''
-        if not re.search(r'"\{phone\}(?:@s\.whatsapp\.net|@c\.us)?"', api) or '@g.us' in api:
-            return privados
+    if individual(config, canal):
+        if not rota(config, canal):
+            return privados or {'message'}
+    elif canal == 'webhook':
+        return privados
     return set()
 
 

@@ -16,6 +16,7 @@ from tzlocal import get_localzone
 from ... import extensions as ext
 from ...config import load_or_create_config
 from ...utils.identity import normalize_user_id, normalize_user_ids
+from .encaminhamento import rota
 from .telegram import chat_privado, contato, fragmentos
 from .privacidade import Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
 from .. import audit
@@ -159,14 +160,18 @@ class Catalogo:
         resolver = ext.notifier_manager._resolve_template
         self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
         self.modelos['title'] = resolver(self.config, 'PUSH', 'bulk', 'TITLE')
+        self.rotas = {c: rota(self.config, c) for c in ('whatsapp', 'webhook')}
         self.motivos = {c: _motivo(c, self.config, self.aparelhos, self.modelos[c]) for c in CANAIS}
 
     def contatos(self, uid):
         p = self.perfis.get(uid, {})
-        return dict(telegram=contato(p)[0],
+        chat = contato(p)[0]
+        numero = telefone(p.get('phone_number'), self.config)
+        rota_web = self.rotas['webhook']
+        webhook = rota_web.resolver(dict(telegram_id=chat, media_user_id=uid, phone_number=numero)) if rota_web else 'shared'
+        return dict(telegram=chat,
                     discord=p.get('discord_user_id'),
-                    whatsapp=telefone(p.get('phone_number'), self.config),
-                    webhook=telefone(p.get('phone_number'), self.config) if '{phone_number}' in self.modelos['webhook'] else True,
+                    whatsapp=numero, webhook=webhook,
                     push=sorted(a['endpoint'] for a in self.aparelhos.get(uid, ())))
 
     def elegiveis(self, uid):

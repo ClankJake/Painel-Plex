@@ -102,6 +102,13 @@
                             <span class="block mt-2 text-xs">{{ _('Deixe desmarcado para canais compartilhados. Ative apenas em gateways confiáveis que encaminham pelo telefone ou ID individual do modelo. A opção permite dados pessoais e links de pagamento.') }}</span>
                         </label>
                         <div class="grid sm:grid-cols-2 gap-3 text-sm">
+                            <label>{{ _('Campo de destino do webhook individual') }}
+                                <input id="BULK_WEBHOOK_DESTINATION_PATH" maxlength="128" placeholder="recipient.id" class="block w-full mt-2 rounded-lg dark:bg-gray-900">
+                            </label>
+                            <label>{{ _('Campo de destino do WhatsApp personalizado') }}
+                                <input id="BULK_WHATSAPP_DESTINATION_PATH" maxlength="128" placeholder="phone" class="block w-full mt-2 rounded-lg dark:bg-gray-900">
+                            </label>
+                            <p class="sm:col-span-2 text-xs text-gray-600 dark:text-gray-300">{{ _('Deixe em branco para detectar o campo padrão. Use pontos para campos internos. Confira no gateway se o campo envia para uma única pessoa.') }}</p>
                             <label>{{ _('Campanhas simultâneas no servidor (1 a 8)') }}
                                 <input id="BULK_MAX_CAMPAIGNS" min="1" max="8" type="number" class="block w-full mt-2 rounded-lg dark:bg-gray-900">
                             </label>

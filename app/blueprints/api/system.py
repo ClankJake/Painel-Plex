@@ -518,6 +518,7 @@ def _handle_settings():
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
             'RECOMMENDATIONS_TRENDING_LIMIT', 'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
             'BULK_SEND_INTERVAL_SECONDS', 'BULK_MAX_CAMPAIGNS', 'BULK_MAX_ATTEMPTS', 'BULK_WEBHOOK_INDIVIDUAL',
+            'BULK_WEBHOOK_DESTINATION_PATH', 'BULK_WHATSAPP_DESTINATION_PATH',
             'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_AUTO_MESSAGES', 'WHATSAPP_WEBHOOK_SECRET', 'WHATSAPP_GOWA_BUTTONS',
             'WHATSAPP_AUTO_TRIAL', 'WHATSAPP_AUTO_LIBRARIES', 'WHATSAPP_AUTO_DURATION',
             'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
@@ -646,6 +647,9 @@ def _handle_settings():
         from ...services.telegram_autoatendimento import validar
         from ...services.whatsapp_autoatendimento import validar as validar_whatsapp
         desativar_autoatendimento_sem_agente(config_to_update)
+        erro_rota = settings_validation.validar_destinos(config_to_update, old_config)
+        if erro_rota:
+            return jsonify(success=False, message=erro_rota), 400
         erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400
