@@ -18,8 +18,10 @@ from ... import extensions as ext
 from ...extensions import db
 from ...config import load_or_create_config
 from ...models import BulkTarget as Alvo, BulkProvider as Provedor
-from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega, PushSubscription, UserProfile, Task, agora_utc
+from ...models import BulkCampaign as Campanha, BulkDelivery as Entrega
+from ...models import PixPayment, PushSubscription, UserProfile, Task, agora_utc
 from .entrega import Transporte, Recusada, Adiar
+from .privacidade import FINANCEIRAS
 from .plano import CANAIS, Plano, Invalida, Alterada, SEGREDO, assinatura
 
 logger = logging.getLogger(__name__)
@@ -203,7 +205,7 @@ def criar(dados, admin, chave):
         if existente():
             return tid, False
         raise
-    disparar(tid, plano)
+    disparar(tid)
     return tid, True
 
 
@@ -316,7 +318,7 @@ def _encerrar_plano(tid):
         dict(status='cancelled', reason=None), synchronize_session=False)
 
 
-def finalizar(tid, dono, estado, totais, vencida=None):
+def finalizar(tid, dono, estado, totais, vencida=None, *, revisar=False):
     consulta_dono = Campanha.query.filter_by(task_id=tid, status='running', owner=dono)
     if vencida:
         consulta_dono = consulta_dono.filter(Campanha.heartbeat < vencida)
@@ -333,6 +335,8 @@ def finalizar(tid, dono, estado, totais, vencida=None):
         totais = campanha.totals
     if estado in ('interrupted', 'cancelled', 'failed') and totais:
         _reconciliar(tid, totais)
+    if revisar:
+        totais['review_required'] = True
     _encerrar_plano(tid)
     campanha.status, campanha.totals = estado, totais
     campanha.cancel_requested = False
@@ -397,12 +401,25 @@ def vinculo(plano, uid, canal):
     rota = plano.rotas.get(canal)
     campo = rota.campo if rota else {'whatsapp': 'phone_number', 'telegram': 'telegram_id',
                                       'discord': 'discord_user_id'}.get(canal)
+    perfil = plano.perfis.get(uid, {})
+    condicoes = []
     if campo in ('telegram_id', 'phone_number', 'discord_user_id'):
-        perfil = plano.perfis[uid]
         coluna = 'telegram_user' if campo == 'telegram_id' else campo
         if coluna in perfil:
-            return db.select(UserProfile.media_user_id).where(
-                UserProfile.media_user_id == uid, getattr(UserProfile, coluna) == perfil[coluna]).exists()
+            condicoes.append(getattr(UserProfile, coluna) == perfil[coluna])
+    if plano.campos[canal] & FINANCEIRAS:
+        # Mesmo durante uma passagem longa, uma renovação ou confirmação
+        # entre dois envios invalida a reserva antes de chamar o provedor.
+        condicoes.extend([UserProfile.screen_limit == perfil.get('screen_limit'),
+                          UserProfile.expiration_date == perfil.get('expiration_date')])
+        for estado in ('PROCESSANDO', 'CONCLUIDA'):
+            quantidade = plano.pagamentos.get(uid, {}).get(estado, (0,))[0]
+            condicoes.append(db.select(db.func.count()).select_from(PixPayment).where(
+                PixPayment.media_user_id == uid, PixPayment.status == estado).scalar_subquery() == quantidade)
+    if condicoes:
+        return db.select(UserProfile.media_user_id).where(
+            UserProfile.media_user_id == uid, UserProfile.media_server_type == perfil.get('media_server_type'),
+            *condicoes).exists()
 
 
 def executar(tid, dono, plano):
@@ -623,8 +640,8 @@ def executar(tid, dono, plano):
         transporte.http.close()
 
 
-def consumir(tid, plano=None):
-    dono = adquirir(tid, plano.config if plano else None)
+def consumir(tid):
+    dono = adquirir(tid)
     if not dono:
         return
     try:
@@ -659,10 +676,11 @@ def consumir(tid, plano=None):
         # Se o contexto mudou durante a espera, não refazer tentativas:
         # expor só as nunca iniciadas para nova revisão pelo administrador.
         houve_tentativas = Entrega.query.filter_by(task_id=tid).first() is not None
-        finalizar(tid, dono, 'interrupted' if houve_tentativas else 'failed', None)
+        finalizar(tid, dono, 'interrupted' if houve_tentativas else 'failed', None,
+                  revisar=isinstance(erro, Invalida))
 
 
-def disparar(tid, plano=None):
+def disparar(tid):
     app = current_app._get_current_object()
     if not VAGAS.acquire(blocking=False):
         return  # Continua pendente para o próximo ciclo do agendador.
@@ -670,7 +688,7 @@ def disparar(tid, plano=None):
     def trabalho():
         try:
             with app.test_request_context('/'):
-                consumir(tid, plano)
+                consumir(tid)
         except Exception as erro:
             # Erros de banco podem carregar os parâmetros SQL. A fila ou a
             # reconciliação de heartbeat resolverá a pendência.

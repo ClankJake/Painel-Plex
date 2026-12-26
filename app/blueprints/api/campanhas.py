@@ -90,7 +90,10 @@ def contatos():
         canais = catalogo.elegiveis(uid)
         if canais:
             usuarios.append(dict(id=uid, username=u.get('username') or _('Sem nome'), channels=canais))
-    return jsonify(success=True, users=usuarios, channels=catalogo.motivos, variables=VARIAVEIS)
+    motivos = dict(catalogo.motivos)
+    for canal in catalogo.invalidos:
+        motivos[canal] = motivos[canal] or _('Confira o campo de destino individual nas configurações.')
+    return jsonify(success=True, users=usuarios, channels=motivos, variables=VARIAVEIS)
 
 
 @administrativo

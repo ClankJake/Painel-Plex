@@ -158,6 +158,7 @@ function indicadores(corpo, dados) {
 
 function totais(corpo, dados) {
     const n = dados.totals;
+    if (n?.review_required) corpo.append(elemento('p', t.stoppedNote, 'bulk-warning'));
     if (!n?.channels) return corpo.append(elemento('p', t.legacy));
     const previa = Boolean(dados.samples);
     corpo.append(elemento('p', t[dados.audience], 'font-semibold'));
@@ -320,7 +321,7 @@ function progresso(dados) {
     dom.progressPercent.textContent = percentual + '%';
     dom.progressText.textContent = [dados.cancelling ? t.cancelling : t[dados.status],
         dados.task_id.slice(0, 8), dados.current + '/' + dados.total].join(' · ');
-    el('bulk-counts').textContent = contadores(dados.totals);
+    el('bulk-counts').textContent = [contadores(dados.totals), dados.totals.review_required && t.stoppedNote].filter(Boolean).join(' · ');
     el('bulk-stop').hidden = fim || Boolean(dados.cancelling);
     el('bulk-connection').textContent = fim || socket?.connected ? '' : t.offline;
     if (fim) {

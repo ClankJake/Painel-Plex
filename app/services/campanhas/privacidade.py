@@ -2,11 +2,11 @@
 from difflib import get_close_matches
 import json
 import re
-from .encaminhamento import individual, rota
 
 from flask_babel import gettext as _
 
 from ..notifier_manager import _PLACEHOLDER_RE
+from .encaminhamento import individual
 
 PUBLICAS = {'greeting', 'server_name', 'date_time'}
 FINANCEIRAS = {'payment_link', 'paymentlink', 'price', 'date', 'days_left', 'plan_name', 'planname'}
@@ -34,7 +34,7 @@ def campos(texto, modelo=False):
     return nomes
 
 
-def restricoes(canal, config, modelo, mensagem, titulo=''):
+def restricoes(canal, config, modelo, mensagem, titulo, rota):
     """Retorna campos expostos indevidamente. A única exceção é a menção técnica."""
     if canal == 'discord' and '{discord_user_id}' in modelo:
         # O ID não pode escapar para outros campos do JSON, como a URL de um embed.
@@ -49,7 +49,7 @@ def restricoes(canal, config, modelo, mensagem, titulo=''):
     if canal == 'discord':
         return privados
     if individual(config, canal):
-        if not rota(config, canal):
+        if not rota:
             return privados or {'message'}
     elif canal == 'webhook':
         return privados

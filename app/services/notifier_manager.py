@@ -127,6 +127,8 @@ def _xp_rejected(result):
 
 
 # --- CONSTANTES DE TEMPLATES PADRÃO ---
+WHATSAPP_CUSTOM_DEFAULT = '{"phone": "{phone}", "message": "{message}"}'
+
 DEFAULT_TEMPLATES = {
     "TELEGRAM_EXPIRATION_MESSAGE_TEMPLATE": "Olá {name}, {greeting}!\n\nEste é um lembrete de que sua fatura está com o vencimento próximo.\nVencimento: *{date}*\nValor: *{price}*\nPlano: *{plan_name}*\nAcesso: `{email}`\n\nNa data do vencimento o sistema poderá bloquear o acesso. Para evitar a interrupção, realize o pagamento clicando no botão abaixo:",
     "TELEGRAM_RENEWAL_MESSAGE_TEMPLATE": "✅ *Renovação Confirmada*\n\nOlá {name}!\nSua assinatura foi renovada com sucesso.\nNovo vencimento: *{new_date}*.",
@@ -598,7 +600,7 @@ class NotifierManager:
             headers = {"Content-Type": "application/json"}
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
-            tpl = config.get("WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE") or '{"phone": "{phone}", "message": "{message}"}'
+            tpl = config.get("WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE") or WHATSAPP_CUSTOM_DEFAULT
             payload = self._format_template(tpl, {"phone": phone, "message": message}, is_json=True)
             if payload is None:
                 raise ValueError(_("O template JSON personalizado do WhatsApp é inválido."))

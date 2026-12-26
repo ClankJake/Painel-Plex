@@ -14,13 +14,13 @@ from flask_babel import gettext as _
 
 from ... import extensions as ext
 from ...config import load_or_create_config
+from ...models import PixPayment
 from ...utils.identity import normalize_user_id, normalize_user_ids
-from .encaminhamento import rota
+from .encaminhamento import individual, rota
 from .telegram import chat_privado, contato, fragmentos
 from .privacidade import FINANCEIRAS, Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
 from .. import audit
 from ..data_manager import get_app_timezone
-from ...models import PixPayment
 from ..boletim_whatsapp import telefone
 from ..push_manager import _cortar, MAXIMO_DO_CORPO, MAXIMO_DO_TITULO
 from ..notifier_manager import get_greeting, _PLACEHOLDER_RE, substitute_placeholders
@@ -174,6 +174,7 @@ class Catalogo:
         self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
         self.modelos['title'] = resolver(self.config, 'PUSH', 'bulk', 'TITLE')
         self.rotas = {c: rota(self.config, c) for c in ('whatsapp', 'webhook')}
+        self.invalidos = {c for c, destino in self.rotas.items() if individual(self.config, c) and not destino}
         self.motivos = {c: _motivo(c, self.config, self.aparelhos, self.modelos[c]) for c in CANAIS}
 
     def contatos(self, uid):
@@ -188,7 +189,7 @@ class Catalogo:
                     push=sorted(a['endpoint'] for a in self.aparelhos.get(uid, ())))
 
     def elegiveis(self, uid):
-        return [c for c, v in self.contatos(uid).items() if v and str(v).strip() and not self.motivos[c]]
+        return [c for c, v in self.contatos(uid).items() if v and str(v).strip() and not self.motivos[c] and c not in self.invalidos]
 
     def publico(self, dados):
         alvo = dados['target_audience']
@@ -269,7 +270,7 @@ class Plano(Catalogo):
             if SEGREDO.search(modelo + ' ' + titulo):
                 raise Invalida(_('Remova os links privados e credenciais do modelo de %(canal)s.', canal=canal))
             usados = campos(mensagem) | campos(modelo, True) | campos(titulo, True)
-            privados = restricoes(canal, self.config, modelo, mensagem, titulo)
+            privados = restricoes(canal, self.config, modelo, mensagem, titulo, self.rotas.get(canal))
             if privados:
                 self.bloqueios[canal] = sorted(privados)
             if canal == 'push' and usados - PUBLICAS:
@@ -329,10 +330,11 @@ class Plano(Catalogo):
         self.revisar |= bool(self.alterados)
         # A prévia inclui também as exclusões. Na fila da filha só os pares
         # efetivamente confirmados terão reserva na campanha original.
+        self.pagamentos = pagamentos(financeiros)
         self.assinatura = assinatura([self.dados['message'], self.publico_exibido, canais,
                                      sorted(ids) if falhas is None else None,
                                      contatos, self.modelos_usados, config, personalizacao,
-                                     str(self.fuso), pagamentos(financeiros), self.resumir_push])
+                                     str(self.fuso), self.pagamentos, self.resumir_push])
 
     @property
     def confirmacao(self):
@@ -470,7 +472,9 @@ class Plano(Catalogo):
         partes = 0
         for canal in self.dados['channels']:
             if canal in self.bloqueios:
-                amostras[canal] = _('Dados privados em destino compartilhado ou não verificado.')
+                amostras[canal] = (_('Confira a finalidade e o campo de destino individual nas configurações.')
+                                   if canal in self.invalidos else
+                                   _('Dados privados em destino compartilhado ou não verificado.'))
                 continue
             amostra = audit._serializavel(self.render(canal, exemplo, cortes))
             if canal == 'telegram':

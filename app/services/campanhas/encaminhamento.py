@@ -4,17 +4,18 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from ..notifier_manager import DEFAULT_TEMPLATES
+from ..notifier_manager import DEFAULT_TEMPLATES, WHATSAPP_CUSTOM_DEFAULT
 
 # Somente campos conhecidos na raiz ou recipient.id são inferidos. Um gateway
 # com outro contrato precisa declarar explicitamente o caminho, sem índices.
 DIRETOS = {'phone', 'number', 'id', 'to', 'chatId', 'chat_id', 'recipient', 'jid', 'destination'}
-ROTAS = {k.lower() for k in DIRETOS} | {
-    'recipients', 'phones', 'numbers', 'destinations', 'contacts', 'cc', 'bcc', 'group',
-    'channel', 'targets', 'target', 'chatids', 'chat_ids', 'broadcast', 'receivers', 'receiver',
-}
 METADADOS = {'metadata', 'meta', 'headers', 'context', 'attributes', 'message', 'body', 'text'}
-CUSTOM_PADRAO = '{"phone": "{phone}", "message": "{message}"}'
+COLETIVOS = {'recipients', 'phones', 'numbers', 'destinations', 'contacts', 'cc', 'bcc', 'group',
+             'groupid', 'group_id', 'groups', 'channel', 'targets', 'chatids', 'chat_ids',
+             'broadcast', 'receivers', 'users', 'addresses', 'mentions'}
+ROTAS = {k.lower() for k in DIRETOS} | COLETIVOS | {
+    'target', 'receiver', 'phone_number', 'phonenumber', 'recipient_id', 'recipientid', 'chat',
+}
 
 
 def _objeto(pares):
@@ -45,7 +46,7 @@ def _unico(objeto, caminho, nivel=0):
                 continue
             if not _unico(valor, caminho[1:], nivel+1):
                 return False
-        elif chave.lower() in ROTAS and (not nivel or chave.lower() != 'id'):
+        elif chave.lower() in ROTAS and (caminho or not nivel or chave.lower() != 'id'):
             return False
         elif not _unico(valor, (), nivel+1):
             return False
@@ -84,8 +85,10 @@ def rota(config, canal):
                 or any(host == h or host.endswith('.' + h) for h in
                        ('slack.com', 'slack-gov.com', 'discord.com', 'discordapp.com'))):
             return None
-        modelo = ((config.get('WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE') or CUSTOM_PADRAO) if whatsapp else
+        modelo = ((config.get('WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE') or WHATSAPP_CUSTOM_DEFAULT) if whatsapp else
                   (config.get('WEBHOOK_BULK_MESSAGE_TEMPLATE') or DEFAULT_TEMPLATES['WEBHOOK_BULK_MESSAGE_TEMPLATE']))
+        if not isinstance(modelo, str) or re.search(r'@(?:g\.us|newsletter)\b', modelo, re.I):
+            return None
         obj = json.loads(modelo, object_pairs_hook=_objeto)
         if not isinstance(obj, dict) or '{message}' not in modelo:
             return None
@@ -96,7 +99,7 @@ def rota(config, canal):
             if not re.fullmatch(r'[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*){0,7}', nome):
                 return None
             caminho = tuple(nome.split('.'))
-            if any(k.lower() in METADADOS for k in caminho):
+            if any(k.lower() in METADADOS | COLETIVOS for k in caminho):
                 return None
         else:
             candidatos = DIRETOS.intersection(obj)
@@ -109,7 +112,7 @@ def rota(config, canal):
             return None
         telefone = 'phone' if whatsapp else 'phone_number'
         formatos = {'{' + telefone + '}' + s: ('phone_number', s) for s in ('', '@s.whatsapp.net', '@c.us')}
-        if not whatsapp:
+        if not whatsapp and caminho[-1].lower() not in ('phone', 'number', 'phone_number', 'phonenumber', 'jid'):
             formatos.update({'{telegram_id}': ('telegram_id', ''), '{media_user_id}': ('media_user_id', '')})
         if valor in formatos and valor in modelo:
             return Rota(caminho, *formatos[valor])

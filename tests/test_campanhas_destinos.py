@@ -231,3 +231,78 @@ def test_saudacao_acompanha_o_fuso_sem_invalidar_a_assinatura(lote, monkeypatch)
     Relogio.hora = 15
     assert lote.client.post(API, json=pedido).status_code == 202
     assert 'Boa tarde 08/06/2026 12:00' in lote.bot.send_message.call_args.kwargs['text']
+
+
+@pytest.mark.parametrize('modelo,caminho', [
+    ('{"phone":"{telegram_id}","text":"{message}"}', ''),
+    ('{"to":"{telegram_id}","groupId":"fixo","body":"{message}"}', ''),
+    ('{"metadata":{"id":"{media_user_id}"},"text":"{message}"}', 'metadata.id'),
+    ('{"recipient":{"to":"{telegram_id}","id":"fixo"},"msg":"{message}"}', 'recipient.to'),
+    ('{"recipients":"{telegram_id}","text":"{message}"}', 'recipients'),
+])
+def test_configuracao_recusa_rotas_ambiguas(lote, modelo, caminho):
+    resposta = lote.client.post('/api/system/settings', json=dict(
+        WEBHOOK_URL='https://teste.invalid', BULK_WEBHOOK_INDIVIDUAL=True,
+        WEBHOOK_BULK_MESSAGE_TEMPLATE=modelo, BULK_WEBHOOK_DESTINATION_PATH=caminho))
+    assert resposta.status_code == 400 and 'encaminhamento' in resposta.json['message']
+
+
+def test_pagamento_entre_duas_reservas(lote):
+    lote.config(SCREEN_PRICES={'2':'19.90'})
+    lote.db.add(UserProfile(media_user_id=GUID, username='Bia', telegram_user='123', screen_limit=2))
+    lote.db.commit()
+    def pagar(**kwargs):
+        lote.db.add(PixPayment(txid='pix', media_user_id=GUID, username='Bia', value=20,
+                               status='CONCLUIDA', created_at='2026-06-08'))
+        lote.db.commit()
+    lote.bot.send_message.side_effect = pagar
+    resumo = enviar(lote, dict(DADOS, message='{price}'))
+    assert resumo['status'] == 'interrupted' and resumo['totals']['review_required']
+    assert resumo['totals']['accepted'] == 1
+    lote.bot.send_message.assert_called_once()
+
+
+def test_usuario_removido_durante_espera(lote, monkeypatch):
+    gateway(lote)
+    agora = datetime(2026, 6, 8)
+    monkeypatch.setattr(fila, 'agora_utc', lambda: agora)
+    post = Mock(return_value=Mock(status_code=429, headers={'Retry-After': '60'}))
+    monkeypatch.setattr(requests.Session, 'post', post)
+    tid = enviar(lote, WEB)['task_id']
+    lote.usuarios.pop(0)
+    agora += timedelta(seconds=61)
+    fila.processar_fila()
+    status = lote.client.get(API+'/'+tid).json
+    assert status['status'] == 'interrupted' and status['totals']['review_required']
+    post.assert_called_once()
+
+
+def test_continuacao_confere_o_chat_privado(lote, monkeypatch):
+    monkeypatch.setattr(fila, 'disparar', Mock())
+    tid = enviar(lote)['task_id']
+    fila.cancelar(tid)
+    UserProfile.query.update(dict(telegram_user='777'))
+    lote.db.commit()
+    assert lote.client.post(API+'/preview', json=dict(parent_id=tid, resume=True)).status_code == 409
+    lote.bot.send_message.assert_not_called()
+
+
+def test_push_troca_de_titular_antes_da_reserva(lote, monkeypatch):
+    from app import extensions as ext
+    from app.models import PushSubscription
+    from app.services import web_push
+    lote.config(PUSH_ENABLED=True)
+    push = Mock(disponivel=True)
+    monkeypatch.setattr(ext, 'push_manager', push)
+    lote.db.add(UserProfile(media_user_id=GUID, username='Bia'))
+    lote.db.flush()
+    lote.db.add(PushSubscription(media_user_id='2', endpoint='https://fcm.googleapis.com/wp/ficticio',
+                                 auth=web_push.b64url(b'a'*16), p256dh=web_push.gerar_par_de_chaves()['publica']))
+    lote.db.commit()
+    def transferir(**kwargs):
+        PushSubscription.query.update(dict(media_user_id=GUID))
+        lote.db.commit()
+    lote.bot.send_message.side_effect = transferir
+    status = enviar(lote, dict(DADOS, message='Aviso', channels=['telegram','push']))
+    assert status['status'] == 'interrupted' and status['totals']['review_required']
+    push.entregar_campanha.assert_not_called()
