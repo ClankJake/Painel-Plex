@@ -9,11 +9,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from flask import current_app
 from flask_babel import gettext as _
-from plexapi.exceptions import NotFound
+from plexapi.exceptions import NotFound, Unauthorized
 from requests.exceptions import RequestException
 from apscheduler.jobstores.base import JobLookupError
 
 from ....extensions import cache
+from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
 from ....utils.log_formatting import describe
 
@@ -37,15 +38,17 @@ class PlexUserManager:
 
     def get_user_by_id(self, media_user_id):
         """Busca um único utilizador pelo seu ID do Plex, utilizando a cache."""
-        all_users = self.list_users()
+        all_users = lista_opcional(self)
         if not all_users:
             return None
         return next((u for u in all_users if str(u['id']) == str(media_user_id)), None)
 
     def _process_single_user(self, user, server_identifier):
+        if any(not s.machineIdentifier for s in user.servers):
+            raise FalhaListagem('parcial')
         if any(s.machineIdentifier == server_identifier for s in user.servers):
             return {
-                'username': user.username, 
+                'username': user.username or user.title,
                 'email': user.email, 
                 'id': user.id, 
                 'thumb': user.thumb, 
@@ -55,47 +58,40 @@ class PlexUserManager:
 
     @cache.memoize(timeout=300)
     def list_users(self, force_refresh_signal=None):
-        if not self.conn.account or not self.conn.plex:
-            return None
-
+        conta, servidor = self.conn.account, self.conn.plex
+        if not conta or not servidor:
+            raise FalhaListagem('comunicacao')
         try:
-            self.conn.account._users = None 
-            
-            server_identifier = self.conn.plex.machineIdentifier
-            all_friends = self.conn.account.users()
-            users_with_access = []
+            conta._users = None
+            identificador = servidor.machineIdentifier
+            amigos = conta.users()
+            if not identificador or not isinstance(amigos, list):
+                raise FalhaListagem('invalida')
+            # A plexapi pode omitir itens que não conseguiu converter do XML.
+            if getattr(amigos, 'offset', 0) or any(
+                getattr(amigos, campo, None) not in (None, len(amigos)) for campo in ('size', 'totalSize')
+            ):
+                raise FalhaListagem('parcial')
 
-            with ThreadPoolExecutor(max_workers=10) as executor:
-                futures = [executor.submit(self._process_single_user, user, server_identifier) for user in all_friends]
-                for future in as_completed(futures):
-                    try:
-                        if result := future.result():
-                            users_with_access.append(result)
-                    except Exception as exc:
-                        logger.error(f"Erro ao processar utilizador em thread: {exc}")
-
-            if self.conn.account:
-                admin_id = self.conn.account.id
-                if not any(str(u['id']) == str(admin_id) for u in users_with_access):
-                    users_with_access.append({
-                        'username': self.conn.account.username, 
-                        'email': self.conn.account.email, 
-                        'id': admin_id, 
-                        'thumb': self.conn.account.thumb, 
-                        'servers': [self.conn.plex.friendlyName]
-                    })
-
-            return users_with_access
-            
-        # Tratamento otimizado: falhas de rede registam log limpo, bugs mantêm traceback
-        except RequestException as e:
-            logger.warning(_("A API do Plex.tv está temporariamente inacessível. Detalhes: %(error)s", error=describe(e)))
-            self.invalidate_user_cache()
-            return None
-        except Exception as e:
-            logger.error(_("Erro inesperado ao obter usuários do Plex: %(error)s", error=e), exc_info=True)
-            self.invalidate_user_cache()
-            return None
+            # Só lemos atributos já carregados pela plexapi. Uma falha individual
+            # invalida toda a leitura antes que o memoize receba um resultado.
+            usuarios = []
+            for amigo in amigos:
+                try:
+                    usuario = self._process_single_user(amigo, identificador)
+                except Exception:
+                    raise FalhaListagem('processamento') from None
+                if usuario is not None:
+                    usuario['is_admin'] = str(usuario['id']) == str(conta.id)
+                    usuarios.append(usuario)
+            if not any(u['is_admin'] for u in usuarios):
+                usuarios.append(dict(username=conta.username, email=conta.email, id=conta.id,
+                                     thumb=conta.thumb, servers=[servidor.friendlyName], is_admin=True))
+            return validar_lista(usuarios)
+        except Unauthorized:
+            raise FalhaListagem('autenticacao') from None
+        except Exception as erro:
+            raise classificar(erro) from None
 
     def get_user_libraries(self, media_user_id):
         """Busca as bibliotecas e permissão de Downloads diretamente da Plex.tv."""
@@ -331,7 +327,7 @@ class PlexUserManager:
 
     def update_all_users_libraries(self, library_titles):
         """Atualiza bibliotecas em massa de forma paralela, evitando timeouts do servidor web."""
-        all_users = self.list_users()
+        all_users = lista_opcional(self)
         if not all_users: 
             return {"success": False, "message": _("Falha ao ler usuários.")}
 

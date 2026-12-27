@@ -673,7 +673,8 @@ class StreamManager:
 
     def _build_user_maps(self):
         """Nome de cada utilizador e a identidade do dono do servidor."""
-        all_users = self.user_manager.list_users() or []
+        from .media_server.listagem import lista_opcional
+        all_users = lista_opcional(self.user_manager) or []
         from ..utils.identity import normalize_user_id
 
         id_to_username_map = {normalize_user_id(user['id']): user['username'] for user in all_users}
@@ -681,7 +682,8 @@ class StreamManager:
 
     def _build_display_maps(self):
         """Nome e avatar de cada utilizador, para o painel."""
-        all_users = self.user_manager.list_users() or []
+        from .media_server.listagem import lista_opcional
+        all_users = lista_opcional(self.user_manager) or []
         from ..utils.identity import normalize_user_id
 
         username_map = {}

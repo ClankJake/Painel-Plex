@@ -3,6 +3,7 @@
 """Fachada do backend Jellyfin: cumpre o contrato `MediaServerBackend`."""
 
 import logging
+from ..listagem import validar_lista
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -300,7 +301,7 @@ class JellyfinManager:
         if force_refresh:
             self.users.invalidate_user_cache()
 
-        utilizadores = self.users.list_users() or []
+        utilizadores = validar_lista(self.users.list_users())
 
         processados = []
         for bruto in utilizadores:
@@ -641,7 +642,7 @@ class JellyfinManager:
     def _nomes_dos_utilizadores(self):
         """`id` → nome, para quem ainda não tem perfil local no painel."""
         try:
-            utilizadores = self.users.list_users() or []
+            utilizadores = validar_lista(self.users.list_users())
         except Exception as e:
             logger.debug(f"Não foi possível obter os nomes dos utilizadores: {describe(e)}")
             return {}

@@ -112,7 +112,8 @@ class UserDirectory(Protocol):
     camadas durante muito tempo, e era uma fonte de enganos.
     """
 
-    def list_users(self, force_refresh_signal: Any = None) -> Optional[List[Dict[str, Any]]]: ...
+    def list_users(self, force_refresh_signal: Any = None) -> List[Dict[str, Any]]:
+        """Lista completa, inclusive vazia. FalhaListagem se não for possível confirmar."""
 
     def get_user_by_id(self, media_user_id: Any) -> Optional[Dict[str, Any]]: ...
 

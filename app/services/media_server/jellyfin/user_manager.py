@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 from flask_babel import gettext as _
 
 from ....extensions import cache
+from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
 from ....utils.identity import normalize_user_id, same_user
 from ....utils.log_formatting import describe
@@ -47,22 +48,18 @@ class JellyfinUserManager:
         logger.info(_("Cache de usuários do Jellyfin invalidada."))
 
     @cache.memoize(timeout=300)
-    def list_users(self, force_refresh_signal=None) -> Optional[List[Dict[str, Any]]]:
-        """A lista crua de utilizadores do servidor."""
+    def list_users(self, force_refresh_signal=None) -> List[Dict[str, Any]]:
         if not self.conn.connected:
-            return None
-
+            raise FalhaListagem('comunicacao')
         try:
-            utilizadores = self.conn.api.get('/Users') or []
-            return [self._traduzir(u) for u in utilizadores]
-        except JellyfinApiError as e:
-            logger.warning(f"O Jellyfin não devolveu a lista de utilizadores: {describe(e)}")
-            self.invalidate_user_cache()
-            return None
-        except Exception as e:
-            logger.error(f"Erro inesperado ao obter utilizadores do Jellyfin: {describe(e)}", exc_info=True)
-            self.invalidate_user_cache()
-            return None
+            usuarios = self.conn.api.get('/Users')
+            if not isinstance(usuarios, list) or any(
+                not isinstance(u, dict) or not isinstance(u.get('Id'), str) for u in usuarios
+            ):
+                raise FalhaListagem('invalida')
+            return validar_lista([self._traduzir(u) for u in usuarios])
+        except Exception as erro:
+            raise classificar(erro) from None
 
     def _traduzir(self, utilizador: dict) -> dict:
         """Um `UserDto` do Jellyfin na forma que o painel consome."""
@@ -79,11 +76,12 @@ class JellyfinUserManager:
             'email': None,
             'thumb': f"/Users/{user_id}/Images/Primary?tag={etiqueta}" if etiqueta else None,
             'servers': [(self.conn.server_info or {}).get('ServerName', 'Jellyfin')],
+            'is_admin': bool((utilizador.get('Policy') or {}).get('IsAdministrator')),
             'is_disabled': bool((utilizador.get('Policy') or {}).get('IsDisabled')),
         }
 
     def get_user_by_id(self, user_id):
-        todos = self.list_users()
+        todos = lista_opcional(self)
         if not todos:
             return None
         return next((u for u in todos if same_user(u['id'], user_id)), None)

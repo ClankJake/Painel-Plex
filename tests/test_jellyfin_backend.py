@@ -1773,3 +1773,21 @@ class TestHistoricoEAparelhos:
         backend = montar({}, erros={'/Items': JellyfinApiError("boom", status_code=500)})
 
         assert backend.get_watch_history(GUID)["success"] is False
+
+
+@pytest.mark.parametrize('erro,motivo', [(JellyfinApiError('segredo', 401), 'autenticacao'),
+                                          (TimeoutError(), 'timeout'), (ConnectionError(), 'comunicacao')])
+def test_falha_nao_e_lista_vazia_nem_fica_no_cache(erro, motivo, cache_limpa):
+    from app.services.media_server.listagem import FalhaListagem
+    backend = montar({'/Users': []}, erros={'/Users': erro})
+    with pytest.raises(FalhaListagem, match=motivo):
+        backend.get_all_users()
+    backend.conn.api.erros.clear()
+    assert backend.get_all_users() == []
+
+
+@pytest.mark.parametrize('corpo', [None, {}, [{'Name': 'ana'}], [{'Id': GUID, 'Name': ''}]])
+def test_resposta_invalida_nao_pode_reconciliar(corpo, cache_limpa):
+    from app.services.media_server.listagem import FalhaListagem
+    with pytest.raises(FalhaListagem, match='invalida'):
+        montar({'/Users': corpo}).get_all_users()

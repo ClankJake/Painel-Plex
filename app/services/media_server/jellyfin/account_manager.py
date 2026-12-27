@@ -123,7 +123,11 @@ class JellyfinAccountManager(InvitationLifecycle):
 
         # O Jellyfin recusa nomes repetidos com um 400 pouco explícito; verificar
         # antes dá uma mensagem que o utilizador percebe.
-        existentes = self.user_manager.list_users() or []
+        from ..listagem import FalhaListagem
+        try:
+            existentes = self.user_manager.list_users() or []
+        except FalhaListagem:
+            return {"success": False, "message": _("Não foi possível consultar as contas. Tente novamente.")}
         if any((u.get('username') or '').lower() == nome.lower() for u in existentes):
             return {"success": False, "message": _("Já existe um usuário com esse nome neste servidor.")}
 

@@ -289,3 +289,35 @@ def test_administrador_fora_da_lista_de_amigos_nao_e_desativado(listagem, data_m
     data_manager.set_user_profile("1", {"username": "dono", "status": "active"})
     assert listagem([]) == []
     assert data_manager.get_user_profile("1")["status"] == "active"
+
+
+@pytest.mark.parametrize('tipo', ['plex', 'jellyfin'])
+@pytest.mark.parametrize('falha,codigo', [(None, 503), (TimeoutError('segredo'), 504),
+                                          ([{'id': '1', 'username': 'dono'}, {}], 502)])
+def test_falha_na_leitura_nao_altera_nenhum_perfil(tipo, falha, codigo, configurada, db_session,
+                                                   servidor, client, data_manager, monkeypatch):
+    from unittest.mock import Mock
+    uid = str(ANA) if tipo == 'plex' else '38c3a1f0e4b24d7f9c1a0b5e6d7f8a90'
+    _perfil_completo(data_manager, uid)
+    antes = data_manager.set_user_profile(uid, {'libraries': '["Filmes"]', 'allow_downloads': True})
+    backend = servidor([])
+    backend.SERVER_TYPE = tipo
+    monkeypatch.setattr(backend, 'get_all_users', Mock(side_effect=[falha]))
+    _autenticar(client)
+    resposta = client.get('/api/users/status')
+    assert resposta.status_code == codigo
+    assert 'segredo' not in resposta.text
+    assert data_manager.get_user_profile(uid) == antes
+
+
+def test_pagamento_durante_leitura_vazia(configurada, db_session, servidor, client, data_manager):
+    _perfil_completo(data_manager, ANA)
+    _autenticar(client)
+
+    def ler(**kwargs):
+        data_manager.set_user_profile(ANA, {'expiration_date': '2100-02-01T12:00:00+00:00'})
+        return []
+
+    servidor([]).get_all_users = ler
+    assert client.get('/api/users/status').status_code == 200
+    assert data_manager.get_user_profile(ANA)['status'] == 'active'

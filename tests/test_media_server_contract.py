@@ -395,3 +395,18 @@ class TestONomeDoServidorNaoSaiDaPasta:
 
         for classe in (JellyfinManager, PlexManager):
             assert hasattr(classe, 'conta_a_partir_de_credenciais'), classe.__name__
+
+
+def test_plex_nao_guarda_so_administrador_quando_um_amigo_falha(backend, app_context):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app.services.media_server.listagem import FalhaListagem
+
+    conta = SimpleNamespace(id=1, username='admin', email=None, thumb=None,
+                            users=Mock(side_effect=[[object()], []]))
+    backend.conn.account = conta
+    backend.conn.plex = SimpleNamespace(machineIdentifier='servidor', friendlyName='Casa')
+    with pytest.raises(FalhaListagem, match='processamento'):
+        backend.get_all_users(force_refresh=True)
+    assert [u['id'] for u in backend.get_all_users()] == ['1']
+    assert conta.users.call_count == 2

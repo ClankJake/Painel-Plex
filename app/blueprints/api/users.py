@@ -26,6 +26,7 @@ from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
+from ...services.media_server.listagem import FalhaListagem, consultar, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
@@ -386,13 +387,19 @@ def get_account_devices():
 # ROTAS ADMIN (GERENCIAMENTO)
 # ==========================================
 
+@users_api_bp.errorhandler(FalhaListagem)
+def _erro_listagem(erro):
+    return jsonify(success=False, reason=erro.motivo,
+                   message=_("Não foi possível confirmar a lista de usuários. Tente novamente.")), erro.http
+
+
 @users_api_bp.route('/status')
 @login_required
 @admin_required
 def get_status():
     """Rota principal do Dashboard Administrativo. Sincroniza dados e retorna a lista de utilizadores."""
     if not extensions.media_server.is_connected():
-        return jsonify({"error": _("Servidor de média não configurado.")}), 500
+        raise FalhaListagem('comunicacao')
 
     force_refresh = request.args.get('force', 'false').lower() == 'true'
     # Não desativar uma conta que voltou enquanto o servidor enviava a lista.
@@ -403,7 +410,9 @@ def get_status():
             UserProfile.pending_invite_link,
         ).filter(UserProfile.status == 'active')
     }
-    all_plex_users_list = extensions.media_server.get_all_users(force_refresh=force_refresh) or []
+    # Um cache anterior a uma reativação não comprova ausência. Quando há
+    # perfis em risco, ler uma única vez, após capturar as versões locais.
+    all_plex_users_list = consultar(extensions.media_server, force_refresh=force_refresh or bool(versoes))
     
     config = load_or_create_config()
     all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'), versoes)
@@ -445,7 +454,7 @@ def payment_link(media_user_id):
 def get_user_list():
     """Retorna lista simplificada para Dropdowns (apenas utilizadores com contactos)."""
     try:
-        plex_users = extensions.media_server.get_all_users() or []
+        plex_users = consultar(extensions.media_server)
         user_profiles = extensions.data_manager.get_all_user_profiles()
         # 🐛 As chaves vêm da base de dados como TEXTO e o `user['id']` vem do
         # servidor de média como INTEIRO: sem normalizar, este `.get()` devolvia
@@ -463,8 +472,10 @@ def get_user_list():
                 })
 
         return jsonify({"success": True, "users": sorted(filtered_users, key=lambda x: str(x['username']).lower())})
-    except Exception as e:
-        logger.error(f"Erro ao listar utilizadores para seleção: {e}")
+    except FalhaListagem:
+        raise
+    except Exception:
+        logger.error("Erro ao listar usuários para seleção.")
         return jsonify({"success": False, "message": _("Erro interno ao obter lista.")}), 500
 
 @users_api_bp.route('/profile/<media_user_id>', methods=['GET', 'POST'])
@@ -1022,11 +1033,14 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
     backend se portar bem.
     """
     plex_user_details = {}
-    for u in all_plex_users_list:
+    for u in validar_lista(all_plex_users_list):
         if (media_user_id := normalize_user_id(u.get('id'))) is None:
             continue
         plex_user_details[media_user_id] = {**u, 'id': media_user_id}
 
+    administradores = {uid for uid, dados in plex_user_details.items() if dados.get('is_admin')}
+    admin_id = normalize_user_id(load_or_create_config().get('ADMIN_USER_ID'))
+    administradores.add(admin_id)
     media_user_ids = set(plex_user_details.keys())
     all_profiles_from_db = extensions.data_manager.get_all_user_profiles()
     blocked_users_data = {normalize_user_id(k): v
@@ -1038,7 +1052,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
     # O cartão novo usa o mesmo perfil que acabamos de salvar, inclusive o link
     # de pagamento e as permissões. Não é preciso recarregar a página.
     for plex_id, plex_data in plex_user_details.items():
-        if plex_id not in local_profile_ids and plex_data['username'] != admin_username:
+        if plex_id not in administradores and plex_id not in local_profile_ids and plex_data['username'] != admin_username:
             with trava_por_chave('acesso', plex_id):
                 profile = extensions.data_manager.get_user_profile(plex_id)
                 if not profile:
@@ -1053,10 +1067,12 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         username = profile.get('username')
 
         # O administrador pode ter perfil local sem fazer parte da lista de amigos.
-        if not media_user_id or username == admin_username:
+        if not media_user_id or media_user_id in administradores or username == admin_username:
             continue
         if media_user_id not in media_user_ids:
-            if profile.get('status') == 'active':
+            tipo = profile.get('media_server_type')
+            mesmo_servidor = not tipo or tipo == getattr(extensions.media_server, 'SERVER_TYPE', tipo)
+            if mesmo_servidor and profile.get('status') == 'active':
                 if versoes is None:
                     versao = (profile.get('expiration_date'), profile.get('last_reactivation_time'),
                               profile.get('pending_invite_link'))

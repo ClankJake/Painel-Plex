@@ -18,6 +18,7 @@ from .online_media import PlexOnlineMediaManager
 from .subscription_manager import PlexSubscriptionManager
 from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
+from ..listagem import validar_lista
 from ..base import MediaServerCapabilities
 from ..reativacao import confirmar_retorno
 
@@ -507,7 +508,7 @@ class PlexManager:
         resumo = {"verificados": 0, "atualizados": 0, "sem_email_no_plex": 0, "erros": 0}
 
         try:
-            utilizadores_plex = self.users.list_users() or []
+            utilizadores_plex = validar_lista(self.users.list_users())
         except Exception as e:
             logger.error(f"Não foi possível obter a lista de utilizadores do Plex: {e}", exc_info=True)
             return {"success": False, "message": _("Não foi possível consultar os usuários do Plex."), **resumo}
@@ -567,12 +568,10 @@ class PlexManager:
             
         if force_refresh:
             self.users.invalidate_user_cache()
+
+        cached_users = validar_lista(self.users.list_users())
+        if force_refresh:
             cache.set('last_plex_user_sync', current_time, timeout=86400)
-            
-        cached_users = self.users.list_users()
-        
-        if not cached_users:
-            return []
 
         processed_users = []
         
