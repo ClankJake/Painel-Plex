@@ -52,7 +52,7 @@ EXPORT_BATCH_SIZE = 500
 DIAS_DE_VALIDADE_DO_PAYMENT_TOKEN = 30
 
 
-def _validade_do_payment_token():
+def _validade_do_payment_token(config=None):
     """A partir de quando um link de pagamento deixa de servir.
 
     `0` (ou um valor sem sentido) quer dizer SEM VALIDADE, que é o
@@ -62,7 +62,7 @@ def _validade_do_payment_token():
     """
     try:
         from ..config import load_or_create_config
-        dias = int(load_or_create_config().get(
+        dias = int((config if config is not None else load_or_create_config()).get(
             'PAYMENT_TOKEN_VALIDITY_DAYS', DIAS_DE_VALIDADE_DO_PAYMENT_TOKEN))
     except (TypeError, ValueError):
         dias = DIAS_DE_VALIDADE_DO_PAYMENT_TOKEN
@@ -131,7 +131,7 @@ def db_transaction(f):
             return result
         except Exception as e:
             db.session.rollback()
-            if any(k in f.__name__ for k in ('push', 'pix', 'renovacao', 'set_user_profile', 'add_unlocked_achievements')):
+            if any(k in f.__name__ for k in ('campanha', 'push', 'pix', 'renovacao', 'set_user_profile', 'add_unlocked_achievements')):
                 # Os parâmetros SQL podem incluir credenciais, links de convite ou tokens.
                 logger.error("Falha na operação %s (%s)", f.__name__, type(e).__name__)
             else:
@@ -804,6 +804,15 @@ class DataManager:
             profiles = UserProfile.query.filter(func.lower(UserProfile.username).in_([u.lower() for u in usernames])).all()
             return {p.username: self._row_to_dict(p) for p in profiles}
         except Exception: return {}
+
+    def perfis_para_campanha(self):
+        """Projeção em lote sem bibliotecas, preferências, tokens ou dados de XP."""
+        p = UserProfile
+        consulta = db.session.query(p.media_user_id, p.media_server_type, p.name, p.email,
+                                    p.telegram_user, p.discord_user_id, p.phone_number,
+                                    p.expiration_date, p.screen_limit,
+                                    (p.payment_token.isnot(None) & (func.trim(p.payment_token) != '')).label('tem_link'))
+        return (dict(linha._mapping) for linha in consulta.yield_per(400))
 
     def get_all_user_profiles(self):
         profiles = UserProfile.query.all()
@@ -1548,6 +1557,30 @@ class DataManager:
             return None
 
         return perfil
+
+    @db_transaction
+    def tokens_para_campanha(self, ids, config):
+        """Renova a validade somente para quem receberá um link, em lotes."""
+        tokens = {}
+        agora = agora_utc()
+        validade = _validade_do_payment_token(config)
+        for inicio in range(0, len(ids), 300):
+            consulta = UserProfile.query.filter(UserProfile.media_user_id.in_(ids[inicio:inicio + 300]),
+                                                UserProfile.payment_token.isnot(None),
+                                                UserProfile.payment_token != '')
+            vencido = UserProfile.payment_token_expires_at < agora
+            # Até 300 IDs + 2 parâmetros por ramo, abaixo do limite de 999
+            # do SQLite antigo. Revalidar a data na própria escrita preserva um
+            # token renovado em paralelo entre a leitura e o UPDATE.
+            trocar = {uid: secrets.token_urlsafe(32) for uid, in
+                      consulta.filter(vencido).with_entities(UserProfile.media_user_id)}
+            alteracoes = {UserProfile.payment_token_expires_at: validade}
+            if trocar:
+                novo = case(trocar, value=UserProfile.media_user_id, else_=UserProfile.payment_token)
+                alteracoes[UserProfile.payment_token] = case((vencido, novo), else_=UserProfile.payment_token)
+            consulta.update(alteracoes, synchronize_session=False)
+            tokens.update(consulta.with_entities(UserProfile.media_user_id, UserProfile.payment_token).all())
+        return tokens
 
     @db_transaction
     def garantir_payment_token(self, media_user_id):

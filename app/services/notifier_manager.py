@@ -127,6 +127,8 @@ def _xp_rejected(result):
 
 
 # --- CONSTANTES DE TEMPLATES PADRÃO ---
+WHATSAPP_CUSTOM_DEFAULT = '{"phone": "{phone}", "message": "{message}"}'
+
 DEFAULT_TEMPLATES = {
     "TELEGRAM_EXPIRATION_MESSAGE_TEMPLATE": "Olá {name}, {greeting}!\n\nEste é um lembrete de que sua fatura está com o vencimento próximo.\nVencimento: *{date}*\nValor: *{price}*\nPlano: *{plan_name}*\nAcesso: `{email}`\n\nNa data do vencimento o sistema poderá bloquear o acesso. Para evitar a interrupção, realize o pagamento clicando no botão abaixo:",
     "TELEGRAM_RENEWAL_MESSAGE_TEMPLATE": "✅ *Renovação Confirmada*\n\nOlá {name}!\nSua assinatura foi renovada com sucesso.\nNovo vencimento: *{new_date}*.",
@@ -237,8 +239,8 @@ def _data_local(valor, formato='%d/%m/%Y'):
     return valor.strftime(formato)
 
 
-def get_greeting():
-    current_hour = datetime.now(get_localzone()).hour
+def get_greeting(agora=None):
+    current_hour = (agora or datetime.now(get_localzone())).hour
     if 5 <= current_hour < 12: return _("Bom dia")
     elif 12 <= current_hour < 18: return _("Boa tarde")
     else: return _("Boa noite")
@@ -373,21 +375,14 @@ class NotifierManager:
         """
         if not text:
             return []
-        if len(text) <= limit:
+        if len(text.encode('utf-16-le')) <= 2 * limit:
             return [text]
 
-        pedacos = []
-        restante = text
-        while len(restante) > limit:
-            corte = restante.rfind('\n', 0, limit)
-            if corte <= limit // 2:  # sem quebra de linha útil: corta no limite
-                corte = limit
-            pedacos.append(restante[:corte].rstrip())
-            restante = restante[corte:].lstrip('\n')
-        if restante:
-            pedacos.append(restante)
-        # Um pedaco vazio (bloco so com espacos) seria recusado pela API.
-        return [p for p in pedacos if p.strip()]
+        from .campanhas.telegram import fragmentos
+        partes = fragmentos(text, limit)
+        if not any(c in text for c in "<&"):
+            return [p.rstrip('\n') for p in partes if p.strip()]
+        return partes
 
     def _telegram_call(self, action, request_id, media_user_id=None, max_retries=3, chat=None):
         """
@@ -605,7 +600,7 @@ class NotifierManager:
             headers = {"Content-Type": "application/json"}
             if api_key:
                 headers["Authorization"] = f"Bearer {api_key}"
-            tpl = config.get("WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE") or '{"phone": "{phone}", "message": "{message}"}'
+            tpl = config.get("WHATSAPP_CUSTOM_PAYLOAD_TEMPLATE") or WHATSAPP_CUSTOM_DEFAULT
             payload = self._format_template(tpl, {"phone": phone, "message": message}, is_json=True)
             if payload is None:
                 raise ValueError(_("O template JSON personalizado do WhatsApp é inválido."))
@@ -1449,68 +1444,9 @@ class NotifierManager:
     # --- PROCESSAMENTO DE MENSAGENS EM MASSA (BULK) EM TEMPO REAL ---
 
     def process_bulk_notification_task(self, task):
-        from .. import extensions
-        from flask import current_app
-        
-        # Garante que extraímos o ID e o Payload quer seja um objeto SQLAlchemy ou um Dicionário nativo
-        if isinstance(task, dict):
-            task_id = task.get('id')
-            raw_payload = task.get('payload', '{}')
-        else:
-            task_id = getattr(task, 'id', None)
-            raw_payload = getattr(task, 'payload', '{}')
-
-        if not task_id:
-            logger.error("Tarefa sem ID não pode ser processada.")
-            return
-
-        app_obj = current_app._get_current_object() if current_app else None
-
-        try:
-            payload = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
-            
-            message = payload.get('message')
-            if not message: 
-                raise ValueError(_("Mensagem vazia."))
-
-            # 🚀 O config é lido UMA vez para todo o lote. Antes, cada utilizador
-            # provocava várias leituras do config.json do disco (uma por canal,
-            # mais uma no bot do Telegram): num envio para mil pessoas eram
-            # milhares de acessos a disco sem qualquer alteração entre eles.
-            config = load_or_create_config()
-
-            alvos = self._get_bulk_target_users(payload, extensions)
-            all_profiles = {p['media_user_id']: p for p in extensions.data_manager.get_all_user_profiles()}
-
-            # 🚀 Uma consulta para o lote inteiro, em vez de uma por pessoa:
-            # o envio em massa pergunta duas vezes por cada uma (na contagem de
-            # elegíveis e no envio), e são milhares num painel grande.
-            aparelhos_por_pessoa = self._aparelhos_por_pessoa(extensions, config)
-
-            elegiveis, ignorados = self._split_by_reachability(
-                alvos, all_profiles, config, aparelhos_por_pessoa)
-            total_users = len(elegiveis)
-
-            extensions.data_manager.update_task(task_id, {'status': 'running', 'progress_total': total_users})
-
-            self._run_bulk_worker(
-                app_obj, extensions, task_id, message, config, elegiveis, all_profiles, ignorados,
-                aparelhos_por_pessoa
-            )
-            
-        except Exception as e:
-            logger.error(f"Erro crítico no processamento Bulk: {e}", exc_info=True)
-            
-            if task_id:
-                extensions.data_manager.update_task(task_id, {'status': 'failed', 'result': str(e)})
-            
-            try:
-                if extensions.socketio:
-                    extensions.socketio.emit('bulk_console_log', {'msg': f"💥 ERRO CRÍTICO NA TAREFA: {str(e)}"})
-                    extensions.socketio.emit('bulk_notification_error', {'message': str(e)}, namespace='/dashboard')
-                    extensions.socketio.emit('bulk_notification_error', {'message': str(e)}, namespace='/users')
-            except Exception:
-                pass
+        """Compatibilidade com chamadores antigos. Apenas o consumidor adquire a tarefa."""
+        from .campanhas.execucao import disparar
+        disparar(task['id'] if isinstance(task, dict) else task.id)
 
     @staticmethod
     def _split_by_reachability(users, all_profiles, config, aparelhos_por_pessoa=None):
@@ -1548,153 +1484,23 @@ class NotifierManager:
 
         return elegiveis, ignorados
 
-    @staticmethod
-    def _aparelhos_por_pessoa(extensions, config):
-        """Todos os aparelhos subscritos, agrupados por dono."""
-        gestor = extensions.push_manager
-        if not (config.get("PUSH_ENABLED") and gestor and gestor.disponivel):
-            return {}
-        try:
-            por_pessoa = {}
-            for aparelho in extensions.data_manager.get_all_push_subscriptions():
-                por_pessoa.setdefault(aparelho.get('media_user_id'), []).append(aparelho)
-            return por_pessoa
-        except Exception as e:
-            logger.warning(f"Não foi possível ler as subscrições push do lote: {e}")
-            return {}
-
     def _run_bulk_worker(self, app_obj, extensions, task_id, message, config,
                          elegiveis, all_profiles, ignorados, aparelhos_por_pessoa=None):
-        """Corre o lote em segundo plano, transmitindo o progresso em tempo real."""
-        total_users = len(elegiveis)
-
-        # Pausa entre envios. A proteção real contra o limite de ritmo já é feita
-        # pelo tratamento do 429 (Telegram) e pelo Retry-After (Discord/WhatsApp);
-        # esta pausa é cautela extra e é configurável para quem tem bases grandes.
+        """Adaptador para consumidores antigos que não usam a fila da aplicação."""
+        if app_obj or extensions.socketio:
+            return self.process_bulk_notification_task({'id': task_id})
+        aceitos = 0
         try:
-            intervalo = max(0.0, float(config.get("BULK_SEND_INTERVAL_SECONDS", 0.2)))
-        except (TypeError, ValueError):
-            intervalo = 0.2
-
-        def bulk_worker():
-            ctx = None
-            if app_obj:
-                ctx = app_obj.test_request_context('/')
-                ctx.push()
-
-            def emit_ws(event, data):
+            for pessoa in elegiveis:
+                uid = pessoa['id']
                 try:
-                    if extensions.socketio:
-                        extensions.socketio.emit(event, data, namespace='/dashboard')
-                        extensions.socketio.emit(event, data, namespace='/users')
-                except Exception as e:
-                    logger.debug(f"Aviso ao tentar emitir evento WS: {e}")
-
-            def log(msg):
-                emit_ws('bulk_console_log', {'msg': msg})
-
-            try:
-                if extensions.socketio: extensions.socketio.sleep(1)
-
-                emit_ws('bulk_notification_start', {'total': total_users})
-                log("=========================================================")
-                log(_("🚀 INÍCIO DO ENVIO EM MASSA (%(n)d usuários elegíveis)", n=total_users))
-                if ignorados:
-                    log(_("⏭️ %(n)d ignorados por não terem contato nos canais ativos.", n=len(ignorados)))
-                log("=========================================================")
-
-                entregues = 0
-                falhados = 0
-
-                for index, user in enumerate(elegiveis, 1):
-                    username = user.get('username', f'ID {user.get("id")}')
-                    profile = all_profiles.get(user['id'], {})
-
-                    emit_ws('bulk_notification_progress', {'current': index, 'total': total_users})
-
-                    # Atualiza a base de dados a cada 10 envios para poupar conexões
-                    if index % 10 == 0 or index == total_users:
-                        extensions.data_manager.update_task(task_id, {'progress_current': index})
-
-                    try:
-                        resultado = self._prepare_and_send(
-                            'bulk', user, profile, {'message': message}, config=config,
-                            aparelhos_push=(aparelhos_por_pessoa or {}).get(user['id'], [])
-                        )
-                    except Exception as user_err:
-                        logger.error(f"Erro no envio em massa para {username}: {user_err}", exc_info=True)
-                        resultado = {'sent': [], 'failed': [('geral', str(user_err))]}
-
-                    # 🐛 O relatório era fictício: como _prepare_and_send engolia as
-                    # falhas de cada canal, a consola escrevia "✅ Sucesso" para
-                    # toda a gente — mesmo quando nada tinha sido entregue. Agora o
-                    # resultado real de cada canal é que decide a linha e a contagem.
-                    if resultado['sent']:
-                        entregues += 1
-                        canais = ", ".join(resultado['sent'])
-                        aviso = ""
-                        if resultado['failed']:
-                            aviso = " | " + _("falhou em: %(canais)s", canais=", ".join(c for c, _erro in resultado['failed']))
-                        log(f"[{index}/{total_users}] ✅ {username} — {canais}{aviso}")
-                    elif resultado['failed']:
-                        falhados += 1
-                        motivos = "; ".join(f"{canal}: {erro}" for canal, erro in resultado['failed'])
-                        log(f"[{index}/{total_users}] ❌ {username} — {motivos}")
-                    else:
-                        log(f"[{index}/{total_users}] ⏭️ {username} — " + _("nenhum canal aplicável."))
-
-                    if intervalo and index < total_users:
-                        self._sleep(intervalo)
-
-                resumo = _("%(ok)d entregues, %(erro)d com falha, %(skip)d sem contato.",
-                           ok=entregues, erro=falhados, skip=len(ignorados))
-
-                extensions.data_manager.update_task(task_id, {
-                    'status': 'completed',
-                    'completed_at': datetime.now(timezone.utc),
-                    'progress_current': total_users,
-                    'result': resumo,
-                })
-
-                log(f"🎉 {resumo}")
-                emit_ws('bulk_notification_end', {'message': resumo})
-
-            except Exception as e:
-                # 🐛 Sem este bloco, um erro dentro do worker deixava a tarefa
-                # presa em 'running' para sempre: o try/except de quem chamou já
-                # tinha terminado, porque o worker corre noutra greenlet.
-                logger.error(f"Erro no worker de envio em massa: {e}", exc_info=True)
-                try:
-                    extensions.data_manager.update_task(task_id, {'status': 'failed', 'result': str(e)})
+                    resultado = self._prepare_and_send(
+                        'bulk', pessoa, all_profiles.get(uid, {}), {'message': message}, config=config,
+                        aparelhos_push=(aparelhos_por_pessoa or {}).get(uid, []))
+                    aceitos += bool(resultado['sent'])
                 except Exception:
-                    logger.error("Não foi possível marcar a tarefa de envio em massa como falhada.", exc_info=True)
-                log(f"💥 ERRO NO ENVIO EM MASSA: {e}")
-                emit_ws('bulk_notification_error', {'message': str(e)})
-            finally:
-                if ctx is not None:
-                    ctx.pop()
-
-        if extensions.socketio:
-            extensions.socketio.start_background_task(bulk_worker)
-        else:
-            bulk_worker()
-
-    def _get_bulk_target_users(self, payload, extensions):
-        target_audience = payload.get('target_audience', 'active')
-        target_user_ids = payload.get('user_ids', [])
-        
-        all_plex_users = extensions.media_server.get_all_users()
-        if not all_plex_users: 
-            raise ValueError(_("Não foi possível obter a lista de usuários do servidor."))
-
-        if target_audience == 'specific': 
-            alvos = set(map(str, target_user_ids or []))
-            return [u for u in all_plex_users if str(u['id']) in alvos]
-        elif target_audience == 'all': 
-            return all_plex_users
-        else:
-            blocked_ids = {str(u['media_user_id']) for u in extensions.data_manager.get_blocked_users_list()}
-            if target_audience == 'blocked':
-                return [u for u in all_plex_users if str(u['id']) in blocked_ids]
-            else: 
-                return [u for u in all_plex_users if str(u['id']) not in blocked_ids]
+                    continue
+            extensions.data_manager.update_task(task_id, dict(
+                status='completed', progress_current=len(elegiveis), result=str(aceitos)))
+        except Exception:
+            extensions.data_manager.update_task(task_id, dict(status='failed'))

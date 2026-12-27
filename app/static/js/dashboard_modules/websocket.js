@@ -2,11 +2,7 @@ import { dom, state } from './config.js';
 import { receiveSessions, refreshSessions } from './streams.js';
 import { scheduleAuditRefresh } from './terminations.js';
 import { renderSummaryCards, renderCharts } from './ui.js';
-import { 
-    handleBulkProgressUpdate, 
-    handleBulkProgressEnd, 
-    handleBulkProgressError 
-} from './handlers.js';
+import { vincularSocket } from './campanhas.js';
 
 /**
  * Atualiza o ícone e o texto do indicador de ligação no cabeçalho do Dashboard.
@@ -38,38 +34,6 @@ const updateRealtimeIndicator = (status, text, i18n) => {
     }
     
     span.textContent = text || i18n[status] || status;
-};
-
-/**
- * Regista os event listeners relacionados com o envio em massa (Bulk Notifications).
- * Agora ligado diretamente ao handlers.js para sincronia perfeita e animação!
- */
-const setupBulkNotificationHandlers = (socket, i18n) => {
-    // Liga a transição suave do CSS para que a barra tenha animação ao encher
-    if (dom.progressBar) {
-        dom.progressBar.style.transition = 'width 0.4s ease-in-out';
-    }
-
-    socket.on('bulk_notification_start', (data) => {
-        if (dom.progressContainer) dom.progressContainer.classList.remove('hidden');
-        handleBulkProgressUpdate(0, data.total);
-    });
-
-    socket.on('bulk_notification_progress', (data) => {
-        if (dom.progressContainer) dom.progressContainer.classList.remove('hidden');
-        handleBulkProgressUpdate(data.current, data.total);
-    });
-
-    socket.on('bulk_notification_end', (data) => {
-        handleBulkProgressEnd(data.message || i18n.bulkSendComplete);
-    });
-
-    socket.on('bulk_notification_error', (data) => {
-        handleBulkProgressError(data.message || i18n.bulkSendError);
-    });
-    socket.on('bulk_console_log', (data) => {
-        console.log(`%c[SERVIDOR] %c${data.msg}`, "color: #3B82F6; font-weight: bold", "color: inherit");
-    });
 };
 
 /**
@@ -152,7 +116,7 @@ export function setupWebSocket() {
     socket.on('new_termination_log', scheduleAuditRefresh);
 
     // Anexa os eventos de Bulk Notifications configurados acima
-    setupBulkNotificationHandlers(socket, i18n);
+    vincularSocket(socket);
 
     // --- LOOP DE SEGURANÇA (FALLBACK) ---
     // Repete a consulta se houve erro ou se o socket caiu. Com o socket de pé, o

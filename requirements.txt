@@ -12,6 +12,11 @@ requests
 python-dotenv
 waitress
 Flask-Babel
+Babel
+click
+SQLAlchemy
+urllib3
+pytz
 APScheduler
 efipay
 mercadopago
@@ -19,9 +24,7 @@ tzlocal
 Flask-SocketIO
 dnspython>=2.0.0
 greenlet>=3.0.3
-# Não é importada diretamente pelo painel: entra como dependência de base do
-# stack TLS. Fica fixada para o build ser reproduzível — reveja de tempos a
-# tempos, é uma biblioteca de criptografia.
+# Usada diretamente pelo Web Push. Mantenha o build reproduzível.
 cryptography==50.0.1
 gevent
 gevent-websocket

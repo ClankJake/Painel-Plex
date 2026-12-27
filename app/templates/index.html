@@ -66,6 +66,11 @@
     .platform-wp { background-color: #68217a; background-image: url(/static/images/platforms/windows.svg); }
     .platform-xbmc { background-color: #3b4872; background-image: url(/static/images/platforms/kodi.svg); }
     .platform-xbox { background-color: #107c10; background-image: url(/static/images/platforms/xbox.svg); }
+    @media (prefers-reduced-motion: reduce) {
+        :is(#bulk-card, #bulk-history, #bulk-dialog, #userSelectionModal) * {
+            transition: none; animation: none; transform: none;
+        }
+    }
 </style>
 {% endblock %}
 
@@ -148,7 +153,8 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
         
         <!-- Card de Avisos em Massa -->
-        <div class="bg-gray-50/50 dark:bg-gray-800/30 p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50 flex flex-col">
+        {% set canais = dict(whatsapp='WhatsApp', telegram='Telegram', discord='Discord', webhook='Webhook', push='Web Push') %}
+        <div id="bulk-card" class="min-w-0 bg-gray-50/50 dark:bg-gray-800/30 p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50 flex flex-col">
             <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 mb-5 flex items-center gap-2">
                 <svg class="w-6 h-6 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"></path></svg>
                 {{ _('Avisos em Massa') }}
@@ -157,10 +163,25 @@
             <div id="bulk-notification-form" class="space-y-6 flex-grow">
                 <div>
                     <label for="bulk_message" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{{ _('Mensagem a ser enviada') }}</label>
-                    <textarea id="bulk_message" rows="4" class="block w-full p-3 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow resize-none shadow-inner" placeholder="{{ _('Ex: Olá {name}, o servidor entrará em manutenção em 1 hora.') }}"></textarea>
-                    <p class="text-xs text-gray-500 dark:text-gray-400 mt-2 font-mono bg-gray-100 dark:bg-gray-800 p-2 rounded-lg inline-block">{{ _('Placeholders: {name}, {username}, {email}') }}</p>
+                    <textarea id="bulk_message" maxlength="8000" rows="4" class="block w-full p-3 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow resize-none shadow-inner" placeholder="{{ _('Ex: Olá {name}, o servidor entrará em manutenção em 1 hora.') }}"></textarea>
+                    <output for="bulk_message" id="bulk-length" class="block mt-2 text-right text-xs text-gray-600 dark:text-gray-300">0 / 8000</output>
+                    <details class="-mt-4 w-fit text-sm text-indigo-700 dark:text-indigo-300">
+                        <summary class="cursor-pointer font-semibold">{{ _('Inserir variável') }}</summary>
+                        <div id="bulk-variables" class="mt-2 flex flex-wrap gap-2"></div>
+                    </details>
                 </div>
-                
+                <fieldset class="text-sm text-gray-700 dark:text-gray-300">
+                    <legend class="font-semibold mb-2">{{ _('Canais de envio') }}</legend>
+                    <div id="bulk-channels" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {% for id, label in canais.items() %}
+                        <label class="flex gap-3 items-center border border-gray-200 dark:border-gray-700 p-3 rounded-xl has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 dark:has-[:checked]:bg-indigo-900/20 has-[:disabled]:bg-gray-100 dark:has-[:disabled]:bg-gray-900/50">
+                            <input type="checkbox" disabled class="accent-indigo-600 w-4 h-4 shrink-0" value="{{ id }}">
+                            <span><strong>{{ label }}</strong><small class="block text-gray-600 dark:text-gray-400">{{ _('Carregando…') }}</small></span>
+                        </label>
+                    {% endfor %}
+                    </div>
+                    <button class="hidden mt-2 font-semibold underline" type="button" id="bulk-reload">{{ _('Tentar novamente') }}</button>
+                </fieldset>
                 <div>
                     <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">{{ _('Público-Alvo') }}</label>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="target-options">
@@ -185,7 +206,7 @@
                                 <input id="target_specific" name="notification_target" type="radio" value="specific" class="h-4 w-4 text-yellow-600 focus:ring-yellow-500 border-gray-300 dark:bg-gray-700 dark:border-gray-600">
                                 <span id="target-specific-label" class="ml-3 text-sm font-medium text-gray-900 dark:text-gray-200">{{ _('Específicos') }} <span id="target-specific-count" class="text-yellow-600 dark:text-yellow-500 ml-1"></span></span>
                             </label>
-                            <button type="button" id="open-user-selection-modal-btn" class="bg-gray-200 dark:bg-gray-700 hover:bg-yellow-500 hover:text-white dark:hover:bg-yellow-600 text-gray-700 dark:text-gray-200 px-3 text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed border-l border-gray-200 dark:border-gray-700" disabled>
+                            <button type="button" aria-label="{{ _('Selecionar usuários') }}" id="open-user-selection-modal-btn" class="bg-gray-200 dark:bg-gray-700 hover:bg-yellow-500 hover:text-white dark:hover:bg-yellow-600 text-gray-700 dark:text-gray-200 px-3 text-sm font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed border-l border-gray-200 dark:border-gray-700" disabled>
                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122"></path></svg>
                             </button>
                         </div>
@@ -194,22 +215,27 @@
                 </div>
 
                 <!-- Progresso do Envio -->
-                <div id="bulk-progress-container" class="w-full mt-4 hidden animate-fade-in">
+                <div id="bulk-progress-container" class="w-full mt-4 hidden space-y-2">
                     <div class="flex justify-between mb-2">
-                        <span id="bulk-progress-text" class="text-xs font-bold text-blue-600 dark:text-blue-400">{{ _('Preparando envio...') }}</span>
+                        <span role="status" id="bulk-progress-text" class="text-xs font-bold text-blue-600 dark:text-blue-400">{{ _('Preparando envio...') }}</span>
                         <span id="bulk-progress-percent" class="text-xs font-bold text-gray-700 dark:text-gray-300">0%</span>
                     </div>
                     <div class="w-full bg-gray-200 rounded-full h-2 dark:bg-gray-700 shadow-inner overflow-hidden">
-                        <div id="bulk-progress-bar" class="bg-blue-600 h-2 rounded-full transition-all duration-300 ease-linear" style="width: 0%"></div>
+                        <div id="bulk-progress-bar" role="progressbar" aria-label="{{ _('Progresso do envio') }}" aria-valuemin="0" aria-valuemax="100" class="bg-blue-600 w-0 h-2 rounded-full motion-safe:transition-all duration-300"></div>
                     </div>
+                    <p id="bulk-counts" class="text-xs text-gray-700 dark:text-gray-200"></p>
+                    <p id="bulk-wait" class="text-sm text-amber-800 dark:text-amber-300"></p>
+                    <p id="bulk-connection" role="status" class="text-xs text-amber-800 dark:text-amber-300"></p>
+                    <button type="button" id="bulk-stop" class="btn !py-2 text-sm bg-rose-600 text-white">{{ _('Cancelar envio') }}</button>
                 </div>
             </div>
             
-            <div class="mt-6 pt-6 border-t border-gray-200 dark:border-gray-700/50 mt-auto">
-                <button type="button" id="send-bulk-notification-btn" class="w-full btn bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-500/20 py-3 text-base rounded-xl font-bold transition-all transform hover:-translate-y-0.5 disabled:opacity-50 disabled:transform-none disabled:shadow-none flex items-center justify-center gap-2">
+            <div class="mt-5">
+                <button type="button" id="send-bulk-notification-btn" disabled class="w-full btn bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-500/20 py-3 text-base rounded-xl font-bold transition-all transform hover:-translate-y-0.5 disabled:opacity-50 disabled:transform-none disabled:shadow-none flex items-center justify-center gap-2">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
-                    <span id="send-bulk-btn-text">{{ _('Enviar para Usuários Ativos') }}</span>
+                    <span id="send-bulk-btn-text">{{ _('Revisar envio') }}</span>
                 </button>
+                <button type="button" id="bulk-test" disabled class="btn mt-2 w-full text-sm bg-indigo-50 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 disabled:opacity-50">{{ _('Enviar mensagem de teste') }}</button>
             </div>
         </div>
 
@@ -248,6 +274,8 @@
             </nav>
         </section>
     </div>
+
+    {% include 'partials/campanhas.html' %}
 
     <section id="healthSection" aria-labelledby="healthHeading" class="bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -297,16 +325,16 @@
 
 
 <!-- [INÍCIO] Modal de Seleção de Utilizador (Uniformizado) -->
-<div id="userSelectionModal" class="hidden fixed inset-0 z-50 bg-gray-900/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto" aria-labelledby="modal-title" role="dialog" aria-modal="true">
+<div id="userSelectionModal" class="hidden fixed inset-0 z-50 bg-gray-900/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto" aria-labelledby="bulk-selection-title" role="dialog" aria-modal="true">
     <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-lg w-full border border-gray-100 dark:border-gray-700/50 transform transition-all overflow-hidden animate-fade-in">
         
         <!-- Cabeçalho -->
         <div class="flex justify-between items-center px-6 py-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/50">
-            <h3 class="modal-title text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+            <h3 id="bulk-selection-title" class="modal-title text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
                 <svg class="w-5 h-5 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
                 {{ _('Selecionar Usuários') }}
             </h3>
-            <button type="button" class="modal-close text-gray-400 hover:text-red-500 text-3xl leading-none transition-colors focus:outline-none">&times;</button>
+            <button type="button" aria-label="{{ _('Fechar') }}" class="modal-close text-gray-400 hover:text-red-500 text-3xl leading-none transition-colors focus:outline-none">&times;</button>
         </div>
 
         <!-- Corpo (Injetado via JS) -->
@@ -367,20 +395,9 @@
         data-i18n-connected="{{ _('Conectado') }}"
         data-i18n-reconnecting="{{ _('Reconectando...') }}"
         data-i18n-disconnected="{{ _('Desconectado') }}"
-        data-i18n-confirm-bulk-send-title="{{ _('Confirmar Envio em Massa') }}"
-        data-i18n-confirm-bulk-send-message="{{ _('Tem certeza de que deseja enviar esta mensagem? Esta ação não pode ser desfeita.') }}"
-        data-i18n-confirm-bulk-send-specific-message="{{ _('Tem certeza de que deseja enviar esta mensagem para os {count} usuários selecionados? Esta ação não pode ser desfeita.') }}"
         data-i18n-confirm-send-button="{{ _('Sim, Enviar') }}"
         data-i18n-cancel="{{ _('Cancelar') }}"
         data-i18n-sending-bulk-notification="{{ _('Enviando...') }}"
-        data-i18n-send-to-all-active="{{ _('Enviar para Usuários Ativos') }}"
-        data-i18n-send-to-all-blocked="{{ _('Enviar para Usuários Bloqueados') }}"
-        data-i18n-send-to-all-users="{{ _('Enviar para TODOS os Usuários') }}"
-        data-i18n-send-to-specific-users="{{ _('Enviar para Selecionados ({count})') }}"
-        data-i18n-bulk-send-started="{{ _('O envio em massa foi iniciado.') }}"
-        data-i18n-bulk-send-complete="{{ _('Envio em massa concluído!') }}"
-        data-i18n-bulk-send-progress="{{ _('Enviando {current} de {total}...') }}"
-        data-i18n-bulk-send-error="{{ _('Ocorreu um erro no envio em massa') }}"
         data-i18n-now-playing="{{ _('Sessões Ativas') }}"
         data-i18n-playing="{{ _('Reproduzindo') }}"
         data-i18n-paused="{{ _('Em pausa') }}"
@@ -431,6 +448,5 @@
         data-i18n-select-button-text="{{ _('Selecionar...') }}"
         data-i18n-write-a-message="{{ _('Por favor, escreva uma mensagem para enviar.') }}"
         data-i18n-select-target-audience="{{ _('Por favor, selecione um público-alvo.') }}"
-        data-i18n-bulk-send-start="{{ _('Iniciando...') }}"
 ></script>
 {% endblock %}

@@ -32,6 +32,7 @@ from ..auth import admin_required, login_required
 from ...services import audit, settings_validation, pendencias
 from ...locks import trava_por_chave
 from .decorators import chave_de_api_necessaria
+from . import campanhas
 
 logger = logging.getLogger(__name__)
 system_api_bp = Blueprint('system_api', __name__)
@@ -516,7 +517,8 @@ def _handle_settings():
             'RECOMMENDATIONS_ENABLED', 'RECOMMENDATIONS_HISTORY_DAYS', 'RECOMMENDATIONS_MIN_PERCENT_WATCHED',
             'RECOMMENDATIONS_MIN_CO_OCCURRENCE', 'RECOMMENDATIONS_MAX_SECTIONS', 'RECOMMENDATIONS_ITEMS_PER_SECTION',
             'RECOMMENDATIONS_TRENDING_LIMIT', 'RECOMMENDATIONS_RESPECT_PRIVACY', 'RECOMMENDATIONS_GENRE_LOOKUP_LIMIT',
-            'BULK_SEND_INTERVAL_SECONDS',
+            'BULK_SEND_INTERVAL_SECONDS', 'BULK_MAX_CAMPAIGNS', 'BULK_MAX_ATTEMPTS', 'BULK_WEBHOOK_INDIVIDUAL',
+            'BULK_WEBHOOK_DESTINATION_PATH', 'BULK_WHATSAPP_DESTINATION_PATH',
             'WHATSAPP_AUTO_ENABLED', 'WHATSAPP_AUTO_MESSAGES', 'WHATSAPP_WEBHOOK_SECRET', 'WHATSAPP_GOWA_BUTTONS',
             'WHATSAPP_AUTO_TRIAL', 'WHATSAPP_AUTO_LIBRARIES', 'WHATSAPP_AUTO_DURATION',
             'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
@@ -571,6 +573,7 @@ def _handle_settings():
         ]
         
         numeric_fields = [
+            'BULK_MAX_CAMPAIGNS', 'BULK_MAX_ATTEMPTS',
             'AUTO_BOT_DURATION', 'AUTO_BOT_VALIDITY', 'AUTO_BOT_SCREENS',
             'WHATSAPP_AUTO_DURATION', 'WHATSAPP_AUTO_VALIDITY', 'WHATSAPP_AUTO_SCREENS',
             'DAYS_TO_REMOVE_BLOCKED_USER', 'DAYS_TO_NOTIFY_EXPIRATION',
@@ -603,7 +606,7 @@ def _handle_settings():
             if field in new_data and field not in xp_changes and field not in achievement_changes:
                 value = new_data[field]
                 
-                if (field in ('TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
+                if (field in ('BULK_WEBHOOK_INDIVIDUAL', 'TELEGRAM_ENABLED', 'WHATSAPP_ENABLED', 'AUTO_BOT_ENABLED', 'WHATSAPP_AUTO_ENABLED')
                         and not isinstance(value, bool)):
                     return jsonify(success=False, message=_('Selecione uma opção válida para o canal e o autoatendimento.')), 400
 
@@ -644,6 +647,9 @@ def _handle_settings():
         from ...services.telegram_autoatendimento import validar
         from ...services.whatsapp_autoatendimento import validar as validar_whatsapp
         desativar_autoatendimento_sem_agente(config_to_update)
+        erro_rota = settings_validation.validar_destinos(config_to_update, old_config)
+        if erro_rota:
+            return jsonify(success=False, message=erro_rota), 400
         erro_bot = validar(config_to_update) or validar_whatsapp(config_to_update)
         if erro_bot:
             return jsonify(success=False, message=erro_bot), 400
@@ -1500,59 +1506,7 @@ def get_online_media_sources():
         logger.error(f"Falha ao listar as fontes de mídia online: {e}", exc_info=True)
         return jsonify({"success": False, "message": _("Não foi possível obter as fontes de mídia online."), "sources": [], "account_read": False}), 500
 
-@system_api_bp.route('/bulk-notify', methods=['POST'])
-@login_required
-@admin_required
-def bulk_notify():
-    try:
-        data = request.get_json()
-        message = data.get('message')
-        target_audience = data.get('target_audience', 'active')
-        target_user_ids = data.get('user_ids')
-
-        if not message:
-            return jsonify({"success": False, "message": _("A mensagem não pode estar vazia.")}), 400
-
-        if target_audience == 'specific':
-            if not target_user_ids or not isinstance(target_user_ids, list):
-                return jsonify({"success": False, "message": _("Lista de IDs de usuários inválida ou ausente para o público 'specific'.")}), 400
-            try:
-                target_user_ids = [int(uid) for uid in target_user_ids]
-            except (ValueError, TypeError):
-                 return jsonify({"success": False, "message": _("Lista de IDs de usuários contém valores inválidos.")}), 400
-
-        config = load_or_create_config()
-        is_any_notifier_enabled = (
-            config.get("TELEGRAM_ENABLED", False) or
-            config.get("DISCORD_ENABLED", False) or
-            config.get("WEBHOOK_ENABLED", False) or
-            # Sem isto, um servidor que use APENAS o WhatsApp tinha o envio em
-            # massa bloqueado com a mensagem "nenhum agente ativado".
-            config.get("WHATSAPP_ENABLED", False)
-        )
-        if not is_any_notifier_enabled:
-            return jsonify({"success": False, "message": _("Nenhum agente de notificação (Telegram, Discord, etc.) está ativado nas configurações.")}), 400
-
-        task_payload = {
-            'message': message,
-            'target_audience': target_audience,
-            'user_ids': target_user_ids if target_audience == 'specific' else None 
-        }
-        
-        # 1. Cria a tarefa na base de dados
-        task = data_manager.create_task('bulk_notification', task_payload)
-        task_id = task['id'] if isinstance(task, dict) else task.id
-
-        # 2. Marcamos logo como 'running' para o Agendador antigo ignorar
-        data_manager.update_task(task_id, {'status': 'running'})
-        
-        # 3. Disparamos o envio em massa IMEDIATAMENTE e no ambiente correto
-        notifier_manager.process_bulk_notification_task(task)
-
-        return jsonify({"success": True, "message": _("A tarefa de envio de notificações em massa foi iniciada e está rodando em tempo real!"), "task_id": task_id})
-    except Exception as e:
-        logger.error(f"Erro na rota bulk-notify: {e}", exc_info=True)
-        return jsonify({"success": False, "message": _("Não foi possível iniciar o envio de notificações.")}), 500
+campanhas.registrar(system_api_bp)
 
 
 # ==========================================

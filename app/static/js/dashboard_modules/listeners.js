@@ -3,14 +3,15 @@ import { dom, state } from './config.js';
 import { renderCharts, openUserSelectionModal } from './ui.js';
 import { getChartColors } from './formatters.js';
 import {
-    updateSendButtonText,
-    handleSendBulkNotification,
     handleClearAllLogs,
     handleDeleteLog
 } from './handlers.js';
 import { createModal } from '../utils.js';
 
+import { iniciarCampanhas, handleSendBulkNotification } from './campanhas.js';
+
 export function attachEventListeners() {
+    iniciarCampanhas();
     const { i18n } = state;
 
     // Listener de mudança de tema
@@ -39,12 +40,6 @@ export function attachEventListeners() {
                 if (dom.openUserSelectionBtn) {
                    dom.openUserSelectionBtn.disabled = (selectedValue !== 'specific');
                 }
-                if (selectedValue !== 'specific') {
-                   state.selectedUserIds.clear();
-                   const countLabel = document.getElementById('target-specific-count');
-                   if (countLabel) countLabel.textContent = '';
-                }
-                updateSendButtonText();
             }
         });
     }
