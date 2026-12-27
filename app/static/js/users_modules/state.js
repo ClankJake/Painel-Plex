@@ -49,15 +49,21 @@ try {
 
 }
 
-// Validar antes de usar a preferência em seletores ou na ordenação.
-// Busca e vencimento são temporários e não ficam salvos no navegador.
-export let viewState = { ...DEFAULT_VIEW_STATE, expiry: 'all' };
-if (['all', 'active', 'trial', 'blocked', 'inactive'].includes(savedViewState?.filter)) {
-    viewState.filter = savedViewState.filter;
+// Só preferências enumeradas. A busca e os dados dos cartões ficam na memória.
+export const viewOptions = {
+    filter: ['all', 'active', 'trial', 'blocked', 'inactive'],
+    sortBy: ['name_asc', 'name_desc', 'exp_asc', 'exp_desc'],
+    expiry: ['all', 'none', 'expired', 'today', 'week', '3', '15', '30'],
+    screens: ['all', '0', '1', '2', '3', '4', '5', '6'],
+    telegram: ['all', 'linked', 'unlinked'],
+    pageSize: ['12', '24', '48']
+};
+
+function preferencias(valores) {
+    return Object.fromEntries(Object.entries(viewOptions).map(([chave, opcoes]) =>
+        [chave, opcoes.includes(valores?.[chave]) ? valores[chave] : opcoes[0]]));
 }
-if (['name_asc', 'name_desc', 'exp_asc', 'exp_desc'].includes(savedViewState?.sortBy)) {
-    viewState.sortBy = savedViewState.sortBy;
-}
+export let viewState = { ...DEFAULT_VIEW_STATE, ...preferencias(savedViewState) };
 
 // ==========================================
 // SETTERS (FUNÇÕES DE ATUALIZAÇÃO BÁSICA)
@@ -82,8 +88,7 @@ export function setInviteCheckInterval(intervalId) {
 export function setViewState(newState) {
     viewState = { ...viewState, ...newState };
     try {
-        const { filter, sortBy } = viewState;
-        localStorage.setItem('userListViewState', JSON.stringify({ filter, sortBy }));
+        localStorage.setItem('userListViewState', JSON.stringify(preferencias(viewState)));
     } catch (e) {
         console.warn('Falha ao guardar viewState no localStorage', e);
     }

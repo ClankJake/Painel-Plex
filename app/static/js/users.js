@@ -11,6 +11,7 @@
 import * as dom from './users_modules/dom.js';
 import * as state from './users_modules/state.js';
 import * as ui from './users_modules/ui.js';
+import { i18n } from './users_modules/config.js';
 import { showToast } from './utils.js';
 
 // Intervalo entre verificações automáticas de convites (ms).
@@ -28,6 +29,9 @@ document.addEventListener('DOMContentLoaded', () => {
         state.setViewState({
             searchTerm: dom.searchInput.value,
             expiry: dom.expiryFilter.value,
+            screens: dom.screenFilter.value,
+            telegram: dom.telegramFilter.value,
+            pageSize: dom.usersPerPage.value,
             sortBy: dom.sortSelect.value
         });
         ui.renderUserGrid();
@@ -58,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
             dom.createInviteButton.addEventListener('click', ui.showCreateInviteModal);
         }
         if (dom.refreshButton) {
-            dom.refreshButton.addEventListener('click', () => ui.loadStatus(true));
+            dom.refreshButton.addEventListener('click', () => { ui.loadStatus(true); ui.loadInvites(); });
         }
         if (dom.bulkActionsButton) {
             dom.bulkActionsButton.addEventListener('click', ui.showBulkActionsModal);
@@ -70,12 +74,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         dom.sortSelect.addEventListener('change', applyFilters);
         dom.expiryFilter.addEventListener('change', applyFilters);
+        dom.screenFilter.addEventListener('change', applyFilters);
+        dom.telegramFilter.addEventListener('change', applyFilters);
         dom.usersPerPage.addEventListener('change', applyFilters);
         dom.userPrev.addEventListener('click', () => ui.changeUserPage(-1));
         dom.userNext.addEventListener('click', () => ui.changeUserPage(1));
         dom.resetUsers.addEventListener('click', () => {
             dom.searchInput.value = '';
-            dom.expiryFilter.value = 'all';
+            dom.expiryFilter.value = dom.screenFilter.value = dom.telegramFilter.value = 'all';
             dom.userTabs.querySelector('[data-filter="all"]').click();
             dom.searchInput.focus();
         });
@@ -123,9 +129,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // Listener para o evento de atualização de dados
-        document.addEventListener('data-refresh-requested', () => {
-            ui.loadStatus(true);
-        });
+        document.addEventListener('data-refresh-requested', solicitarAtualizacao);
     }
 
     /**
@@ -133,6 +137,9 @@ document.addEventListener('DOMContentLoaded', () => {
      */
     function initializeView() {
         dom.expiryFilter.value = state.viewState.expiry;
+        dom.screenFilter.value = state.viewState.screens;
+        dom.telegramFilter.value = state.viewState.telegram;
+        dom.usersPerPage.value = state.viewState.pageSize;
         if (dom.sortSelect) {
             dom.sortSelect.value = state.viewState.sortBy;
         }
@@ -146,53 +153,46 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    /**
-     * Verificação periódica de convites.
-     *
-     * 🐛 CORREÇÃO: o intervalo corria sempre, mesmo com o separador em segundo
-     * plano, e nunca era cancelado. Isso mantinha um pedido a cada 10 s por cada
-     * separador aberto e esquecido. Agora só sonda com a página visível, faz uma
-     * verificação imediata ao voltar ao separador, e para ao sair da página.
-     */
-    function startInvitePolling() {
-        // ⚡ `verificarConvites` pergunta dois números; era `loadInvites`, que
-        // trazia a tabela inteira de convites — com o histórico de resgates de
-        // cada um — 360 vezes por hora, para responder a "já foi usado algum?".
-        const tick = () => {
-            if (!document.hidden) ui.verificarConvites();
-        };
-        state.setInviteCheckInterval(setInterval(tick, INVITE_POLL_INTERVAL_MS));
+    // Um relógio para todos os cartões, separado da consulta leve de convites.
+    let relogio, atualizacao;
+    function parar() {
+        clearInterval(relogio);
+        relogio = null;
+        state.setInviteCheckInterval(null);
+    }
+    function iniciar() {
+        if (document.hidden || relogio) return;
+        ui.atualizarHorarios();
+        relogio = setInterval(ui.atualizarHorarios, 60000);
+        state.setInviteCheckInterval(setInterval(ui.verificarConvites, INVITE_POLL_INTERVAL_MS));
+    }
+    function retomar() {
+        if (document.hidden || relogio) return;
+        iniciar();
+        ui.verificarConvites();
+    }
+    document.addEventListener('visibilitychange', () => document.hidden ? parar() : retomar());
+    window.addEventListener('pagehide', parar);
+    window.addEventListener('pageshow', retomar);
 
-        document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) ui.verificarConvites();
-        });
-
-        window.addEventListener('pagehide', () => state.setInviteCheckInterval(null));
+    function solicitarAtualizacao() {
+        clearTimeout(atualizacao);
+        atualizacao = setTimeout(() => ui.loadStatus(true), 120);
     }
 
-    /**
-     * Configura a conexão WebSocket para receber atualizações em tempo real.
-     */
     function setupWebSocket() {
         const socket = io('/dashboard', { reconnectionAttempts: 5, transports: ['websocket'] });
-
+        let conectado = false;
         socket.on('connect', () => {
-            console.log('Conectado para atualizações em tempo real da lista de usuários.');
+            if (conectado) {
+                solicitarAtualizacao();
+                ui.loadInvites();
+            }
+            conectado = true;
         });
-
-        socket.on('user_list_updated', (data) => {
-            console.log('Evento de atualização da lista de usuários recebido:', data);
-
-            // Exibe uma notificação para o administrador com a mensagem do servidor
-            const toastMessage = data.message || 'A lista de usuários foi atualizada automaticamente.';
-            showToast(toastMessage, 'info');
-
-            // Força a atualização da lista de usuários na UI
-            ui.loadStatus(true);
-        });
-
-        socket.on('connect_error', (error) => {
-            console.error('Erro de conexão com o WebSocket para atualizações de usuários:', error);
+        socket.on('user_list_updated', data => {
+            showToast(data?.message || i18n.autoUpdate, 'info');
+            solicitarAtualizacao();
         });
     }
 
@@ -201,7 +201,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initializeEventListeners();
     ui.loadStatus(); // Carrega os dados iniciais
 
-    startInvitePolling();
+    ui.loadInvites();
+    iniciar();
 
     // Inicia a escuta por atualizações em tempo real
     setupWebSocket();

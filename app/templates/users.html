@@ -104,9 +104,9 @@
 <!-- Lista de usuários -->
 <section id="usersSection" aria-label="{{ _('Usuários') }}" class="scroll-mt-24 bg-white dark:bg-[#1e293b] p-3 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 animate-fade-in-up" style="animation-delay: 0.2s;">
     
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_auto_auto] gap-3 mb-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
         {% set control = "w-full min-w-0 rounded-xl border border-gray-300 bg-gray-50 dark:border-gray-600 dark:bg-gray-900 dark:text-white text-gray-900 py-2.5 px-3 text-sm focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500" %}
-        <label class="relative sm:col-span-2 lg:col-span-1">
+        <label class="relative sm:col-span-2 lg:col-span-3 xl:col-span-2">
             <span class="sr-only">{{ _('Buscar usuário') }}</span>
             <svg class="absolute w-5 h-5 left-3 top-2.5 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input type="search" id="searchInput" autocomplete="off" placeholder="{{ _('Buscar por nome, e-mail ou ID') }}" class="{{ control }} pl-10">
@@ -114,9 +114,23 @@
         <select id="expiryFilter" aria-label="{{ _('Filtrar por vencimento') }}" class="{{ control }}">
             <option value="all">{{ _('Todos os vencimentos') }}</option>
             <option value="today">{{ _('Vencem hoje') }}</option>
+            <option value="3">{{ _('Vencem em até 3 dias') }}</option>
+            <option value="15">{{ _('Vencem em até 15 dias') }}</option>
+            <option value="30">{{ _('Vencem em até 30 dias') }}</option>
             <option value="week">{{ _('Vencem em até 7 dias') }}</option>
             <option value="expired">{{ _('Já venceram') }}</option>
             <option value="none">{{ _('Sem vencimento') }}</option>
+        </select>
+        <select id="screenFilter" aria-label="{{ _('Filtrar por limite de telas') }}" class="{{ control }}">
+            <option value="all">{{ _('Todas as telas') }}</option>
+            <option value="0">{{ _('Sem limite de telas') }}</option>
+            <option value="1">{{ _('1 tela') }}</option>
+            {% for n in range(2, 7) %}<option value="{{ n }}">{{ _('%(num)d telas', num=n) }}</option>{% endfor %}
+        </select>
+        <select id="telegramFilter" aria-label="{{ _('Filtrar por Telegram') }}" class="{{ control }} hidden">
+            <option value="all">{{ _('Telegram · Todos') }}</option>
+            <option value="linked">{{ _('Telegram vinculado') }}</option>
+            <option value="unlinked">{{ _('Telegram não vinculado') }}</option>
         </select>
         <select id="sortSelect" aria-label="{{ _('Ordenar por') }}" class="{{ control }}">
             <option value="name_asc">{{ _('Nome (A–Z)') }}</option>
@@ -162,6 +176,10 @@
         </nav>
     </div>
     
+    <div class="flex flex-wrap items-center gap-2 mt-3 text-xs text-gray-600 dark:text-gray-300" role="status" aria-live="polite">
+        <span id="lastSync"></span>
+        <span id="syncIndicator">{{ _('Atualizando…') }}</span>
+    </div>
     <div id="userLoadError" role="alert" class="hidden mt-4 p-3 rounded-lg text-sm text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/50">
         <span></span>
         <button id="retryUsers" type="button" class="font-semibold underline">{{ _('Tentar novamente') }}</button>
@@ -278,6 +296,9 @@
         data-i18n-bulk-rejected="{{ _('O servidor não confirmou a alteração.') }}"
         data-i18n-retry-failures="{{ _('Repetir somente falhas') }}"
         data-i18n-no-downloads="{{ _('Downloads desativados') }}"
+        data-i18n-last-sync="{{ _('Última sincronização em {time}') }}"
+        data-i18n-empty-list="{{ _('Ainda não há usuários cadastrados.') }}"
+        data-i18n-auto-update="{{ _('A lista de usuários foi atualizada automaticamente.') }}"
         data-i18n-stale-users="{{ _('Não foi possível atualizar. Os dados exibidos são da última consulta.') }}"
         data-i18n-no-expiration="{{ _('Sem vencimento') }}"
         data-i18n-due-today="{{ _('Vence hoje') }}"

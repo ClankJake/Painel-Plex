@@ -89,6 +89,8 @@ const toggleTabStyles = (element, isActive) => {
 // ==========================================
 
 let inviteRequest = 0;
+let verificando = false;
+let carregandoConvites = false;
 
 /**
  * Carrega a página de convites da aba aberta.
@@ -100,6 +102,7 @@ let inviteRequest = 0;
  */
 export async function loadInvites() {
     const request = ++inviteRequest;
+    carregandoConvites = true;
     try {
         const estado = state.activeInviteTab === 'active' ? 'ativos' : 'historico';
         const resposta = await api.listInvites(estado, state.invitePage);
@@ -125,7 +128,9 @@ export async function loadInvites() {
         if (request !== inviteRequest) return;
         dom.inviteCount.textContent = i18n.error;
         dom.invitePagination.classList.add('hidden');
-        if (dom.inviteListDiv) dom.inviteListDiv.innerHTML = `<p class="text-red-500">${i18n.error}: ${escapeHTML(e.message)}</p>`;
+        if (!state.allInvitesCache.length && dom.inviteListDiv) dom.inviteListDiv.innerHTML = `<p class="text-red-500">${i18n.syncError}</p>`;
+    } finally {
+        if (request === inviteRequest) carregandoConvites = false;
     }
 }
 
@@ -137,22 +142,27 @@ export async function loadInvites() {
  * de quem estava a percorrê-la.
  */
 export async function verificarConvites() {
+    if (verificando || carregandoConvites || document.hidden) return;
+    const versao = inviteRequest;
+    verificando = true;
     try {
         const { ativos } = await api.inviteSummary();
+        if (versao !== inviteRequest || !Number.isInteger(ativos)) return;
 
         if (state.activeInviteCount > 0 && ativos < state.activeInviteCount) {
             showToast(i18n.inviteUsedUpdating || 'Um convite foi utilizado! Atualizando...', 'info');
-            return loadStatus(true);
+            loadStatus(true);
         }
 
         if (ativos !== state.activeInviteCount) {
-            state.setActiveInviteCount(ativos);
             await loadInvites();
         }
     } catch (e) {
         // Um polling que falha é silencioso de propósito: a página continua a
         // mostrar o que já tinha, e um toast de dez em dez segundos sobre uma
         // rede intermitente seria pior do que não dizer nada.
+    } finally {
+        verificando = false;
     }
 }
 
@@ -306,7 +316,7 @@ function renderInviteCard(details) {
 
 let currentPage = 1;
 let usersLoaded = false;
-let statusRequest = 0;
+
 
 const compareNames = new Intl.Collator(pageLocale, { sensitivity: 'base', numeric: true });
 const tabs = {
@@ -333,7 +343,8 @@ function matchesExpiry(entry, expiry) {
     if (expiry === 'none') return !entry.date;
     if (expiry === 'expired') return entry.expired;
     if (expiry === 'today') return !entry.expired && entry.days === 0;
-    if (expiry === 'week') return entry.date && !entry.expired && entry.days <= 7;
+    const dias = expiry === 'week' ? 7 : Number(expiry);
+    if (dias > 0) return entry.date && !entry.expired && entry.days <= dias;
     return true;
 }
 
@@ -349,10 +360,13 @@ function sortEntries(a, b) {
 
 export function renderUserGrid(page = 1) {
     if (!usersLoaded) return;
-    const { searchTerm, filter, expiry } = state.viewState;
+    const { searchTerm, filter, expiry, screens, telegram } = state.viewState;
     const term = normalizeForSearch(searchTerm.trim());
     const now = new Date();
     const matches = state.allUsersCache
+        .filter(user => screens === 'all' || String(user.screen_limit ?? 0) === screens)
+        .filter(user => !state.telegramEnabled || telegram === 'all' ||
+            (user.telegram_estado === 'vinculado') === (telegram === 'linked'))
         .filter(user => !term || [user.username, user.name, user.email, user.id]
             .some(value => normalizeForSearch(value).includes(term)))
         .map(user => userEntry(user, now))
@@ -370,7 +384,7 @@ export function renderUserGrid(page = 1) {
     const start = (currentPage - 1) * size;
     const visible = entries.slice(start, start + size);
     dom.userResults.classList.remove('hidden');
-    dom.resetUsers.classList.toggle('hidden', !term && filter === 'all' && expiry === 'all');
+    dom.resetUsers.classList.toggle('hidden', !term && filter === 'all' && expiry === 'all' && screens === 'all' && telegram === 'all');
     dom.resultCount.textContent = total > 1
         ? i18n.resultCount.replace('{start}', start + 1).replace('{end}', start + visible.length).replace('{total}', total)
         : total ? i18n.oneResult : i18n.zeroResults;
@@ -379,10 +393,51 @@ export function renderUserGrid(page = 1) {
     dom.userPrev.disabled = currentPage === 1;
     dom.userNext.disabled = currentPage >= pages;
     if (!total) {
-        dom.userGrid.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center col-span-full py-10">${i18n.noUsersFound}</p>`;
+        dom.userGrid.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center col-span-full py-10">${state.allUsersCache.length ? i18n.noUsersFound : i18n.emptyList}</p>`;
         return;
     }
-    dom.userGrid.replaceChildren(...visible.map(renderUserCard));
+    atualizarCartoes(visible);
+}
+
+export function atualizarHorarios() {
+    renderUserGrid(currentPage);
+}
+
+// Só os cartões da página atual mantêm referências. O relógio muda o texto
+// temporal sem reconstruir botões, imagens ou o painel de ações rápidas.
+const assinaturas = new WeakMap();
+
+function atualizarCartoes(entradas) {
+    const grid = dom.userGrid;
+    const antigos = new Map([...grid.querySelectorAll('article')].map(el => [el.dataset.id, el]));
+    if (!antigos.size) grid.replaceChildren();
+    const foco = document.activeElement;
+    const ativo = grid.contains(foco) ? foco.closest('article') : null;
+    const novos = entradas.map(entrada => {
+        const id = String(entrada.user.id).trim();
+        const anterior = antigos.get(id);
+        const assinatura = JSON.stringify(entrada.user);
+        if (anterior && assinaturas.get(anterior) === assinatura) {
+            const tempo = anterior.querySelector('[data-expiration]');
+            const html = expirationInfo(entrada);
+            if (tempo.innerHTML !== html) tempo.innerHTML = html;
+            return anterior;
+        }
+        const cartao = renderUserCard(entrada);
+        cartao.dataset.id = id;
+        assinaturas.set(cartao, assinatura);
+        if (anterior?.querySelector('[aria-expanded="true"]')) cartao.querySelector('[aria-expanded]').click();
+        return cartao;
+    });
+    for (const el of antigos.values()) if (!novos.includes(el)) el.remove();
+    novos.forEach((el, i) => {
+        if (el !== grid.children[i]) grid.insertBefore(el, grid.children[i] || null);
+    });
+    if (ativo && document.activeElement !== foco) {
+        const el = novos.find(n => n.dataset.id === ativo.dataset.id);
+        const botao = el && [...el.querySelectorAll('button')].find(b => b.dataset.action === foco.dataset.action);
+        (botao || grid).focus({ preventScroll: true });
+    }
 }
 
 export function changeUserPage(step) {
@@ -403,6 +458,7 @@ function expirationInfo({ trial, date, days, expired }) {
     else if (days === 1) label = i18n.dueTomorrow;
     else if (days <= 7) label = i18n.dueSoon.replace('{days}', days);
     const tone = expired ? 'text-rose-700 dark:text-rose-300' :
+        trial ? 'text-purple-700 dark:text-purple-300' :
         days <= 7 ? 'text-amber-700 dark:text-amber-300' : '';
     return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatDateTime(date)}</time>`;
 }
@@ -415,10 +471,9 @@ function renderUserCard(entry) {
     const name = user.username || user.name || String(user.id);
     const initial = Array.from(name.trim())[0] || '?';
     const status = inactive ? i18n.inactiveTitle : user.is_blocked ? i18n.blockedTitle :
-        tabs.trial(entry) ? i18n.trial : i18n.activeTitle;
+        i18n.activeTitle;
     const color = inactive ? 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200' :
         user.is_blocked ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' :
-        tabs.trial(entry) ? 'bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300' :
         'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
     const telegram = { vinculado: i18n.tgVinculado, notificacoes: i18n.tgNotificacoes,
         pendente: i18n.tgPendente, disponivel: i18n.tgDisponivel }[user.telegram_estado];
@@ -454,7 +509,7 @@ function renderUserCard(entry) {
             <span class="text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
         </div>
         <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-2.5 border-y border-gray-100 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300">
-            <span class="tabular-nums">${expirationInfo(entry)}</span>
+            <span data-expiration class="tabular-nums">${expirationInfo(entry)}</span>
             <span class="inline-flex items-center gap-1.5">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}
@@ -502,33 +557,58 @@ function renderUserCard(entry) {
     return card;
 }
 
-export async function loadStatus(force = false) {
-    const request = ++statusRequest;
-    dom.refreshButton.disabled = true;
+// No máximo uma consulta em voo e uma nova leitura se houve alterações
+// durante a primeira. A resposta ultrapassada nunca substitui os cartões.
+let carregando = null;
+let repetir = false;
+
+export function loadStatus(force = false) {
+    if (carregando) {
+        repetir ||= force;
+        return carregando;
+    }
+    carregando = atualizarLista(force).finally(() => { carregando = null; });
+    return carregando;
+}
+
+async function atualizarLista(force) {
+    dom.refreshButton.disabled = dom.retryUsers.disabled = true;
     dom.refreshButton.querySelector('svg').classList.add('animate-spin');
     dom.userGrid.setAttribute('aria-busy', 'true');
-    dom.userLoadError.classList.add('hidden');
-    loadInvites();
+    dom.syncIndicator.classList.remove('hidden');
     try {
-        const data = await api.fetchStatus(force);
-        if (request !== statusRequest) return;
-        if (!Array.isArray(data?.users)) throw new Error(i18n.loadingUsersFailed);
+        let data;
+        do {
+            repetir = false;
+            try {
+                data = await api.fetchStatus(force);
+            } catch (erro) {
+                if (!repetir) throw erro;
+            }
+            force = true;
+        } while (repetir);
+        if (!Array.isArray(data?.users) || data.users.some(u => !u?.username || u.id == null)) throw new Error();
         state.setAllUsersCache(data.users);
-        state.setAllLibraries(data.libraries || []);
-        state.setTelegramEnabled(data.telegram_enabled);
+        state.setAllLibraries(Array.isArray(data.libraries) ? data.libraries : []);
+        state.setTelegramEnabled(data.telegram_enabled === true);
         state.setDiscordEnabled(data.discord_enabled);
+        dom.telegramFilter.classList.toggle('hidden', !state.telegramEnabled);
+        if (!state.telegramEnabled && state.viewState.telegram !== 'all') {
+            dom.telegramFilter.value = 'all';
+            state.setViewState({ telegram: 'all' });
+        }
         usersLoaded = true;
         renderUserGrid(currentPage);
+        dom.lastSync.textContent = i18n.lastSync.replace('{time}', formatDateTime(new Date()));
+        dom.userLoadError.classList.add('hidden');
     } catch {
-        if (request !== statusRequest) return;
         if (!usersLoaded) dom.userGrid.replaceChildren();
         dom.userLoadError.querySelector('span').textContent = usersLoaded ? i18n.staleUsers : i18n.loadingUsersFailed;
         dom.userLoadError.classList.remove('hidden');
     } finally {
-        if (request === statusRequest) {
-            dom.refreshButton.disabled = false;
-            dom.refreshButton.querySelector('svg').classList.remove('animate-spin');
-            dom.userGrid.setAttribute('aria-busy', 'false');
-        }
+        dom.refreshButton.disabled = dom.retryUsers.disabled = false;
+        dom.refreshButton.querySelector('svg').classList.remove('animate-spin');
+        dom.userGrid.setAttribute('aria-busy', 'false');
+        dom.syncIndicator.classList.add('hidden');
     }
 }

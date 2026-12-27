@@ -343,7 +343,7 @@ export function showCreateInviteModal() {
                 modal.classList.add('hidden');
                 showToast(result.message, 'success');
                 showInviteLinkModal(result.invite_url);
-                document.dispatchEvent(new CustomEvent('data-refresh-requested'));
+                ui.loadInvites();
             } else {
                 throw new Error(result.message);
             }

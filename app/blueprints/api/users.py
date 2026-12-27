@@ -472,7 +472,7 @@ def get_user_list():
                 filtered_users.append({
                     'id': user['id'],
                     'username': user.get('username', user.get('title', 'N/A')),
-                    'email': user.get('email', '')
+                    'email': (user.get('email') or '').strip() or profile.get('email') or ''
                 })
 
         return jsonify({"success": True, "users": sorted(filtered_users, key=lambda x: str(x['username']).lower())})
@@ -1231,7 +1231,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
 
         user_data = {
             'id': media_user_id, 'username': username, 'name': profile.get('name'),
-            'email': plex_data.get('email', profile.get('email')), 'thumb': plex_data.get('thumb'),
+            'email': (plex_data.get('email') or '').strip() or profile.get('email'), 'thumb': plex_data.get('thumb'),
             'is_blocked': is_blocked, 'status': final_status, 'screen_limit': profile.get('screen_limit', 0),
             'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
             'is_on_trial': is_on_trial, 'payment_token': payment_token

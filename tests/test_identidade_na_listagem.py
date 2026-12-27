@@ -321,3 +321,11 @@ def test_pagamento_durante_leitura_vazia(configurada, db_session, servidor, clie
     servidor([]).get_all_users = ler
     assert client.get('/api/users/status').status_code == 200
     assert data_manager.get_user_profile(ANA)['status'] == 'active'
+
+
+@pytest.mark.parametrize('email', [None, '', '   '])
+def test_email_local_quando_o_servidor_nao_fornece(listagem, data_manager, email):
+    uid = '38c3a1f0e4b24d7f9c1a0b5e6d7f8a90'
+    _perfil_completo(data_manager, uid)
+    assert listagem([dict(id=uid, username='ana', email=email)])[0]['email'] == 'ana@exemplo.test'
+    assert data_manager.get_user_profile(uid)['email'] == 'ana@exemplo.test'

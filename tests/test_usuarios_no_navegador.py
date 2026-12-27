@@ -229,3 +229,114 @@ def test_confirmacao_lote_sem_duplicar_e_repeticao(pagina):
     pendentes.pop().fulfill(json=dict(success=True, updated=1, failures=[]))
     p.wait_for_selector('#bulkResultModal:visible')
     assert not p.locator('#retryFailures').count()
+
+
+def test_filtros_combinados_e_preferencias_sem_busca(pagina):
+    p = pagina
+    assert not p.locator('#telegramFilter').is_visible()
+    usuarios = [dict(id=str(i), username=f'usuário{i}', email='joao@example.test',
+                     expiration_date=(datetime.now(timezone.utc) + timedelta(days=i)).isoformat(),
+                     screen_limit=i % 2, status='active', telegram_estado='vinculado' if i < 3 else 'disponivel')
+                for i in range(1, 20)]
+    p.route('**/api/users/status**', lambda r: r.fulfill(json=dict(users=usuarios, telegram_enabled=True)))
+    p.click('#refreshButton')
+    p.select_option('#telegramFilter', 'linked')
+    p.select_option('#screenFilter', '0')
+    p.fill('#searchInput', 'JOAO@EXAMPLE.TEST')
+    p.select_option('#expiryFilter', '3')
+    assert p.locator('#userGrid article').get_attribute('aria-label') == 'usuário2'
+    p.select_option('#telegramFilter', 'unlinked')
+    assert p.locator('#count-all').inner_text() == '0'
+    p.select_option('#expiryFilter', '15')
+    assert p.locator('#count-all').inner_text() == '6'
+    p.select_option('#expiryFilter', '30')
+    assert p.locator('#count-all').inner_text() == '8'
+    p.select_option('#usersPerPage', '24')
+    salvo = p.evaluate("JSON.parse(localStorage.getItem('userListViewState'))")
+    assert salvo['pageSize'] == '24' and salvo['screens'] == '0'
+    assert 'searchTerm' not in salvo and '@' not in str(salvo)
+    p.click('#resetUsers')
+    assert p.locator('#count-all').inner_text() == '19'
+
+
+def test_atualizacao_preserva_pagina_foco_expansao_e_edicao(pagina):
+    p = pagina
+    p.click('#userNext')
+    card = p.locator('#userGrid article').first
+    botao = card.locator('[aria-expanded]')
+    botao.click()
+    p.evaluate('''async () => {
+        const ui = await import('/static/js/users_modules/ui.js');
+        const card = document.querySelector('#userGrid article');
+        await ui.loadStatus(true);
+        window.mesmoCartao = card === document.querySelector('#userGrid article');
+    }''')
+    assert p.evaluate('window.mesmoCartao && document.activeElement.getAttribute("aria-expanded") === "true"')
+    assert p.locator('#userGrid article').count() == 2
+    p.route('**/api/users/profile/*', lambda r: r.fulfill(json=dict(success=True, profile={})))
+    card.locator('[data-action="manage-profile"]').click()
+    p.fill('#profileName', 'Ainda editando')
+    p.evaluate("async () => (await import('/static/js/users_modules/ui.js')).loadStatus(true)")
+    assert p.locator('#profileName').input_value() == 'Ainda editando'
+    assert p.evaluate("document.activeElement.id === 'profileName'")
+    p.keyboard.press('Escape')
+    p.wait_for_function("document.activeElement.dataset.action === 'manage-profile'")
+    assert botao.get_attribute('aria-expanded') == 'true'
+
+
+def test_relogio_local_vira_o_dia_sem_consultar_usuarios(pagina):
+    p = pagina
+    # Fixar o relógio antes de registrar os intervalos da página.
+    p.clock.install(time=datetime(2026, 1, 1, 23, 59, 15, tzinfo=timezone.utc))
+    pedidos = []
+
+    def responder(r):
+        pedidos.append(r.request.url)
+        r.fulfill(json=dict(users=[
+            dict(id='a', username='Ana', status='active', expiration_date='2026-01-02T14:00:00Z'),
+            dict(id='b', username='Bia', status='active', is_on_trial=True, trial_end_date='2026-01-02T00:00:00Z')
+        ]))
+
+    p.route('**/api/users/status**', responder)
+    p.reload(wait_until='domcontentloaded')
+    p.wait_for_selector('#userGrid article')
+    assert 'amanhã' in p.locator('#userGrid').inner_text()
+    assert p.locator('#count-trial').inner_text() == '1'
+    p.clock.fast_forward(60000)
+    assert 'hoje' in p.locator('#userGrid').inner_text()
+    assert p.locator('#count-trial').inner_text() == '0'
+    p.evaluate("window.dispatchEvent(new Event('pagehide'))")
+    p.clock.fast_forward(86400000)
+    assert 'hoje' in p.locator('#userGrid').inner_text()
+    p.evaluate("window.dispatchEvent(new Event('pageshow'))")
+    assert 'Vencido' in p.locator('#userGrid').inner_text()
+    assert len(pedidos) == 1
+
+
+def test_reconexao_e_atualizacoes_consolidadas(pagina):
+    p = pagina
+    p.route('**/socket.io.min.js*', lambda r: r.fulfill(content_type='text/javascript', body="""
+        window.eventos = {};
+        window.io = () => ({ on(chave, callback) { window.eventos[chave] = callback; }, emit() {} });
+    """))
+    p.reload(wait_until='domcontentloaded')
+    p.wait_for_selector('#userGrid article')
+    p.evaluate('window.eventos.connect()')
+    pendentes, convites = [], []
+    p.route('**/api/users/status**', lambda r: pendentes.append(r))
+    p.route('**/api/invites/*list*', lambda r: (convites.append(1), r.fulfill(json=dict(invites=[], ativos=0))))
+    with p.expect_request('**/api/users/status**'):
+        p.evaluate("window.eventos.user_list_updated({}); document.dispatchEvent(new Event('data-refresh-requested'))")
+    p.evaluate("window.eventos.user_list_updated({})")
+    p.wait_for_timeout(250)
+    assert len(pendentes) == 1 and not convites
+    with p.expect_request('**/api/users/status**'):
+        pendentes.pop().fulfill(json=dict(users=[]))
+    assert p.locator('#userGrid article').count() == 12
+    pendentes.pop().fulfill(json=dict(users=[dict(id=9, username='Nova', status='active')]))
+    p.wait_for_selector('article[aria-label="Nova"]')
+    with p.expect_request('**/api/users/status**'):
+        p.evaluate('window.eventos.connect()')
+    pendentes.pop().fulfill(json=dict(users=[]))
+    p.wait_for_selector('#userGrid[aria-busy="false"]')
+    assert not p.locator('#userGrid article').count()
