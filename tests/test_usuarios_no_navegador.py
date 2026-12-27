@@ -195,3 +195,37 @@ def test_expansores_de_convites_e_acoes_rapidas(pagina):
     acoes.press('Space')
     assert card.locator('div.disclosure-panel').evaluate('el => el.inert')
     assert acoes.get_attribute('aria-expanded') == 'false'
+
+
+def test_confirmacao_lote_sem_duplicar_e_repeticao(pagina):
+    p = pagina
+    enviados, pendentes = [], []
+
+    def responder(route):
+        corpo = route.request.post_data_json
+        if corpo.get('preview'):
+            route.fulfill(json=dict(scope='abc', eligible=1 if corpo.get('retry_ids') else 2))
+        else:
+            enviados.append(corpo)
+            pendentes.append(route)
+
+    p.route('**/api/users/update-all-limits', responder)
+    p.click('#bulkActionsButton')
+    p.click('#bulkUpdateLimits')
+    p.click('#bulkScreenLimitModal [data-screens="-1"]')
+    p.wait_for_selector('#usersConfirmationModal:visible')
+    assert not enviados
+    assert '(2)' in p.locator('#usersConfirmationModal').inner_text()
+    with p.expect_request('**/api/users/update-all-limits'):
+        p.eval_on_selector('#usersConfirmationModal #modalConfirm', 'b => { b.click(); b.click(); }')
+    assert p.locator('#usersConfirmationModal #modalConfirm').is_disabled()
+    p.keyboard.press('Escape')
+    assert p.locator('#usersConfirmationModal').is_visible()
+    pendentes.pop().fulfill(json=dict(success=False, partial=True, eligible=2, processed=2, updated=1,
+                                     skipped=0, failed=1, failures=[dict(id='5', reason='failed')]))
+    p.click('#retryFailures')
+    p.click('#usersConfirmationModal #modalConfirm')
+    assert enviados == [dict(screens=-1, scope='abc'), dict(screens=-1, scope='abc', retry_ids=['5'])]
+    pendentes.pop().fulfill(json=dict(success=True, updated=1, failures=[]))
+    p.wait_for_selector('#bulkResultModal:visible')
+    assert not p.locator('#retryFailures').count()

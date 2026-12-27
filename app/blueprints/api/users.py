@@ -2,6 +2,9 @@
 
 import logging
 import secrets
+from functools import wraps
+from hashlib import sha256
+from filelock import Timeout
 import json
 from datetime import date, datetime, timezone, timedelta 
 
@@ -26,6 +29,7 @@ from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
+from ...services.media_server.administracao import administrador, atualizar_limite, executar_lote, selecionar
 from ...services.media_server.listagem import FalhaListagem, consultar, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
@@ -398,7 +402,7 @@ def _erro_listagem(erro):
 @admin_required
 def get_status():
     """Rota principal do Dashboard Administrativo. Sincroniza dados e retorna a lista de utilizadores."""
-    if not extensions.media_server.is_connected():
+    if not extensions.media_server or not extensions.media_server.is_connected():
         raise FalhaListagem('comunicacao')
 
     force_refresh = request.args.get('force', 'false').lower() == 'true'
@@ -807,6 +811,8 @@ def renew_user_subscription_route(user, validated_data):
 def delete_permanently_route():
     media_user_id = request.json.get('media_user_id')
     profile = extensions.data_manager.get_user_profile(media_user_id)
+    if administrador(dict(id=media_user_id, username=(profile or {}).get('username')), load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
     if not profile or profile.get('status') != 'inactive':
         return jsonify({"success": False, "message": _("Apenas usuários inativos podem ser apagados permanentemente.")}), 400
 
@@ -846,32 +852,124 @@ def notify_user_route(user):
 @user_lookup_by_id
 def get_user_libraries_route(user): return jsonify(extensions.media_server.get_user_libraries(user['id']))
 
+def _exclusiva(func):
+    """Bibliotecas e limites não podem se sobrepor a outra edição em lote."""
+    @wraps(func)
+    def executar(*args, **kwargs):
+        try:
+            with trava_por_chave('administracao', 'usuarios', timeout=0):
+                return func(*args, **kwargs)
+        except Timeout:
+            return jsonify(success=False, message=_("Outra atualização está em andamento.")), 409
+    return executar
+
+
+def _corpo():
+    corpo = request.get_json(silent=True)
+    return corpo if isinstance(corpo, dict) else {}
+
+
+def _bibliotecas_validas(titulos):
+    if (not isinstance(titulos, list) or not titulos or
+            not all(isinstance(t, str) and t.strip() for t in titulos) or len(set(titulos)) != len(titulos)):
+        return False
+    try:
+        servidor = extensions.media_server
+        catalogo = getattr(servidor, 'atualizar_catalogo', servidor.get_libraries)()
+        nomes = {b['title'] for b in catalogo}
+        return len(nomes) == len(catalogo) and set(titulos) <= nomes
+    except Exception:
+        return False
+
+
 @users_api_bp.route('/update-libraries', methods=['POST'])
 @login_required
 @admin_required
 @user_lookup_by_id
-def update_libraries_route(user): 
-    libs = request.json.get('libraries', [])
-    allow_sync = request.json.get('allow_sync')
-    
-    res = extensions.media_server.update_user_libraries(user['id'], libs, allow_sync=allow_sync)
-    if res.get('success'): 
-        logger.info(f"Admin '{current_user.username}' atualizou as bibliotecas e permissões de '{user['username']}'.")
-    return jsonify(res)
+@_exclusiva
+def update_libraries_route(user):
+    corpo = _corpo()
+    libs, permitir = corpo.get('libraries'), corpo.get('allow_sync')
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    if (permitir is not None and type(permitir) is not bool) or not _bibliotecas_validas(libs):
+        return jsonify(success=False, message=_("Confira as bibliotecas e permissões.")), 400
+    with trava_por_chave('acesso', user['id'], timeout=0):
+        res = extensions.media_server.update_user_libraries(user['id'], libs, allow_sync=permitir)
+    if not res.get('success'):
+        return jsonify(success=False, message=_("Não foi possível atualizar as bibliotecas.")), 502
+    audit.registar('utilizador.bibliotecas', alvo_tipo='utilizador', alvo_id=user['id'],
+                   detalhes={'bibliotecas': libs, 'downloads': permitir})
+    return jsonify(success=True, message=_("Bibliotecas atualizadas."))
+
+
+def _lote(*, bibliotecas=False):
+    corpo = _corpo()
+    servidor, dados = extensions.media_server, extensions.data_manager
+    config = load_or_create_config()
+    tipo = getattr(servidor, 'SERVER_TYPE', config.get('MEDIA_SERVER_TYPE', 'plex'))
+    if bibliotecas:
+        valor = corpo.get('libraries')
+        if 'allow_sync' in corpo or not _bibliotecas_validas(valor):
+            return jsonify(success=False, message=_("Confira as bibliotecas disponíveis.")), 400
+        acao = 'utilizador.bibliotecas_global'
+    else:
+        valor = corpo.get('screens')
+        if type(valor) is not int or not -1 <= valor <= 6:
+            return jsonify(success=False, message=_("Limite de telas inválido.")), 400
+        valor = 0 if valor == -1 else valor
+        acao = 'utilizador.limite_de_telas_global'
+
+    repetir = None
+    if 'retry_ids' in corpo:
+        alvos = corpo['retry_ids']
+        if not isinstance(alvos, list) or not alvos or not all(
+            type(uid) in (int, str) and normalize_user_id(uid) for uid in alvos
+        ):
+            return jsonify(success=False, message=_("Seleção inválida.")), 400
+        repetir = {normalize_user_id(uid) for uid in alvos}
+    if type(corpo.get('preview', False)) is not bool:
+        return jsonify(success=False, message=_("Operação inválida.")), 400
+    usuarios = consultar(servidor, force_refresh=True)
+    ids, ignorados = selecionar(usuarios, dados, config, current_user.id, tipo, repetir)
+    # Evitar incluir contas que não faziam parte da confirmação exibida.
+    escopo = sha256(json.dumps([tipo, acao, valor, sorted(ids)]).encode()).hexdigest()
+    if corpo.get('preview'):
+        return jsonify(success=True, eligible=len(ids), skipped=ignorados, scope=escopo)
+    if 'scope' in corpo and escopo != corpo['scope']:
+        return jsonify(success=False, message=_("A lista mudou. Confira a operação novamente.")), 409
+
+    if bibliotecas:
+        resultado = servidor.update_all_users_libraries(valor, ids=ids, ignorados=ignorados)
+    else:
+        resultado = executar_lote(ids, ignorados, dados, tipo,
+                                  lambda uid: atualizar_limite(servidor, dados, uid, valor))
+    contagens = {k: v for k, v in resultado.items() if type(v) is int}
+    audit.registar(acao, alvo_tipo='utilizador', detalhes={'depois': valor, **contagens})
+    # Lote concluído, inclusive quando todos os itens falharam. O cliente
+    # precisa do resumo e dos IDs para repetir somente as falhas.
+    return jsonify(resultado)
+
 
 @users_api_bp.route('/update-all-libraries', methods=['POST'])
 @login_required
 @admin_required
-def update_all_libraries_route(): 
-    logger.info(f"Admin '{current_user.username}' iniciou a atualização em massa de bibliotecas.")
-    return jsonify(extensions.media_server.update_all_users_libraries(request.json.get('libraries')))
+@_exclusiva
+def update_all_libraries_route():
+    return _lote(bibliotecas=True)
+
 
 @users_api_bp.route('/remove', methods=['POST'])
 @login_required
 @admin_required
-def remove_user_route(): 
-    media_user_id = request.json.get('media_user_id')
-    res = extensions.media_server.remove_user(media_user_id)
+@user_lookup_by_id
+@_exclusiva
+def remove_user_route(user):
+    media_user_id = user['id']
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    with trava_por_chave('acesso', media_user_id, timeout=0):
+        res = extensions.media_server.remove_user(media_user_id)
     if res.get('success'):
         logger.info(f"Admin '{current_user.username}' removeu/inativou um utilizador com sucesso.")
         audit.registar('utilizador.remover', alvo_tipo='utilizador', alvo_id=media_user_id)
@@ -881,8 +979,12 @@ def remove_user_route():
 @login_required
 @admin_required
 @user_lookup_by_id
-def block_user_route(user): 
-    res = extensions.media_server.block_user(user['id'], reason='manual')
+@_exclusiva
+def block_user_route(user):
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    with trava_por_chave('acesso', user['id'], timeout=0):
+        res = extensions.media_server.block_user(user['id'], reason='manual')
     if res.get('success'):
         logger.info(f"Admin '{current_user.username}' bloqueou manualmente '{user['username']}'.")
         audit.registar('utilizador.bloquear', alvo_tipo='utilizador', alvo_id=user['id'],
@@ -893,8 +995,12 @@ def block_user_route(user):
 @login_required
 @admin_required
 @user_lookup_by_id
-def unblock_user_route(user): 
-    res = extensions.media_server.unblock_user(user['id'])
+@_exclusiva
+def unblock_user_route(user):
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    with trava_por_chave('acesso', user['id'], timeout=0):
+        res = extensions.media_server.unblock_user(user['id'])
     if res.get('success'):
         logger.info(f"Admin '{current_user.username}' desbloqueou manualmente '{user['username']}'.")
         audit.registar('utilizador.desbloquear', alvo_tipo='utilizador', alvo_id=user['id'],
@@ -905,33 +1011,40 @@ def unblock_user_route(user):
 @login_required
 @admin_required
 @user_lookup_by_id
+@_exclusiva
 def update_limit_route(user):
-    screens = request.json.get('screens', 0)
-    # 🐛 Isto gravava só o perfil local. Nos servidores que sabem impor o limite
-    # (o `MaxActiveSessions` do Jellyfin), o servidor ficava com o valor da data
-    # do convite para sempre — e a única defesa que um leitor não pode ignorar
-    # continuava a apontar para o plano antigo.
-    anterior = (extensions.data_manager.get_user_profile(user['id']) or {}).get('screen_limit')
-    extensions.media_server.update_screen_limit(user['id'], screens)
-    logger.info(f"Admin '{current_user.username}' alterou limite de telas de '{user['username']}' para {screens}.")
-    audit.registar('utilizador.limite_de_telas', alvo_tipo='utilizador', alvo_id=user['id'],
-                   detalhes={'username': user['username'], 'antes': anterior, 'depois': screens})
-    return jsonify({"success": True, "message": _("Limite aplicado.")})
+    screens = _corpo().get('screens')
+    if type(screens) is not int or not 0 <= screens <= 6:
+        return jsonify(success=False, message=_("Limite de telas inválido.")), 400
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    uid = user['id']
+    with trava_por_chave('acesso', uid, timeout=0):
+        dados = extensions.data_manager
+        perfil = dados.get_user_profile(uid)
+        if not perfil:
+            return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
+        resultado = atualizar_limite(extensions.media_server, dados, uid, screens)
+    if not resultado.get('success') and not resultado.get('pending'):
+        return jsonify(success=False, reason='persistence', message=_("Não foi possível salvar o limite.")), 500
+    audit.registar('utilizador.limite_de_telas', alvo_tipo='utilizador', alvo_id=uid,
+                   detalhes={'username': user['username'], 'antes': perfil.get('screen_limit'),
+                             'depois': screens, 'estado': resultado.get('reason')})
+    mensagem = _("Limite aplicado.")
+    if resultado.get('pending'):
+        mensagem = _("Limite salvo no painel. Sincronização com o StreamLimiter pendente.")
+    elif resultado.get('reason') == 'plugin_absent':
+        mensagem = _("Limite aplicado pelo painel. StreamLimiter ausente.")
+    return jsonify(**resultado, message=mensagem), 202 if resultado.get('pending') else 200
+
 
 @users_api_bp.route('/update-all-limits', methods=['POST'])
 @login_required
 @admin_required
+@_exclusiva
 def update_all_limits_route():
-    screens = max(0, request.json.get('screens', -1))
-    all_users = extensions.media_server.get_all_users() or []
-    for user in all_users:
-        if not same_user(user['id'], current_user.id):
-            if extensions.data_manager.get_user_profile(user['id']):
-                extensions.media_server.update_screen_limit(user['id'], screens)
-    logger.info(f"Admin '{current_user.username}' aplicou limite global de {screens} telas para todos.")
-    audit.registar('utilizador.limite_de_telas_global', alvo_tipo='utilizador',
-                   detalhes={'depois': screens, 'abrangidos': len(all_users)})
-    return jsonify({"success": True, "message": _("Limites atualizados para todos.")})
+    return _lote()
+
 
 @users_api_bp.route('/toggle-overseerr', methods=['POST'])
 @login_required

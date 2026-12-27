@@ -72,6 +72,8 @@ const ROTULOS = {
     'utilizador.remover': 'acaoUsuarioRemover',
     'utilizador.apagar_permanentemente': 'acaoUsuarioApagar',
     'utilizador.editar_perfil': 'acaoUsuarioEditar',
+    'utilizador.bibliotecas': 'acaoUsuarioBibliotecas',
+    'utilizador.bibliotecas_global': 'acaoUsuarioBibliotecasGlobal',
     'utilizador.limite_de_telas': 'acaoUsuarioTelas',
     'utilizador.limite_de_telas_global': 'acaoUsuarioTelasGlobal',
     'utilizador.acesso_pedidos': 'acaoUsuarioPedidos',

@@ -201,7 +201,7 @@ class TestEscritaDoLimite:
         backend = _backend(instalado=False, data_manager=data_manager)
         data_manager.set_user_profile(GUID, {"username": "ana"})
 
-        assert backend.update_screen_limit(GUID, 2) is not False
+        assert backend.update_screen_limit(GUID, 2) == dict(success=True, reason="plugin_absent")
 
         assert data_manager.get_user_profile(GUID)['screen_limit'] == 2
         assert DEFINIR not in backend.conn.api.ultimos_params
@@ -210,7 +210,7 @@ class TestEscritaDoLimite:
         backend = _backend(data_manager=data_manager)
         backend.conn.api.erros['/Plugins'] = JellyfinApiError("boom", status_code=500)
         data_manager.set_user_profile(GUID, {"username": "ana"})
-        assert backend.update_screen_limit(GUID, 2) is False
+        assert backend.update_screen_limit(GUID, 2) == dict(success=False, pending=True, reason="plugin_unreachable")
 
     def test_uma_recusa_do_plugin_nao_impede_a_gravacao_local(self, cache_limpa, data_manager):
         # O limite do painel tem de valer mesmo que o plugin esteja com problemas.
@@ -218,7 +218,7 @@ class TestEscritaDoLimite:
         backend.conn.api.erros[DEFINIR] = JellyfinApiError("boom", status_code=500)
         data_manager.set_user_profile(GUID, {"username": "ana"})
 
-        assert backend.update_screen_limit(GUID, 2) is False
+        assert backend.update_screen_limit(GUID, 2) == dict(success=False, pending=True, reason="plugin_unreachable")
 
         assert data_manager.get_user_profile(GUID)['screen_limit'] == 2
 

@@ -1791,3 +1791,40 @@ def test_resposta_invalida_nao_pode_reconciliar(corpo, cache_limpa):
     from app.services.media_server.listagem import FalhaListagem
     with pytest.raises(FalhaListagem, match='invalida'):
         montar({'/Users': corpo}).get_all_users()
+
+
+def test_lote_preserva_downloads_e_isola_erro_de_politica(cache_limpa, data_manager):
+    respostas = {'/Library/VirtualFolders': BIBLIOTECAS}
+    for uid in [GUID, OUTRO]:
+        data_manager.set_user_profile(uid, dict(username=uid, media_server_type='jellyfin'))
+        respostas[f'/Users/{uid}'] = dict(Policy=dict(POLITICA_BASE, EnableContentDownloading=True))
+    backend = montar(respostas, erros={f'/Users/{OUTRO}': JellyfinApiError('segredo')}, data_manager=data_manager)
+    resultado = backend.update_all_users_libraries(['Séries'], ids=[GUID, OUTRO], ignorados=1)
+    assert resultado['partial'] and not resultado['success']
+    assert resultado['failures'] == [dict(id=OUTRO, reason='rejected')]
+    assert backend.conn.api.corpos_enviados(f'/Users/{GUID}/Policy')[0]['EnableContentDownloading'] is True
+    assert data_manager.get_user_profile(GUID)['allow_downloads'] is True
+
+
+def test_limite_sem_perfil_nao_escreve_no_plugin(cache_limpa, data_manager):
+    backend = montar(data_manager=data_manager)
+    assert backend.update_screen_limit(GUID, 2) == dict(success=False, reason='missing_profile')
+    assert not backend.conn.api.enviados
+
+
+def test_guid_com_hifens_na_listagem_e_na_busca(cache_limpa):
+    from uuid import UUID
+    recebido = str(UUID(GUID)).upper()
+    backend = montar({'/Users': [dict(Id=recebido, Name='ana')]})
+    assert backend.get_all_users()[0]['id'] == GUID
+    assert backend.get_user_by_id(recebido)['id'] == GUID
+
+
+def test_lote_jellyfin_sem_catalogo_nao_envia_politica(cache_limpa, data_manager):
+    data_manager.set_user_profile(GUID, dict(username='ana', media_server_type='jellyfin', libraries='["Séries"]'))
+    backend = montar({'/Users': [dict(Id=GUID, Name='ana', Policy=POLITICA_BASE)],
+                      f'/Users/{GUID}': dict(Policy=POLITICA_BASE)}, data_manager=data_manager)
+    resultado = backend.update_all_users_libraries(['Filmes'])
+    assert not resultado['success'] and resultado['failed'] == 1
+    assert not backend.conn.api.corpos_enviados(f'/Users/{GUID}/Policy')
+    assert data_manager.get_user_profile(GUID)['libraries'] == '["Séries"]'

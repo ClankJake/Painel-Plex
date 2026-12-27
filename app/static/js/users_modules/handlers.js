@@ -79,7 +79,7 @@ export function handleInviteAction(action, code, details = null) {
                     showToast(result.message, result.success ? 'success' : 'error');
                     if (result.success) ui.loadInvites();
                 } catch (error) {
-                    showToast(error.message, 'error');
+                    showToast(i18n.operationError, 'error');
                 }
             }
         });
@@ -106,7 +106,7 @@ async function handleQuickRenewal(user) {
                 showToast(result.message, result.success ? 'success' : 'error');
                 if (result.success) ui.loadStatus(true);
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             }
         }
     });
@@ -141,7 +141,7 @@ export function handleUserAction(action, user) {
                     modals.showInviteLinkModal(url, i18n.copyPaymentLink, i18n.copyFailed);
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             }
         }
     };
@@ -197,7 +197,7 @@ export function handleUserAction(action, user) {
                     // Atualiza a UI independentemente do resultado (sincroniza o estado)
                     ui.loadStatus(true); 
                 } catch (error) {
-                    showToast(error.message, 'error');
+                    showToast(i18n.operationError, 'error');
                     ui.loadStatus(true);
                 }
             }

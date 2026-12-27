@@ -193,18 +193,19 @@
 </section>
 
 <!-- Modals (placeholders) -->
-<div id="confirmationModal" class="modal-backdrop hidden"></div>
-<div id="screenLimitModal" class="modal-backdrop hidden"></div>
-<div id="libraryManagementModal" class="modal-backdrop hidden"></div>
-<div id="createInviteModal" class="modal-backdrop hidden"></div>
-<div id="showInviteLinkModal" class="modal-backdrop hidden"></div>
-<div id="bulkActionsModal" class="modal-backdrop hidden"></div>
-<div id="bulkScreenLimitModal" class="modal-backdrop hidden"></div>
-<div id="userProfileModal" class="modal-backdrop hidden"></div>
-<div id="paymentHistoryModal" class="modal-backdrop hidden"></div>
-<div id="reactivationModal" class="modal-backdrop hidden"></div>
-<div id="extendTrialModal" class="modal-backdrop hidden"></div>
-<div id="inviteDetailsModal" class="modal-backdrop hidden"></div>
+<div id="bulkResultModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="usersConfirmationModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="screenLimitModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="libraryManagementModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="createInviteModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="showInviteLinkModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="bulkActionsModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="bulkScreenLimitModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="userProfileModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="paymentHistoryModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="reactivationModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="extendTrialModal" data-dialog class="modal-backdrop hidden"></div>
+<div id="inviteDetailsModal" data-dialog class="modal-backdrop hidden"></div>
 {% endblock %}
 
 {% block scripts %}
@@ -255,6 +256,28 @@
         data-i18n-one-result="{{ _('1 usuário') }}"
         data-i18n-zero-results="{{ _('Nenhum resultado') }}"
         data-i18n-user-page="{{ _('Página {page} de {pages}') }}"
+        data-i18n-operation-error="{{ _('Não foi possível concluir a operação. Confira os dados e tente novamente.') }}"
+        data-i18n-bulk-scope="{{ _('A mudança afeta todos os usuários elegíveis ({count}), independentemente dos filtros da página.') }}"
+        data-i18n-retry-scope="{{ _('Repetir apenas as falhas ainda elegíveis ({count})?') }}"
+        data-i18n-no-eligible="{{ _('Nenhum usuário elegível para esta operação.') }}"
+        data-i18n-bulk-success="{{ _('Atualização concluída') }}"
+        data-i18n-bulk-partial="{{ _('Atualização parcial') }}"
+        data-i18n-bulk-failed="{{ _('Nenhuma atualização concluída') }}"
+        data-i18n-eligible="{{ _('Elegíveis') }}"
+        data-i18n-processed="{{ _('Processados') }}"
+        data-i18n-updated="{{ _('Atualizados') }}"
+        data-i18n-skipped="{{ _('Ignorados') }}"
+        data-i18n-failed="{{ _('Falhas') }}"
+        data-i18n-pending="{{ _('Sincronizações pendentes') }}"
+        data-i18n-plugin-absent="{{ _('Somente no painel (sem plugin)') }}"
+        data-i18n-plugin-pending="{{ _('Salvo localmente. Sem comunicação com o StreamLimiter.') }}"
+        data-i18n-persistence-error="{{ _('Erro ao salvar no painel.') }}"
+        data-i18n-profile-missing="{{ _('Perfil não encontrado.') }}"
+        data-i18n-bulk-timeout="{{ _('Tempo esgotado antes do envio.') }}"
+        data-i18n-user-busy="{{ _('Outra operação em andamento.') }}"
+        data-i18n-bulk-rejected="{{ _('O servidor não confirmou a alteração.') }}"
+        data-i18n-retry-failures="{{ _('Repetir somente falhas') }}"
+        data-i18n-no-downloads="{{ _('Downloads desativados') }}"
         data-i18n-stale-users="{{ _('Não foi possível atualizar. Os dados exibidos são da última consulta.') }}"
         data-i18n-no-expiration="{{ _('Sem vencimento') }}"
         data-i18n-due-today="{{ _('Vence hoje') }}"

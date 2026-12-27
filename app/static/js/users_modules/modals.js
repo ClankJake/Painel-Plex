@@ -54,11 +54,14 @@ const formatDateTime = (value) =>
 // ==========================================
 
 export function showConfirmationModal({ title, message, confirmText, confirmClass, onConfirm }) {
-    const modal = createModal('confirmationModal', title, `<p class="text-gray-700 dark:text-gray-300">${message}</p>`,
+    const modal = createModal('usersConfirmationModal', title, `<p class="text-gray-700 dark:text-gray-300">${message}</p>`,
         `<button id="modalConfirm" class="btn ${confirmClass} w-full sm:w-auto transition-colors">${confirmText}</button>
          <button id="modalCancel" class="${btnCancelClass}">${i18n.cancel}</button>`
     );
-    modal.querySelector('#modalConfirm').onclick = () => { onConfirm(); modal.classList.add('hidden'); };
+    modal.querySelector('#modalConfirm').onclick = () => duranteEnvio(modal, async () => {
+        await onConfirm();
+        modal.classList.add('hidden');
+    });
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
 }
 
@@ -187,7 +190,7 @@ export function showInviteDetailsModal(details) {
                     ui.loadInvites();
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             }
         }
     };
@@ -203,7 +206,7 @@ export function showInviteDetailsModal(details) {
                     ui.loadInvites();
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             }
         };
     }
@@ -345,7 +348,7 @@ export function showCreateInviteModal() {
                 throw new Error(result.message);
             }
         } catch (error) {
-            showToast(error.message, 'error');
+            showToast(i18n.operationError, 'error');
         } finally {
             button.disabled = false;
             button.textContent = i18n.generateInviteLink;
@@ -382,6 +385,70 @@ export function showInviteLinkModal(inviteUrl, title = i18n.inviteLinkGenerated,
 // ==========================================
 // MODAIS DE AÇÕES EM LOTE (BULK) E LIMITES
 // ==========================================
+
+async function duranteEnvio(modal, executar) {
+    if (modal.getAttribute('aria-busy') === 'true') return;
+    const controles = modal.querySelectorAll('button:enabled, input:enabled, select:enabled');
+    const foco = document.activeElement;
+    modal.setAttribute('aria-busy', 'true');
+    controles.forEach(c => { c.disabled = true; });
+    try {
+        await executar();
+    } catch {
+        showToast(i18n.operationError, 'error');
+    } finally {
+        modal.removeAttribute('aria-busy');
+        controles.forEach(c => { c.disabled = false; });
+        if (!modal.inert && modal.contains(foco) && !modal.classList.contains('hidden')) foco.focus({ preventScroll: true });
+    }
+}
+
+function resultadoLote(resultado, enviar, valor) {
+    const titulo = resultado.partial ? i18n.bulkPartial : resultado.success ? i18n.bulkSuccess : i18n.bulkFailed;
+    const resumo = ['eligible', 'processed', 'updated', 'skipped', 'failed', 'pending', 'plugin_absent']
+        .map(chave => `<div class="flex justify-between gap-3"><dt>${i18n[chave === 'plugin_absent' ? 'pluginAbsent' : chave]}</dt>
+            <dd class="font-bold tabular-nums">${Number(resultado[chave] || 0)}</dd></div>`).join('');
+    const motivos = {
+        plugin_unreachable: i18n.pluginPending, persistence: i18n.persistenceError,
+        missing_profile: i18n.profileMissing, timeout: i18n.bulkTimeout,
+        busy: i18n.userBusy, rejected: i18n.bulkRejected
+    };
+    const falhas = resultado.failures.map(f => `<li class="break-all">${sanitizeHTML(String(f.id))} ·
+        ${motivos[f.reason] || i18n.operationError}</li>`).join('');
+    const modal = createModal('bulkResultModal', titulo,
+        `<p class="font-semibold mb-3">${sanitizeHTML(valor)}</p><dl class="space-y-1">${resumo}</dl>
+        <ul class="text-sm mt-3 text-rose-700 dark:text-rose-300">${falhas}</ul>`,
+        `${falhas ? `<button id="retryFailures" class="btn bg-blue-600 text-white">${i18n.retryFailures}</button>` : ''}
+        <button id="modalCancel" class="${btnCancelClass}">${i18n.close}</button>`);
+    modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
+    if (falhas) modal.querySelector('#retryFailures').onclick = () =>
+        confirmarLote(modal, enviar, valor, resultado.failures.map(f => f.id));
+}
+
+function confirmarLote(origem, enviar, valor, ids) {
+    return duranteEnvio(origem, async () => {
+        const previa = await enviar({ preview: true, retry_ids: ids });
+        if (!previa.scope || !Number.isInteger(previa.eligible)) throw new Error();
+        if (!previa.eligible) {
+            showToast(i18n.noEligible, 'info');
+            return;
+        }
+        const alcance = ids ? i18n.retryScope : i18n.bulkScope;
+        showConfirmationModal({
+            title: i18n.bulkActionsTitle,
+            message: `${alcance.replace('{count}', previa.eligible)}<br><strong>${sanitizeHTML(valor)}</strong>`,
+            confirmText: i18n.confirm,
+            confirmClass: 'bg-red-700 hover:bg-red-800 text-white',
+            onConfirm: async () => {
+                const resultado = await enviar({ scope: previa.scope, retry_ids: ids });
+                if (!Array.isArray(resultado?.failures)) throw new Error();
+                origem.classList.add('hidden');
+                resultadoLote(resultado, enviar, valor);
+                if (resultado.updated || resultado.pending) ui.loadStatus(true);
+            }
+        });
+    });
+}
 
 export function showBulkActionsModal() {
     const body = `
@@ -420,17 +487,9 @@ export function showBulkScreenLimitModal() {
     const modal = createModal('bulkScreenLimitModal', i18n.bulkScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
     modal.querySelectorAll('button[data-screens]').forEach(button => {
-        button.onclick = async () => {
-            const screens = parseInt(button.dataset.screens);
-            try {
-                const result = await api.updateAllLimits(screens);
-                showToast(result.message, result.success ? 'success' : 'error');
-                if (result.success) document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                modal.classList.add('hidden');
-            } catch (error) {
-                showToast(error.message, 'error');
-            }
-        };
+        button.onclick = () => confirmarLote(modal,
+            options => api.updateAllLimits(Number(button.dataset.screens), options),
+            button.textContent.trim());
     });
     modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
 }
@@ -452,16 +511,20 @@ export function showScreenLimitModal(user) {
     const modal = createModal('screenLimitModal', i18n.manageScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
     modal.querySelectorAll('button[data-screens]').forEach(button => {
-        button.onclick = async () => {
-            const screens = parseInt(button.dataset.screens);
-            try {
+        button.onclick = () => {
+            const screens = Number(button.dataset.screens);
+            const aplicar = () => duranteEnvio(modal, async () => {
                 const result = await api.updateUserLimit(user.id, screens);
-                showToast(result.message, result.success ? 'success' : 'error');
-                if (result.success) document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                modal.classList.add('hidden');
-            } catch (error) {
-                showToast(error.message, 'error');
-            }
+                if (!result.success && !result.pending) throw new Error();
+                showToast(result.message, result.pending ? 'info' : 'success');
+                if (result.success) modal.classList.add('hidden');
+                ui.loadStatus(true);
+            });
+            if (screens) return aplicar();
+            showConfirmationModal({
+                title: i18n.removeLimit, message: safeName, confirmText: i18n.confirm,
+                confirmClass: 'bg-red-700 text-white', onConfirm: aplicar
+            });
         };
     });
     modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
@@ -499,7 +562,7 @@ export async function showLibraryManagementModal(user = null) {
         // sessão expira e sem tratamento de respostas que não sejam JSON.
         if (!isBulkUpdate) {
             const responseData = await api.fetchUserLibraries(user.id);
-            if (!responseData || !responseData.success) {
+            if (!responseData?.success || responseData.stale || typeof responseData.allow_sync !== 'boolean') {
                 throw new Error((responseData && responseData.message) || i18n.errorLoadingLibs || 'Erro ao carregar bibliotecas.');
             }
             userLibraries = responseData.libraries || [];
@@ -573,38 +636,33 @@ export async function showLibraryManagementModal(user = null) {
                 return;
             }
 
-            saveButton.disabled = true;
-            saveButton.textContent = i18n.saving || 'Salvando...';
-            
-            const allowSyncToggle = modal.querySelector('#modalAllowSync');
-            const allowSyncChecked = allowSyncToggle ? allowSyncToggle.checked : null;
-            
-            try {
-                const result = isBulkUpdate
-                    ? await api.updateAllLibraries(selectedLibs)
-                    : await api.updateUserLibraries(user.id, selectedLibs, allowSyncChecked);
-
-                if (result.success) {
-                    showToast(result.message, 'success');
-                    modal.classList.add('hidden');
-                    document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                } else {
-                    throw new Error(result.message);
-                }
-            } catch (err) {
-                showToast(err.message, 'error');
-                saveButton.disabled = false;
-                saveButton.textContent = i18n.saveChanges || 'Salvar Alterações';
+            if (isBulkUpdate) {
+                return confirmarLote(modal, options => api.updateAllLibraries(selectedLibs, options),
+                    selectedLibs.join(', '));
             }
+            const permitir = modal.querySelector('#modalAllowSync').checked;
+            const salvar = () => duranteEnvio(modal, async () => {
+                const result = await api.updateUserLibraries(user.id, selectedLibs, permitir);
+                if (!result.success) throw new Error();
+                showToast(result.message, 'success');
+                modal.classList.add('hidden');
+                ui.loadStatus(true);
+            });
+            if ((allowSync && !permitir) || userLibraries.some(lib => !selectedLibs.includes(lib))) {
+                showConfirmationModal({
+                    title, message: sanitizeHTML(selectedLibs.join(', ')) + '<br>' +
+                        (permitir ? i18n.allowDownloadsShort : i18n.noDownloads),
+                    confirmClass: 'bg-red-700 text-white', confirmText: i18n.confirm, onConfirm: salvar
+                });
+            } else await salvar();
         };
-
     } catch (e) {
         if (!modalBody.isConnected) return;
         
         modalBody.innerHTML = `
             <div class="text-center">
                 <div class="inline-flex p-4 bg-red-100 dark:bg-red-900/30 text-red-500 rounded-full mb-4"><svg class="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></div>
-                <p class="text-red-500 dark:text-red-400 font-medium">${sanitizeHTML(i18n.syncError || 'Erro ao sincronizar')}: ${sanitizeHTML(e.message)}</p>
+                <p class="text-red-500 dark:text-red-400 font-medium">${i18n.errorLoadingLibs}</p>
             </div>`;
             
         modalFooter.className = "w-full flex justify-end";
@@ -740,7 +798,7 @@ export async function showUserProfileModal(user) {
                     modal.classList.add('hidden');
                     document.dispatchEvent(new CustomEvent('data-refresh-requested'));
                 } catch (error) {
-                    showToast(error.message || i18n.syncError, 'error');
+                    showToast(i18n.syncError, 'error');
                 } finally {
                     button.disabled = false;
                 }
@@ -793,7 +851,7 @@ export async function showUserProfileModal(user) {
                     document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             } finally {
                 saveButton.disabled = false;
             }
@@ -806,7 +864,7 @@ export async function showUserProfileModal(user) {
                 if (!result.success) throw new Error(result.message || i18n.syncError);
                 showToast(result.message, 'success');
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
                 e.target.checked = !e.target.checked;
             } finally {
                 e.target.disabled = false;
@@ -823,7 +881,7 @@ export async function showUserProfileModal(user) {
                     const result = await api.notifyUser(user.id);
                     showToast(result.message, result.success ? 'success' : 'error');
                 } catch (error) {
-                    showToast(error.message, 'error');
+                    showToast(i18n.operationError, 'error');
                 } finally {
                     sendNotificationButton.textContent = origText;
                     sendNotificationButton.disabled = false;
@@ -849,7 +907,7 @@ export async function showUserProfileModal(user) {
                     document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             } finally {
                 button.textContent = origText;
                 button.disabled = false;
@@ -866,7 +924,7 @@ export async function showUserProfileModal(user) {
         };
 
     } catch (error) {
-        modalBody.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${i18n.errorLoadingProfile}: ${sanitizeHTML(error.message)}</p></div>`;
+        modalBody.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${i18n.errorLoadingProfile}</p></div>`;
     }
 }
 
@@ -928,7 +986,7 @@ export function showExtendTrialModal(user) {
                 document.dispatchEvent(new CustomEvent('data-refresh-requested'));
             }
         } catch (error) {
-            showToast(error.message, 'error');
+            showToast(i18n.operationError, 'error');
         } finally {
             confirmButton.disabled = false;
             confirmButton.textContent = i18n.extendTrial;
@@ -987,7 +1045,7 @@ export async function showPaymentHistoryModal(user) {
             container.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center py-8">${i18n.noPaymentsFound}</p>`;
         }
     } catch (error) {
-        container.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${sanitizeHTML(error.message)}</p></div>`;
+        container.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${i18n.operationError}</p></div>`;
     }
 }
 
@@ -1037,7 +1095,7 @@ export async function showReactivationModal(user) {
                 document.dispatchEvent(new CustomEvent('data-refresh-requested'));
             }
         } catch (error) {
-            showToast(error.message, 'error');
+            showToast(i18n.operationError, 'error');
         } finally {
             confirmButton.disabled = false;
             confirmButton.textContent = i18n.confirmReactivateButton;

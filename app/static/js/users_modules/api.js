@@ -59,9 +59,9 @@ export const unblockUser = (plexUserId) => fetchAPI(urls.apiUsersUnblock, 'POST'
 export const reactivateUser = (plexUserId, libraries) => fetchAPI(urls.apiUsersReactivate, 'POST', { media_user_id: plexUserId, libraries: libraries });
 export const deleteUserPermanently = (plexUserId) => fetchAPI(urls.apiUsersDeletePermanently, 'POST', { media_user_id: plexUserId });
 export const toggleOverseerr = (plexUserId, access) => fetchAPI(urls.apiUsersToggleOverseerr, 'POST', { media_user_id: plexUserId, access });
-export const updateAllLimits = (screens) => fetchAPI(urls.apiUsersUpdateAllLimits, 'POST', { screens });
+export const updateAllLimits = (screens, options) => fetchAPI(urls.apiUsersUpdateAllLimits, 'POST', { screens, ...options });
 export const fetchPaymentHistory = (plexUserId) => fetchAPI(urls.apiUsersPaymentsBase.replace('0', plexUserId));
-export const updateAllLibraries = (libraries) => fetchAPI(urls.apiUsersUpdateAllLibraries, 'POST', { libraries });
+export const updateAllLibraries = (libraries, options) => fetchAPI(urls.apiUsersUpdateAllLibraries, 'POST', { libraries, ...options });
 export const paymentLink = id => fetchAPI(
     urls.apiPaymentLink.replace('__USER_ID__', encodeURIComponent(id)), 'POST'
 );

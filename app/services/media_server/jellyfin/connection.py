@@ -88,7 +88,9 @@ class JellyfinConnectionManager:
             return []
 
         try:
-            pastas = self.api.get('/Library/VirtualFolders') or []
+            pastas = self.api.get('/Library/VirtualFolders')
+            if not isinstance(pastas, list) or any(not p.get('Name') or not p.get('ItemId') for p in pastas):
+                return []
             return [
                 {'title': pasta.get('Name'), 'key': pasta.get('ItemId')}
                 for pasta in pastas

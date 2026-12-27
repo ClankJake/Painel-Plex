@@ -152,8 +152,10 @@ class TestLimiteDeTelas:
 
         def update_screen_limit(self, user_id, screens):
             self.limites.append((str(user_id), screens))
+            from app import extensions
+            extensions.data_manager.set_user_profile(user_id, {"screen_limit": screens})
 
-        def get_all_users(self):
+        def get_all_users(self, force_refresh=False):
             return list(self._utilizadores)
 
         def get_user_by_id(self, user_id):
@@ -213,6 +215,73 @@ class TestLimiteDeTelas:
         client.post("/api/users/update-all-limits", json={"screens": 2})
 
         assert fachada.limites == [("111", 2)]
+
+
+    @pytest.mark.parametrize('valor', [None, True, False, 1.5, 2.0, '2', 'erro', -2, 7, {}, []])
+    @pytest.mark.parametrize('rota', ['update-limit', 'update-all-limits'])
+    def test_limite_invalido_nao_grava(self, valor, rota, client, configurada, db_session, espia):
+        fachada = espia([dict(id='111', username='ana')])
+        _autenticar(client, media_user_id=1, role='admin')
+        corpo = dict(media_user_id='111', screens=valor)
+        assert client.post('/api/users/' + rota, json=corpo).status_code == 400
+        assert fachada.limites == []
+
+    def test_remocao_global_precisa_ser_explicita(self, client, configurada, db_session, espia):
+        _criar_perfil(111)
+        fachada = espia([dict(id='111', username='ana')])
+        _autenticar(client, media_user_id=1, role='admin')
+        rota = '/api/users/update-all-limits'
+        assert client.post(rota, json={}).status_code == 400
+        assert client.post('/api/users/update-limit', json=dict(media_user_id='111', screens=-1)).status_code == 400
+        assert client.post(rota, json=dict(screens=-1)).json['updated'] == 1
+        assert fachada.limites == [('111', 0)]
+
+    def test_previa_falhas_e_repeticao(self, client, configurada, db_session, espia, monkeypatch):
+        from unittest.mock import Mock
+        from app.services import audit
+        registrar = Mock()
+        monkeypatch.setattr(audit, 'registar', registrar)
+        for uid in (1, 111, 222, 333):
+            _criar_perfil(uid)
+        usuarios = [dict(id=str(uid), username=str(uid), is_admin=uid == 333)
+                    for uid in (1, 111, 222, 333, 444)]
+        fachada = espia(usuarios)
+        _autenticar(client, media_user_id=1, role='admin')
+
+        def aplicar(uid, telas):
+            fachada.limites.append(uid)
+            if uid == '111':
+                raise RuntimeError('segredo')
+            return dict(success=True)
+
+        fachada.update_screen_limit = aplicar
+        rota = '/api/users/update-all-limits'
+        previa = client.post(rota, json=dict(screens=2, preview=True)).json
+        assert previa['eligible'] == 2 and not fachada.limites
+        resumo = client.post(rota, json=dict(screens=2, scope=previa['scope'])).json
+        assert resumo['partial'] and not resumo['success']
+        assert resumo['processed'] == 2 and resumo['skipped'] == 3
+        assert resumo['updated'] == resumo['failed'] == 1
+        assert resumo['failures'] == [dict(id='111', reason='failed')]
+        assert registrar.call_args.kwargs['detalhes']['failed'] == 1
+        total = client.post(rota, json=dict(screens=2, retry_ids=['111', '333'])).json
+        assert not total['success'] and not total['partial'] and total['failed'] == 1
+        assert fachada.limites.count('222') == 1
+        usuarios[1]['is_disabled'] = True
+        assert client.post(rota, json=dict(screens=2, scope=previa['scope'])).status_code == 409
+        assert client.post(rota, json=dict(screens=2, retry_ids=['111'])).json['eligible'] == 0
+        assert client.post(rota, json=dict(screens=2, retry_ids=[])).status_code == 400
+
+    def test_bibliotecas_invalidas_nao_removem_acesso(self, client, configurada, db_session, espia):
+        fachada = espia([dict(id='111', username='ana')])
+        _autenticar(client, media_user_id=1, role='admin')
+        fachada.get_libraries = lambda: [dict(title='Séries')]
+        for libs in (None, [], ['Filmes'], ['Séries', 'erro'], ['Séries', 'Séries']):
+            assert client.post('/api/users/update-all-libraries', json=dict(libraries=libs)).status_code == 400
+        corpo = dict(libraries=['Séries'], media_user_id=111, allow_sync='false')
+        assert client.post('/api/users/update-libraries', json=corpo).status_code == 400
+        fachada.get_libraries = lambda: []
+        assert client.post('/api/users/update-all-libraries', json=dict(libraries=['Séries'])).status_code == 400
 
 
 class TestMinhaContaDoAdministrador:

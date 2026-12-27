@@ -116,7 +116,7 @@ class JellyfinApiClient:
             timeout=timeout or self.TIMEOUT_SECONDS,
         )
 
-        if endpoint == '/Users' and resposta.status_code == 206:
+        if resposta.status_code == 206:
             raise JellyfinApiError(_("Resposta parcial."), status_code=206)
         if resposta.status_code >= 400:
             raise JellyfinApiError(

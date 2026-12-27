@@ -113,7 +113,7 @@ def _procurar(conn, identificador: str, nome: str) -> Optional[bool]:
         logger.debug(f"Não foi possível listar os plugins do Jellyfin: {describe(e)}")
         return None
 
-    if plugins is None:
+    if not isinstance(plugins, list) or any(not isinstance(p, dict) or not (p.get("Id") or p.get("Name")) for p in plugins):
         return None
 
     alvo_id = str(identificador or '').replace('-', '').lower()

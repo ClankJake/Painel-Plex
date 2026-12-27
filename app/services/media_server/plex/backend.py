@@ -19,6 +19,7 @@ from .subscription_manager import PlexSubscriptionManager
 from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
 from ..listagem import validar_lista
+from ..administracao import salvar_limite
 from ..base import MediaServerCapabilities
 from ..reativacao import confirmar_retorno
 
@@ -270,10 +271,7 @@ class PlexManager:
 
     def update_screen_limit(self, media_user_id, screens):
         """O Plex não sabe impor limites: aqui o limite é só do painel."""
-        profile = self.data_manager.get_user_profile(media_user_id)
-        if profile:
-            self.data_manager.set_user_profile(media_user_id, {'screen_limit': screens})
-            logger.info(f"Limite de telas para o utilizador ID '{media_user_id}' atualizado para {screens}.")
+        return salvar_limite(self.data_manager, media_user_id, screens)
 
     def _thumb_para_a_interface(self, thumb_cru):
         from ....utils.image_proxy import proxied_image_url
@@ -484,6 +482,10 @@ class PlexManager:
             return {"success": False, "sessions": [], "stream_count": 0}
 
     # --- BIBLIOTECAS E ACESSOS ---
+    def atualizar_catalogo(self):
+        cache.delete_memoized(self.conn.get_libraries)
+        return self.conn.get_libraries()
+
     def get_libraries(self): return self.conn.get_libraries()
 
     def get_server_identifier(self): return self.conn.get_server_identifier()
@@ -604,7 +606,8 @@ class PlexManager:
 
     def get_user_libraries(self, media_user_id): return self.users.get_user_libraries(media_user_id)
     def update_user_libraries(self, media_user_id, library_titles, allow_sync=None): return self.users.update_user_libraries(media_user_id, library_titles, allow_sync=allow_sync)
-    def update_all_users_libraries(self, library_titles): return self.users.update_all_users_libraries(library_titles)
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0):
+        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados)
     def toggle_overseerr_access(self, media_user_id, access: bool): return self.users.toggle_overseerr_access(media_user_id, access)
     
     # --- CONVITES E TOKENS ---

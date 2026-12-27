@@ -612,3 +612,7 @@
         align-items: center;
     }
 }
+
+/* A confirmação ocupa o lugar do formulário sem apagar a edição. */
+.modal-backdrop[data-dialog][inert] { visibility: hidden; }
+.modal-backdrop[data-dialog][aria-busy="true"] button { opacity: .65; cursor: wait; }
