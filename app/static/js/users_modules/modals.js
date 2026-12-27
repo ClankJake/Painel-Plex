@@ -180,27 +180,28 @@ export function showInviteDetailsModal(details) {
     
     modal.querySelector('#btnCloseDetails').onclick = () => modal.classList.add('hidden');
     
-    modal.querySelector('#btnDeleteInvite').onclick = async () => {
-        if (confirm(`${i18n.confirmDeleteInvite} ${safeCode}?`)) {
-             try {
+    modal.querySelector('#btnDeleteInvite').onclick = () => {
+        showConfirmationModal({
+            title: i18n.deleteInvite,
+            message: `${i18n.confirmDeleteInvite} <strong>${safeCode}</strong>?`,
+            confirmClass: 'bg-red-700 text-white', confirmText: i18n.confirmDeleteButton,
+            onConfirm: async () => {
                 const result = await api.deleteInvite(code);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) {
                     modal.classList.add('hidden');
                     ui.loadInvites();
                 }
-            } catch (error) {
-                showToast(i18n.operationError, 'error');
             }
-        }
+        });
     };
 
     const btnReactivate = modal.querySelector('#btnReactivateInvite');
     if (btnReactivate) {
-        btnReactivate.onclick = async () => {
+        btnReactivate.onclick = () => duranteEnvio(modal, async () => {
             try {
                 const result = await api.reactivateInvite(code);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) {
                     modal.classList.add('hidden');
                     ui.loadInvites();
@@ -208,7 +209,7 @@ export function showInviteDetailsModal(details) {
             } catch (error) {
                 showToast(i18n.operationError, 'error');
             }
-        };
+        });
     }
 }
 
@@ -845,7 +846,7 @@ export async function showUserProfileModal(user) {
                     profileData.telegram_versao = data.telegram_versao;
                 }
                 const result = await api.updateUserProfile(user.id, profileData);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) { 
                     modal.classList.add('hidden'); 
                     document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
@@ -857,7 +858,20 @@ export async function showUserProfileModal(user) {
             }
         };
 
-        modal.querySelector('#profileOverseerrAccess').onchange = async (e) => {
+        const acesso = modal.querySelector('#profileOverseerrAccess');
+        acesso.onclick = event => {
+            if (acesso.checked) return;
+            event.preventDefault();
+            showConfirmationModal({
+                title: i18n.revokeRequests, message: sanitizeHTML(user.username),
+                confirmClass: 'bg-red-700 text-white', confirmText: i18n.confirm,
+                onConfirm: async () => {
+                    acesso.checked = false;
+                    await acesso.onchange({ target: acesso });
+                }
+            });
+        };
+        acesso.onchange = async (e) => {
             e.target.disabled = true;
             try {
                 const result = await api.toggleOverseerr(user.id, e.target.checked);
@@ -879,7 +893,7 @@ export async function showUserProfileModal(user) {
                 sendNotificationButton.textContent = i18n.sending || 'Enviando...';
                 try {
                     const result = await api.notifyUser(user.id);
-                    showToast(result.message, result.success ? 'success' : 'error');
+                    showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 } catch (error) {
                     showToast(i18n.operationError, 'error');
                 } finally {
@@ -901,7 +915,7 @@ export async function showUserProfileModal(user) {
 
             try {
                 const result = await api.renewSubscription(user.id, payload);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) { 
                     modal.classList.add('hidden'); 
                     document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
@@ -980,7 +994,7 @@ export function showExtendTrialModal(user) {
 
         try {
             const result = await api.extendTrial(user.id, { extend_minutes });
-            showToast(result.message, result.success ? 'success' : 'error');
+            showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
             if (result.success) {
                 modal.classList.add('hidden');
                 document.dispatchEvent(new CustomEvent('data-refresh-requested'));
@@ -1089,7 +1103,7 @@ export async function showReactivationModal(user) {
 
         try {
             const result = await api.reactivateUser(user.id, selectedLibraries);
-            showToast(result.message, result.success ? 'success' : 'error');
+            showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
             if (result.success) {
                 modal.classList.add('hidden');
                 document.dispatchEvent(new CustomEvent('data-refresh-requested'));

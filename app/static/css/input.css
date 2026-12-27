@@ -307,7 +307,7 @@
         @apply flex flex-auto sm:flex-initial items-center justify-center gap-1 sm:gap-2 py-3 sm:py-2.5 px-0.5 sm:px-3 border-b-2 font-medium text-sm transition-all duration-200 border-transparent text-gray-500 dark:text-gray-400 hover:border-gray-300 dark:hover:border-gray-600 hover:text-gray-700 dark:hover:text-gray-200 whitespace-nowrap rounded-t-md min-w-fit sm:min-w-0;
     }
     .user-tab.active {
-        @apply border-yellow-500 text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-500/10;
+        @apply border-yellow-500 text-yellow-800 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-500/10;
     }
     .user-tab .tab-icon {
         @apply block sm:hidden lg:block h-5 w-5 flex-shrink-0;
@@ -542,12 +542,12 @@
 }
 
 
-/* Controles nativos do envio em massa e seus diálogos. */
-:is(#bulk-dialog, #bulk-card, #bulk-history, #userSelectionModal) :focus-visible {
+/* Controles e diálogos do envio em massa e da administração de usuários. */
+:is(#bulk-dialog, #bulk-card, #bulk-history, #userSelectionModal, #usersHeader, #usersSection, #invitePanel, [data-dialog]) :focus-visible {
     outline: 2px solid #6366f1;
     outline-offset: 2px;
 }
-#bulk-dialog :is(.btn, .xp-badge, summary, strong) {
+:is(#bulk-dialog, [data-dialog]) :is(.btn, .xp-badge, summary, strong) {
     max-width: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -561,30 +561,30 @@
     from { opacity: 0; transform: translateY(-3px); }
     to { opacity: 1; transform: translateY(0); }
 }
-#bulk-dialog .modal-content { padding: .5rem; margin: 0; }
-#bulk-dialog .modal-content > div {
+:is(#bulk-dialog, [data-dialog]) .modal-content { padding: .5rem; margin: 0; }
+:is(#bulk-dialog, [data-dialog]) .modal-content > div {
     display: flex;
     flex-direction: column;
     max-height: calc(96dvh - 1rem);
     border-radius: 1rem;
     overflow-wrap: anywhere;
 }
-#bulk-dialog .modal-body {
+:is(#bulk-dialog, [data-dialog]) .modal-body {
     max-height: none;
     min-height: 0;
     padding: .25rem;
     overscroll-behavior: contain;
     scrollbar-width: thin;
 }
-#bulk-dialog .modal-body::-webkit-scrollbar { display: block; width: .4rem; }
-#bulk-dialog .modal-body + div {
+:is(#bulk-dialog, [data-dialog]) .modal-body::-webkit-scrollbar { display: block; width: .4rem; }
+:is(#bulk-dialog, [data-dialog]) .modal-body + div {
     margin-top: .75rem;
     padding: .5rem 0 0;
     gap: .5rem;
     max-height: 32dvh;
     overflow-y: auto;
 }
-#bulk-dialog .btn { padding: .625rem .875rem; }
+:is(#bulk-dialog, [data-dialog]) .btn { padding: .625rem .875rem; }
 #bulk-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #bulk-dialog .bulk-metrics {
     display: grid;
@@ -601,9 +601,9 @@
     #bulk-dialog .bulk-metrics { grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); }
 }
 @media (max-height: 460px) {
-    #bulk-dialog .modal-content > div { padding-block: .5rem; }
-    #bulk-dialog h3 { margin-bottom: .25rem; font-size: 1rem; }
-    #bulk-dialog .modal-body + div { margin-top: .25rem; }
+    :is(#bulk-dialog, [data-dialog]) .modal-content > div { padding-block: .5rem; }
+    :is(#bulk-dialog, [data-dialog]) h3 { margin-bottom: .25rem; font-size: 1rem; }
+    :is(#bulk-dialog, [data-dialog]) .modal-body + div { margin-top: .25rem; }
 }
 @media (max-width: 639px) {
     #bulk-dialog .bulk-metrics > :last-child:nth-child(odd) {
@@ -616,3 +616,35 @@
 /* A confirmação ocupa o lugar do formulário sem apagar a edição. */
 .modal-backdrop[data-dialog][inert] { visibility: hidden; }
 .modal-backdrop[data-dialog][aria-busy="true"] button { opacity: .65; cursor: wait; }
+
+#userGrid article { container-type: inline-size; overflow-wrap: anywhere; }
+#userGrid button, #userPagination button, #invitePanel button, #usersSection select,
+#retryUsers, #resetUsers, #toggleInvites, [data-dialog] button { min-height: 2.75rem; }
+#userGrid .user-actions button { margin-left: 0; }
+#userTabs :focus-visible { outline-offset: -2px; }
+#toggleInvites:focus-visible { outline: 2px solid #6366f1; }
+[data-dialog] h3 { max-height: 18dvh; overflow-y: auto; }
+[data-dialog] .modal-content > div { overflow-y: auto; }
+[data-dialog] .modal-body + div { flex-shrink: 0; }
+[data-dialog] :is(select, input, textarea) { min-width: 0; max-width: 100%; }
+@container (min-width: 26rem) {
+    .user-actions { display: flex; flex-wrap: wrap; }
+    #userGrid .user-actions [aria-expanded] { margin-left: auto; }
+}
+@media (min-width: 1280px) {
+    #usersSection .user-filters { grid-template-columns: minmax(14rem, 1fr) repeat(4, auto); }
+}
+@media (max-width: 639px) {
+    [data-dialog] :is(input, textarea, select) { font-size: 1rem; }
+    #userTabs .tab-count { padding-inline: .25rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    :is(#usersHeader, #usersSection, [data-dialog]) *,
+    #usersHeader, #usersSection { animation: none; transition: none; }
+}
+
+@media (min-width: 360px) and (max-width: 639px) {
+    #usersSection .user-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .user-filters :is(#telegramFilter, #sortSelect) { grid-column: 1 / -1; }
+    .user-filters select { padding-inline: .5rem; }
+}

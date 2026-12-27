@@ -4,27 +4,6 @@
 
 {% block extra_head %}
 <style>
-    /* ⚠️ NÃO REDEFINIR AQUI AS CLASSES DAS ABAS.
-
-       O Tailwind deste projeto compila APENAS o app/static/css/input.css (ver
-       "npm run build:css"); os templates são lidos só para descobrir NOMES de
-       classes, nunca processados como CSS. Um @apply escrito num <style> daqui
-       chega ao browser como CSS inválido e é descartado em silêncio.
-
-       Existiam aqui redefinições com @apply de:
-           .user-tab, .user-tab.active, .user-tab .tab-count
-       que, por isso, nunca chegaram a ter efeito — quem manda no aspeto destas
-       abas é, e sempre foi, o input.css (o sublinhado amarelo que o container
-       .border-b + .-mb-px desta página espera). Para mudar o aspeto, edita o
-       input.css.
-
-       Saíram também .invite-tab-btn / .invite-tab-btn.active: além de nunca
-       terem sido compiladas, a classe não é usada em nenhum template nem em
-       nenhum JS — sobra de uma funcionalidade que não existe. */
-    /* Esconde a barra de scroll horizontal */
-    .no-scrollbar::-webkit-scrollbar { display: none; }
-    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-
     /* Scrollbar personalizada para as listas internas */
     .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
     .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
@@ -37,9 +16,9 @@
 
 {% block content %}
 <!-- Cabeçalho da página -->
-<header class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-8 gap-4 animate-fade-in-up">
+<header id="usersHeader" class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-8 gap-4 animate-fade-in-up">
     <div>
-        <h2 class="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
+        <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
             <svg class="w-9 h-9 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
             {{ _('Gerenciar Usuários') }}
         </h2>
@@ -64,7 +43,7 @@
 </header>
 
 <!-- Seção da Lista de Convites -->
-<div class="bg-white dark:bg-[#1e293b] p-4 sm:p-5 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 mb-4 sm:mb-6 animate-fade-in-up" style="animation-delay: 0.1s;">
+<div class="bg-white dark:bg-[#1e293b] px-4 py-2 sm:px-5 sm:py-3 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 mb-4 sm:mb-6 animate-fade-in-up">
     <h3>
         <button type="button" id="toggleInvites" aria-expanded="true" aria-controls="invitePanel" class="w-full flex items-center gap-2 text-lg sm:text-xl font-bold text-gray-900 dark:text-gray-100">
             <svg class="w-5 h-5 text-blue-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 6 9 7 9-7"/></svg>
@@ -79,10 +58,10 @@
                 <!-- As classes iniciais têm de ser exatamente as que `toggleTabStyles` (ui.js)
                      aplica e remove. Antes o estado ativo usava `shadow-sm`, que o JS nunca
                      retirava: ao mudar para o Histórico, a aba "Ativos" ficava com sombra. -->
-                <button id="tab-invites-active" role="tab" aria-selected="true" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 bg-white dark:bg-gray-600 shadow text-gray-900 dark:text-white">{{ _('Ativos') }}</button>
-                <button id="tab-invites-history" role="tab" aria-selected="false" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">{{ _('Histórico') }}</button>
+                <button id="tab-invites-active" role="tab" aria-controls="inviteList" aria-selected="true" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 bg-white dark:bg-gray-600 shadow text-gray-900 dark:text-white">{{ _('Ativos') }}</button>
+                <button id="tab-invites-history" role="tab" aria-controls="inviteList" tabindex="-1" aria-selected="false" class="px-3 py-1 text-sm font-medium rounded-md transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200">{{ _('Histórico') }}</button>
             </div>
-            <div id="inviteList" class="space-y-3 custom-scrollbar max-h-[300px] overflow-y-auto pr-2">
+            <div id="inviteList" role="tabpanel" aria-labelledby="tab-invites-active" class="space-y-3 custom-scrollbar max-h-[300px] overflow-y-auto pr-2">
                 <div class="flex items-center justify-center p-8">
                     <svg class="animate-spin h-6 w-6 text-blue-500 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
                     <span class="text-gray-500 dark:text-gray-400 font-medium">{{ _('Carregando convites...') }}</span>
@@ -92,7 +71,7 @@
             <!-- Paginação. Fica escondida quando há uma página só, que é o caso da
                  esmagadora maioria dos painéis — dois botões desligados não ajudam
                  ninguém e só ocupam a linha. -->
-            <div id="invitePagination" class="hidden items-center justify-between pt-3 mt-3 border-t border-gray-200 dark:border-gray-700/60">
+            <div id="invitePagination" class="hidden items-center flex-wrap gap-2 justify-between pt-3 mt-3 border-t border-gray-200 dark:border-gray-700/60">
                 <button id="invitePrev" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Anterior') }}</button>
                 <span id="invitePageLabel" class="text-xs text-gray-500 dark:text-gray-400"></span>
                 <button id="inviteNext" class="px-3 py-1 text-sm rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-default transition-colors">{{ _('Próxima') }}</button>
@@ -102,28 +81,28 @@
 </div>
 
 <!-- Lista de usuários -->
-<section id="usersSection" aria-label="{{ _('Usuários') }}" class="scroll-mt-24 bg-white dark:bg-[#1e293b] p-3 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 animate-fade-in-up" style="animation-delay: 0.2s;">
+<section id="usersSection" aria-label="{{ _('Usuários') }}" class="scroll-mt-24 bg-white dark:bg-[#1e293b] p-3 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/60 animate-fade-in-up">
     
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
+    <div class="user-filters grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 mb-3">
         {% set control = "w-full min-w-0 rounded-xl border border-gray-300 bg-gray-50 dark:border-gray-600 dark:bg-gray-900 dark:text-white text-gray-900 py-2.5 px-3 text-sm focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500" %}
-        <label class="relative sm:col-span-2 lg:col-span-3 xl:col-span-2">
+        <label class="relative col-span-full xl:col-span-1">
             <span class="sr-only">{{ _('Buscar usuário') }}</span>
             <svg class="absolute w-5 h-5 left-3 top-2.5 text-gray-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
             <input type="search" id="searchInput" autocomplete="off" placeholder="{{ _('Buscar por nome, e-mail ou ID') }}" class="{{ control }} pl-10">
         </label>
         <select id="expiryFilter" aria-label="{{ _('Filtrar por vencimento') }}" class="{{ control }}">
-            <option value="all">{{ _('Todos os vencimentos') }}</option>
+            <option value="all">{{ _('Vencimento') }}</option>
             <option value="today">{{ _('Vencem hoje') }}</option>
-            <option value="3">{{ _('Vencem em até 3 dias') }}</option>
-            <option value="15">{{ _('Vencem em até 15 dias') }}</option>
-            <option value="30">{{ _('Vencem em até 30 dias') }}</option>
-            <option value="week">{{ _('Vencem em até 7 dias') }}</option>
+            <option value="3">{{ _('Até 3 dias') }}</option>
+            <option value="week">{{ _('Até 7 dias') }}</option>
+            <option value="15">{{ _('Até 15 dias') }}</option>
+            <option value="30">{{ _('Até 30 dias') }}</option>
             <option value="expired">{{ _('Já venceram') }}</option>
             <option value="none">{{ _('Sem vencimento') }}</option>
         </select>
         <select id="screenFilter" aria-label="{{ _('Filtrar por limite de telas') }}" class="{{ control }}">
-            <option value="all">{{ _('Todas as telas') }}</option>
-            <option value="0">{{ _('Sem limite de telas') }}</option>
+            <option value="all">{{ _('Limite de telas') }}</option>
+            <option value="0">{{ _('Sem limite') }}</option>
             <option value="1">{{ _('1 tela') }}</option>
             {% for n in range(2, 7) %}<option value="{{ n }}">{{ _('%(num)d telas', num=n) }}</option>{% endfor %}
         </select>
@@ -176,15 +155,15 @@
         </nav>
     </div>
     
-    <div class="flex flex-wrap items-center gap-2 mt-3 text-xs text-gray-600 dark:text-gray-300" role="status" aria-live="polite">
+    <div class="flex flex-wrap items-center gap-2 mt-3 text-xs text-gray-600 dark:text-gray-300 sm:float-right sm:ml-5 sm:mt-5" role="status" aria-live="polite">
         <span id="lastSync"></span>
         <span id="syncIndicator">{{ _('Atualizando…') }}</span>
     </div>
-    <div id="userLoadError" role="alert" class="hidden mt-4 p-3 rounded-lg text-sm text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/50">
+    <div id="userLoadError" role="alert" class="hidden clear-both mt-4 p-3 rounded-lg text-sm text-red-800 dark:text-red-200 bg-red-50 dark:bg-red-950/50">
         <span></span>
         <button id="retryUsers" type="button" class="font-semibold underline">{{ _('Tentar novamente') }}</button>
     </div>
-    <div id="userResults" class="hidden flex flex-wrap gap-3 items-center justify-between my-4 text-sm text-gray-600 dark:text-gray-300">
+    <div id="userResults" class="hidden flex flex-wrap gap-x-3 gap-y-1 items-center justify-between mt-1 mb-3 text-sm text-gray-600 dark:text-gray-300">
         <span id="resultCount" role="status"></span>
         <button id="resetUsers" type="button" class="text-blue-700 dark:text-blue-300 font-semibold hover:underline">{{ _('Limpar filtros') }}</button>
         <label class="flex items-center gap-2 sm:ml-auto">{{ _('Por página') }}
@@ -193,15 +172,22 @@
             </select>
         </label>
     </div>
-     <div id="userGrid" role="tabpanel" tabindex="-1" aria-busy="true" class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
-        <!-- Indicador de carregamento inicial -->
-        <div class="col-span-full flex flex-col items-center justify-center py-16">
-            <div class="relative w-12 h-12 mb-4">
-                <div class="absolute inset-0 rounded-full border-t-2 border-blue-500 animate-spin"></div>
-                <div class="absolute inset-2 rounded-full border-r-2 border-yellow-500 animate-spin" style="animation-direction: reverse; animation-duration: 1.5s;"></div>
+     <div id="userGrid" role="tabpanel" tabindex="-1" aria-busy="true" class="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4">
+        {% for _card in range(3) %}
+        <div aria-hidden="true" class="rounded-2xl border border-gray-200 dark:border-gray-700 p-4 space-y-4 motion-safe:animate-pulse">
+            <div class="flex gap-3 items-center">
+                <div class="w-12 h-12 rounded-full bg-gray-200 dark:bg-gray-700"></div>
+                <div class="w-1/2 space-y-2">
+                    <div class="h-4 rounded bg-gray-200 dark:bg-gray-700"></div>
+                    <div class="h-3 w-2/3 rounded bg-gray-100 dark:bg-gray-700"></div>
+                </div>
             </div>
-            <p class="mt-2 font-medium text-gray-500 dark:text-gray-400">{{ _('Carregando o banco de dados de usuários...') }}</p>
+            <div class="h-10 rounded-xl bg-gray-100 dark:bg-gray-700/60"></div>
+            <div class="grid grid-cols-2 gap-2">
+                {% for _button in range(2) %}<div class="h-10 rounded-lg bg-gray-200 dark:bg-gray-700"></div>{% endfor %}
+            </div>
         </div>
+        {% endfor %}
      </div>
     <nav id="userPagination" aria-label="{{ _('Páginas de usuários') }}" class="hidden flex items-center flex-wrap justify-center gap-3 mt-5 text-sm text-gray-700 dark:text-gray-200">
         <button id="userPrev" class="rounded-lg bg-gray-100 dark:bg-gray-700 p-2 disabled:opacity-40">{{ _('Anterior') }}</button>
@@ -299,6 +285,7 @@
         data-i18n-last-sync="{{ _('Última sincronização em {time}') }}"
         data-i18n-empty-list="{{ _('Ainda não há usuários cadastrados.') }}"
         data-i18n-auto-update="{{ _('A lista de usuários foi atualizada automaticamente.') }}"
+        data-i18n-revoke-requests="{{ _('Remover acesso ao Seerr?') }}"
         data-i18n-stale-users="{{ _('Não foi possível atualizar. Os dados exibidos são da última consulta.') }}"
         data-i18n-no-expiration="{{ _('Sem vencimento') }}"
         data-i18n-due-today="{{ _('Vence hoje') }}"

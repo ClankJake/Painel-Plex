@@ -121,23 +121,20 @@ export function showToast(message, type = 'success') {
     }, 4000);
 }
 
-/**
- * Cria e exibe um modal genérico.
- * @param {string} id O ID do elemento do modal no DOM.
- * @param {string} title O título do modal.
- * @param {string} body O conteúdo HTML do corpo do modal.
- * @param {string} footer O conteúdo HTML do rodapé do modal (geralmente botões).
- * @returns {HTMLElement|undefined} O elemento do modal criado.
- */
 const dialogos = [];
 let origemDialogo;
 
 function ativarDialogo(modal) {
     const anterior = dialogos.at(-1);
-    if (anterior === modal) return;
+    if (anterior === modal) {
+        modal.focus({ preventScroll: true });
+        return;
+    }
     const foco = document.activeElement;
     if (!anterior) origemDialogo = foco;
     else anterior.inert = true;
+    const indice = dialogos.indexOf(modal);
+    if (indice >= 0) dialogos.splice(indice, 1);
     dialogos.push(modal);
     modal.inert = false;
     modal.setAttribute('role', 'dialog');
@@ -148,6 +145,8 @@ function ativarDialogo(modal) {
     modal.setAttribute('aria-labelledby', titulo.id);
     modal.focus({ preventScroll: true });
 
+    // Reabrir o resultado após uma repetição reutiliza o mesmo observador.
+    if (indice >= 0) return;
     // Também cobre os fechamentos feitos pelos módulos com classList.add.
     const observador = new MutationObserver(() => {
         if (!modal.classList.contains('hidden')) return;
@@ -158,7 +157,13 @@ function ativarDialogo(modal) {
         if (!topo) return;
         const atual = dialogos.at(-1);
         if (atual) atual.inert = false;
-        const destino = atual ? (atual.contains(foco) ? foco : atual) : origemDialogo;
+        let destino = atual ? (atual.contains(foco) ? foco : atual) : origemDialogo;
+        if (!atual && destino && !destino.isConnected) {
+            // A lista pode ter recebido um cartão atualizado enquanto o modal estava aberto.
+            const id = destino.closest('article')?.dataset.id;
+            destino = [...document.querySelectorAll('article[data-id] button')].find(botao =>
+                botao.closest('article').dataset.id === id && botao.dataset.action === origemDialogo.dataset.action);
+        }
         destino?.focus({ preventScroll: true });
         if (!atual) origemDialogo = null;
     });
@@ -177,6 +182,14 @@ function navegarDialogo(event, modal) {
     }
 }
 
+/**
+ * Cria e exibe um modal genérico.
+ * @param {string} id O ID do elemento do modal no DOM.
+ * @param {string} title O título do modal.
+ * @param {string} body O conteúdo HTML do corpo do modal.
+ * @param {string} footer O conteúdo HTML do rodapé do modal (geralmente botões).
+ * @returns {HTMLElement|undefined} O elemento do modal criado.
+ */
 export function createModal(id, title, body, footer) {
     const modal = document.getElementById(id);
     if (!modal) {

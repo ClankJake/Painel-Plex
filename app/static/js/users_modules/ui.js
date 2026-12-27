@@ -103,6 +103,7 @@ let carregandoConvites = false;
 export async function loadInvites() {
     const request = ++inviteRequest;
     carregandoConvites = true;
+    dom.inviteListDiv.setAttribute('aria-busy', 'true');
     try {
         const estado = state.activeInviteTab === 'active' ? 'ativos' : 'historico';
         const resposta = await api.listInvites(estado, state.invitePage);
@@ -130,7 +131,10 @@ export async function loadInvites() {
         dom.invitePagination.classList.add('hidden');
         if (!state.allInvitesCache.length && dom.inviteListDiv) dom.inviteListDiv.innerHTML = `<p class="text-red-500">${i18n.syncError}</p>`;
     } finally {
-        if (request === inviteRequest) carregandoConvites = false;
+        if (request === inviteRequest) {
+            carregandoConvites = false;
+            dom.inviteListDiv.setAttribute('aria-busy', 'false');
+        }
     }
 }
 
@@ -235,7 +239,15 @@ export function mudarPaginaDeConvites(passo) {
 }
 
 export function handleInviteTabChange(tab) {
+    if (tab === state.activeInviteTab && carregandoConvites) return;
     state.setActiveInviteTab(tab);
+    for (const botao of [dom.inviteTabActive, dom.inviteTabHistory]) {
+        const ativo = botao === (tab === 'active' ? dom.inviteTabActive : dom.inviteTabHistory);
+        botao.tabIndex = ativo ? 0 : -1;
+        botao.setAttribute('aria-selected', String(ativo));
+        toggleTabStyles(botao, ativo);
+        if (ativo) dom.inviteListDiv.setAttribute('aria-labelledby', botao.id);
+    }
     // A aba nova tem outra contagem: ficar na página 7 ao passar para uma aba
     // com duas dava uma lista vazia.
     state.setInvitePage(1);
@@ -447,7 +459,7 @@ export function changeUserPage(step) {
 }
 
 function expirationInfo({ trial, date, days, expired }) {
-    if (!date) return i18n.noExpiration;
+    if (!date) return `<span class="text-gray-600 dark:text-gray-300">${i18n.noExpiration}</span>`;
     let label = i18n.expires;
     if (expired) label = trial ? i18n.testFinished : i18n.expiredLabel;
     else if (trial) {
@@ -459,7 +471,8 @@ function expirationInfo({ trial, date, days, expired }) {
     else if (days <= 7) label = i18n.dueSoon.replace('{days}', days);
     const tone = expired ? 'text-rose-700 dark:text-rose-300' :
         trial ? 'text-purple-700 dark:text-purple-300' :
-        days <= 7 ? 'text-amber-700 dark:text-amber-300' : '';
+        days === 0 ? 'text-orange-800 dark:text-orange-300' :
+        days <= 7 ? 'text-amber-800 dark:text-amber-300' : '';
     return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatDateTime(date)}</time>`;
 }
 
@@ -467,7 +480,7 @@ function renderUserCard(entry) {
     const { user } = entry;
     const inactive = tabs.inactive(entry);
     const card = document.createElement('article');
-    card.className = 'min-w-0 border border-gray-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-sm hover:border-blue-300 dark:hover:border-blue-500/70 transition-colors p-3 sm:p-4';
+    card.className = 'flex flex-col min-w-0 border border-gray-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-sm hover:border-blue-300 dark:hover:border-blue-500/70 transition-colors p-3 sm:p-4';
     const name = user.username || user.name || String(user.id);
     const initial = Array.from(name.trim())[0] || '?';
     const status = inactive ? i18n.inactiveTitle : user.is_blocked ? i18n.blockedTitle :
@@ -502,21 +515,21 @@ function renderUserCard(entry) {
                 ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">` : ''}
             </div>
             <div class="flex-1 min-w-0">
-                <h3 class="font-bold text-gray-900 dark:text-white truncate" title="${escapeHTML(name)}">${escapeHTML(name)}</h3>
-                ${user.name && user.name !== name ? `<p class="text-sm text-gray-600 dark:text-gray-300 truncate" title="${escapeHTML(user.name)}">${escapeHTML(user.name)}</p>` : ''}
-                <p class="text-sm text-gray-500 dark:text-gray-400 break-all">${escapeHTML(user.email || user.id)}</p>
+                <h3 class="font-bold text-gray-900 dark:text-white" title="${escapeHTML(name)}">${escapeHTML(name)}</h3>
+                ${user.name && user.name !== name ? `<p class="text-sm text-gray-600 dark:text-gray-300" title="${escapeHTML(user.name)}">${escapeHTML(user.name)}</p>` : ''}
+                <p class="text-sm text-gray-600 dark:text-gray-300">${escapeHTML(user.email || `ID · ${user.id}`)}</p>
             </div>
-            <span class="text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
+            <span class="shrink-0 text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
         </div>
-        <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-2.5 border-y border-gray-100 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300">
-            <span data-expiration class="tabular-nums">${expirationInfo(entry)}</span>
+        <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-3 px-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-700 dark:text-gray-200">
+            <span data-expiration class="tabular-nums leading-5">${expirationInfo(entry)}</span>
             <span class="inline-flex items-center gap-1.5">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}
             </span>
             ${telegram ? `<span class="tg-estado" data-tipo="${escapeHTML(user.telegram_estado)}">Telegram · ${escapeHTML(telegram)}</span>` : ''}
         </div>
-        <div class="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+        <div class="user-actions mt-auto grid grid-cols-2 gap-2">
             ${inactive ? action('reactivate', i18n.reactivate, primary) : action('manage-profile', i18n.profile, primary)}
             ${inactive ? '' : action('renew-month', i18n.addOneMonth, 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40')}
             ${action('copy-payment-link', i18n.paymentLink)}

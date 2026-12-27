@@ -76,7 +76,7 @@ export function handleInviteAction(action, code, details = null) {
             onConfirm: async () => {
                 try {
                     const result = await api.deleteInvite(code);
-                    showToast(result.message, result.success ? 'success' : 'error');
+                    showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                     if (result.success) ui.loadInvites();
                 } catch (error) {
                     showToast(i18n.operationError, 'error');
@@ -103,7 +103,7 @@ async function handleQuickRenewal(user) {
                 };
 
                 const result = await api.renewSubscription(user.id, payload);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) ui.loadStatus(true);
             } catch (error) {
                 showToast(i18n.operationError, 'error');
@@ -192,7 +192,7 @@ export function handleUserAction(action, user) {
             onConfirm: async () => {
                 try {
                     const result = await config.apiCall();
-                    showToast(result.message, result.success ? 'success' : 'error');
+                    showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                     
                     // Atualiza a UI independentemente do resultado (sincroniza o estado)
                     ui.loadStatus(true); 

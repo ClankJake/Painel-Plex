@@ -115,6 +115,15 @@ document.addEventListener('DOMContentLoaded', () => {
         dom.invitePanel.classList.remove('hidden');
         dom.toggleInvites.addEventListener('click', () => toggleInvites(dom.invitePanel.inert));
 
+        dom.invitePanel.querySelector('[role="tablist"]').addEventListener('keydown', event => {
+            const abas = [dom.inviteTabActive, dom.inviteTabHistory];
+            const outra = abas.find(b => b !== event.target);
+            const alvo = { ArrowRight: outra, ArrowLeft: outra, Home: abas[0], End: abas[1] }[event.key];
+            if (!alvo) return;
+            event.preventDefault();
+            alvo.focus();
+            alvo.click();
+        });
         if (dom.inviteTabActive) {
             dom.inviteTabActive.addEventListener('click', () => ui.handleInviteTabChange('active'));
         }

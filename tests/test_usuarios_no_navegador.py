@@ -335,8 +335,60 @@ def test_reconexao_e_atualizacoes_consolidadas(pagina):
     assert p.locator('#userGrid article').count() == 12
     pendentes.pop().fulfill(json=dict(users=[dict(id=9, username='Nova', status='active')]))
     p.wait_for_selector('article[aria-label="Nova"]')
-    with p.expect_request('**/api/users/status**'):
+    p.route('**/api/users/status**', lambda r: r.fulfill(json=dict(users=[])))
+    with p.expect_response('**/api/users/status**'):
         p.evaluate('window.eventos.connect()')
-    pendentes.pop().fulfill(json=dict(users=[]))
+    assert len(convites) == 1
     p.wait_for_selector('#userGrid[aria-busy="false"]')
     assert not p.locator('#userGrid article').count()
+
+
+def test_larguras_temas_e_modal_baixo(pagina):
+    p = pagina
+    p.emulate_media(reduced_motion='reduce')
+    p.route('**/api/users/status**', lambda r: r.fulfill(json={
+        'users': [dict(id=str(i), username='Pessoa' + str(i), status='active',
+                       email=('m' * 96 + '@exemplo.test') if i == 2 else 'pessoa@exemplo.test',
+                       name='A' * 85 if i == 2 else None, telegram_estado='vinculado') for i in range(2, 6)],
+        'telegram_enabled': True, 'libraries': [dict(title='Séries' * 18)] * 6,
+    }))
+    p.click('#refreshButton')
+    p.wait_for_selector('#telegramFilter')
+    for escuro in [False, True]:
+        p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", escuro)
+        for largura in (320, 360, 390, 412, 768, 1024, 1366, 1920):
+            p.set_viewport_size(dict(width=largura, height=800))
+            assert p.evaluate("""() => {
+                const [a,b] = document.querySelectorAll('#userGrid article');
+                const topo = el => el.querySelector('.user-actions').getBoundingClientRect().top;
+                const controles = [...document.querySelectorAll('#userGrid article, #userTabs, .user-filters')];
+                return document.documentElement.scrollWidth <= innerWidth &&
+                    controles.every(el => el.scrollWidth <= el.clientWidth + 1) &&
+                    (a.offsetTop !== b.offsetTop || Math.abs(topo(a) - topo(b)) < 1);
+            }"""), (largura, escuro)
+    p.set_viewport_size(dict(width=320, height=380))
+    p.click('#bulkActionsButton')
+    p.click('#bulkUpdateLibs')
+    modal = p.get_by_role('dialog')
+    assert modal.get_attribute('aria-modal') == 'true'
+    assert modal.evaluate('el => el.scrollWidth <= innerWidth')
+    salvar = modal.locator('#saveLibraryBtn')
+    caixa = salvar.bounding_box()
+    assert caixa['y'] >= 0 and caixa['y'] + caixa['height'] <= 380
+    p.keyboard.press('Shift+Tab')
+    assert p.evaluate("document.activeElement.id === 'libMgmtCancel'")
+    p.keyboard.press('Escape')
+    p.wait_for_function("document.activeElement.id === 'bulkActionsButton'")
+
+
+def test_erro_no_modal_preserva_selecao_e_nao_exibe_resposta(pagina):
+    p = pagina
+    p.route('**/api/users/update-all-libraries', lambda r: r.fulfill(status=503, json=dict(message='segredo')))
+    p.click('#bulkActionsButton')
+    p.click('#bulkUpdateLibs')
+    p.click('#modalSelectAllLibs')
+    p.click('#saveLibraryBtn')
+    p.wait_for_selector('#toast.show')
+    assert 'segredo' not in p.locator('body').inner_text()
+    assert p.locator('#saveLibraryBtn').is_enabled()
+    assert p.locator('.library-checkbox:checked').count() == 2
