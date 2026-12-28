@@ -383,7 +383,8 @@ def test_diretorio_compartilhado_so_uma_leitura_pode_reconciliar(app, monkeypatc
 
     def carregar():
         with app.app_context():
-            return listagem.consultar_pagina(backend, {}, True)
+            with listagem.consultar_pagina(backend, {}, True) as leitura:
+                return leitura
 
     with app.app_context():
         cache.clear()
@@ -394,3 +395,80 @@ def test_diretorio_compartilhado_so_uma_leitura_pode_reconciliar(app, monkeypatc
         resultados = [f.result(timeout=8) for f in (primeira, segunda)]
     assert chamadas == [dict(force_refresh=True)]
     assert sorted(r[1] for r in resultados) == [False, True]
+
+
+def test_duas_abas_esperam_o_mesmo_perfil(app, configurada, db_session, servidor, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+    from app import extensions
+    from app.services.media_server import listagem
+    from app.blueprints.api import users
+
+    backend = servidor([dict(id=ANA, username='ana')])
+    backend.get_server_identifier = lambda: 'duas-abas'
+    backend.get_all_users = Mock(wraps=backend.get_all_users)
+    extensions.cache.clear()
+    sincronizar = users._sync_plex_and_local_profiles
+    trava = listagem.trava_por_chave
+    inicio, segunda = Event(), Event()
+    criacoes = Mock(wraps=extensions.data_manager.set_user_profile)
+    monkeypatch.setattr(extensions.data_manager, 'set_user_profile', criacoes)
+
+    def aguardar(*args, **kwargs):
+        if inicio.is_set():
+            segunda.set()
+        return trava(*args, **kwargs)
+
+    def reconciliar(*args, **kwargs):
+        if kwargs['reconciliar']:
+            inicio.set()
+            assert segunda.wait(5)
+            chave = 'diretorio:' + listagem.identidade_servidor(backend, users.load_or_create_config())
+            assert extensions.cache.get(chave) is None
+        return sincronizar(*args, **kwargs)
+
+    monkeypatch.setattr(users, '_sync_plex_and_local_profiles', reconciliar)
+    monkeypatch.setattr(listagem, 'trava_por_chave', aguardar)
+
+    def carregar():
+        with app.test_client() as aba:
+            _autenticar(aba)
+            return aba.get('/api/users/status').json['users']
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(carregar)
+        assert inicio.wait(5)
+        b = pool.submit(carregar)
+        primeiro, segundo = a.result(timeout=8), b.result(timeout=8)
+    assert primeiro == segundo and primeiro[0]['id'] == str(ANA)
+    assert criacoes.call_count == backend.get_all_users.call_count == 1
+    assert carregar() == primeiro and backend.get_all_users.call_count == 1
+
+
+def test_erro_ao_reconciliar_nao_publica_diretorio(configurada, db_session, servidor, client, monkeypatch):
+    from unittest.mock import Mock
+    from app.blueprints.api import users
+    from app.services.media_server.listagem import FalhaListagem
+    backend = servidor([dict(id=RITA, username='rita')])
+    backend.get_server_identifier = lambda: 'falha-local'
+    backend.get_all_users = Mock(wraps=backend.get_all_users)
+    _autenticar(client)
+    with monkeypatch.context() as m:
+        m.setattr(users, '_sync_plex_and_local_profiles', Mock(side_effect=FalhaListagem('comunicacao')))
+        assert client.get('/api/users/status').status_code == 503
+    assert client.get('/api/users/status').json['users'][0]['id'] == str(RITA)
+    assert backend.get_all_users.call_count == 2
+
+
+def test_timeout_esperando_outra_aba(configurada, db_session, servidor, client, monkeypatch):
+    from unittest.mock import Mock
+    from filelock import Timeout
+    from app.services.media_server import listagem
+    backend = servidor([])
+    backend.get_server_identifier = lambda: 'ocupado'
+    backend.get_all_users = Mock()
+    monkeypatch.setattr(listagem, 'trava_por_chave', Mock(side_effect=Timeout('teste')))
+    _autenticar(client)
+    assert client.get('/api/users/status').status_code == 504
+    backend.get_all_users.assert_not_called()

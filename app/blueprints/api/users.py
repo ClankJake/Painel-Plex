@@ -421,10 +421,10 @@ def get_status():
         ).filter(UserProfile.status == 'active')
     }
     config = load_or_create_config()
-    usuarios, nova, instante = consultar_pagina(extensions.media_server, config, force_refresh)
-    extensions.db.session.expire_all()
-    all_users_to_return = _sync_plex_and_local_profiles(
-        usuarios, config.get('ADMIN_USER'), versoes, reconciliar=nova)
+    with consultar_pagina(extensions.media_server, config, force_refresh) as (usuarios, nova, instante):
+        extensions.db.session.expire_all()
+        all_users_to_return = _sync_plex_and_local_profiles(
+            usuarios, config.get('ADMIN_USER'), versoes, reconciliar=nova)
 
     informar = getattr(extensions.media_server, 'informar_limites', None)
     if informar:

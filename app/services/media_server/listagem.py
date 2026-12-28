@@ -1,5 +1,6 @@
 """Somente uma leitura integral pode servir de base para retirar acessos."""
 import json
+from contextlib import contextmanager
 from hashlib import sha256
 from time import time
 
@@ -69,6 +70,7 @@ def consultar(servidor, **opcoes):
         raise classificar(erro) from None
 
 
+@contextmanager
 def consultar_pagina(servidor, config, forcar=False):
     """Só quem realizou a leitura pode reconciliar. Os demais apenas exibem.
 
@@ -77,19 +79,26 @@ def consultar_pagina(servidor, config, forcar=False):
     """
     inicio = time()
     if not getattr(servidor, 'get_server_identifier', lambda: None)():
-        return consultar(servidor, force_refresh=True), True, inicio
+        yield consultar(servidor, force_refresh=True), True, inicio
+        return
     chave = 'diretorio:' + identidade_servidor(servidor, config)
     try:
         with trava_por_chave('diretorio', chave, timeout=20):
             anterior = cache.get(chave)
-            if anterior and (not forcar or anterior[0] >= inicio):
-                return validar_lista(anterior[1]), False, anterior[0]
-            usuarios = consultar(servidor, force_refresh=True)
-            if chave != 'diretorio:' + identidade_servidor(servidor, config):
-                raise FalhaListagem('parcial')
-            fim = time()
-            cache.set(chave, (fim, usuarios), timeout=20)
-            return usuarios, True, fim
+            if not anterior or (forcar and anterior[0] < inicio):
+                usuarios = consultar(servidor, force_refresh=True)
+                if chave != 'diretorio:' + identidade_servidor(servidor, config):
+                    raise FalhaListagem('parcial')
+                if anterior:
+                    cache.delete(chave)
+                fim = time()
+                # O produtor mantém apenas a trava deste diretório enquanto
+                # reconcilia. Uma exceção no bloco impede a publicação.
+                yield usuarios, True, fim
+                cache.set(chave, (fim, usuarios), timeout=20)
+                return
+        # A apresentação dos leitores não precisa segurar a trava.
+        yield validar_lista(anterior[1]), False, anterior[0]
     except TravaOcupada:
         raise FalhaListagem('timeout') from None
 
