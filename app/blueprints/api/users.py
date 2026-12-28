@@ -557,6 +557,18 @@ def user_profile_route(media_user_id):
 
 def _editar_perfil(media_user_id, username, payload, data, local_datetime_str):
     perfil_antes = extensions.data_manager.get_user_profile(media_user_id) or {}
+    profile_to_update = dict(perfil_antes)
+    if 'expiration_datetime_local' in payload:
+        _preparar_vencimento_manual(profile_to_update, local_datetime_str)
+        if profile_to_update.get('expiration_date') != perfil_antes.get('expiration_date'):
+            versao = _versao_edicao(media_user_id, perfil_antes, finalidade='vencimento')
+            if not _versao_confere(payload.get('version'), versao):
+                return _conflito_assinatura()
+            try:
+                _exigir_confirmacao(perfil_antes, payload)
+            except ConfirmacaoNecessaria:
+                return _confirmar_substituicao()
+
     if 'telegram_user' in data and data['telegram_user'] != perfil_antes.get('telegram_user'):
         try:
             telegram_vinculo.validar_formulario(media_user_id, payload)
@@ -567,22 +579,29 @@ def _editar_perfil(media_user_id, username, payload, data, local_datetime_str):
         except ValueError:
             extensions.db.session.rollback()
             return jsonify(success=False, message=_("Informe um ID numérico de chat privado do Telegram.")), 400
-    profile_to_update = dict(perfil_antes)
     for campo, valor in data.items():
         if (valor or '') != (perfil_antes.get(campo) or ''):
             profile_to_update[campo] = valor
-
-    if 'expiration_datetime_local' in payload:
-        _update_manual_expiration_job(media_user_id, username, profile_to_update, local_datetime_str)
 
     alteracoes = {k: v for k, v in profile_to_update.items() if v != perfil_antes.get(k)}
     if not alteracoes:
         return jsonify(success=True, message=_("Nenhuma alteração no perfil."))
     if not perfil_antes:
         alteracoes['username'] = username
-    extensions.data_manager.set_user_profile(media_user_id, alteracoes)
     if 'expiration_date' in alteracoes:
+        data_nova = alteracoes['expiration_date']
+        instante = datetime.fromisoformat(data_nova) if data_nova else None
+        try:
+            with agendar_vencimento(extensions.scheduler, media_user_id, perfil_antes, alteracoes, instante):
+                extensions.data_manager.set_user_profile(media_user_id, alteracoes)
+        except Exception:
+            logger.error("Não foi possível confirmar a edição do vencimento.")
+            return jsonify(success=False, reason='unknown',
+                           message=_("Confira o vencimento antes de editar novamente.")), 500
+        profile_to_update.update(alteracoes)
         _enforce_user_status_by_date(media_user_id, username, profile_to_update)
+    else:
+        extensions.data_manager.set_user_profile(media_user_id, alteracoes)
 
     logger.info(f"Admin '{current_user.username}' atualizou o perfil de '{username}'.")
     audit.registar('utilizador.editar_perfil', alvo_tipo='utilizador', alvo_id=media_user_id,
@@ -1493,10 +1512,8 @@ def _momento_do_vencimento(local_datetime_str, config):
     return escolhido
 
 
-def _update_manual_expiration_job(media_user_id, username, profile_to_update, local_datetime_str):
-    from ...extensions import scheduler
-    from ...scheduler import end_subscription_job
-
+def _preparar_vencimento_manual(profile_to_update, local_datetime_str):
+    """Só calcula os campos. A troca das tarefas depende da versão e do commit."""
     if local_datetime_str:
         escolhido = _momento_do_vencimento(local_datetime_str, load_or_create_config())
         instante_utc = escolhido.astimezone(timezone.utc)
@@ -1507,34 +1524,7 @@ def _update_manual_expiration_job(media_user_id, username, profile_to_update, lo
                     return
             except (ValueError, TypeError):
                 pass  # Uma data antiga inválida pode ser corrigida pelo administrador.
-        if profile_to_update.get('trial_end_date'):
-            profile_to_update['trial_end_date'] = None
-        if profile_to_update.get('trial_job_id'):
-            try: scheduler.remove_job(profile_to_update['trial_job_id'])
-            except JobLookupError: pass
-            profile_to_update['trial_job_id'] = None
-
-    if not local_datetime_str:
-        profile_to_update['expiration_date'] = None
-        if old_job_id := profile_to_update.get('expiration_job_id'):
-            try: scheduler.remove_job(old_job_id)
-            except JobLookupError: pass
-        profile_to_update['expiration_job_id'] = None
-    else:
-
-        if old_job_id := profile_to_update.get('expiration_job_id'):
-            try: scheduler.remove_job(old_job_id)
-            except JobLookupError: pass
-
-        new_job_id = f"sub_end_{media_user_id}_{secrets.token_hex(4)}"
-        # O agendador recebe uma data INGÉNUA no fuso dele, como o
-        # `extend_trial_route` já fazia: a conversão acontece aqui, uma vez,
-        # a partir de um instante que já não é ambíguo.
-        run_date = instante_utc.astimezone(scheduler.timezone).replace(tzinfo=None)
-        scheduler.add_job(id=new_job_id, func=end_subscription_job, args=[media_user_id], trigger='date', run_date=run_date, misfire_grace_time=3600)
-
         profile_to_update['expiration_date'] = instante_utc.isoformat()
-        profile_to_update['expiration_job_id'] = new_job_id
 
         # 🐛 CORREÇÃO: ao definir a data de vencimento MANUALMENTE, é preciso mover
         # também a âncora do dia de faturação. Caso contrário, a âncora antiga
@@ -1549,6 +1539,8 @@ def _update_manual_expiration_job(media_user_id, username, profile_to_update, lo
         # ancorar a faturação no 6 mudava o dia da cobrança de toda a gente que
         # escolhesse uma hora depois das 21:00.
         profile_to_update['billing_day'] = escolhido.day
+    else:
+        profile_to_update['expiration_date'] = None
 
 def _enforce_user_status_by_date(media_user_id, username, profile_to_update):
     is_blocked = extensions.data_manager.get_blocked_user(media_user_id) is not None
