@@ -556,7 +556,11 @@ def _autorizar_e_iniciar_sessao(account, config, plex_token=None):
         )
     
     # --- LÓGICA DE LOGIN PARA UTILIZADORES NORMAIS ---
-    utilizadores_do_servidor = media_server.get_all_users()
+    from ..services.media_server.listagem import FalhaListagem
+    try:
+        utilizadores_do_servidor = media_server.get_all_users()
+    except FalhaListagem:
+        return jsonify(success=False, message="auth_denied", error=_("Servidor indisponível. Tente novamente.")), 503
     user_profile = data_manager.get_user_profile(normalize_user_id(account.id))
     
     # Sincronização Local

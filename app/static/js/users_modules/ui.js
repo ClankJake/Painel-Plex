@@ -89,6 +89,8 @@ const toggleTabStyles = (element, isActive) => {
 // ==========================================
 
 let inviteRequest = 0;
+let verificando = false;
+let carregandoConvites = false;
 
 /**
  * Carrega a página de convites da aba aberta.
@@ -100,6 +102,8 @@ let inviteRequest = 0;
  */
 export async function loadInvites() {
     const request = ++inviteRequest;
+    carregandoConvites = true;
+    dom.inviteListDiv.setAttribute('aria-busy', 'true');
     try {
         const estado = state.activeInviteTab === 'active' ? 'ativos' : 'historico';
         const resposta = await api.listInvites(estado, state.invitePage);
@@ -125,7 +129,12 @@ export async function loadInvites() {
         if (request !== inviteRequest) return;
         dom.inviteCount.textContent = i18n.error;
         dom.invitePagination.classList.add('hidden');
-        if (dom.inviteListDiv) dom.inviteListDiv.innerHTML = `<p class="text-red-500">${i18n.error}: ${escapeHTML(e.message)}</p>`;
+        if (!state.allInvitesCache.length && dom.inviteListDiv) dom.inviteListDiv.innerHTML = `<p class="text-red-500">${i18n.syncError}</p>`;
+    } finally {
+        if (request === inviteRequest) {
+            carregandoConvites = false;
+            dom.inviteListDiv.setAttribute('aria-busy', 'false');
+        }
     }
 }
 
@@ -137,22 +146,27 @@ export async function loadInvites() {
  * de quem estava a percorrê-la.
  */
 export async function verificarConvites() {
+    if (verificando || carregandoConvites || document.hidden) return;
+    const versao = inviteRequest;
+    verificando = true;
     try {
         const { ativos } = await api.inviteSummary();
+        if (versao !== inviteRequest || !Number.isInteger(ativos)) return;
 
         if (state.activeInviteCount > 0 && ativos < state.activeInviteCount) {
             showToast(i18n.inviteUsedUpdating || 'Um convite foi utilizado! Atualizando...', 'info');
-            return loadStatus(true);
+            loadStatus(true);
         }
 
         if (ativos !== state.activeInviteCount) {
-            state.setActiveInviteCount(ativos);
             await loadInvites();
         }
     } catch (e) {
         // Um polling que falha é silencioso de propósito: a página continua a
         // mostrar o que já tinha, e um toast de dez em dez segundos sobre uma
         // rede intermitente seria pior do que não dizer nada.
+    } finally {
+        verificando = false;
     }
 }
 
@@ -225,7 +239,15 @@ export function mudarPaginaDeConvites(passo) {
 }
 
 export function handleInviteTabChange(tab) {
+    if (tab === state.activeInviteTab && carregandoConvites) return;
     state.setActiveInviteTab(tab);
+    for (const botao of [dom.inviteTabActive, dom.inviteTabHistory]) {
+        const ativo = botao === (tab === 'active' ? dom.inviteTabActive : dom.inviteTabHistory);
+        botao.tabIndex = ativo ? 0 : -1;
+        botao.setAttribute('aria-selected', String(ativo));
+        toggleTabStyles(botao, ativo);
+        if (ativo) dom.inviteListDiv.setAttribute('aria-labelledby', botao.id);
+    }
     // A aba nova tem outra contagem: ficar na página 7 ao passar para uma aba
     // com duas dava uma lista vazia.
     state.setInvitePage(1);
@@ -306,7 +328,7 @@ function renderInviteCard(details) {
 
 let currentPage = 1;
 let usersLoaded = false;
-let statusRequest = 0;
+
 
 const compareNames = new Intl.Collator(pageLocale, { sensitivity: 'base', numeric: true });
 const tabs = {
@@ -333,7 +355,8 @@ function matchesExpiry(entry, expiry) {
     if (expiry === 'none') return !entry.date;
     if (expiry === 'expired') return entry.expired;
     if (expiry === 'today') return !entry.expired && entry.days === 0;
-    if (expiry === 'week') return entry.date && !entry.expired && entry.days <= 7;
+    const dias = expiry === 'week' ? 7 : Number(expiry);
+    if (dias > 0) return entry.date && !entry.expired && entry.days <= dias;
     return true;
 }
 
@@ -349,10 +372,13 @@ function sortEntries(a, b) {
 
 export function renderUserGrid(page = 1) {
     if (!usersLoaded) return;
-    const { searchTerm, filter, expiry } = state.viewState;
+    const { searchTerm, filter, expiry, screens, telegram } = state.viewState;
     const term = normalizeForSearch(searchTerm.trim());
     const now = new Date();
     const matches = state.allUsersCache
+        .filter(user => screens === 'all' || String(user.screen_limit ?? 0) === screens)
+        .filter(user => !state.telegramEnabled || telegram === 'all' ||
+            (user.telegram_estado === 'vinculado') === (telegram === 'linked'))
         .filter(user => !term || [user.username, user.name, user.email, user.id]
             .some(value => normalizeForSearch(value).includes(term)))
         .map(user => userEntry(user, now))
@@ -370,7 +396,7 @@ export function renderUserGrid(page = 1) {
     const start = (currentPage - 1) * size;
     const visible = entries.slice(start, start + size);
     dom.userResults.classList.remove('hidden');
-    dom.resetUsers.classList.toggle('hidden', !term && filter === 'all' && expiry === 'all');
+    dom.resetUsers.classList.toggle('hidden', !term && filter === 'all' && expiry === 'all' && screens === 'all' && telegram === 'all');
     dom.resultCount.textContent = total > 1
         ? i18n.resultCount.replace('{start}', start + 1).replace('{end}', start + visible.length).replace('{total}', total)
         : total ? i18n.oneResult : i18n.zeroResults;
@@ -379,10 +405,51 @@ export function renderUserGrid(page = 1) {
     dom.userPrev.disabled = currentPage === 1;
     dom.userNext.disabled = currentPage >= pages;
     if (!total) {
-        dom.userGrid.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center col-span-full py-10">${i18n.noUsersFound}</p>`;
+        dom.userGrid.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center col-span-full py-10">${state.allUsersCache.length ? i18n.noUsersFound : i18n.emptyList}</p>`;
         return;
     }
-    dom.userGrid.replaceChildren(...visible.map(renderUserCard));
+    atualizarCartoes(visible);
+}
+
+export function atualizarHorarios() {
+    renderUserGrid(currentPage);
+}
+
+// Só os cartões da página atual mantêm referências. O relógio muda o texto
+// temporal sem reconstruir botões, imagens ou o painel de ações rápidas.
+const assinaturas = new WeakMap();
+
+function atualizarCartoes(entradas) {
+    const grid = dom.userGrid;
+    const antigos = new Map([...grid.querySelectorAll('article')].map(el => [el.dataset.id, el]));
+    if (!antigos.size) grid.replaceChildren();
+    const foco = document.activeElement;
+    const ativo = grid.contains(foco) ? foco.closest('article') : null;
+    const novos = entradas.map(entrada => {
+        const id = String(entrada.user.id).trim();
+        const anterior = antigos.get(id);
+        const assinatura = JSON.stringify(entrada.user);
+        if (anterior && assinaturas.get(anterior) === assinatura) {
+            const tempo = anterior.querySelector('[data-expiration]');
+            const html = expirationInfo(entrada);
+            if (tempo.innerHTML !== html) tempo.innerHTML = html;
+            return anterior;
+        }
+        const cartao = renderUserCard(entrada);
+        cartao.dataset.id = id;
+        assinaturas.set(cartao, assinatura);
+        if (anterior?.querySelector('[aria-expanded="true"]')) cartao.querySelector('[aria-expanded]').click();
+        return cartao;
+    });
+    for (const el of antigos.values()) if (!novos.includes(el)) el.remove();
+    novos.forEach((el, i) => {
+        if (el !== grid.children[i]) grid.insertBefore(el, grid.children[i] || null);
+    });
+    if (ativo && document.activeElement !== foco) {
+        const el = novos.find(n => n.dataset.id === ativo.dataset.id);
+        const botao = el && [...el.querySelectorAll('button')].find(b => b.dataset.action === foco.dataset.action);
+        (botao || grid).focus({ preventScroll: true });
+    }
 }
 
 export function changeUserPage(step) {
@@ -392,7 +459,7 @@ export function changeUserPage(step) {
 }
 
 function expirationInfo({ trial, date, days, expired }) {
-    if (!date) return i18n.noExpiration;
+    if (!date) return `<span class="text-gray-600 dark:text-gray-300">${i18n.noExpiration}</span>`;
     let label = i18n.expires;
     if (expired) label = trial ? i18n.testFinished : i18n.expiredLabel;
     else if (trial) {
@@ -403,32 +470,50 @@ function expirationInfo({ trial, date, days, expired }) {
     else if (days === 1) label = i18n.dueTomorrow;
     else if (days <= 7) label = i18n.dueSoon.replace('{days}', days);
     const tone = expired ? 'text-rose-700 dark:text-rose-300' :
-        days <= 7 ? 'text-amber-700 dark:text-amber-300' : '';
+        trial ? 'text-purple-700 dark:text-purple-300' :
+        days === 0 ? 'text-orange-800 dark:text-orange-300' :
+        days <= 7 ? 'text-amber-800 dark:text-amber-300' : '';
     return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatDateTime(date)}</time>`;
+}
+
+export function quantidadeTelas(n) {
+    return n === 1 ? `1 ${i18n.screenSingular.toLowerCase()}` : `${n} ${i18n.screenPlural.toLowerCase()}`;
+}
+
+function limiteDoCartao(user) {
+    const telas = Number(user.screen_limit);
+    const definido = telas > 0 ? quantidadeTelas(telas) : i18n.unlimited;
+    const estado = user.limit_state;
+    if (!estado || estado === 'individual' || estado === 'unlimited') return definido;
+    if (estado === 'inherited') {
+        return i18n.inheritedLimit.replace('{limit}', quantidadeTelas(user.effective_limit));
+    }
+    if (estado === 'panel') return `${definido} · ${i18n.limitPanel}`;
+    const configurado = i18n.limitConfigured.replace('{limit}', telas ? definido : i18n.noPersonalLimit);
+    return `<span>${configurado}<strong class="block text-amber-800 dark:text-amber-300">
+        ${estado === 'pending' ? i18n.limitPending : i18n.limitUnknown}</strong></span>`;
 }
 
 function renderUserCard(entry) {
     const { user } = entry;
     const inactive = tabs.inactive(entry);
     const card = document.createElement('article');
-    card.className = 'min-w-0 border border-gray-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-sm hover:border-blue-300 dark:hover:border-blue-500/70 transition-colors p-3 sm:p-4';
+    card.className = 'flex flex-col min-w-0 border border-gray-200 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800 shadow-sm hover:border-blue-300 dark:hover:border-blue-500/70 transition-colors p-3 sm:p-4';
     const name = user.username || user.name || String(user.id);
     const initial = Array.from(name.trim())[0] || '?';
     const status = inactive ? i18n.inactiveTitle : user.is_blocked ? i18n.blockedTitle :
-        tabs.trial(entry) ? i18n.trial : i18n.activeTitle;
+        i18n.activeTitle;
     const color = inactive ? 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200' :
         user.is_blocked ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' :
-        tabs.trial(entry) ? 'bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300' :
         'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
     const telegram = { vinculado: i18n.tgVinculado, notificacoes: i18n.tgNotificacoes,
         pendente: i18n.tgPendente, disponivel: i18n.tgDisponivel }[user.telegram_estado];
-    const screens = Number(user.screen_limit);
-    const limit = screens > 0 ? `${screens} ${screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : i18n.unlimited;
+    const limit = limiteDoCartao(user);
 
     const action = (id, label, style = 'bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100') =>
         `<button type="button" data-action="${id}" class="rounded-lg px-1 sm:px-2.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${style}">${escapeHTML(label)}</button>`;
     const danger = 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/25 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300';
-    const primary = 'bg-blue-600 hover:bg-blue-700 text-white';
+    const primary = 'users-primary';
     const extra = [action('payment-history', i18n.paymentHistory)];
     if (inactive) {
         extra.push(action('delete-permanently', i18n.deletePermanently, danger));
@@ -442,26 +527,26 @@ function renderUserCard(entry) {
     card.setAttribute('aria-label', name);
     card.innerHTML = `
         <div class="flex items-start gap-2 sm:gap-3 lg:min-h-16">
-            <div aria-hidden="true" class="relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 grid place-items-center overflow-hidden rounded-full font-bold text-lg bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">
+            <div aria-hidden="true" class="users-avatar">
                 ${escapeHTML(initial.toUpperCase())}
                 ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">` : ''}
             </div>
             <div class="flex-1 min-w-0">
-                <h3 class="font-bold text-gray-900 dark:text-white truncate" title="${escapeHTML(name)}">${escapeHTML(name)}</h3>
-                ${user.name && user.name !== name ? `<p class="text-sm text-gray-600 dark:text-gray-300 truncate" title="${escapeHTML(user.name)}">${escapeHTML(user.name)}</p>` : ''}
-                <p class="text-sm text-gray-500 dark:text-gray-400 break-all">${escapeHTML(user.email || user.id)}</p>
+                <h3 class="font-bold text-gray-900 dark:text-white" title="${escapeHTML(name)}">${escapeHTML(name)}</h3>
+                ${user.name && user.name !== name ? `<p class="text-sm text-gray-600 dark:text-gray-300" title="${escapeHTML(user.name)}">${escapeHTML(user.name)}</p>` : ''}
+                <p class="text-sm text-gray-600 dark:text-gray-300">${escapeHTML(user.email || `ID · ${user.id}`)}</p>
             </div>
-            <span class="text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
+            <span class="shrink-0 text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
         </div>
-        <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-2.5 border-y border-gray-100 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300">
-            <span class="tabular-nums">${expirationInfo(entry)}</span>
-            <span class="inline-flex items-center gap-1.5">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+        <div class="users-subscription">
+            <span data-expiration class="tabular-nums leading-5">${expirationInfo(entry)}</span>
+            <span data-limit class="inline-flex items-center gap-1.5">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}
             </span>
             ${telegram ? `<span class="tg-estado" data-tipo="${escapeHTML(user.telegram_estado)}">Telegram · ${escapeHTML(telegram)}</span>` : ''}
         </div>
-        <div class="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
+        <div class="user-actions mt-auto grid grid-cols-2 gap-2">
             ${inactive ? action('reactivate', i18n.reactivate, primary) : action('manage-profile', i18n.profile, primary)}
             ${inactive ? '' : action('renew-month', i18n.addOneMonth, 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/40')}
             ${action('copy-payment-link', i18n.paymentLink)}
@@ -502,33 +587,59 @@ function renderUserCard(entry) {
     return card;
 }
 
-export async function loadStatus(force = false) {
-    const request = ++statusRequest;
-    dom.refreshButton.disabled = true;
+// No máximo uma consulta em voo e uma nova leitura se houve alterações
+// durante a primeira. A resposta ultrapassada nunca substitui os cartões.
+let carregando = null;
+let repetir = false;
+
+export function loadStatus(force = false) {
+    if (carregando) {
+        repetir ||= force;
+        return carregando;
+    }
+    carregando = atualizarLista(force).finally(() => { carregando = null; });
+    return carregando;
+}
+
+async function atualizarLista(force) {
+    dom.refreshButton.disabled = dom.retryUsers.disabled = true;
     dom.refreshButton.querySelector('svg').classList.add('animate-spin');
     dom.userGrid.setAttribute('aria-busy', 'true');
-    dom.userLoadError.classList.add('hidden');
-    loadInvites();
+    dom.syncIndicator.classList.remove('hidden');
     try {
-        const data = await api.fetchStatus(force);
-        if (request !== statusRequest) return;
-        if (!Array.isArray(data?.users)) throw new Error(i18n.loadingUsersFailed);
+        let data;
+        do {
+            repetir = false;
+            try {
+                data = await api.fetchStatus(force);
+            } catch (erro) {
+                if (!repetir) throw erro;
+            }
+            force = true;
+        } while (repetir);
+        if (!Array.isArray(data?.users) || data.users.some(u => !u?.username || u.id == null)) throw new Error();
         state.setAllUsersCache(data.users);
-        state.setAllLibraries(data.libraries || []);
-        state.setTelegramEnabled(data.telegram_enabled);
+        state.setAllLibraries(Array.isArray(data.libraries) ? data.libraries : []);
+        state.setTelegramEnabled(data.telegram_enabled === true);
         state.setDiscordEnabled(data.discord_enabled);
+        dom.telegramFilter.classList.toggle('hidden', !state.telegramEnabled);
+        if (!state.telegramEnabled && state.viewState.telegram !== 'all') {
+            dom.telegramFilter.value = 'all';
+            state.setViewState({ telegram: 'all' });
+        }
         usersLoaded = true;
         renderUserGrid(currentPage);
+        dom.lastSync.textContent = i18n.lastSync.replace('{time}', formatDateTime(
+            data.directory_synced_at ? new Date(data.directory_synced_at * 1000) : new Date()));
+        dom.userLoadError.classList.add('hidden');
     } catch {
-        if (request !== statusRequest) return;
         if (!usersLoaded) dom.userGrid.replaceChildren();
         dom.userLoadError.querySelector('span').textContent = usersLoaded ? i18n.staleUsers : i18n.loadingUsersFailed;
         dom.userLoadError.classList.remove('hidden');
     } finally {
-        if (request === statusRequest) {
-            dom.refreshButton.disabled = false;
-            dom.refreshButton.querySelector('svg').classList.remove('animate-spin');
-            dom.userGrid.setAttribute('aria-busy', 'false');
-        }
+        dom.refreshButton.disabled = dom.retryUsers.disabled = false;
+        dom.refreshButton.querySelector('svg').classList.remove('animate-spin');
+        dom.userGrid.setAttribute('aria-busy', 'false');
+        dom.syncIndicator.classList.add('hidden');
     }
 }

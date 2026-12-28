@@ -23,10 +23,17 @@ um padrão; por isso, nesse caso, avisa-se em vez de fingir que ficou aplicado.
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List
 
 from flask_babel import gettext as _
 
+from filelock import Timeout
+
+from ....extensions import db
+from ....locks import trava_por_chave
+from ..listagem import FalhaListagem, classificar
+from ..administracao import em_lote, tempo_http
 from ....utils.identity import normalize_user_id
 from ....utils.log_formatting import describe
 from .api_client import JellyfinApiError
@@ -38,6 +45,27 @@ logger = logging.getLogger(__name__)
 # Como se reconhece o plugin em `GET /Plugins`.
 ID_DO_PLUGIN = 'd98fbe02-daf3-4c09-a832-4b4e1d07326c'
 NOME_DO_PLUGIN = 'streamlimiter'
+
+
+def _validar_limites(resposta):
+    """Uma entrada ilegível invalida a comparação do conjunto inteiro."""
+    if not isinstance(resposta, dict):
+        raise FalhaListagem('invalida')
+    if 'limits' not in resposta:
+        raise FalhaListagem('parcial')
+    if not isinstance(resposta['limits'], dict):
+        raise FalhaListagem('invalida')
+    mapa = {}
+    for uid, valor in resposta['limits'].items():
+        if not isinstance(uid, str) or not re.fullmatch(
+                r'[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid, re.I):
+            raise FalhaListagem('invalida')
+        chave = chave_de(uid)
+        if chave in mapa or type(valor) is not int or valor < 0:
+            raise FalhaListagem('invalida')
+        mapa[chave] = valor
+    padrao = resposta.get('defaultMaxStreams')
+    return mapa, padrao if type(padrao) is int and padrao >= 0 else None
 
 
 class JellyfinStreamLimit:
@@ -70,13 +98,14 @@ class JellyfinStreamLimit:
             return False
 
         telas = max(0, int(telas or 0))
-        if telas == 0:
+        if telas == 0 and not em_lote():
             self._avisar_se_ha_padrao(identificador)
 
         try:
             self.conn.api.post(
                 '/StreamLimit/SetUserStreamLimit',
                 params={'userId': identificador, 'streamsAllowed': telas},
+                timeout=tempo_http(), sem_repetir=True,
             )
         except JellyfinApiError as e:
             # 404 é o utilizador não existir no servidor — acontece com um
@@ -94,7 +123,7 @@ class JellyfinStreamLimit:
         )
         return True
 
-    def sincronizar(self, perfis: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def sincronizar(self, perfis: List[Dict[str, Any]], dados=None) -> Dict[str, Any]:
         """Repõe no plugin os limites que divergirem do painel.
 
         Corre no `cleanup_job`. Serve para dois casos: o plugin foi instalado
@@ -102,12 +131,14 @@ class JellyfinStreamLimit:
         voltaria a escrever sozinho), e alguém mexeu neles na página do plugin.
         O painel é a fonte da verdade — o que estiver diferente é reposto.
         """
-        if not self.esta_disponivel():
+        instalado = self.esta_disponivel(incerto=None)
+        if instalado is False:
             return {"success": True, "corrigidos": 0}
 
-        atuais = self._limites_atuais()
+        atuais, _padrao, motivo = self._resposta_geral() if instalado else (None, None, 'comunicacao')
         if atuais is None:
-            return {"success": False, "message": _("O plugin não devolveu os limites."), "corrigidos": 0}
+            return {"success": False, "reason": motivo,
+                    "message": _("O plugin não devolveu os limites."), "corrigidos": 0}
 
         corrigidos = 0
         for perfil in perfis or []:
@@ -118,8 +149,17 @@ class JellyfinStreamLimit:
             desejado = max(0, int(perfil.get('screen_limit') or 0))
             if atuais.get(chave_de(identificador), 0) == desejado:
                 continue
-            if self.definir_limite(identificador, desejado):
-                corrigidos += 1
+            try:
+                with trava_por_chave('acesso', identificador, timeout=0):
+                    if dados is not None:
+                        db.session.expire_all()
+                        atual = dados.get_user_profile(identificador)
+                        if not atual or int(atual.get('screen_limit') or 0) != desejado:
+                            continue
+                    if self.definir_limite(identificador, desejado):
+                        corrigidos += 1
+            except Timeout:
+                continue
 
         return {"success": True, "corrigidos": corrigidos}
 
@@ -127,30 +167,40 @@ class JellyfinStreamLimit:
     # LEITURA
     # =========================================================================
 
-    def _resposta_geral(self) -> Optional[Dict[str, Any]]:
+    def _resposta_geral(self):
         try:
-            return self.conn.api.get('/StreamLimit/GetAllStreamLimits') or {}
-        except Exception as e:
-            logger.debug(f"O StreamLimiter não devolveu os limites: {describe(e)}")
-            return None
+            resposta = self.conn.api.get('/StreamLimit/GetAllStreamLimits', timeout=tempo_http(6),
+                                         sem_repetir=True)
+            limites, padrao = _validar_limites(resposta)
+            return limites, padrao, None
+        except Exception as erro:
+            motivo = classificar(erro).motivo
+            logger.warning("Não foi possível verificar os limites do StreamLimiter (%s).", motivo)
+            return None, None, motivo
 
-    def _limites_atuais(self) -> Optional[Dict[str, int]]:
-        """Os limites PRÓPRIOS de cada utilizador, por id sem hífenes."""
-        resposta = self._resposta_geral()
-        if resposta is None:
-            return None
-
-        limites = resposta.get('limits')
-        if not isinstance(limites, dict):
-            return {}
-
-        traduzidos = {}
-        for identificador, valor in limites.items():
-            try:
-                traduzidos[chave_de(identificador)] = int(valor)
-            except (TypeError, ValueError):
-                continue
-        return traduzidos
+    def informar_limites(self, usuarios):
+        """Um único retrato do servidor. Ausência de evidência não significa zero."""
+        try:
+            instalado = self.esta_disponivel(incerto=None)
+        except Exception:
+            instalado = None
+        mapa, padrao, _motivo = self._resposta_geral() if instalado else (None, None, None)
+        for usuario in usuarios:
+            local = usuario.get('screen_limit') or 0
+            proprio = (mapa or {}).get(chave_de(usuario['id']), 0)
+            estado = 'unknown'
+            efetivo = None
+            if instalado is False:
+                estado, efetivo = 'panel', local
+            elif mapa is not None:
+                if proprio != local:
+                    estado = 'pending'
+                elif proprio:
+                    estado, efetivo = 'individual', proprio
+                elif padrao is not None:
+                    estado, efetivo = ('inherited' if padrao else 'unlimited'), padrao
+            usuario.update(limit_state=estado, effective_limit=efetivo, server_default=padrao)
+        return dict(plugin=instalado, default=padrao)
 
     def _avisar_se_ha_padrao(self, identificador: str) -> None:
         """Um aviso quando "ilimitado" no painel não vai ser ilimitado lá.
@@ -159,14 +209,8 @@ class JellyfinStreamLimit:
         `DefaultMaxStreams` do servidor. Se esse padrão existir, ela fica
         limitada — e o painel a dizer "Ilimitado". É preciso dizê-lo.
         """
-        resposta = self._resposta_geral()
-        padrao = (resposta or {}).get('defaultMaxStreams') or 0
-        try:
-            padrao = int(padrao)
-        except (TypeError, ValueError):
-            return
-
-        if padrao > 0:
+        _mapa, padrao, _motivo = self._resposta_geral()
+        if padrao:
             logger.warning(
                 "⚠️ O utilizador %s está como ILIMITADO no painel, mas o StreamLimiter tem um "
                 "limite padrão de %s tela(s) e não há como o dispensar para uma pessoa em "

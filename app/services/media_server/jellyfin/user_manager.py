@@ -13,17 +13,20 @@ falha se o Plex não responder a meio. Aqui é `IsDisabled`, um booleano: o
 utilizador mantém as bibliotecas todas e volta ao que era com uma escrita só.
 """
 
-import json
 import logging
 from typing import Any, Dict, List, Optional
 
 from flask_babel import gettext as _
 
 from ....extensions import cache
+from ..administracao import (alvos_do_diretorio, em_lote, executar_lote, falha_remota,
+                             persistir_bibliotecas, tempo_http)
+from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
-from ....utils.identity import normalize_user_id, same_user
+from ....utils.identity import normalize_user_id
 from ....utils.log_formatting import describe
 from .api_client import JellyfinApiError
+from .identity import chave_de, mesma_conta
 
 logger = logging.getLogger(__name__)
 
@@ -47,26 +50,25 @@ class JellyfinUserManager:
         logger.info(_("Cache de usuários do Jellyfin invalidada."))
 
     @cache.memoize(timeout=300)
-    def list_users(self, force_refresh_signal=None) -> Optional[List[Dict[str, Any]]]:
-        """A lista crua de utilizadores do servidor."""
+    def list_users(self, force_refresh_signal=None) -> List[Dict[str, Any]]:
         if not self.conn.connected:
-            return None
-
+            raise FalhaListagem('comunicacao')
         try:
-            utilizadores = self.conn.api.get('/Users') or []
-            return [self._traduzir(u) for u in utilizadores]
-        except JellyfinApiError as e:
-            logger.warning(f"O Jellyfin não devolveu a lista de utilizadores: {describe(e)}")
-            self.invalidate_user_cache()
-            return None
-        except Exception as e:
-            logger.error(f"Erro inesperado ao obter utilizadores do Jellyfin: {describe(e)}", exc_info=True)
-            self.invalidate_user_cache()
-            return None
+            opcoes = {'timeout': tempo_http(), 'sem_repetir': True} if em_lote() else {}
+            usuarios = self.conn.api.get('/Users', **opcoes)
+            if not isinstance(usuarios, list) or any(
+                not isinstance(u, dict) or not isinstance(u.get('Id'), str) for u in usuarios
+            ):
+                raise FalhaListagem('invalida')
+            return validar_lista([self._traduzir(u) for u in usuarios])
+        except Exception as erro:
+            raise classificar(erro) from None
 
     def _traduzir(self, utilizador: dict) -> dict:
         """Um `UserDto` do Jellyfin na forma que o painel consome."""
-        user_id = normalize_user_id(utilizador.get('Id'))
+        user_id = chave_de(utilizador.get('Id'))
+        if len(user_id) != 32 or any(c not in '0123456789abcdef' for c in user_id):
+            raise FalhaListagem('invalida')
         etiqueta = utilizador.get('PrimaryImageTag')
 
         return {
@@ -79,14 +81,15 @@ class JellyfinUserManager:
             'email': None,
             'thumb': f"/Users/{user_id}/Images/Primary?tag={etiqueta}" if etiqueta else None,
             'servers': [(self.conn.server_info or {}).get('ServerName', 'Jellyfin')],
+            'is_admin': bool((utilizador.get('Policy') or {}).get('IsAdministrator')),
             'is_disabled': bool((utilizador.get('Policy') or {}).get('IsDisabled')),
         }
 
     def get_user_by_id(self, user_id):
-        todos = self.list_users()
+        todos = lista_opcional(self)
         if not todos:
             return None
-        return next((u for u in todos if same_user(u['id'], user_id)), None)
+        return next((u for u in todos if mesma_conta(u['id'], user_id)), None)
 
     # =========================================================================
     # POLÍTICA (bibliotecas, downloads, telas, suspensão)
@@ -95,12 +98,12 @@ class JellyfinUserManager:
     def _get_policy(self, user_id) -> Optional[dict]:
         try:
             utilizador = self.conn.api.get(f'/Users/{user_id}')
-        except JellyfinApiError as e:
-            logger.warning(f"Não foi possível ler o utilizador {user_id} do Jellyfin: {describe(e)}")
+        except (JellyfinApiError, TimeoutError, OSError):
+            logger.warning("Não foi possível ler a política do usuário.")
             return None
         return (utilizador or {}).get('Policy')
 
-    def _set_policy(self, user_id, policy: dict) -> bool:
+    def _set_policy(self, user_id, policy: dict, *, invalidar=True) -> bool:
         """Grava a política completa.
 
         O Jellyfin substitui a política inteira neste endpoint, por isso
@@ -110,16 +113,12 @@ class JellyfinUserManager:
         """
         try:
             self.conn.api.post(f'/Users/{user_id}/Policy', json=policy)
-            self.invalidate_user_cache()
+            if invalidar:
+                self.invalidate_user_cache()
             return True
         except JellyfinApiError as e:
-            logger.error(f"O Jellyfin recusou a política do utilizador {user_id}: {describe(e)}")
+            logger.warning("O Jellyfin recusou a política do usuário.")
             return False
-
-    def _titulos_para_ids(self, library_titles) -> List[str]:
-        """Traduz nomes de bibliotecas nos ItemId que a política usa."""
-        catalogo = {b['title']: b['key'] for b in self.conn.get_libraries()}
-        return [catalogo[t] for t in (library_titles or []) if t in catalogo]
 
     def get_user_libraries(self, user_id) -> Dict[str, Any]:
         if not self.conn.connected:
@@ -131,28 +130,46 @@ class JellyfinUserManager:
 
         catalogo = self.conn.get_libraries()
 
+        if not catalogo or type(policy.get('EnableAllFolders')) is not bool:
+            return dict(success=False, reason='incomplete')
         if policy.get('EnableAllFolders'):
             titulos = [b['title'] for b in catalogo]
         else:
-            permitidos = set(policy.get('EnabledFolders') or [])
+            if not isinstance(policy.get('EnabledFolders'), list):
+                return dict(success=False, reason='incomplete')
+            permitidos = set(policy['EnabledFolders'])
+            if not permitidos <= {b['key'] for b in catalogo}:
+                return dict(success=False, reason='incomplete')
             titulos = [b['title'] for b in catalogo if b['key'] in permitidos]
 
         return {
             "success": True,
             "libraries": titulos,
-            "allow_sync": bool(policy.get('EnableContentDownloading')),
+            "allow_sync": policy.get('EnableContentDownloading'),
         }
 
-    def update_user_libraries(self, user_id, library_titles, allow_sync=None, bulk_mode=False) -> Dict[str, Any]:
+    def update_user_libraries(self, user_id, library_titles, allow_sync=None, bulk_mode=False, *, catalogo=None) -> Dict[str, Any]:
         if not self.conn.connected:
             return {"success": False, "message": _("Jellyfin não configurado.")}
 
-        policy = self._get_policy(user_id)
-        if policy is None:
-            return {"success": False, "message": _("Usuário não encontrado no Jellyfin.")}
+        try:
+            usuario = self.conn.api.get(f'/Users/{user_id}', timeout=tempo_http(), sem_repetir=True)
+            policy = dict((usuario or {}).get('Policy') or {})
+        except Exception as erro:
+            return falha_remota(erro, enviado=False)
 
-        catalogo = self.conn.get_libraries()
-        ids = self._titulos_para_ids(library_titles)
+        if catalogo is None:
+            catalogo = self.conn.get_libraries()
+        mapa = {b['title']: b['key'] for b in catalogo}
+        if (not policy or policy.get('IsAdministrator') or not mapa or len(mapa) != len(catalogo)
+                or (bulk_mode and (not library_titles or policy.get('IsDisabled')
+                                   or type(policy.get('EnableContentDownloading')) is not bool))
+                or (allow_sync is not None and type(allow_sync) is not bool)
+                or any(t not in mapa for t in library_titles)):
+            return {"success": False, "message": _("Bibliotecas ou permissões inválidas.")}
+        ids = [mapa[t] for t in library_titles]
+        if len(set(ids)) != len(ids) or any(not chave for chave in ids):
+            return {"success": False, "message": _("Bibliotecas inválidas.")}
 
         # "Todas as bibliotecas" é um campo próprio no Jellyfin. Sem o marcar,
         # uma biblioteca criada depois ficaria invisível para quem devia ver
@@ -163,31 +180,31 @@ class JellyfinUserManager:
         if allow_sync is not None:
             policy['EnableContentDownloading'] = bool(allow_sync)
 
-        if not self._set_policy(user_id, policy):
-            return {"success": False, "message": _("O Jellyfin recusou a alteração de bibliotecas.")}
+        enviado = False
+        try:
+            espera = tempo_http()
+            enviado = True
+            self.conn.api.post(f'/Users/{user_id}/Policy', json=policy, timeout=espera, sem_repetir=True)
+        except Exception as erro:
+            return falha_remota(erro, enviado=enviado)
+        if not bulk_mode:
+            self.invalidate_user_cache()
+        return persistir_bibliotecas(self.data_manager, user_id, library_titles,
+                                     policy.get('EnableContentDownloading'))
 
-        # Guarda também no perfil local, como o backend do Plex faz: é daqui que
-        # o painel repõe os acessos ao reativar uma assinatura sem ter de
-        # perguntar ao servidor.
-        perfil = self.data_manager.get_user_profile(user_id)
-        if perfil is not None:
-            perfil['libraries'] = json.dumps(library_titles or [])
-            # ⚠️ As duas metades da mesma decisão andam juntas: o que a pessoa
-            # pode ver e se pode levar consigo. Gravar só a primeira fazia a
-            # reativação repor as bibliotecas e perder o download.
-            if allow_sync is not None:
-                perfil['allow_downloads'] = bool(allow_sync)
-            self.data_manager.set_user_profile(user_id, perfil)
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
+        if ids is None:
+            versoes, ignorados = alvos_do_diretorio(self, 'jellyfin')
+            ids = list(versoes)
+        catalogo = self.conn.get_libraries()
 
-        return {"success": True, "message": _("Bibliotecas atualizadas com sucesso.")}
+        def aplicar(uid):
+            return self.update_user_libraries(uid, library_titles, bulk_mode=True, catalogo=catalogo)
 
-    def update_all_users_libraries(self, library_titles) -> Dict[str, Any]:
-        utilizadores = self.list_users() or []
-        atualizados = 0
-        for utilizador in utilizadores:
-            if self.update_user_libraries(utilizador['id'], library_titles).get('success'):
-                atualizados += 1
-        return {"success": True, "message": _("Bibliotecas atualizadas para %(n)s usuário(es).", n=atualizados)}
+        resultado = executar_lote(ids, ignorados, self.data_manager, 'jellyfin', aplicar,
+                                   versoes=versoes, bibliotecas=True)
+        self.invalidate_user_cache()
+        return resultado
 
     def clear_session_limits(self) -> Dict[str, Any]:
         """Tira do servidor o limite de SESSÕES que o painel lá pôs.

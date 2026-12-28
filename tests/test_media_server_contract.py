@@ -395,3 +395,132 @@ class TestONomeDoServidorNaoSaiDaPasta:
 
         for classe in (JellyfinManager, PlexManager):
             assert hasattr(classe, 'conta_a_partir_de_credenciais'), classe.__name__
+
+
+def test_plex_nao_guarda_so_administrador_quando_um_amigo_falha(backend, app_context):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app.services.media_server.listagem import FalhaListagem
+
+    conta = SimpleNamespace(id=1, username='admin', email=None, thumb=None,
+                            users=Mock(side_effect=[[object()], []]))
+    backend.conn.account = conta
+    backend.conn.plex = SimpleNamespace(machineIdentifier='servidor', friendlyName='Casa')
+    with pytest.raises(FalhaListagem, match='processamento'):
+        backend.get_all_users(force_refresh=True)
+    assert [u['id'] for u in backend.get_all_users()] == ['1']
+    assert conta.users.call_count == 2
+
+
+def test_limite_plex_confere_persistencia(backend, monkeypatch):
+    from unittest.mock import Mock
+    dados = Mock()
+    dados.get_user_profile.return_value = dict(screen_limit=3)
+    dados.set_user_profile.return_value = None
+    monkeypatch.setattr(backend, 'data_manager', dados)
+    assert backend.update_screen_limit('111', 2) == dict(success=False, reason='persistence')
+    dados.set_user_profile.return_value = dict(screen_limit=2)
+    assert backend.update_screen_limit('111', 2) == dict(success=True, reason='applied')
+
+
+@pytest.mark.parametrize('xml', ['<html/>', '<MediaContainer/>',
+                                 '<MediaContainer size="1"/>', '<MediaContainer size="0" totalSize="3"/>'])
+def test_plex_recusa_xml_errado_ou_incompleto(backend, app_context, xml):
+    from types import SimpleNamespace
+    from xml.etree.ElementTree import fromstring
+    from plexapi.myplex import MyPlexAccount
+    from app.services.media_server.listagem import FalhaListagem
+
+    conta = object.__new__(MyPlexAccount)
+    conta._server = None
+    conta.query = lambda *a, **kw: fromstring(xml)
+    backend.conn.account = conta
+    backend.conn.plex = SimpleNamespace(machineIdentifier='casa')
+    with pytest.raises(FalhaListagem, match='invalida|parcial'):
+        backend.get_all_users(force_refresh=True)
+
+
+def test_plex_lote_nao_rebaixa_downloads_nem_aceita_mapa_parcial(backend, app_context, data_manager, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    for uid in ('9', '10'):
+        data_manager.set_user_profile(uid, dict(username=uid, media_server_type='plex', allow_downloads=True))
+    sessao = Mock()
+    backend.conn.account = SimpleNamespace(id=1, authToken='simulado', _session=sessao)
+    backend.conn.plex = SimpleNamespace(machineIdentifier='casa')
+    diretorio = backend.users
+    diretorio.data_manager = data_manager
+    mapa = Mock(return_value={'Filmes': 10})
+    partilhas = Mock(return_value={'9': dict(id=9, allowSync=True), '10': dict(id=10)})
+    monkeypatch.setattr(diretorio, '_partilhas', partilhas)
+    monkeypatch.setattr(diretorio, '_get_all_library_global_ids', mapa)
+    parcial = backend.update_all_users_libraries(['Filmes'], ids=['9', '10'])
+    assert parcial['partial'] and parcial['updated'] == 1 and parcial['failed'] == 1
+    assert mapa.call_count == partilhas.call_count == sessao.post.call_count == 1
+    assert sessao.post.call_args.kwargs['json']['settings']['allowSync'] is True
+    total = backend.update_all_users_libraries(['Filmes', 'Séries'], ids=['9', '10'])
+    assert not total['success'] and total['failed'] == 2 and total['updated'] == 0
+    assert sessao.post.call_count == 1
+    assert data_manager.get_user_profile('9')['allow_downloads'] is True
+
+
+def test_consulta_plex_atrasada_nao_grava(backend, app_context, data_manager):
+    import json
+    from types import SimpleNamespace
+
+    uid = '19'
+    dados = {'libraries': json.dumps(['Filmes', 'Séries']), 'allow_downloads': False}
+    data_manager.set_user_profile(uid, dict(username='ana', **dados))
+    recentes = dict(libraries=json.dumps(['Filmes', 'Séries', 'Filmes 4K']), allow_downloads=True)
+
+    def responder():
+        data_manager.set_user_profile(uid, recentes)
+        recurso = SimpleNamespace(machineIdentifier='casa', allowSync=False,
+                                  sections=[SimpleNamespace(title=t) for t in ('Filmes', 'Séries')])
+        return [SimpleNamespace(id=uid, servers=[recurso])]
+
+    backend.users.data_manager = data_manager
+    backend.conn.account = SimpleNamespace(id=1, users=responder)
+    backend.conn.plex = SimpleNamespace(machineIdentifier='casa')
+    assert backend.get_user_libraries(uid)['libraries'] == ['Filmes', 'Séries']
+    perfil = data_manager.get_user_profile(uid)
+    assert all(perfil[k] == v for k, v in recentes.items())
+
+
+@pytest.mark.parametrize('timeout,motivo', [(True, 'remote_unknown'), (False, 'local_pending')])
+def test_post_plex_sem_reenvio(backend, app_context, data_manager, monkeypatch, timeout, motivo):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import requests
+
+    data_manager.set_user_profile('9', dict(username='ana', media_server_type='plex'))
+    sessao = Mock()
+    backend.conn.account = SimpleNamespace(id=1, authToken='simulado', _session=sessao)
+    backend.conn.plex = SimpleNamespace(machineIdentifier='casa')
+    backend.users.data_manager = data_manager
+    if timeout:
+        sessao.post.side_effect = requests.Timeout('privado')
+    monkeypatch.setattr(data_manager, 'set_user_profile', Mock(return_value=None))
+    res = backend.users.update_user_libraries('9', ['Filmes'], mapa={'Filmes': 10},
+                                             partilhas={'9': dict(id=9, allowSync=True)})
+    assert not res['success'] and res['reason'] == motivo
+    assert sessao.post.call_count == 1 and 'privado' not in str(res)
+
+
+def test_transporte_das_partilhas_nao_repete_post():
+    from app.services.media_server.plex.connection import PlexConnectionManager
+
+    with PlexConnectionManager()._create_resilient_session() as sessao:
+        assert sessao.get_adapter('https://clients.plex.tv/api/v2/shared_servers/123').max_retries.total == 0
+        assert sessao.get_adapter('https://plex.tv/outro').max_retries.total == 3
+
+
+def test_plex_timeout_antes_de_enviar_e_recuperavel(backend, app_context, data_manager, monkeypatch):
+    from unittest.mock import Mock
+    data_manager.set_user_profile('9', dict(username='ana', media_server_type='plex'))
+    backend.users.data_manager = data_manager
+    monkeypatch.setattr(backend.users, '_get_all_library_global_ids', Mock(side_effect=TimeoutError()))
+    resultado = backend.update_all_users_libraries(['Filmes'], ids=['9'])
+    assert resultado['retry_ids'] == ['9']
+    assert resultado['reasons'] == {'timeout': 1}

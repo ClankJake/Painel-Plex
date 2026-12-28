@@ -36,10 +36,11 @@ export const inviteSummary = () => fetchAPI(urls.apiInvitesSummary);
 export const deleteInvite = (code) => fetchAPI(urls.apiInvitesDelete, 'POST', { code });
 export const reactivateInvite = (code) => fetchAPI(urls.apiInvitesReactivate, 'POST', { code }); 
 export const createInvite = (payload) => fetchAPI(urls.apiInvitesCreate, 'POST', payload);
-export const updateUserLimit = (plexUserId, screens) => fetchAPI(urls.apiUsersUpdateLimit, 'POST', { media_user_id: plexUserId, screens });
+export const updateUserLimit = (plexUserId, screens, version) => fetchAPI(urls.apiUsersUpdateLimit, 'POST', { media_user_id: plexUserId, screens, version });
 export const renewSubscription = (plexUserId, payload) => fetchAPI(urls.apiUsersRenewBase.replace('0', plexUserId), 'POST', payload);
-export async function fetchUserProfile(plexUserId) {
-    const data = await fetchAPI(urls.apiUsersProfileBase.replace('0', plexUserId));
+export async function fetchUserProfile(plexUserId, consultarPolitica = false) {
+    const url = urls.apiUsersProfileBase.replace('0', plexUserId);
+    const data = await fetchAPI(consultarPolitica ? url + '?limit_policy=true' : url);
     if (data?.profile) normalizeDates(data.profile);
     return data;
 }
@@ -49,9 +50,9 @@ export const notifyUser = (plexUserId) => fetchAPI(urls.apiUsersNotifyBase.repla
 export const fetchUserLibraries = (plexUserId) => fetchAPI(urls.apiUsersLibrariesBase.replace('0', plexUserId));
 // `allowSync` só é enviado quando definido: o backend distingue "não mexer" (undefined)
 // de "ativar/desativar downloads" (true/false).
-export const updateUserLibraries = (plexUserId, libraries, allowSync = null) => fetchAPI(
+export const updateUserLibraries = (plexUserId, libraries, allowSync, reconcile, version) => fetchAPI(
     urls.apiUsersUpdateLibraries, 'POST',
-    { media_user_id: plexUserId, libraries, allow_sync: allowSync }
+    { media_user_id: plexUserId, libraries, allow_sync: allowSync, reconcile, version }
 );
 export const removeUser = (plexUserId) => fetchAPI(urls.apiUsersRemove, 'POST', { media_user_id: plexUserId });
 export const blockUser = (plexUserId) => fetchAPI(urls.apiUsersBlock, 'POST', { media_user_id: plexUserId });
@@ -59,9 +60,9 @@ export const unblockUser = (plexUserId) => fetchAPI(urls.apiUsersUnblock, 'POST'
 export const reactivateUser = (plexUserId, libraries) => fetchAPI(urls.apiUsersReactivate, 'POST', { media_user_id: plexUserId, libraries: libraries });
 export const deleteUserPermanently = (plexUserId) => fetchAPI(urls.apiUsersDeletePermanently, 'POST', { media_user_id: plexUserId });
 export const toggleOverseerr = (plexUserId, access) => fetchAPI(urls.apiUsersToggleOverseerr, 'POST', { media_user_id: plexUserId, access });
-export const updateAllLimits = (screens) => fetchAPI(urls.apiUsersUpdateAllLimits, 'POST', { screens });
+export const updateAllLimits = (screens, options) => fetchAPI(urls.apiUsersUpdateAllLimits, 'POST', { screens, ...options });
 export const fetchPaymentHistory = (plexUserId) => fetchAPI(urls.apiUsersPaymentsBase.replace('0', plexUserId));
-export const updateAllLibraries = (libraries) => fetchAPI(urls.apiUsersUpdateAllLibraries, 'POST', { libraries });
+export const updateAllLibraries = (libraries, options) => fetchAPI(urls.apiUsersUpdateAllLibraries, 'POST', { libraries, ...options });
 export const paymentLink = id => fetchAPI(
     urls.apiPaymentLink.replace('__USER_ID__', encodeURIComponent(id)), 'POST'
 );

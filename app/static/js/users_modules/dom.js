@@ -47,3 +47,7 @@ export const retryUsers = document.getElementById('retryUsers');
 export const invitePanel = document.getElementById('invitePanel');
 export const toggleInvites = document.getElementById('toggleInvites');
 export const inviteCount = document.getElementById('inviteCount');
+export const screenFilter = document.getElementById('screenFilter');
+export const telegramFilter = document.getElementById('telegramFilter');
+export const lastSync = document.getElementById('lastSync');
+export const syncIndicator = document.getElementById('syncIndicator');

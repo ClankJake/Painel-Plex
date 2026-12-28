@@ -2,20 +2,19 @@
 
 import logging
 import json
-import time
 import requests
 from datetime import datetime, timedelta
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from flask import current_app
 from flask_babel import gettext as _
-from plexapi.exceptions import NotFound
-from requests.exceptions import RequestException
+from plexapi.exceptions import NotFound, Unauthorized
+from plexapi.myplex import MyPlexAccount, MyPlexUser
 from apscheduler.jobstores.base import JobLookupError
 
 from ....extensions import cache
+from ..administracao import (alvos_do_diretorio, em_lote, executar_lote, falha_remota,
+                             persistir_bibliotecas, tempo_http)
+from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
-from ....utils.log_formatting import describe
 
 logger = logging.getLogger(__name__)
 
@@ -37,15 +36,17 @@ class PlexUserManager:
 
     def get_user_by_id(self, media_user_id):
         """Busca um único utilizador pelo seu ID do Plex, utilizando a cache."""
-        all_users = self.list_users()
+        all_users = lista_opcional(self)
         if not all_users:
             return None
         return next((u for u in all_users if str(u['id']) == str(media_user_id)), None)
 
     def _process_single_user(self, user, server_identifier):
+        if not str(user.id).isdecimal() or any(not s.machineIdentifier for s in user.servers):
+            raise FalhaListagem('parcial')
         if any(s.machineIdentifier == server_identifier for s in user.servers):
             return {
-                'username': user.username, 
+                'username': user.username or user.title,
                 'email': user.email, 
                 'id': user.id, 
                 'thumb': user.thumb, 
@@ -55,47 +56,52 @@ class PlexUserManager:
 
     @cache.memoize(timeout=300)
     def list_users(self, force_refresh_signal=None):
-        if not self.conn.account or not self.conn.plex:
-            return None
-
+        conta, servidor = self.conn.account, self.conn.plex
+        if not conta or not servidor:
+            raise FalhaListagem('comunicacao')
         try:
-            self.conn.account._users = None 
-            
-            server_identifier = self.conn.plex.machineIdentifier
-            all_friends = self.conn.account.users()
-            users_with_access = []
+            conta._users = None
+            identificador = servidor.machineIdentifier
+            if isinstance(conta, MyPlexAccount):
+                # users() transforma até uma página HTML com HTTP 200 em [].
+                opcoes = {'timeout': tempo_http()} if em_lote() else {}
+                raiz = conta.query(MyPlexUser.key, **opcoes)
+                if raiz is None or raiz.tag != 'MediaContainer' or any(f.tag != 'User' for f in raiz):
+                    raise FalhaListagem('invalida')
+                if len(raiz) == 0 and raiz.get('size') != '0':
+                    raise FalhaListagem('parcial')
+                amigos = conta.findItems(raiz, cls=MyPlexUser)
+                if len(amigos) != len(raiz):
+                    raise FalhaListagem('parcial')
+            else:
+                amigos = conta.users()
+            if not identificador or not isinstance(amigos, list):
+                raise FalhaListagem('invalida')
+            # A plexapi pode omitir itens que não conseguiu converter do XML.
+            if getattr(amigos, 'offset', 0) or any(
+                getattr(amigos, campo, None) not in (None, len(amigos)) for campo in ('size', 'totalSize')
+            ):
+                raise FalhaListagem('parcial')
 
-            with ThreadPoolExecutor(max_workers=10) as executor:
-                futures = [executor.submit(self._process_single_user, user, server_identifier) for user in all_friends]
-                for future in as_completed(futures):
-                    try:
-                        if result := future.result():
-                            users_with_access.append(result)
-                    except Exception as exc:
-                        logger.error(f"Erro ao processar utilizador em thread: {exc}")
-
-            if self.conn.account:
-                admin_id = self.conn.account.id
-                if not any(str(u['id']) == str(admin_id) for u in users_with_access):
-                    users_with_access.append({
-                        'username': self.conn.account.username, 
-                        'email': self.conn.account.email, 
-                        'id': admin_id, 
-                        'thumb': self.conn.account.thumb, 
-                        'servers': [self.conn.plex.friendlyName]
-                    })
-
-            return users_with_access
-            
-        # Tratamento otimizado: falhas de rede registam log limpo, bugs mantêm traceback
-        except RequestException as e:
-            logger.warning(_("A API do Plex.tv está temporariamente inacessível. Detalhes: %(error)s", error=describe(e)))
-            self.invalidate_user_cache()
-            return None
-        except Exception as e:
-            logger.error(_("Erro inesperado ao obter usuários do Plex: %(error)s", error=e), exc_info=True)
-            self.invalidate_user_cache()
-            return None
+            # Só lemos atributos já carregados pela plexapi. Uma falha individual
+            # invalida toda a leitura antes que o memoize receba um resultado.
+            usuarios = []
+            for amigo in amigos:
+                try:
+                    usuario = self._process_single_user(amigo, identificador)
+                except Exception:
+                    raise FalhaListagem('processamento') from None
+                if usuario is not None:
+                    usuario['is_admin'] = str(usuario['id']) == str(conta.id)
+                    usuarios.append(usuario)
+            if not any(u['is_admin'] for u in usuarios):
+                usuarios.append(dict(username=conta.username, email=conta.email, id=conta.id,
+                                     thumb=conta.thumb, servers=[servidor.friendlyName], is_admin=True))
+            return validar_lista(usuarios)
+        except Unauthorized:
+            raise FalhaListagem('autenticacao') from None
+        except Exception as erro:
+            raise classificar(erro) from None
 
     def get_user_libraries(self, media_user_id):
         """Busca as bibliotecas e permissão de Downloads diretamente da Plex.tv."""
@@ -117,44 +123,49 @@ class PlexUserManager:
 
             server_resource = next((s for s in plex_user_obj.servers if s.machineIdentifier == self.conn.plex.machineIdentifier), None)
             
-            allow_sync = False
+            if not server_resource:
+                raise ValueError("Compartilhamento indisponível.")
             library_titles = []
 
-            if server_resource:
-                allow_sync = getattr(server_resource, 'allowSync', getattr(plex_user_obj, 'allowSync', False))
-                
-                # Resolve automaticamente o problema de "Tudo marcado"
-                if getattr(server_resource, 'allLibraries', False):
-                    library_titles = [sec.title for sec in self.conn.plex.library.sections()]
-                else:
-                    sections_attr = getattr(server_resource, 'sections', [])
-                    sections_list = sections_attr() if callable(sections_attr) else sections_attr
-                    
-                    for section in (sections_list or []):
-                        title = getattr(section, "title", None)
-                        if title:
-                            is_shared = getattr(section, "shared", True)
-                            if is_shared is not False:
-                                library_titles.append(title)
-                        elif isinstance(section, dict) and 'title' in section:
-                            is_shared = section.get("shared", True)
-                            if is_shared is not False:
-                                library_titles.append(section['title'])
+            allow_sync = getattr(server_resource, 'allowSync', None)
+            if allow_sync is None:
+                allow_sync = getattr(plex_user_obj, 'allowSync', None)
+            if type(allow_sync) is not bool:
+                raise ValueError("Permissão indisponível.")
 
-            if profile:
-                profile['libraries'] = json.dumps(library_titles)
-                self.data_manager.set_user_profile(media_user_id, profile)
-                
+            # Resolve automaticamente o problema de "Tudo marcado"
+            if getattr(server_resource, 'allLibraries', False):
+                library_titles = [sec.title for sec in self.conn.plex.library.sections()]
+            else:
+                sections_attr = getattr(server_resource, 'sections', None)
+                sections_list = sections_attr() if callable(sections_attr) else sections_attr
+
+                if not isinstance(sections_list, (list, tuple)):
+                    raise ValueError("Seções incompletas.")
+                for section in sections_list:
+                    title = getattr(section, "title", None)
+                    if title:
+                        is_shared = getattr(section, "shared", True)
+                        if is_shared is not False:
+                            library_titles.append(title)
+                    elif isinstance(section, dict) and 'title' in section:
+                        is_shared = section.get("shared", True)
+                        if is_shared is not False:
+                            library_titles.append(section['title'])
+                    else:
+                        raise ValueError("Seção incompleta.")
+            # O modal e Minha Conta são leitores. Uma resposta atrasada
+            # não é autorização para mudar os acessos usados na reativação.
             return {"success": True, "libraries": library_titles, "allow_sync": allow_sync}
 
-        except Exception as e:
-            logger.warning(f"Sincronização falhou para ID {media_user_id}. Usando Cache Local. Motivo: {e}")
+        except Exception:
+            logger.warning("Não foi possível consultar as bibliotecas no Plex.")
             if profile and profile.get('libraries'):
                 # ⚠️ O `except:` nu que aqui estava apanhava o GreenletExit (é assim
                 # que um greenlet é morto, sob gevent) e o KeyboardInterrupt. O que
                 # se quer apanhar é só um JSON ilegível na cache local.
                 try:
-                    return {"success": True, "libraries": json.loads(profile['libraries']), "allow_sync": False}
+                    return {"success": True, "libraries": json.loads(profile['libraries']), "allow_sync": profile.get('allow_downloads'), 'stale': True}
                 except (ValueError, TypeError):
                     logger.warning(
                         f"A cache local de bibliotecas do ID {media_user_id} está "
@@ -181,11 +192,12 @@ class PlexUserManager:
                 "X-Plex-Language": "pt",
             }
             headers = {"Accept": "application/json"}
-            session = getattr(self.conn.account, '_session', requests.Session())
+            session = getattr(self.conn.account, '_session', None) or requests.Session()
             
-            # PROTEÇÃO: Adicionado timeout=15 para evitar que a thread congele se a API Plex.tv cair
-            resp = session.get(url, params=params, headers=headers, timeout=15)
+            resp = session.get(url, params=params, headers=headers, timeout=tempo_http())
             resp.raise_for_status()
+            if resp.status_code == 206:
+                raise ValueError("Resposta parcial.")
             server_data = resp.json()
             
             libraries = server_data.get("librarySections", [])
@@ -194,13 +206,15 @@ class PlexUserManager:
                 title = lib.get("title")
                 lib_id = lib.get("id")
                 if title and lib_id:
+                    if title in library_map:
+                        return {}
                     library_map[title] = lib_id
             return library_map
-        except Exception as e:
-            logger.error(f"Falha ao obter IDs Globais das bibliotecas: {e}")
-            return {}
+        except Exception:
+            logger.warning("Falha ao obter os IDs das bibliotecas.")
+            raise
 
-    def _get_share_data(self, media_user_id) -> dict:
+    def _partilhas(self) -> dict:
         """Obtém o objeto completo de partilha da API Oficial da Plex."""
         try:
             url = "https://clients.plex.tv/api/v2/shared_servers/owned/accepted"
@@ -214,22 +228,24 @@ class PlexUserManager:
                 "X-Plex-Language": "pt",
             }
             headers = {"Accept": "application/json"}
-            session = getattr(self.conn.account, '_session', requests.Session())
+            session = getattr(self.conn.account, '_session', None) or requests.Session()
             
-            # PROTEÇÃO: Adicionado timeout=15
-            resp = session.get(url, params=params, headers=headers, timeout=15)
+            resp = session.get(url, params=params, headers=headers, timeout=tempo_http())
             resp.raise_for_status()
+            if resp.status_code == 206:
+                raise ValueError("Resposta parcial.")
             shared_servers = resp.json()
             
-            for share in shared_servers:
-                if share.get("machineIdentifier") == self.conn.plex.machineIdentifier and str(share.get("invitedId")) == str(media_user_id):
-                    return share
-            return {}
-        except Exception as e:
-            logger.error(f"Falha ao obter dados de partilha V2: {e}")
-            return {}
+            return {str(s['invitedId']): s for s in shared_servers
+                    if s.get("machineIdentifier") == self.conn.plex.machineIdentifier}
+        except Exception:
+            logger.warning("Falha ao consultar compartilhamentos do Plex.")
+            raise
 
-    def update_user_libraries(self, media_user_id, library_titles, allow_sync=None, bulk_mode=False):
+    def _get_share_data(self, media_user_id):
+        return self._partilhas().get(str(media_user_id))
+
+    def update_user_libraries(self, media_user_id, library_titles, allow_sync=None, bulk_mode=False, *, mapa=None, partilhas=None):
         """Atualiza as bibliotecas e Downloads usando a API V2 Nativa (Método POST rigoroso)."""
         if not self.conn.account or not self.conn.plex:
             return {"success": False, "message": _("Plex não configurado.")}
@@ -237,9 +253,10 @@ class PlexUserManager:
         if str(self.conn.account.id) == str(media_user_id):
             return {"success": True, "message": _("O administrador tem acesso total por defeito.")}
             
+        enviado = False
         try:
             # 1. Obtém o ID da partilha e configurações atuais usando o endpoint V2
-            share_data = self._get_share_data(media_user_id)
+            share_data = self._get_share_data(media_user_id) if partilhas is None else partilhas.get(str(media_user_id))
             if not share_data:
                 raise ValueError("Compartilhamento não encontrado na API da Plex. O usuário já aceitou o convite?")
                 
@@ -247,32 +264,30 @@ class PlexUserManager:
             
             # 2. Configura as permissões, mantendo o que não queremos alterar
             if allow_sync is None:
-                allow_sync = share_data.get("allowSync", False)
-            else:
-                allow_sync = bool(allow_sync)
+                allow_sync = share_data.get("allowSync")
+            if type(allow_sync) is not bool or not shared_server_id:
+                return {"success": False, "message": _("Permissões indisponíveis.")}
                 
             settings = {
                 "allowSync": allow_sync,
                 "allowChannels": share_data.get("allowChannels", False),
                 "allowCameraUpload": share_data.get("allowCameraUpload", False),
-                "filterMovies": "",
-                "filterMusic": "",
-                "filterPhotos": None,
-                "filterTelevision": "",
-                "filterAll": None,
-                "allowSubtitleAdmin": False,
-                "allowTuners": 0,
+                "filterMovies": share_data.get("filterMovies", ""),
+                "filterMusic": share_data.get("filterMusic", ""),
+                "filterPhotos": share_data.get("filterPhotos", None),
+                "filterTelevision": share_data.get("filterTelevision", ""),
+                "filterAll": share_data.get("filterAll", None),
+                "allowSubtitleAdmin": share_data.get("allowSubtitleAdmin", False),
+                "allowTuners": share_data.get("allowTuners", 0),
             }
             
             # 3. Converte os Títulos das Bibliotecas para os IDs Globais
-            global_libs_map = self._get_all_library_global_ids()
-            section_ids = []
-            for title in library_titles:
-                if title in global_libs_map:
-                    section_ids.append(int(global_libs_map[title]))
-                else:
-                    logger.warning(f"Biblioteca '{title}' ignorada (Não encontrada no mapa global da Plex).")
-                    
+            if mapa is None:
+                mapa = self._get_all_library_global_ids()
+            if not mapa or not library_titles or any(t not in mapa for t in library_titles):
+                return {"success": False, "message": _("Bibliotecas indisponíveis.")}
+            section_ids = [int(mapa[t]) for t in library_titles]
+
             # 4. Envia o pedido usando POST (Como exigido pela API v2) com Payload JSON estrito
             url = f"https://clients.plex.tv/api/v2/shared_servers/{shared_server_id}"
             
@@ -293,72 +308,48 @@ class PlexUserManager:
                 "librarySectionIds": section_ids,
             }
             
-            session = getattr(self.conn.account, '_session', requests.Session())
+            session = getattr(self.conn.account, '_session', None) or requests.Session()
 
-            # PROTEÇÃO: Adicionado timeout=15
-            resp = session.post(url, params=params, headers=headers, json=payload, timeout=15)
+            espera = tempo_http()
+            enviado = True
+            resp = session.post(url, params=params, headers=headers, json=payload, timeout=espera,
+                                allow_redirects=False)
             resp.raise_for_status()
+            if resp.status_code == 206:
+                raise ValueError("Resposta parcial.")
             
-            # 6. Registo na Base de Dados Local (Movido para antes da limpeza de cache)
-            profile = self.data_manager.get_user_profile(media_user_id)
-            if profile:
-                profile['libraries'] = json.dumps(library_titles)
-                # ⚠️ As duas metades da mesma decisão andam juntas: o que a
-                # pessoa pode ver e se pode levar consigo. `allow_sync` já
-                # chegou aqui resolvido (o `None` foi substituído pelo que a
-                # partilha tinha), por isso é sempre um booleano.
-                profile['allow_downloads'] = bool(allow_sync)
-                self.data_manager.set_user_profile(media_user_id, profile)
-            
-            # 5. Otimização Bulk: Evita sobrecarga de API (sleep) e invalidações de cache constantes
-            if not bulk_mode:
-                time.sleep(1.0)
-                self.conn.account._users = None
-                self.invalidate_user_cache()
-                
-            return {"success": True, "message": _("Bibliotecas e permissões de download atualizadas com sucesso!")}
-            
-        except RequestException as req_e:
-            err_msg = ""
-            if req_e.response is not None:
-                err_msg = f" (Código: {req_e.response.status_code}) {req_e.response.text}"
-            # Aqui também removemos o exc_info=True para não cuspir traceback de erros de rede
-            logger.warning(f"Erro HTTP ao atualizar Plex API: {describe(req_e)}{err_msg}")
-            return {"success": False, "message": f"Erro de comunicação com a Plex: Falha de Rede ou Servidor Ocupado."}
-        except Exception as e:
-            logger.error(f"Erro inesperado ao atualizar bibliotecas e downloads: {e}", exc_info=True)
-            return {"success": False, "message": str(e)}
+            if isinstance(resp.status_code, int) and resp.status_code not in (200, 201, 204):
+                return dict(success=False, reason='remote_unknown')
+        except Exception as erro:
+            logger.warning("Falha ao atualizar bibliotecas do Plex.")
+            return falha_remota(erro, enviado=enviado)
 
-    def update_all_users_libraries(self, library_titles):
-        """Atualiza bibliotecas em massa de forma paralela, evitando timeouts do servidor web."""
-        all_users = self.list_users()
-        if not all_users: 
-            return {"success": False, "message": _("Falha ao ler usuários.")}
+        resultado = persistir_bibliotecas(self.data_manager, media_user_id, library_titles, allow_sync)
+        if not bulk_mode:
+            self.conn.account._users = None
+            self.invalidate_user_cache()
+        return resultado
 
-        admin_id = str(self.conn.account.id)
-        success_count = 0
-        
-        # PERFORMANCE: Executa as atualizações na API em simultâneo
-        with ThreadPoolExecutor(max_workers=5) as executor:
-            futures = []
-            for user_data in all_users:
-                if str(user_data['id']) != admin_id:
-                    # Passa bulk_mode=True para não fazer cache flush por cada utilizador
-                    futures.append(executor.submit(self.update_user_libraries, user_data['id'], library_titles, None, True))
-            
-            for future in as_completed(futures):
-                try:
-                    result = future.result()
-                    if result.get("success"):
-                        success_count += 1
-                except Exception as e:
-                    logger.error(f"Erro ao processar atualização de biblioteca em massa: {e}")
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
+        if ids is None:
+            versoes, ignorados = alvos_do_diretorio(self, 'plex')
+            ids = list(versoes)
+        falha = None
+        try:
+            mapa = self._get_all_library_global_ids() if ids else {}
+            partilhas = self._partilhas() if mapa else {}
+        except Exception as erro:
+            falha = falha_remota(erro, enviado=False)
 
-        # Limpa o cache apenas uma vez no final da operação em massa
-        self.conn.account._users = None
+        def aplicar(uid):
+            if falha:
+                return falha
+            return self.update_user_libraries(uid, library_titles, bulk_mode=True, mapa=mapa, partilhas=partilhas)
+
+        resultado = executar_lote(ids, ignorados, self.data_manager, 'plex', aplicar,
+                                   versoes=versoes, bibliotecas=True)
         self.invalidate_user_cache()
-
-        return {"success": True, "message": _("Bibliotecas atualizadas para %(count)d usuários.", count=success_count)}
+        return resultado
 
     def block_user(self, media_user_id, reason='manual'):
         user_to_block = self.get_user_by_id(media_user_id)

@@ -18,6 +18,8 @@ from .online_media import PlexOnlineMediaManager
 from .subscription_manager import PlexSubscriptionManager
 from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
+from ..listagem import validar_lista
+from ..administracao import salvar_limite
 from ..base import MediaServerCapabilities
 from ..reativacao import confirmar_retorno
 
@@ -269,10 +271,7 @@ class PlexManager:
 
     def update_screen_limit(self, media_user_id, screens):
         """O Plex não sabe impor limites: aqui o limite é só do painel."""
-        profile = self.data_manager.get_user_profile(media_user_id)
-        if profile:
-            self.data_manager.set_user_profile(media_user_id, {'screen_limit': screens})
-            logger.info(f"Limite de telas para o utilizador ID '{media_user_id}' atualizado para {screens}.")
+        return salvar_limite(self.data_manager, media_user_id, screens)
 
     def _thumb_para_a_interface(self, thumb_cru):
         from ....utils.image_proxy import proxied_image_url
@@ -357,6 +356,10 @@ class PlexManager:
         return self.history.get_watch_history(
             user_id=user_id, page=page, length=length, search=search
         )
+
+    def informar_limites(self, usuarios):
+        # No Plex o painel é o único responsável pelo limite.
+        return None
 
     def sync_screen_limits(self):
         """Não há nada a repor: o Plex não sabe impor limites de telas."""
@@ -483,6 +486,10 @@ class PlexManager:
             return {"success": False, "sessions": [], "stream_count": 0}
 
     # --- BIBLIOTECAS E ACESSOS ---
+    def atualizar_catalogo(self):
+        cache.delete_memoized(self.conn.get_libraries)
+        return self.conn.get_libraries()
+
     def get_libraries(self): return self.conn.get_libraries()
 
     def get_server_identifier(self): return self.conn.get_server_identifier()
@@ -507,7 +514,7 @@ class PlexManager:
         resumo = {"verificados": 0, "atualizados": 0, "sem_email_no_plex": 0, "erros": 0}
 
         try:
-            utilizadores_plex = self.users.list_users() or []
+            utilizadores_plex = validar_lista(self.users.list_users())
         except Exception as e:
             logger.error(f"Não foi possível obter a lista de utilizadores do Plex: {e}", exc_info=True)
             return {"success": False, "message": _("Não foi possível consultar os usuários do Plex."), **resumo}
@@ -567,12 +574,10 @@ class PlexManager:
             
         if force_refresh:
             self.users.invalidate_user_cache()
+
+        cached_users = validar_lista(self.users.list_users())
+        if force_refresh:
             cache.set('last_plex_user_sync', current_time, timeout=86400)
-            
-        cached_users = self.users.list_users()
-        
-        if not cached_users:
-            return []
 
         processed_users = []
         
@@ -605,7 +610,8 @@ class PlexManager:
 
     def get_user_libraries(self, media_user_id): return self.users.get_user_libraries(media_user_id)
     def update_user_libraries(self, media_user_id, library_titles, allow_sync=None): return self.users.update_user_libraries(media_user_id, library_titles, allow_sync=allow_sync)
-    def update_all_users_libraries(self, library_titles): return self.users.update_all_users_libraries(library_titles)
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
+        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados, versoes=versoes)
     def toggle_overseerr_access(self, media_user_id, access: bool): return self.users.toggle_overseerr_access(media_user_id, access)
     
     # --- CONVITES E TOKENS ---
@@ -621,11 +627,11 @@ class PlexManager:
 
     # --- ASSINATURAS E RENOVAÇÕES ---
     def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
-                           *, pagamento_com_credito=None, pagamento_pix=None):
+                           *, pagamento_com_credito=None, pagamento_pix=None, manual=None):
         return self.subscriptions.renew_subscription(
             media_user_id, months_to_add, screens=screens, base_mode=base_mode, 
             base_date_str=base_date_str, expiration_time_str=expiration_time_str, 
-            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito, pagamento_pix=pagamento_pix
+            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito, pagamento_pix=pagamento_pix, manual=manual
         )
 
     # --- NOTIFICAÇÕES E EXPIRAÇÕES ---

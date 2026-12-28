@@ -80,6 +80,9 @@ def test_card_telegram(navegador, largura, client, db_session, servidor, config_
                 card.locator('[data-acao=gerar]').click()
             assert not card.locator('img').is_visible()
         else:
+            # A consulta automática de três segundos não pode antecipar
+            # o clique manual durante as capturas em máquinas lentas.
+            pagina.clock.set_fixed_time('2026-06-01T12:00:00Z')
             gerar = card.locator('[data-acao=gerar]')
             gerar.focus()
             pagina.keyboard.press('Enter')
@@ -99,6 +102,7 @@ def test_card_telegram(navegador, largura, client, db_session, servidor, config_
             imagem.wait_for()
             assert original != imagem.get_attribute('src')
             estado = 'vinculado'
+            pagina.clock.set_fixed_time('2026-06-01T12:00:05Z')
             pagina.wait_for_selector('[data-estado=vinculado]')
             assert not imagem.is_visible()
             pagina.evaluate("document.dispatchEvent(new Event('visibilitychange'))")

@@ -249,7 +249,9 @@ class TestPelaRotaReal:
             extensions.data_manager.set_user_profile(
                 ALVO, {'media_user_id': ALVO, 'username': 'ana'})
 
+        versao = client.get(f'/api/users/profile/{ALVO}').json['expiration_version']
         resposta = client.post(f'/api/users/profile/{ALVO}', json={
+            'version': versao,
             'name': 'Ana',
             # 23:59 do dia 5, no Brasil. ⚠️ Uma data FUTURA de propósito:
             # no passado a rota bloqueia a conta e o agendador dispara a
@@ -306,7 +308,9 @@ class TestPelaRotaReal:
         assert set(registo.call_args.kwargs['detalhes']['campos']) == {'name'}
 
         # Remover explicitamente o vencimento também limpa a referência ao job.
-        assert client.post(rota, json={'expiration_datetime_local': None}).status_code == 200
+        versao = client.get(rota).json['expiration_version']
+        assert client.post(rota, json={'expiration_datetime_local': None, 'version': versao,
+                                       'confirm_replace': True}).status_code == 200
         perfil = extensions.data_manager.get_user_profile(ALVO)
         assert perfil['expiration_date'] is None
         assert perfil['expiration_job_id'] is None

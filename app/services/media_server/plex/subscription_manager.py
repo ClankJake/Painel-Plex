@@ -2,7 +2,7 @@ import logging
 import secrets
 import calendar
 import time
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, timedelta, timezone
 from tzlocal import get_localzone
 
 from flask import current_app
@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from ....config import load_or_create_config
 from ... import pendencias
+from ..administracao import agendar_vencimento
 from ..reativacao import reimportar_no_seerr, serializar_por_conta
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class PlexSubscriptionManager:
 
     @serializar_por_conta
     def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
-                           *, pagamento_com_credito=None, pagamento_pix=None):
+                           *, pagamento_com_credito=None, pagamento_pix=None, manual=None):
         """
         Renova a subscrição de um utilizador, calcula a nova data de vencimento
         e reagenda a sua tarefa de expiração.
@@ -118,6 +119,13 @@ class PlexSubscriptionManager:
         profile = self.data_manager.get_user_profile(media_user_id)
         if not profile:
             raise ValueError("Perfil de usuário não encontrado.")
+
+        if manual is not None:
+            # O decorador já adquiriu a trava usada pelo Pix e expirou a sessão.
+            # Validar antes de alterar acessos, agendamentos ou o histórico.
+            recibo = manual(profile)
+            return self._renovar_manualmente(media_user_id, profile, months_to_add, base_mode,
+                                             base_date_str, expiration_time_str, recibo)
 
         # Deteção automática de reativação caso a flag não venha explícita do sistema de pagamentos.
         #
@@ -223,6 +231,51 @@ class PlexSubscriptionManager:
             self._avisar_da_reativacao(media_user_id, profile, new_expiration_date, restauro)
 
         return new_expiration_date
+
+    def _renovar_manualmente(self, uid, perfil, meses, modo, data, hora, recibo):
+        fuso = get_localzone()
+        agora = datetime.now(fuso)
+        referencia = dict(perfil)
+        if modo == 'expiry_date' and perfil.get('expiration_date'):
+            # Datas antigas sem deslocamento são UTC, como na listagem.
+            anterior = datetime.fromisoformat(perfil['expiration_date'])
+            if anterior.tzinfo is None:
+                anterior = anterior.replace(tzinfo=timezone.utc)
+            referencia['expiration_date'] = anterior.astimezone(fuso).isoformat()
+        base = self._calculate_base_date(referencia, modo, data, agora).astimezone(fuso)
+        reativar = perfil.get('status') == 'inactive' and not perfil.get('pending_invite_link')
+        dia = self._resolve_billing_day(perfil, base, data, reativar)
+        vencimento = self._calculate_new_expiration_date(base, meses, hora, billing_day=dia)
+        campos = dict(expiration_date=vencimento.isoformat(), billing_day=dia)
+        with agendar_vencimento(self.scheduler, uid, perfil, campos, vencimento):
+            salvo = self.data_manager.salvar_renovacao_manual(uid, campos, **recibo)
+
+        # A rota administrativa já localizou a conta no servidor. Se ela
+        # desapareceu durante o pedido, não recriar nem migrar uma identidade
+        # com o recibo já emitido. O administrador pode revisar a reativação.
+        pendente = False
+        try:
+            if reativar:
+                if not self.plex_manager.get_user_by_id(uid):
+                    raise RuntimeError()
+                restauro = self._repor_acesso_ao_servidor(uid, salvo, True)
+                if not restauro or not restauro.get('success'):
+                    raise RuntimeError()
+                uid, salvo = self._seguir_a_identidade(uid, salvo, restauro)
+                salvo = self.data_manager.set_user_profile(uid, {
+                    'status': 'active', 'last_reactivation_time': time.time(),
+                    'pending_invite_link': restauro.get('link_pendente')
+                }, reimportar=True)
+                reimportar_no_seerr(self.plex_manager, salvo)
+                if self.plex_manager.notifier_manager:
+                    self._avisar_da_reativacao(uid, salvo, vencimento, restauro)
+            elif not perfil.get('pending_invite_link'):
+                resultado = self._unblock_user_if_needed(uid)
+                pendente = resultado is False or (isinstance(resultado, dict) and not resultado.get('success'))
+        except Exception:
+            logger.warning("Renovação registrada. Confira o acesso no servidor de mídia.")
+            pendente = True
+        return vencimento, salvo, pendente
 
     def _seguir_a_identidade(self, media_user_id, profile, restauro):
         """Passa a usar o identificador novo, mas só depois de o confirmar.
@@ -539,7 +592,7 @@ class PlexSubscriptionManager:
         if blocked_user_info and self.plex_manager:
             block_reason = blocked_user_info.get('block_reason')
             if block_reason in ['expired', 'trial_expired']:
-                self.plex_manager.unblock_user(media_user_id)
+                return self.plex_manager.unblock_user(media_user_id)
 
     # --- MÉTODOS PENDENTES (Mantidos para evitar quebrar interfaces externas) ---
     def schedule_user_expiration(self, media_user_id, expiration_date):

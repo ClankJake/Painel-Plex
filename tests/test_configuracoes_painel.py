@@ -62,6 +62,7 @@ def tela(admin, navegador, monkeypatch):
     arquivos = _ficheiros_servidos(None)
     page = navegador.new_page(viewport=dict(width=390, height=820), service_workers='block')
     page.set_default_timeout(5000)
+    page.set_default_navigation_timeout(15000)
     posts, erros = [], []
     page.on('pageerror', lambda e: erros.append(str(e)))
 

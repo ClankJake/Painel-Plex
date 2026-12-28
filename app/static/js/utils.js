@@ -89,11 +89,14 @@ export async function fetchAPI(endpoint, method = 'GET', body = null, signal = u
         }
         const data = await response.json();
         if (!response.ok) {
-            throw new Error(data.message || `HTTP error! status: ${response.status}`);
+            const erro = new Error(data.message || `HTTP error! status: ${response.status}`);
+            erro.status = response.status;
+            erro.reason = data.reason;
+            throw erro;
         }
         return data;
     } catch (error) {
-        console.error('Fetch API Error:', error);
+        if (!error.status) console.warn('Falha na comunicação com a API.');
         // A notificação de erro é movida para o local da chamada para ser mais específica ao contexto.
         throw error;
     }
@@ -119,6 +122,67 @@ export function showToast(message, type = 'success') {
     setTimeout(() => {
         toastEl.className = 'toast pointer-events-none';
     }, 4000);
+}
+
+const dialogos = [];
+let origemDialogo;
+
+function ativarDialogo(modal) {
+    const anterior = dialogos.at(-1);
+    if (anterior === modal) {
+        modal.focus({ preventScroll: true });
+        return;
+    }
+    const foco = document.activeElement;
+    if (!anterior) origemDialogo = foco;
+    else anterior.inert = true;
+    const indice = dialogos.indexOf(modal);
+    if (indice >= 0) dialogos.splice(indice, 1);
+    dialogos.push(modal);
+    modal.inert = false;
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.tabIndex = -1;
+    const titulo = modal.querySelector('h3');
+    titulo.id = modal.id + '-title';
+    modal.setAttribute('aria-labelledby', titulo.id);
+    modal.focus({ preventScroll: true });
+
+    // Reabrir o resultado após uma repetição reutiliza o mesmo observador.
+    if (indice >= 0) return;
+    // Também cobre os fechamentos feitos pelos módulos com classList.add.
+    const observador = new MutationObserver(() => {
+        if (!modal.classList.contains('hidden')) return;
+        observador.disconnect();
+        const topo = dialogos.at(-1) === modal;
+        dialogos.splice(dialogos.indexOf(modal), 1);
+        modal.inert = false;
+        if (!topo) return;
+        const atual = dialogos.at(-1);
+        if (atual) atual.inert = false;
+        let destino = atual ? (atual.contains(foco) ? foco : atual) : origemDialogo;
+        if (!atual && destino && !destino.isConnected) {
+            // A lista pode ter recebido um cartão atualizado enquanto o modal estava aberto.
+            const id = destino.closest('article')?.dataset.id;
+            destino = [...document.querySelectorAll('article[data-id] button')].find(botao =>
+                botao.closest('article').dataset.id === id && botao.dataset.action === origemDialogo.dataset.action);
+        }
+        destino?.focus({ preventScroll: true });
+        if (!atual) origemDialogo = null;
+    });
+    observador.observe(modal, { attributes: true, attributeFilter: ['class'] });
+}
+
+function navegarDialogo(event, modal) {
+    if (event.key !== 'Tab') return;
+    const controles = [...modal.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, summary, a[href], [tabindex="0"]')]
+        .filter(el => el.getClientRects().length && el.tabIndex >= 0 && !el.closest('[inert]'));
+    const primeiro = controles[0], ultimo = controles.at(-1);
+    if (!controles.length || !controles.includes(document.activeElement) ||
+        document.activeElement === (event.shiftKey ? primeiro : ultimo)) {
+        event.preventDefault();
+        (event.shiftKey ? ultimo : primeiro)?.focus();
+    }
 }
 
 /**
@@ -147,6 +211,7 @@ export function createModal(id, title, body, footer) {
         </div>
     `;
     modal.classList.remove('hidden');
+    if (modal.hasAttribute('data-dialog')) ativarDialogo(modal);
 
     // 🐛 CORREÇÃO: o listener do fundo era adicionado a CADA abertura do modal.
     // Como o elemento é reutilizado (só o conteúdo é substituído), abrir o mesmo
@@ -157,12 +222,14 @@ export function createModal(id, title, body, footer) {
 
         // Fecha ao clicar no fundo (fora do conteúdo).
         modal.addEventListener('click', (e) => {
-            if (e.target === modal) modal.classList.add('hidden');
+            if (e.target === modal && modal.getAttribute('aria-busy') !== 'true') modal.classList.add('hidden');
         });
 
         // Fecha com Escape — comportamento esperado em qualquer diálogo.
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+            if (modal.inert || modal.classList.contains('hidden')) return;
+            if (dialogos.at(-1) === modal) navegarDialogo(e, modal);
+            if (e.key === 'Escape' && modal.getAttribute('aria-busy') !== 'true') {
                 modal.classList.add('hidden');
             }
         });

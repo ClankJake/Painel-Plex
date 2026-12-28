@@ -3,6 +3,7 @@
 """Fachada do backend Jellyfin: cumpre o contrato `MediaServerBackend`."""
 
 import logging
+from ..listagem import validar_lista
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -13,6 +14,7 @@ from ....extensions import scheduler as global_scheduler
 from ....sockets import anunciar_corte
 from ....utils.identity import normalize_user_id
 from ....utils.log_formatting import describe
+from ..administracao import salvar_limite
 from ..base import MediaServerCapabilities
 from ..plex.subscription_manager import PlexSubscriptionManager
 from .account_manager import JellyfinAccountManager
@@ -147,6 +149,10 @@ class JellyfinManager:
     # =========================================================================
     # SERVIDOR
     # =========================================================================
+
+    def atualizar_catalogo(self):
+        cache.delete_memoized(self.conn.get_libraries)
+        return self.conn.get_libraries()
 
     def get_libraries(self):
         return self.conn.get_libraries()
@@ -300,7 +306,7 @@ class JellyfinManager:
         if force_refresh:
             self.users.invalidate_user_cache()
 
-        utilizadores = self.users.list_users() or []
+        utilizadores = validar_lista(self.users.list_users())
 
         processados = []
         for bruto in utilizadores:
@@ -330,8 +336,8 @@ class JellyfinManager:
     def update_user_libraries(self, user_id, library_titles, allow_sync=None):
         return self.users.update_user_libraries(user_id, library_titles, allow_sync=allow_sync)
 
-    def update_all_users_libraries(self, library_titles):
-        return self.users.update_all_users_libraries(library_titles)
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
+        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados, versoes=versoes)
 
     def block_user(self, user_id, reason='manual'):
         if self.stream_manager and not self.users.stream_manager:
@@ -566,18 +572,13 @@ class JellyfinManager:
         nenhum cliente pode ignorar isso. Sem ele, o limite continua a ser só
         do painel — e continua a valer, porque é o painel que corta.
         """
-        perfil = self.data_manager.get_user_profile(user_id)
-        if perfil:
-            self.data_manager.set_user_profile(user_id, {'screen_limit': screens})
-        # Ausência confirmada do plugin deixa a imposição a cargo do painel.
-        # Falha de consulta ou de escrita precisa de nova tentativa.
-        disponivel = self.stream_limit.esta_disponivel(incerto=None)
-        if disponivel is None or (disponivel and not self.stream_limit.definir_limite(user_id, screens)):
-            return False
-        logger.info(f"Limite de telas para o utilizador ID '{user_id}' atualizado para {screens}.")
+        return salvar_limite(self.data_manager, user_id, screens, self.stream_limit)
+
+    def informar_limites(self, usuarios):
+        return self.stream_limit.informar_limites(usuarios)
 
     def sync_screen_limits(self):
-        return self.stream_limit.sincronizar(self.data_manager.get_all_user_profiles() or [])
+        return self.stream_limit.sincronizar(self.data_manager.get_all_user_profiles() or [], self.data_manager)
 
     def importar_bloqueios_do_servidor(self):
         """Traz para a auditoria os cortes que o PLUGIN deu sozinho.
@@ -641,7 +642,7 @@ class JellyfinManager:
     def _nomes_dos_utilizadores(self):
         """`id` → nome, para quem ainda não tem perfil local no painel."""
         try:
-            utilizadores = self.users.list_users() or []
+            utilizadores = validar_lista(self.users.list_users())
         except Exception as e:
             logger.debug(f"Não foi possível obter os nomes dos utilizadores: {describe(e)}")
             return {}

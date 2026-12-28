@@ -289,3 +289,218 @@ def test_administrador_fora_da_lista_de_amigos_nao_e_desativado(listagem, data_m
     data_manager.set_user_profile("1", {"username": "dono", "status": "active"})
     assert listagem([]) == []
     assert data_manager.get_user_profile("1")["status"] == "active"
+
+
+@pytest.mark.parametrize('tipo', ['plex', 'jellyfin'])
+@pytest.mark.parametrize('falha,codigo', [(None, 503), (TimeoutError('segredo'), 504),
+                                          ([{'id': '1', 'username': 'dono'}, {}], 502)])
+def test_falha_na_leitura_nao_altera_nenhum_perfil(tipo, falha, codigo, configurada, db_session,
+                                                   servidor, client, data_manager, monkeypatch):
+    from unittest.mock import Mock
+    uid = str(ANA) if tipo == 'plex' else '38c3a1f0e4b24d7f9c1a0b5e6d7f8a90'
+    _perfil_completo(data_manager, uid)
+    antes = data_manager.set_user_profile(uid, {'libraries': '["Filmes"]', 'allow_downloads': True})
+    backend = servidor([])
+    backend.SERVER_TYPE = tipo
+    monkeypatch.setattr(backend, 'get_all_users', Mock(side_effect=[falha]))
+    _autenticar(client)
+    resposta = client.get('/api/users/status')
+    assert resposta.status_code == codigo
+    assert 'segredo' not in resposta.text
+    assert data_manager.get_user_profile(uid) == antes
+
+
+def test_pagamento_durante_leitura_vazia(configurada, db_session, servidor, client, data_manager):
+    _perfil_completo(data_manager, ANA)
+    _autenticar(client)
+
+    def ler(**kwargs):
+        data_manager.set_user_profile(ANA, {'expiration_date': '2100-02-01T12:00:00+00:00'})
+        return []
+
+    servidor([]).get_all_users = ler
+    assert client.get('/api/users/status').status_code == 200
+    assert data_manager.get_user_profile(ANA)['status'] == 'active'
+
+
+@pytest.mark.parametrize('email', [None, '', '   '])
+def test_email_local_quando_o_servidor_nao_fornece(listagem, data_manager, email):
+    uid = '38c3a1f0e4b24d7f9c1a0b5e6d7f8a90'
+    _perfil_completo(data_manager, uid)
+    assert listagem([dict(id=uid, username='ana', email=email)])[0]['email'] == 'ana@exemplo.test'
+    assert data_manager.get_user_profile(uid)['email'] == 'ana@exemplo.test'
+
+
+def test_cache_apenas_exibe_e_nao_inativa_apos_pagamento_ou_reativacao(
+        client, configurada, db_session, servidor, data_manager):
+    from app.extensions import cache
+    cache.clear()
+    backend = servidor([])
+    backend.get_server_identifier = lambda: 'diretorio-1'
+    _autenticar(client)
+    assert client.get('/api/users/status').status_code == 200
+    _perfil_completo(data_manager, ANA)
+    data_manager.set_user_profile(ANA, dict(screen_limit=4, last_reactivation_time=111.0))
+
+    def falhar(**kwargs):
+        raise TimeoutError()
+
+    backend.get_all_users = falhar
+    assert client.get('/api/users/status').json['users'][0]['screen_limit'] == 4
+    assert client.get('/api/users/status?force=true').status_code == 504
+    assert data_manager.get_user_profile(ANA)['status'] == 'active'
+    backend.get_server_identifier = lambda: 'outro-servidor'
+    assert client.get('/api/users/status').status_code == 504
+    backend.get_all_users = lambda **kw: []
+    assert client.get('/api/users/status?force=true').json['users'][0]['status'] == 'inactive'
+
+
+def test_diretorio_compartilhado_so_uma_leitura_pode_reconciliar(app, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.services.media_server import listagem
+    from app.extensions import cache
+
+    chegou, iniciou = Event(), Event()
+    chamadas = []
+    backend = ServidorFalso([])
+    backend.get_server_identifier = lambda: 'teste-simultaneo'
+    trava = listagem.trava_por_chave
+
+    def aguardar(*args, **kwargs):
+        if chamadas:
+            chegou.set()
+        return trava(*args, **kwargs)
+
+    def listar(**kwargs):
+        chamadas.append(kwargs)
+        iniciou.set()
+        assert chegou.wait(5)
+        return []
+
+    backend.get_all_users = listar
+    monkeypatch.setattr(listagem, 'trava_por_chave', aguardar)
+
+    def carregar():
+        with app.app_context():
+            with listagem.consultar_pagina(backend, {}, True) as leitura:
+                return leitura
+
+    with app.app_context():
+        cache.clear()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        primeira = pool.submit(carregar)
+        assert iniciou.wait(5)
+        segunda = pool.submit(carregar)
+        resultados = [f.result(timeout=8) for f in (primeira, segunda)]
+    assert chamadas == [dict(force_refresh=True)]
+    assert sorted(r[1] for r in resultados) == [False, True]
+
+
+def test_duas_abas_esperam_o_mesmo_perfil(app, configurada, db_session, servidor, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+    from app import extensions
+    from app.services.media_server import listagem
+    from app.blueprints.api import users
+
+    backend = servidor([dict(id=ANA, username='ana')])
+    backend.get_server_identifier = lambda: 'duas-abas'
+    backend.get_all_users = Mock(wraps=backend.get_all_users)
+    extensions.cache.clear()
+    sincronizar = users._sync_plex_and_local_profiles
+    trava = listagem.trava_por_chave
+    inicio, segunda = Event(), Event()
+    criacoes = Mock(wraps=extensions.data_manager.set_user_profile)
+    monkeypatch.setattr(extensions.data_manager, 'set_user_profile', criacoes)
+
+    def aguardar(*args, **kwargs):
+        if inicio.is_set():
+            segunda.set()
+        return trava(*args, **kwargs)
+
+    def reconciliar(*args, **kwargs):
+        if kwargs['reconciliar']:
+            inicio.set()
+            assert segunda.wait(5)
+            chave = 'diretorio:' + listagem.identidade_servidor(backend, users.load_or_create_config())
+            assert extensions.cache.get(chave) is None
+        return sincronizar(*args, **kwargs)
+
+    monkeypatch.setattr(users, '_sync_plex_and_local_profiles', reconciliar)
+    monkeypatch.setattr(listagem, 'trava_por_chave', aguardar)
+
+    def carregar(forcar=False):
+        with app.test_client() as aba:
+            _autenticar(aba)
+            return aba.get('/api/users/status?force=true' if forcar else '/api/users/status').json['users']
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        a = pool.submit(carregar)
+        assert inicio.wait(5)
+        b = pool.submit(carregar, True)
+        primeiro, segundo = a.result(timeout=8), b.result(timeout=8)
+    assert primeiro == segundo and primeiro[0]['id'] == str(ANA)
+    assert criacoes.call_count == backend.get_all_users.call_count == 1
+    assert carregar() == primeiro and backend.get_all_users.call_count == 1
+
+
+def test_erro_ao_reconciliar_nao_publica_diretorio(configurada, db_session, servidor, client, monkeypatch):
+    from unittest.mock import Mock
+    from app.blueprints.api import users
+    from app.services.media_server.listagem import FalhaListagem
+    backend = servidor([dict(id=RITA, username='rita')])
+    backend.get_server_identifier = lambda: 'falha-local'
+    backend.get_all_users = Mock(wraps=backend.get_all_users)
+    _autenticar(client)
+    with monkeypatch.context() as m:
+        m.setattr(users, '_sync_plex_and_local_profiles', Mock(side_effect=FalhaListagem('comunicacao')))
+        assert client.get('/api/users/status').status_code == 503
+    assert client.get('/api/users/status').json['users'][0]['id'] == str(RITA)
+    assert backend.get_all_users.call_count == 2
+
+
+def test_timeout_esperando_outra_aba(configurada, db_session, servidor, client, monkeypatch):
+    from unittest.mock import Mock
+    from filelock import Timeout
+    from app.services.media_server import listagem
+    backend = servidor([])
+    backend.get_server_identifier = lambda: 'ocupado'
+    backend.get_all_users = Mock()
+    monkeypatch.setattr(listagem, 'trava_por_chave', Mock(side_effect=Timeout('teste')))
+    _autenticar(client)
+    assert client.get('/api/users/status').status_code == 504
+    backend.get_all_users.assert_not_called()
+
+
+def test_cache_nao_mistura_perfis_de_outro_backend(configurada, db_session, servidor, client, data_manager):
+    backend = servidor([dict(id=ANA, username='outra')])
+    backend.SERVER_TYPE = 'plex'
+    backend.get_server_identifier = lambda: 'isolamento'
+    _autenticar(client)
+    for uid in (ANA, RITA):
+        data_manager.set_user_profile(uid, dict(username=str(uid), media_server_type='jellyfin'))
+    for _ in range(2):
+        resposta = client.get('/api/users/status')
+        assert resposta.status_code == 200 and resposta.json['users'] == []
+    assert data_manager.get_user_profile(ANA)['username'] == str(ANA)
+    assert data_manager.get_user_profile(RITA)['status'] == 'active'
+
+
+def test_cache_de_vinte_segundos_so_contem_o_diretorio(app_context, monkeypatch):
+    from app.services.media_server import listagem
+    backend = ServidorFalso([dict(id=ANA, username='ana', payment_token='interno')])
+    backend.get_server_identifier = lambda: 'campos'
+    publicado = []
+
+    def publicar(chave, dados, timeout):
+        publicado.append((dados, timeout))
+
+    monkeypatch.setattr(listagem.cache, 'set', publicar)
+    with listagem.consultar_pagina(backend, {}, True) as (usuarios, nova, instante):
+        assert nova and not publicado
+        usuarios[0]['pending_invite_link'] = 'convite'
+    (dados, tempo), = publicado
+    assert tempo == 20 and dados[2] == instante
+    assert dados[1] == [dict(id=ANA, username='ana')]

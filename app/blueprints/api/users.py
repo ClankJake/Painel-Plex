@@ -1,7 +1,12 @@
 # app/blueprints/api/users.py
 
+import hmac
 import logging
 import secrets
+from functools import wraps
+from hashlib import sha256
+from time import monotonic
+from filelock import Timeout
 import json
 from datetime import date, datetime, timezone, timedelta 
 
@@ -26,6 +31,10 @@ from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
+from ...services.media_server.administracao import (AssinaturaAlterada, ConfirmacaoNecessaria, agendar_vencimento,
+                                                     administrador, atualizar_limite, executar_lote,
+                                                     persistir_bibliotecas, selecionar, tempo_de_lote, versao_perfil)
+from ...services.media_server.listagem import FalhaListagem, consultar, consultar_pagina, identidade_servidor, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
@@ -386,27 +395,41 @@ def get_account_devices():
 # ROTAS ADMIN (GERENCIAMENTO)
 # ==========================================
 
+@users_api_bp.errorhandler(FalhaListagem)
+def _erro_listagem(erro):
+    return jsonify(success=False, reason=erro.motivo,
+                   message=_("Não foi possível confirmar a lista de usuários. Tente novamente.")), erro.http
+
+
+_CAMPOS_AUSENCIA = ('expiration_date', 'last_reactivation_time', 'pending_invite_link',
+                    'screen_limit', 'libraries', 'allow_downloads', 'media_server_type')
+
+
 @users_api_bp.route('/status')
 @login_required
 @admin_required
 def get_status():
     """Rota principal do Dashboard Administrativo. Sincroniza dados e retorna a lista de utilizadores."""
-    if not extensions.media_server.is_connected():
-        return jsonify({"error": _("Servidor de média não configurado.")}), 500
+    if not extensions.media_server or not extensions.media_server.is_connected():
+        raise FalhaListagem('comunicacao')
 
     force_refresh = request.args.get('force', 'false').lower() == 'true'
     # Não desativar uma conta que voltou enquanto o servidor enviava a lista.
     versoes = {
-        p.media_user_id: (p.expiration_date, p.last_reactivation_time, p.pending_invite_link)
-        for p in extensions.db.session.query(
-            UserProfile.media_user_id, UserProfile.expiration_date, UserProfile.last_reactivation_time,
-            UserProfile.pending_invite_link,
+        linha[0]: tuple(linha[1:])
+        for linha in extensions.db.session.query(
+            UserProfile.media_user_id, *(getattr(UserProfile, c) for c in _CAMPOS_AUSENCIA)
         ).filter(UserProfile.status == 'active')
     }
-    all_plex_users_list = extensions.media_server.get_all_users(force_refresh=force_refresh) or []
-    
     config = load_or_create_config()
-    all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'), versoes)
+    with consultar_pagina(extensions.media_server, config, force_refresh) as (usuarios, nova, instante):
+        extensions.db.session.expire_all()
+        all_users_to_return = _sync_plex_and_local_profiles(
+            usuarios, config.get('ADMIN_USER'), versoes, reconciliar=nova)
+
+    informar = getattr(extensions.media_server, 'informar_limites', None)
+    if informar:
+        informar(all_users_to_return)
 
     if config.get('TELEGRAM_ENABLED'):
         estados = {p.media_user_id: situacao(p, v) for p, v in
@@ -415,6 +438,7 @@ def get_status():
             usuario['telegram_estado'] = estados.get(str(usuario['id']), 'disponivel')
 
     return jsonify({
+        'directory_synced_at': instante,
         'users': sorted(all_users_to_return, key=lambda u: (u.get('username') or '').lower()),
         'libraries': extensions.media_server.get_libraries(),
         # Que canais de contacto podem ser pré-atribuídos a um convite. A
@@ -445,7 +469,7 @@ def payment_link(media_user_id):
 def get_user_list():
     """Retorna lista simplificada para Dropdowns (apenas utilizadores com contactos)."""
     try:
-        plex_users = extensions.media_server.get_all_users() or []
+        plex_users = consultar(extensions.media_server)
         user_profiles = extensions.data_manager.get_all_user_profiles()
         # 🐛 As chaves vêm da base de dados como TEXTO e o `user['id']` vem do
         # servidor de média como INTEIRO: sem normalizar, este `.get()` devolvia
@@ -459,12 +483,14 @@ def get_user_list():
                 filtered_users.append({
                     'id': user['id'],
                     'username': user.get('username', user.get('title', 'N/A')),
-                    'email': user.get('email', '')
+                    'email': (user.get('email') or '').strip() or profile.get('email') or ''
                 })
 
         return jsonify({"success": True, "users": sorted(filtered_users, key=lambda x: str(x['username']).lower())})
-    except Exception as e:
-        logger.error(f"Erro ao listar utilizadores para seleção: {e}")
+    except FalhaListagem:
+        raise
+    except Exception:
+        logger.error("Erro ao listar usuários para seleção.")
         return jsonify({"success": False, "message": _("Erro interno ao obter lista.")}), 500
 
 @users_api_bp.route('/profile/<media_user_id>', methods=['GET', 'POST'])
@@ -483,6 +509,7 @@ def user_profile_route(media_user_id):
         config = load_or_create_config()
         
         is_on_trial = teste_a_decorrer(profile)
+        politica = _politica_telas() if request.args.get('limit_policy') == 'true' else None
         vinculo = extensions.db.session.get(TelegramVinculo, media_user_id)
         confirmado = vinculo.confirmado_em if vinculo else None
         return jsonify({
@@ -490,6 +517,11 @@ def user_profile_route(media_user_id):
             "telegram_versao": telegram_vinculo.referencia(vinculo),
             "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
+            "renewal_version": _versao_edicao(media_user_id, profile, finalidade='renovar') if profile else None,
+            "expiration_version": _versao_edicao(media_user_id, profile, finalidade='vencimento') if profile else None,
+            "stream_policy": politica,
+            "removal_version": _versao_edicao(media_user_id, profile, politica=politica) if profile else None,
+            "limit_version": _versao_edicao(media_user_id, profile) if profile else None,
             "notification_settings": {
                 "telegram_enabled": config.get("TELEGRAM_ENABLED", False), 
                 "discord_enabled": config.get("DISCORD_ENABLED", False), 
@@ -521,7 +553,27 @@ def user_profile_route(media_user_id):
 
     data = validated_data.model_dump(exclude_unset=True) if hasattr(validated_data, 'model_dump') else validated_data.dict(exclude_unset=True)
     local_datetime_str = data.pop('expiration_datetime_local', None)
+    with trava_por_chave('acesso', media_user_id):
+        extensions.db.session.expire_all()
+        return _editar_perfil(media_user_id, username, payload, data, local_datetime_str)
+
+
+def _editar_perfil(media_user_id, username, payload, data, local_datetime_str):
     perfil_antes = extensions.data_manager.get_user_profile(media_user_id) or {}
+    profile_to_update = dict(perfil_antes)
+    if 'expiration_datetime_local' in payload:
+        _preparar_vencimento_manual(profile_to_update, local_datetime_str)
+        mudou = profile_to_update.get('expiration_date') != perfil_antes.get('expiration_date')
+        if mudou or 'version' in payload:
+            versao = _versao_edicao(media_user_id, perfil_antes, finalidade='vencimento')
+            if not _versao_confere(payload.get('version'), versao):
+                return _conflito_assinatura()
+        if mudou:
+            try:
+                _exigir_confirmacao(perfil_antes, payload)
+            except ConfirmacaoNecessaria:
+                return _confirmar_substituicao()
+
     if 'telegram_user' in data and data['telegram_user'] != perfil_antes.get('telegram_user'):
         try:
             telegram_vinculo.validar_formulario(media_user_id, payload)
@@ -532,22 +584,29 @@ def user_profile_route(media_user_id):
         except ValueError:
             extensions.db.session.rollback()
             return jsonify(success=False, message=_("Informe um ID numérico de chat privado do Telegram.")), 400
-    profile_to_update = dict(perfil_antes)
     for campo, valor in data.items():
         if (valor or '') != (perfil_antes.get(campo) or ''):
             profile_to_update[campo] = valor
-
-    if 'expiration_datetime_local' in payload:
-        _update_manual_expiration_job(media_user_id, username, profile_to_update, local_datetime_str)
 
     alteracoes = {k: v for k, v in profile_to_update.items() if v != perfil_antes.get(k)}
     if not alteracoes:
         return jsonify(success=True, message=_("Nenhuma alteração no perfil."))
     if not perfil_antes:
         alteracoes['username'] = username
-    extensions.data_manager.set_user_profile(media_user_id, alteracoes)
     if 'expiration_date' in alteracoes:
+        data_nova = alteracoes['expiration_date']
+        instante = datetime.fromisoformat(data_nova) if data_nova else None
+        try:
+            with agendar_vencimento(extensions.scheduler, media_user_id, perfil_antes, alteracoes, instante):
+                extensions.data_manager.set_user_profile(media_user_id, alteracoes)
+        except Exception:
+            logger.error("Não foi possível confirmar a edição do vencimento.")
+            return jsonify(success=False, reason='unknown',
+                           message=_("Confira o vencimento antes de editar novamente.")), 500
+        profile_to_update.update(alteracoes)
         _enforce_user_status_by_date(media_user_id, username, profile_to_update)
+    else:
+        extensions.data_manager.set_user_profile(media_user_id, alteracoes)
 
     logger.info(f"Admin '{current_user.username}' atualizou o perfil de '{username}'.")
     audit.registar('utilizador.editar_perfil', alvo_tipo='utilizador', alvo_id=media_user_id,
@@ -561,6 +620,12 @@ def user_profile_route(media_user_id):
 @user_lookup_by_id
 @validate_json(ExtendTrialSchema)
 def extend_trial_route(user, validated_data):
+    with trava_por_chave('acesso', user['id']):
+        extensions.db.session.expire_all()
+        return _estender_teste(user, validated_data)
+
+
+def _estender_teste(user, validated_data):
     from ...extensions import scheduler
     from ...scheduler import end_trial_job
 
@@ -601,7 +666,8 @@ def extend_trial_route(user, validated_data):
             except JobLookupError: pass
             profile['expiration_job_id'] = None
 
-        extensions.data_manager.set_user_profile(media_user_id, profile)
+        campos = ('trial_end_date', 'trial_job_id', 'expiration_date', 'expiration_job_id')
+        extensions.data_manager.set_user_profile(media_user_id, {c: profile[c] for c in campos if c in profile})
 
         blocked_info = extensions.data_manager.get_blocked_user(media_user_id)
         if blocked_info and blocked_info.get('block_reason') in ['trial_expired', 'expired']:
@@ -707,88 +773,124 @@ def _reativar_usuario(media_user_id, libraries):
         logger.error(f"Erro interno ao reativar {media_user_id}: {e}", exc_info=True)
         return jsonify({"success": False, "message": _("Erro interno ao processar reativação.")}), 500
 
+def _valor_renovacao_manual(profile, data):
+    config = load_or_create_config()
+    # --- LÓGICA DE FALLBACK INTELIGENTE DE PREÇO ---
+    current_screens = profile.get('screen_limit', 0)
+    screen_prices = config.get("SCREEN_PRICES", {})
+    renewal_price = config.get("RENEWAL_PRICE")
+
+    # 1. Tenta o preço exato do limite atual
+    monthly_price_str = screen_prices.get(str(current_screens))
+
+    # 2. Tenta o fallback geral
+    if not monthly_price_str or not str(monthly_price_str).strip():
+        monthly_price_str = renewal_price
+
+    # 3. Fallback inteligente (procura o menor valor ativo)
+    if not monthly_price_str or not str(monthly_price_str).strip():
+        valid_prices = []
+        for v in screen_prices.values():
+            try:
+                if v and str(v).strip():
+                    valid_prices.append(float(str(v).replace(',', '.')))
+            except ValueError:
+                continue
+        monthly_price_str = str(min(valid_prices)) if valid_prices else "0.00"
+
+    # 4. Conversão à prova de falhas
+    try:
+        clean_price = str(monthly_price_str).replace(',', '.').strip()
+        base_price = float(clean_price) if clean_price else 0.0
+    except (ValueError, TypeError):
+        base_price = 0.0
+
+    return base_price * data.months
+
+
+def _exigir_confirmacao(perfil, corpo):
+    if perfil.get('expiration_date') and corpo.get('confirm_replace') is not True:
+        anterior = datetime.fromisoformat(perfil['expiration_date'])
+        if anterior.tzinfo is None:
+            anterior = anterior.replace(tzinfo=timezone.utc)
+        if anterior > datetime.now(timezone.utc):
+            raise ConfirmacaoNecessaria()
+
+
+def _conflito_assinatura():
+    return jsonify(success=False, reason='profile_changed',
+                   message=_("A assinatura mudou durante a edição. Recarregue os dados antes de continuar.")), 409
+
+
+def _confirmar_substituicao():
+    return jsonify(success=False, reason='confirm_replace',
+                   message=_("Confirme a substituição do vencimento atual.")), 409
+
+
 @users_api_bp.route('/renew/<media_user_id>', methods=['POST'])
 @login_required
 @admin_required
 @user_lookup_by_id
 @validate_json(RenewSubscriptionSchema)
 def renew_user_subscription_route(user, validated_data):
+    data = validated_data
+    corpo = _corpo()
+    uid = user['id']
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+
+    def preparar(perfil):
+        # Executada dentro de serializar_por_conta, antes de qualquer efeito.
+        versao = _versao_edicao(uid, perfil, finalidade='renovar')
+        if not _versao_confere(corpo.get('version'), versao):
+            raise AssinaturaAlterada()
+        if (data.base == 'custom') != (data.base_date is not None) or 'base' not in corpo:
+            raise AssinaturaAlterada()
+        if data.base != 'expiry_date':
+            _exigir_confirmacao(perfil, corpo)
+        valor = _valor_renovacao_manual(perfil, data)
+        # Cada renovação troca o ID da tarefa e invalida a versão anterior.
+        # Sem tarefa, a remoção explícita pode recriar o mesmo estado inicial.
+        # Nesse caso, mantenha o ID aleatório habitual para um novo recibo.
+        txid = 'manual_' + sha256(versao.encode()).hexdigest() if perfil.get('expiration_job_id') else None
+        return dict(txid=txid, nome=user['username'], valor=valor,
+                    descricao=f"Renovação Admin (+{data.months} mês/meses)",
+                    mensagem=_("Renovação manual de %(username)s (%(value)s) registrada.",
+                               username=user['username'], value=f"R$ {valor:.2f}"),
+                    link=url_for('main.users_page'))
+
     try:
-        data = validated_data
-        
-        logger.info(f"Admin '{current_user.username}' solicitou a renovação manual de '{user['username']}' (ID: {user['id']}) por {data.months} mês/meses.")
+        vencimento, perfil, pendente = extensions.media_server.renew_subscription(
+            uid, data.months, base_mode=data.base, base_date_str=data.base_date,
+            expiration_time_str=data.expiration_time, manual=preparar)
+    except AssinaturaAlterada:
+        return _conflito_assinatura()
+    except ConfirmacaoNecessaria:
+        return _confirmar_substituicao()
+    except Timeout:
+        return jsonify(success=False, reason='busy', message=_("Outra atualização está em andamento.")), 409
+    except Exception:
+        extensions.db.session.rollback()
+        logger.error("Não foi possível confirmar a renovação administrativa.")
+        return jsonify(success=False, reason='unknown',
+                       message=_("Confira o vencimento e o histórico antes de renovar novamente.")), 500
 
-        new_expiration_date = extensions.media_server.renew_subscription(
-            user['id'], data.months, base_mode=data.base,
-            base_date_str=data.base_date, expiration_time_str=data.expiration_time
-        )
-
-        config = load_or_create_config()
-        profile = extensions.data_manager.get_user_profile(user['id'])
-        
-        # --- LÓGICA DE FALLBACK INTELIGENTE DE PREÇO ---
-        current_screens = profile.get('screen_limit', 0)
-        screen_prices = config.get("SCREEN_PRICES", {})
-        renewal_price = config.get("RENEWAL_PRICE")
-        
-        # 1. Tenta o preço exato do limite atual
-        monthly_price_str = screen_prices.get(str(current_screens))
-        
-        # 2. Tenta o fallback geral
-        if not monthly_price_str or not str(monthly_price_str).strip():
-            monthly_price_str = renewal_price
-            
-        # 3. Fallback inteligente (procura o menor valor ativo)
-        if not monthly_price_str or not str(monthly_price_str).strip():
-            valid_prices = []
-            for v in screen_prices.values():
-                try:
-                    if v and str(v).strip():
-                        valid_prices.append(float(str(v).replace(',', '.')))
-                except ValueError:
-                    continue
-            monthly_price_str = str(min(valid_prices)) if valid_prices else "0.00"
-
-        # 4. Conversão à prova de falhas
-        try:
-            clean_price = str(monthly_price_str).replace(',', '.').strip()
-            base_price = float(clean_price) if clean_price else 0.0
-        except (ValueError, TypeError):
-            base_price = 0.0
-            
-        total_value = base_price * data.months
-        # --- FIM DA LÓGICA DE PREÇO ---
-
-        with extensions.db.session.begin_nested():
-            # Cria a entrada no histórico de pagamentos (financeiro)
-            extensions.data_manager.add_manual_payment(
-                user['id'], user['username'], total_value,
-                f"Renovação Admin (+{data.months} mês/meses)", datetime.now(timezone.utc).isoformat()
-            )
-            # Cria a notificação para o Admin (sino vermelho)
-            extensions.data_manager.create_notification(
-                message=_("Renovação manual de %(username)s (%(value)s) registrada.", username=user['username'], value=f"R$ {total_value:.2f}"),
-                category='success', link=url_for('main.users_page')
-            )
-        extensions.db.session.commit()
-        
-        # Acende a luz do sino em tempo real
+    audit.registar('utilizador.renovar', alvo_tipo='utilizador', alvo_id=uid,
+                   detalhes={'meses': data.months, 'base': data.base, 'acesso_pendente': pendente})
+    try:
         if extensions.socketio:
             extensions.socketio.emit('new_notification', namespace='/')
-            
-        logger.info(f"Renovação manual processada. Nova data de expiração para '{user['username']}': {new_expiration_date.strftime('%Y-%m-%d')}. Valor registado: R$ {total_value:.2f}")
-        
-        try:
-            extensions.media_server.notifier_manager.send_renewal_notification(user, new_expiration_date, profile)
-            logger.info(f"Notificação de renovação enviada para '{user['username']}'.")
-        except Exception as notify_error:
-            logger.error(f"Falha ao enviar notificação de renovação para '{user['username']}': {notify_error}")
+    except Exception:
+        logger.warning("Não foi possível atualizar o sino em tempo real.")
+    try:
+        extensions.media_server.notifier_manager.send_renewal_notification(user, vencimento, perfil)
+    except Exception:
+        logger.warning("Renovação concluída, sem confirmação da notificação externa.")
+    mensagem = _("Assinatura renovada. Novo vencimento em %(date)s.", date=vencimento.strftime('%d/%m/%Y'))
+    if pendente:
+        mensagem += ' ' + _("Confira o acesso no servidor de mídia. Não repita a renovação.")
+    return jsonify(success=True, pending=pendente, message=mensagem)
 
-        return jsonify({"success": True, "message": _("Assinatura renovada. Novo vencimento em %(date)s.", date=new_expiration_date.strftime('%d/%m/%Y'))})
-    except Exception as e:
-        extensions.db.session.rollback()
-        logger.error(f"Erro crítico durante a renovação manual de '{user['username']}': {e}", exc_info=True)
-        return jsonify({"success": False, "message": _("Ocorreu um erro interno ao processar a renovação.")}), 500
 
 @users_api_bp.route('/delete-permanently', methods=['POST'])
 @login_required
@@ -796,6 +898,8 @@ def renew_user_subscription_route(user, validated_data):
 def delete_permanently_route():
     media_user_id = request.json.get('media_user_id')
     profile = extensions.data_manager.get_user_profile(media_user_id)
+    if administrador(dict(id=media_user_id, username=(profile or {}).get('username')), load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
     if not profile or profile.get('status') != 'inactive':
         return jsonify({"success": False, "message": _("Apenas usuários inativos podem ser apagados permanentemente.")}), 400
 
@@ -829,38 +933,269 @@ def notify_user_route(user):
     logger.info(f"Admin '{current_user.username}' disparou uma notificação manual de vencimento para '{user['username']}'.")
     return jsonify({"success": True, "message": _("Notificação de vencimento enviada.")})
 
+def _politica_telas():
+    informar = getattr(extensions.media_server, 'informar_limites', None)
+    return informar([]) if informar else None
+
+
+def _versao_edicao(uid, perfil, acessos=None, *, finalidade='limite', servidor=None, politica=None):
+    """Assinar o estado exibido sem devolver campos internos no identificador."""
+    # A reconciliação também pode ocorrer fora de uma sessão administrativa.
+    if not current_user or not current_user.is_authenticated or not current_user.is_admin():
+        return None
+    servidor = servidor or identidade_servidor(extensions.media_server, load_or_create_config())
+    campos = ['edicao-usuarios', finalidade, servidor, str(current_user.id), normalize_user_id(uid),
+              versao_perfil(perfil, acessos is not None)]
+    if politica is not None:
+        campos.extend(['remover', politica.get('plugin'), politica.get('default')])
+    if finalidade in ('renovar', 'vencimento'):
+        campos.extend([perfil.get('billing_day'), perfil.get('expiration_job_id'), perfil.get('trial_job_id')])
+    if acessos is not None:
+        titulos = acessos.get('libraries')
+        if (not acessos.get('success') or acessos.get('stale') or type(acessos.get('allow_sync')) is not bool
+                or not isinstance(titulos, list) or not all(isinstance(t, str) and t.strip() for t in titulos)
+                or len(set(titulos)) != len(titulos)):
+            return None
+        campos.extend([sorted(titulos), acessos['allow_sync']])
+    segredo = current_app.secret_key
+    if isinstance(segredo, str):
+        segredo = segredo.encode()
+    return hmac.digest(segredo, json.dumps(campos).encode(), 'sha256').hex()
+
+
+def _versao_confere(versao, atual):
+    return bool(atual and isinstance(versao, str) and versao.isascii() and secrets.compare_digest(versao, atual))
+
+
+def _edicao_desatualizada():
+    return jsonify(success=False, reason='profile_changed',
+                   message=_("Este usuário foi atualizado durante a edição. Confira os dados atuais antes de continuar.")), 409
+
+
 @users_api_bp.route('/libraries/<media_user_id>')
 @login_required
 @admin_required
 @user_lookup_by_id
-def get_user_libraries_route(user): return jsonify(extensions.media_server.get_user_libraries(user['id']))
+def get_user_libraries_route(user):
+    uid = user['id']
+    # Uma consulta lenta nunca deve receber a versão de um perfil mais novo.
+    perfil = extensions.data_manager.get_user_profile(uid)
+    acessos = extensions.media_server.get_user_libraries(uid)
+    if not isinstance(acessos, dict):
+        return jsonify(success=False, reason='communication', message=_("Não foi possível conferir os acessos.")), 503
+    return jsonify(dict(acessos, version=_versao_edicao(uid, perfil, acessos) if perfil else None))
+
+
+def _exclusiva(func):
+    """Bibliotecas e limites não podem se sobrepor a outra edição em lote."""
+    @wraps(func)
+    def executar(*args, **kwargs):
+        try:
+            with trava_por_chave('administracao', 'usuarios', timeout=0):
+                return func(*args, **kwargs)
+        except Timeout:
+            return jsonify(success=False, message=_("Outra atualização está em andamento.")), 409
+    return executar
+
+
+def _corpo():
+    corpo = request.get_json(silent=True)
+    return corpo if isinstance(corpo, dict) else {}
+
+
+def _bibliotecas_validas(titulos):
+    if (not isinstance(titulos, list) or not titulos or
+            not all(isinstance(t, str) and t.strip() for t in titulos) or len(set(titulos)) != len(titulos)):
+        return False
+    try:
+        servidor = extensions.media_server
+        catalogo = getattr(servidor, 'atualizar_catalogo', servidor.get_libraries)()
+        nomes = {b['title'] for b in catalogo}
+        return len(nomes) == len(catalogo) and set(titulos) <= nomes
+    except Exception:
+        return False
+
 
 @users_api_bp.route('/update-libraries', methods=['POST'])
 @login_required
 @admin_required
 @user_lookup_by_id
-def update_libraries_route(user): 
-    libs = request.json.get('libraries', [])
-    allow_sync = request.json.get('allow_sync')
-    
-    res = extensions.media_server.update_user_libraries(user['id'], libs, allow_sync=allow_sync)
-    if res.get('success'): 
-        logger.info(f"Admin '{current_user.username}' atualizou as bibliotecas e permissões de '{user['username']}'.")
-    return jsonify(res)
+@_exclusiva
+def update_libraries_route(user):
+    corpo = _corpo()
+    libs, permitir = corpo.get('libraries'), corpo.get('allow_sync')
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    if (permitir is not None and type(permitir) is not bool) or not _bibliotecas_validas(libs):
+        return jsonify(success=False, message=_("Confira as bibliotecas e permissões.")), 400
+    uid = user['id']
+    with trava_por_chave('acesso', uid, timeout=0):
+        extensions.db.session.expire_all()
+        perfil = extensions.data_manager.get_user_profile(uid)
+        if not perfil:
+            return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
+        atual = extensions.media_server.get_user_libraries(uid)
+        versao = _versao_edicao(uid, perfil, atual) if isinstance(atual, dict) else None
+        if not versao:
+            return jsonify(success=False, reason='communication', message=_("Não foi possível conferir os acessos.")), 503
+        if not _versao_confere(corpo.get('version'), versao):
+            return _edicao_desatualizada()
+        if corpo.get('reconcile') is True:
+            # Salvar a seleção já vigente apenas no painel. Conferir novamente
+            # sob a trava, inclusive downloads, sem reenviar a operação remota.
+            if atual['allow_sync'] is not permitir or sorted(atual['libraries']) != sorted(libs):
+                return _edicao_desatualizada()
+            res = persistir_bibliotecas(extensions.data_manager, uid, libs, permitir)
+        else:
+            res = extensions.media_server.update_user_libraries(uid, libs, allow_sync=permitir)
+    motivo = res.get('reason', 'applied' if res.get('success') else 'rejected')
+    audit.registar('utilizador.bibliotecas', alvo_tipo='utilizador', alvo_id=uid,
+                   detalhes={'bibliotecas': libs, 'downloads': permitir, 'estado': motivo})
+    if motivo in ('local_pending', 'remote_unknown'):
+        return jsonify(success=False, reason=motivo, pending=True), 202
+    if not res.get('success'):
+        return jsonify(success=False, reason=motivo, message=_("Não foi possível atualizar as bibliotecas.")), 502
+    return jsonify(success=True, message=_("Bibliotecas atualizadas."))
+
+
+def _nova_confirmacao():
+    return jsonify(success=False, reason='new_preview',
+                   message=_("Confirmação inválida, usada ou desatualizada. Confira a operação novamente.")), 409
+
+
+def _repeticao_invalida():
+    return jsonify(success=False, reason='invalid_retry',
+                   message=_("Repetição indisponível. Inicie uma nova operação e confira os dados atuais.")), 409
+
+
+def _registrar_conflitos(resultado, conflitos):
+    if not conflitos:
+        return
+    resultado['conflicts'] += len(conflitos)
+    resultado['skipped'] -= len(conflitos)
+    resultado['issues'].extend(dict(id=uid, reason='profile_changed') for uid in sorted(conflitos))
+    resultado['reasons']['profile_changed'] = resultado['conflicts']
+    resultado.update(success=False, partial=bool(resultado['updated']))
+
+
+@tempo_de_lote()
+def _lote(*, bibliotecas=False):
+    inicio = monotonic()
+    corpo = _corpo()
+    servidor, dados = extensions.media_server, extensions.data_manager
+    config = load_or_create_config()
+    tipo = getattr(servidor, 'SERVER_TYPE', config.get('MEDIA_SERVER_TYPE', 'plex'))
+    if bibliotecas:
+        valor = corpo.get('libraries')
+        if 'allow_sync' in corpo or not _bibliotecas_validas(valor):
+            return jsonify(success=False, message=_("Confira as bibliotecas disponíveis.")), 400
+        acao = 'utilizador.bibliotecas_global'
+    else:
+        valor = corpo.get('screens')
+        if type(valor) is not int or not -1 <= valor <= 6:
+            return jsonify(success=False, message=_("Limite de telas inválido.")), 400
+        valor = 0 if valor == -1 else valor
+        acao = 'utilizador.limite_de_telas_global'
+
+    vinculo = [identidade_servidor(servidor, config), str(current_user.id), acao, valor]
+    operacao = sha256(json.dumps(vinculo).encode()).hexdigest()
+    referencia = corpo.get('retry_ref')
+    originais = None
+    if 'retry_ids' in corpo or 'retry_ref' in corpo:
+        alvos = corpo.get('retry_ids')
+        if not isinstance(alvos, list) or not alvos or not all(
+            type(uid) in (int, str) and normalize_user_id(uid) for uid in alvos
+        ):
+            return jsonify(success=False, message=_("Seleção inválida.")), 400
+        if not isinstance(referencia, str) or len(referencia) != 43:
+            return _repeticao_invalida()
+        origem = extensions.cache.get('repeticao:' + referencia)
+        if not origem or origem[0] != operacao or sorted(map(normalize_user_id, alvos)) != sorted(origem[1]):
+            return _repeticao_invalida()
+        originais = origem[1]
+    if type(corpo.get('preview', False)) is not bool:
+        return jsonify(success=False, message=_("Operação inválida.")), 400
+    previa = corpo.get('preview')
+    chave = corpo.get('scope')
+    if not previa and (not isinstance(chave, str) or len(chave) != 43):
+        return _nova_confirmacao()
+    usuarios = consultar(servidor, force_refresh=True)
+    extensions.db.session.expire_all()
+    atuais, ignorados, conflitos = selecionar(usuarios, dados, config, current_user.id, tipo, originais,
+                                               bibliotecas=bibliotecas)
+    informar = getattr(servidor, 'informar_limites', None)
+    padrao = informar([]) if valor == 0 and informar else None
+    # Na repetição o conjunto máximo já está na referência de origem. Quem
+    # perdeu elegibilidade nunca entra de volta em uma prévia confirmada.
+    vinculo = [operacao, padrao, referencia, None if originais else sorted(atuais)]
+    assinatura = sha256(json.dumps(vinculo).encode()).hexdigest()
+    if previa:
+        resumo = dict(success=True, eligible=len(atuais), skipped=ignorados, stream_policy=padrao)
+        if originais:
+            resumo.update(original_failed=len(originais), excluded=len(originais) - len(atuais),
+                          conflicts=len(conflitos), issues=[dict(id=u, reason='profile_changed')
+                                                           for u in sorted(conflitos)])
+            if not atuais:
+                extensions.cache.delete('repeticao:' + referencia)
+                return jsonify(resumo)
+        chave = secrets.token_urlsafe(32)
+        registro = (assinatura, atuais, conflitos)
+        if not extensions.cache.set('previa:' + chave, registro, timeout=180):
+            return jsonify(success=False, message=_("Prévia indisponível. Tente novamente.")), 503
+        return jsonify(**resumo, scope=chave)
+    registro = extensions.cache.get('previa:' + chave)
+    if not registro or not extensions.cache.delete('previa:' + chave) or registro[0] != assinatura:
+        return _nova_confirmacao()
+    versoes = registro[1]
+    ids = list(versoes)
+    if originais:
+        # _exclusiva serializa o consumo entre workers, inclusive se duas
+        # abas tiverem solicitado prévias diferentes da mesma repetição.
+        if not extensions.cache.delete('repeticao:' + referencia):
+            return _repeticao_invalida()
+        conflitos = registro[2] | (conflitos & versoes.keys())
+        ids = [uid for uid in versoes if uid in atuais]
+        ignorados = len(originais) - len(ids)
+    if bibliotecas:
+        resultado = servidor.update_all_users_libraries(valor, ids=ids, ignorados=ignorados, versoes=versoes)
+    else:
+        resultado = executar_lote(ids, ignorados, dados, tipo,
+                                  lambda uid: atualizar_limite(servidor, dados, uid, valor), versoes=versoes)
+    _registrar_conflitos(resultado, conflitos)
+    if resultado['retry_ids']:
+        nova = secrets.token_urlsafe(32)
+        falhas = {uid: versoes[uid] for uid in resultado['retry_ids']}
+        if extensions.cache.set('repeticao:' + nova, (operacao, falhas), timeout=600):
+            resultado['retry_ref'] = nova
+    resultado['duration_ms'] = round((monotonic() - inicio) * 1000)
+    nomes = {normalize_user_id(u['id']): u['username'] for u in usuarios}
+    resultado['usernames'] = {p['id']: nomes.get(p['id']) for p in resultado['issues']}
+    contagens = {k: v for k, v in resultado.items() if type(v) is int}
+    audit.registar(acao, alvo_tipo='utilizador', detalhes={'depois': valor, **contagens, 'motivos': resultado['reasons']})
+    # Lote concluído, inclusive quando todos os itens falharam. O cliente
+    # precisa do resumo e dos IDs para repetir somente as falhas.
+    return jsonify(resultado)
+
 
 @users_api_bp.route('/update-all-libraries', methods=['POST'])
 @login_required
 @admin_required
-def update_all_libraries_route(): 
-    logger.info(f"Admin '{current_user.username}' iniciou a atualização em massa de bibliotecas.")
-    return jsonify(extensions.media_server.update_all_users_libraries(request.json.get('libraries')))
+@_exclusiva
+def update_all_libraries_route():
+    return _lote(bibliotecas=True)
+
 
 @users_api_bp.route('/remove', methods=['POST'])
 @login_required
 @admin_required
-def remove_user_route(): 
-    media_user_id = request.json.get('media_user_id')
-    res = extensions.media_server.remove_user(media_user_id)
+@user_lookup_by_id
+@_exclusiva
+def remove_user_route(user):
+    media_user_id = user['id']
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    with trava_por_chave('acesso', media_user_id, timeout=0):
+        res = extensions.media_server.remove_user(media_user_id)
     if res.get('success'):
         logger.info(f"Admin '{current_user.username}' removeu/inativou um utilizador com sucesso.")
         audit.registar('utilizador.remover', alvo_tipo='utilizador', alvo_id=media_user_id)
@@ -870,8 +1205,12 @@ def remove_user_route():
 @login_required
 @admin_required
 @user_lookup_by_id
-def block_user_route(user): 
-    res = extensions.media_server.block_user(user['id'], reason='manual')
+@_exclusiva
+def block_user_route(user):
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    with trava_por_chave('acesso', user['id'], timeout=0):
+        res = extensions.media_server.block_user(user['id'], reason='manual')
     if res.get('success'):
         logger.info(f"Admin '{current_user.username}' bloqueou manualmente '{user['username']}'.")
         audit.registar('utilizador.bloquear', alvo_tipo='utilizador', alvo_id=user['id'],
@@ -882,8 +1221,12 @@ def block_user_route(user):
 @login_required
 @admin_required
 @user_lookup_by_id
-def unblock_user_route(user): 
-    res = extensions.media_server.unblock_user(user['id'])
+@_exclusiva
+def unblock_user_route(user):
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    with trava_por_chave('acesso', user['id'], timeout=0):
+        res = extensions.media_server.unblock_user(user['id'])
     if res.get('success'):
         logger.info(f"Admin '{current_user.username}' desbloqueou manualmente '{user['username']}'.")
         audit.registar('utilizador.desbloquear', alvo_tipo='utilizador', alvo_id=user['id'],
@@ -894,33 +1237,44 @@ def unblock_user_route(user):
 @login_required
 @admin_required
 @user_lookup_by_id
+@_exclusiva
 def update_limit_route(user):
-    screens = request.json.get('screens', 0)
-    # 🐛 Isto gravava só o perfil local. Nos servidores que sabem impor o limite
-    # (o `MaxActiveSessions` do Jellyfin), o servidor ficava com o valor da data
-    # do convite para sempre — e a única defesa que um leitor não pode ignorar
-    # continuava a apontar para o plano antigo.
-    anterior = (extensions.data_manager.get_user_profile(user['id']) or {}).get('screen_limit')
-    extensions.media_server.update_screen_limit(user['id'], screens)
-    logger.info(f"Admin '{current_user.username}' alterou limite de telas de '{user['username']}' para {screens}.")
-    audit.registar('utilizador.limite_de_telas', alvo_tipo='utilizador', alvo_id=user['id'],
-                   detalhes={'username': user['username'], 'antes': anterior, 'depois': screens})
-    return jsonify({"success": True, "message": _("Limite aplicado.")})
+    screens = _corpo().get('screens')
+    if type(screens) is not int or not 0 <= screens <= 6:
+        return jsonify(success=False, message=_("Limite de telas inválido.")), 400
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+    uid = user['id']
+    with trava_por_chave('acesso', uid, timeout=0):
+        extensions.db.session.expire_all()
+        dados = extensions.data_manager
+        perfil = dados.get_user_profile(uid)
+        if not perfil:
+            return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
+        politica = _politica_telas() if screens == 0 else None
+        if not _versao_confere(_corpo().get('version'), _versao_edicao(uid, perfil, politica=politica)):
+            return _edicao_desatualizada()
+        resultado = atualizar_limite(extensions.media_server, dados, uid, screens)
+    if not resultado.get('success') and not resultado.get('pending'):
+        return jsonify(success=False, reason='persistence', message=_("Não foi possível salvar o limite.")), 500
+    audit.registar('utilizador.limite_de_telas', alvo_tipo='utilizador', alvo_id=uid,
+                   detalhes={'username': user['username'], 'antes': perfil.get('screen_limit'),
+                             'depois': screens, 'estado': resultado.get('reason')})
+    mensagem = _("Limite aplicado.")
+    if resultado.get('pending'):
+        mensagem = _("Limite salvo no painel. Sincronização com o StreamLimiter pendente.")
+    elif resultado.get('reason') == 'plugin_absent':
+        mensagem = _("Limite aplicado pelo painel. StreamLimiter ausente.")
+    return jsonify(**resultado, message=mensagem), 202 if resultado.get('pending') else 200
+
 
 @users_api_bp.route('/update-all-limits', methods=['POST'])
 @login_required
 @admin_required
+@_exclusiva
 def update_all_limits_route():
-    screens = max(0, request.json.get('screens', -1))
-    all_users = extensions.media_server.get_all_users() or []
-    for user in all_users:
-        if not same_user(user['id'], current_user.id):
-            if extensions.data_manager.get_user_profile(user['id']):
-                extensions.media_server.update_screen_limit(user['id'], screens)
-    logger.info(f"Admin '{current_user.username}' aplicou limite global de {screens} telas para todos.")
-    audit.registar('utilizador.limite_de_telas_global', alvo_tipo='utilizador',
-                   detalhes={'depois': screens, 'abrangidos': len(all_users)})
-    return jsonify({"success": True, "message": _("Limites atualizados para todos.")})
+    return _lote()
+
 
 @users_api_bp.route('/toggle-overseerr', methods=['POST'])
 @login_required
@@ -998,13 +1352,12 @@ def _perfil_ausente(uid, versao):
         atual = extensions.data_manager.get_user_profile(uid)
         if not atual or atual.get('status') != 'active':
             return atual
-        campos = ('expiration_date', 'last_reactivation_time', 'pending_invite_link')
-        if tuple(atual.get(c) for c in campos) != versao:
+        if tuple(atual.get(c) for c in _CAMPOS_AUSENCIA) != versao:
             return atual
         return extensions.data_manager.set_user_profile(uid, {'status': 'inactive'})
 
 
-def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=None):
+def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=None, *, reconciliar=True):
     """Junta a lista do servidor de média aos perfis locais, para os cartões.
 
     ⚠️ **As duas metades falam da mesma pessoa em formatos diferentes**: o Plex
@@ -1022,11 +1375,14 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
     backend se portar bem.
     """
     plex_user_details = {}
-    for u in all_plex_users_list:
+    for u in validar_lista(all_plex_users_list):
         if (media_user_id := normalize_user_id(u.get('id'))) is None:
             continue
         plex_user_details[media_user_id] = {**u, 'id': media_user_id}
 
+    administradores = {uid for uid, dados in plex_user_details.items() if dados.get('is_admin')}
+    admin_id = normalize_user_id(load_or_create_config().get('ADMIN_USER_ID'))
+    administradores.add(admin_id)
     media_user_ids = set(plex_user_details.keys())
     all_profiles_from_db = extensions.data_manager.get_all_user_profiles()
     blocked_users_data = {normalize_user_id(k): v
@@ -1034,11 +1390,12 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
     local_profile_ids = {normalize_user_id(p.get('media_user_id')) for p in all_profiles_from_db}
 
     all_users_to_return = []
+    servidor = identidade_servidor(extensions.media_server, load_or_create_config())
 
     # O cartão novo usa o mesmo perfil que acabamos de salvar, inclusive o link
     # de pagamento e as permissões. Não é preciso recarregar a página.
     for plex_id, plex_data in plex_user_details.items():
-        if plex_id not in local_profile_ids and plex_data['username'] != admin_username:
+        if reconciliar and plex_id not in administradores and plex_id not in local_profile_ids and plex_data['username'] != admin_username:
             with trava_por_chave('acesso', plex_id):
                 profile = extensions.data_manager.get_user_profile(plex_id)
                 if not profile:
@@ -1053,13 +1410,17 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         username = profile.get('username')
 
         # O administrador pode ter perfil local sem fazer parte da lista de amigos.
-        if not media_user_id or username == admin_username:
+        if not media_user_id or media_user_id in administradores or username == admin_username:
+            continue
+        # Perfis legados sem tipo continuam visíveis. Um perfil de outro
+        # backend não pode fornecer dados ou token ao cartão, mesmo com ID igual.
+        tipo = profile.get('media_server_type')
+        if tipo and tipo != getattr(extensions.media_server, 'SERVER_TYPE', tipo):
             continue
         if media_user_id not in media_user_ids:
-            if profile.get('status') == 'active':
+            if reconciliar and profile.get('status') == 'active':
                 if versoes is None:
-                    versao = (profile.get('expiration_date'), profile.get('last_reactivation_time'),
-                              profile.get('pending_invite_link'))
+                    versao = tuple(profile.get(c) for c in _CAMPOS_AUSENCIA)
                 else:
                     versao = versoes.get(media_user_id)
                 if versao is not None:
@@ -1067,6 +1428,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
             if not profile:
                 continue
             all_users_to_return.append({
+                'renewal_version': _versao_edicao(media_user_id, profile, finalidade='renovar', servidor=servidor),
                 'id': media_user_id, 'username': username, 'name': profile.get('name'),
                 'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
                 'status': profile.get('status', 'inactive'), 'screen_limit': profile.get('screen_limit', 0),
@@ -1076,13 +1438,13 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
             continue
 
         plex_data = plex_user_details.get(media_user_id, {})
-        if profile.get('username') != plex_data.get('username'):
+        if reconciliar and profile.get('username') != plex_data.get('username'):
               profile['username'] = plex_data.get('username')
               extensions.data_manager.set_user_profile(media_user_id, {'username': plex_data.get('username')})
               username = plex_data.get('username')
 
         is_blocked = media_user_id in blocked_users_data
-        if not is_blocked and not plex_data.get('is_disabled'):
+        if reconciliar and not is_blocked and not plex_data.get('is_disabled'):
             profile = confirmar_retorno(extensions.media_server, extensions.data_manager, profile)
             if not profile:
                 continue
@@ -1096,13 +1458,14 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         # link nenhum. Gravar o perfil gera-o (é o `set_user_profile` que o faz),
         # e isto acontece uma vez só — na visita seguinte já lá está.
         payment_token = profile.get('payment_token')
-        if not payment_token:
+        if reconciliar and not payment_token:
             atualizado = extensions.data_manager.set_user_profile(media_user_id, {}) or {}
             payment_token = atualizado.get('payment_token')
 
         user_data = {
+            'renewal_version': _versao_edicao(media_user_id, profile, finalidade='renovar', servidor=servidor),
             'id': media_user_id, 'username': username, 'name': profile.get('name'),
-            'email': plex_data.get('email', profile.get('email')), 'thumb': plex_data.get('thumb'),
+            'email': (plex_data.get('email') or '').strip() or profile.get('email'), 'thumb': plex_data.get('thumb'),
             'is_blocked': is_blocked, 'status': final_status, 'screen_limit': profile.get('screen_limit', 0),
             'expiration_date': profile.get('expiration_date'), 'trial_end_date': profile.get('trial_end_date'),
             'is_on_trial': is_on_trial, 'payment_token': payment_token
@@ -1168,10 +1531,8 @@ def _momento_do_vencimento(local_datetime_str, config):
     return escolhido
 
 
-def _update_manual_expiration_job(media_user_id, username, profile_to_update, local_datetime_str):
-    from ...extensions import scheduler
-    from ...scheduler import end_subscription_job
-
+def _preparar_vencimento_manual(profile_to_update, local_datetime_str):
+    """Só calcula os campos. A troca das tarefas depende da versão e do commit."""
     if local_datetime_str:
         escolhido = _momento_do_vencimento(local_datetime_str, load_or_create_config())
         instante_utc = escolhido.astimezone(timezone.utc)
@@ -1182,34 +1543,7 @@ def _update_manual_expiration_job(media_user_id, username, profile_to_update, lo
                     return
             except (ValueError, TypeError):
                 pass  # Uma data antiga inválida pode ser corrigida pelo administrador.
-        if profile_to_update.get('trial_end_date'):
-            profile_to_update['trial_end_date'] = None
-        if profile_to_update.get('trial_job_id'):
-            try: scheduler.remove_job(profile_to_update['trial_job_id'])
-            except JobLookupError: pass
-            profile_to_update['trial_job_id'] = None
-
-    if not local_datetime_str:
-        profile_to_update['expiration_date'] = None
-        if old_job_id := profile_to_update.get('expiration_job_id'):
-            try: scheduler.remove_job(old_job_id)
-            except JobLookupError: pass
-        profile_to_update['expiration_job_id'] = None
-    else:
-
-        if old_job_id := profile_to_update.get('expiration_job_id'):
-            try: scheduler.remove_job(old_job_id)
-            except JobLookupError: pass
-
-        new_job_id = f"sub_end_{media_user_id}_{secrets.token_hex(4)}"
-        # O agendador recebe uma data INGÉNUA no fuso dele, como o
-        # `extend_trial_route` já fazia: a conversão acontece aqui, uma vez,
-        # a partir de um instante que já não é ambíguo.
-        run_date = instante_utc.astimezone(scheduler.timezone).replace(tzinfo=None)
-        scheduler.add_job(id=new_job_id, func=end_subscription_job, args=[media_user_id], trigger='date', run_date=run_date, misfire_grace_time=3600)
-
         profile_to_update['expiration_date'] = instante_utc.isoformat()
-        profile_to_update['expiration_job_id'] = new_job_id
 
         # 🐛 CORREÇÃO: ao definir a data de vencimento MANUALMENTE, é preciso mover
         # também a âncora do dia de faturação. Caso contrário, a âncora antiga
@@ -1224,6 +1558,8 @@ def _update_manual_expiration_job(media_user_id, username, profile_to_update, lo
         # ancorar a faturação no 6 mudava o dia da cobrança de toda a gente que
         # escolhesse uma hora depois das 21:00.
         profile_to_update['billing_day'] = escolhido.day
+    else:
+        profile_to_update['expiration_date'] = None
 
 def _enforce_user_status_by_date(media_user_id, username, profile_to_update):
     is_blocked = extensions.data_manager.get_blocked_user(media_user_id) is not None

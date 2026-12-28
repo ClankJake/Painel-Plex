@@ -1,5 +1,5 @@
 import { confirmarTelegram } from '../confirmacao_telegram.js';
-import { createModal, showToast, sanitizeHTML, copyToClipboard, formatarDataHora, comDeslocamentoLocal } from '../utils.js';
+import { createModal, showToast, sanitizeHTML, copyToClipboard, formatarData, formatarDataHora, comDeslocamentoLocal } from '../utils.js';
 import { i18n } from './config.js';
 import * as state from './state.js';
 import * as api from './api.js';
@@ -54,11 +54,13 @@ const formatDateTime = (value) =>
 // ==========================================
 
 export function showConfirmationModal({ title, message, confirmText, confirmClass, onConfirm }) {
-    const modal = createModal('confirmationModal', title, `<p class="text-gray-700 dark:text-gray-300">${message}</p>`,
+    const modal = createModal('usersConfirmationModal', title, `<p class="text-gray-700 dark:text-gray-300">${message}</p>`,
         `<button id="modalConfirm" class="btn ${confirmClass} w-full sm:w-auto transition-colors">${confirmText}</button>
          <button id="modalCancel" class="${btnCancelClass}">${i18n.cancel}</button>`
     );
-    modal.querySelector('#modalConfirm').onclick = () => { onConfirm(); modal.classList.add('hidden'); };
+    modal.querySelector('#modalConfirm').onclick = () => duranteEnvio(modal, async () => {
+        if (await onConfirm(modal) !== false) modal.classList.add('hidden');
+    });
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
 }
 
@@ -177,35 +179,36 @@ export function showInviteDetailsModal(details) {
     
     modal.querySelector('#btnCloseDetails').onclick = () => modal.classList.add('hidden');
     
-    modal.querySelector('#btnDeleteInvite').onclick = async () => {
-        if (confirm(`${i18n.confirmDeleteInvite} ${safeCode}?`)) {
-             try {
+    modal.querySelector('#btnDeleteInvite').onclick = () => {
+        showConfirmationModal({
+            title: i18n.deleteInvite,
+            message: `${i18n.confirmDeleteInvite} <strong>${safeCode}</strong>?`,
+            confirmClass: 'bg-red-700 text-white', confirmText: i18n.confirmDeleteButton,
+            onConfirm: async () => {
                 const result = await api.deleteInvite(code);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) {
                     modal.classList.add('hidden');
                     ui.loadInvites();
                 }
-            } catch (error) {
-                showToast(error.message, 'error');
             }
-        }
+        });
     };
 
     const btnReactivate = modal.querySelector('#btnReactivateInvite');
     if (btnReactivate) {
-        btnReactivate.onclick = async () => {
+        btnReactivate.onclick = () => duranteEnvio(modal, async () => {
             try {
                 const result = await api.reactivateInvite(code);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) {
                     modal.classList.add('hidden');
                     ui.loadInvites();
                 }
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
             }
-        };
+        });
     }
 }
 
@@ -340,12 +343,12 @@ export function showCreateInviteModal() {
                 modal.classList.add('hidden');
                 showToast(result.message, 'success');
                 showInviteLinkModal(result.invite_url);
-                document.dispatchEvent(new CustomEvent('data-refresh-requested'));
+                ui.loadInvites();
             } else {
                 throw new Error(result.message);
             }
         } catch (error) {
-            showToast(error.message, 'error');
+            showToast(i18n.operationError, 'error');
         } finally {
             button.disabled = false;
             button.textContent = i18n.generateInviteLink;
@@ -383,12 +386,182 @@ export function showInviteLinkModal(inviteUrl, title = i18n.inviteLinkGenerated,
 // MODAIS DE AÇÕES EM LOTE (BULK) E LIMITES
 // ==========================================
 
+function pedirRecarga(modal, recarregar, mensagem) {
+    const corpo = modal.querySelector('.modal-body');
+    const alerta = document.createElement('div');
+    alerta.className = 'mb-3 rounded-xl p-3 bg-amber-50 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
+    alerta.setAttribute('role', 'alert');
+    alerta.textContent = mensagem;
+    const botao = document.createElement('button');
+    botao.className = 'btn users-primary w-full mt-2';
+    botao.textContent = i18n.reloadEdit;
+    botao.onclick = recarregar;
+    alerta.append(botao);
+    corpo.prepend(alerta);
+    modal.querySelectorAll('[data-screens], #saveLibraryBtn, #saveProfileButton, #confirm-renew, #renew-same-day, #modalConfirm')
+        .forEach(c => { c.disabled = true; });
+    // A confirmação de remoção pode estar terminando de devolver o foco.
+    requestAnimationFrame(() => botao.focus());
+}
+
+function avisoAssinatura(erro, renovacao) {
+    if (erro.status === 409 && erro.reason === 'profile_changed') return i18n.staleSubscription;
+    if (!erro.status || erro.status >= 500 || erro.status === 408) {
+        return renovacao ? i18n.renewUnknown : i18n.editUnknown;
+    }
+    return null;
+}
+
+async function duranteEnvio(modal, executar, recarregar, renovacao = false) {
+    if (modal.getAttribute('aria-busy') === 'true') return;
+    const controles = modal.querySelectorAll('button:enabled, input:enabled, select:enabled');
+    const foco = document.activeElement;
+    modal.setAttribute('aria-busy', 'true');
+    controles.forEach(c => { c.disabled = true; });
+    let aviso;
+    try {
+        await executar();
+    } catch (erro) {
+        if (recarregar && modal.id === 'userProfileModal') aviso = avisoAssinatura(erro, renovacao);
+        else if (recarregar && erro.status === 409 && erro.reason === 'profile_changed') aviso = i18n.staleEdit;
+        if (!aviso) showToast(erro.status === 409 ? i18n.userBusy : i18n.operationError, 'error');
+    } finally {
+        modal.removeAttribute('aria-busy');
+        controles.forEach(c => { c.disabled = false; });
+        if (aviso) pedirRecarga(modal, recarregar, aviso);
+        else if (!modal.inert && modal.contains(foco) && !modal.classList.contains('hidden')) foco.focus({ preventScroll: true });
+    }
+}
+
+function resultadoLote(resultado, enviar, valor, original) {
+    const titulo = resultado.partial ? i18n.bulkPartial : resultado.success ? i18n.bulkSuccess : i18n.bulkFailed;
+    const contagens = {
+        total: i18n.total, eligible: i18n.eligible, processed: i18n.processed,
+        updated: i18n.updated, skipped: i18n.skipped, conflicts: i18n.conflicts,
+        failed: i18n.failed, pending: i18n.pending, not_started: i18n.notStarted
+    };
+    if (resultado.plugin_absent) contagens.plugin_absent = i18n.pluginAbsent;
+    const resumo = Object.entries(contagens).map(([chave, rotulo]) =>
+        `<div><dt>${rotulo}</dt><dd>${Number(resultado[chave] || 0)}</dd></div>`).join('');
+    const motivos = {
+        plugin_unreachable: i18n.pluginPending, persistence: i18n.persistenceError,
+        missing_profile: i18n.profileMissing, timeout: i18n.bulkTimeout,
+        busy: i18n.userBusy, rejected: i18n.bulkRejected, profile_changed: i18n.limitConflict,
+        remote_unknown: i18n.remoteUnknown, local_pending: i18n.localPending,
+        communication: i18n.readFailed, not_started: i18n.noTime
+    };
+    const problemas = resultado.issues || resultado.failures;
+    const grupos = new Map();
+    for (const {id, reason} of problemas) {
+        if (!grupos.has(reason)) grupos.set(reason, []);
+        const nome = resultado.usernames?.[id];
+        grupos.get(reason).push(`<li>${nome ? sanitizeHTML(String(nome)) + ' · ' : ''}ID ${sanitizeHTML(String(id))}</li>`);
+    }
+    const detalhes = [...grupos].map(([motivo, itens]) =>
+        `<details ${problemas.length <= 8 ? 'open' : ''}>
+            <summary>${motivos[motivo] || i18n.operationError} (${itens.length})</summary>
+            <ul>${itens.join('')}</ul></details>`).join('');
+    const repetir = resultado.retry_ref && resultado.retry_ids?.length;
+    const segundos = new Intl.NumberFormat(document.documentElement.lang || 'pt-BR', {
+        maximumFractionDigits: 2
+    }).format(Number(resultado.duration_ms || 0) / 1000);
+    const relatorio = `<dl class="bulk-metrics">${resumo}<div><dt>${i18n.duration}</dt><dd>${segundos} s</dd></div></dl>
+        ${detalhes}`;
+    const modal = createModal('bulkResultModal', titulo,
+        `<div id="retryNotice" role="status" tabindex="-1"></div>
+        <p class="font-semibold mb-3">${sanitizeHTML(valor)}</p>${relatorio}
+        ${original ? `<details><summary>${i18n.originalReport}</summary>${original}</details>` : ''}`,
+        `${repetir ? `<button id="retryFailures" class="btn users-primary">${i18n.retryFailures}</button>` : ''}
+        <button id="modalCancel" class="${btnCancelClass}">${i18n.close}</button>`);
+    modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
+    if (repetir) {
+        const origem = { retry_ids: resultado.retry_ids, retry_ref: resultado.retry_ref };
+        modal.querySelector('#retryFailures').onclick = () => confirmarLote(modal, enviar, valor, origem, original || relatorio);
+    }
+}
+
+function informarExclusoes(modal, mensagem, conflitos = []) {
+    modal.querySelector('#retryFailures').remove();
+    const aviso = modal.querySelector('#retryNotice');
+    aviso.textContent = mensagem;
+    if (conflitos.length) {
+        const detalhe = document.createElement('details');
+        const titulo = document.createElement('summary');
+        titulo.textContent = i18n.limitConflict;
+        const lista = document.createElement('ul');
+        for (const { id } of conflitos) {
+            const item = document.createElement('li');
+            item.textContent = `ID ${id}`;
+            lista.append(item);
+        }
+        detalhe.append(titulo, lista);
+        aviso.append(detalhe);
+    }
+    const titulo = document.createElement('h4');
+    titulo.textContent = i18n.originalReport;
+    aviso.after(titulo);
+    aviso.className = 'mb-3 font-semibold text-amber-900 dark:text-amber-200';
+    requestAnimationFrame(() => aviso.focus());
+}
+
+function avisoPadrao(politica) {
+    if (!politica || politica.plugin === false) return '';
+    if (politica.default == null) return `<br>${i18n.limitUnknown}`;
+    if (!politica.default) return '';
+    return `<br>${i18n.serverDefaultWarning.replace('{limit}', ui.quantidadeTelas(politica.default))}`;
+}
+
+function confirmarLote(origem, enviar, valor, repeticao, original) {
+    return duranteEnvio(origem, async () => {
+        let previa;
+        try {
+            previa = await enviar({ preview: true, ...repeticao });
+        } catch (erro) {
+            if (repeticao && erro.reason === 'invalid_retry') return informarExclusoes(origem, i18n.retryExpired);
+            throw erro;
+        }
+        if (!Number.isInteger(previa.eligible)) throw new Error();
+        const alcance = repeticao ? i18n.retryScope
+            .replace('{original}', repeticao.retry_ids.length)
+            .replace('{excluded}', repeticao.retry_ids.length - previa.eligible)
+            .replace('{changed}', Number(previa.conflicts || 0)) : i18n.bulkScope;
+        const mensagem = alcance.replace('{count}', previa.eligible);
+        if (!previa.eligible) {
+            if (repeticao) return informarExclusoes(origem, mensagem + ' ' + i18n.noEligible, previa.issues);
+            showToast(i18n.noEligible, 'info');
+            return;
+        }
+        if (!previa.scope) throw new Error();
+        showConfirmationModal({
+            title: i18n.bulkActionsTitle,
+            message: `${mensagem}<br><strong>${sanitizeHTML(valor)}</strong>${avisoPadrao(previa.stream_policy)}`,
+            confirmText: i18n.confirm,
+            confirmClass: 'bg-red-700 hover:bg-red-800 text-white',
+            onConfirm: async () => {
+                let resultado;
+                try {
+                    resultado = await enviar({ scope: previa.scope, ...repeticao });
+                    if (!Array.isArray(resultado?.failures)) throw new Error();
+                } catch (erro) {
+                    // Não reapresentar o botão de envio de uma prévia já consumida.
+                    if (repeticao && erro.reason === 'invalid_retry') return informarExclusoes(origem, i18n.retryExpired);
+                    showToast(erro.status === 409 ? i18n.newPreview : i18n.batchUnknown, 'error');
+                    return;
+                }
+                origem.classList.add('hidden');
+                resultadoLote(resultado, enviar, valor, original);
+                if (resultado.updated || resultado.pending) ui.loadStatus(true);
+            }
+        });
+    });
+}
+
 export function showBulkActionsModal() {
     const body = `
         <p class="mb-5 text-gray-700 dark:text-gray-300">${i18n.bulkActionsDescription}</p>
         <div class="space-y-3">
-            <button id="bulkUpdateLibs" class="btn bg-blue-600 hover:bg-blue-500 text-white w-full transition-colors">${i18n.updateAllLibsButton}</button>
-            <button id="bulkUpdateLimits" class="btn bg-blue-600 hover:bg-blue-500 text-white w-full transition-colors">${i18n.updateAllLimitsButton}</button>
+            <button id="bulkUpdateLibs" class="btn users-primary w-full">${i18n.updateAllLibsButton}</button>
+            <button id="bulkUpdateLimits" class="btn users-primary w-full">${i18n.updateAllLimitsButton}</button>
         </div>`;
     const footer = `<button id="modalCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`;
     const modal = createModal('bulkActionsModal', i18n.bulkActionsTitle, body, footer);
@@ -404,67 +577,80 @@ export function showBulkActionsModal() {
     };
 }
 
+function botoesDeTelas() {
+    return `<div class="grid grid-cols-2 gap-3">${[1, 2, 3, 4, 5, 6].map(n =>
+        `<button type="button" data-screens="${n}" class="btn users-primary">${ui.quantidadeTelas(n)}</button>`
+    ).join('')}</div>`;
+}
+
 export function showBulkScreenLimitModal() {
     const body = `
         <p class="text-gray-700 dark:text-gray-300 mb-4">${i18n.selectNewLimitForAll}.</p>
-        <div class="grid grid-cols-2 gap-3">
-            <button data-screens="1" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">1 ${i18n.screenSingular}</button>
-            <button data-screens="2" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">2 ${i18n.screenPlural}</button>
-            <button data-screens="3" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">3 ${i18n.screenPlural}</button>
-            <button data-screens="4" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">4 ${i18n.screenPlural}</button>
-            <button data-screens="5" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">5 ${i18n.screenPlural}</button>
-            <button data-screens="6" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">6 ${i18n.screenPlural}</button>
-        </div>
-        <button data-screens="-1" class="btn w-full bg-red-600 hover:bg-red-500 mt-3 text-white transition-colors">${i18n.removeAllLimits}</button>`;
+        ${botoesDeTelas()}
+        <button data-screens="-1" class="btn w-full bg-red-700 hover:bg-red-800 mt-3 text-white transition-colors">${i18n.removeAllLimits}</button>`;
         
     const modal = createModal('bulkScreenLimitModal', i18n.bulkScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
     modal.querySelectorAll('button[data-screens]').forEach(button => {
-        button.onclick = async () => {
-            const screens = parseInt(button.dataset.screens);
-            try {
-                const result = await api.updateAllLimits(screens);
-                showToast(result.message, result.success ? 'success' : 'error');
-                if (result.success) document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                modal.classList.add('hidden');
-            } catch (error) {
-                showToast(error.message, 'error');
-            }
-        };
+        button.onclick = () => confirmarLote(modal,
+            options => api.updateAllLimits(Number(button.dataset.screens), options),
+            button.textContent.trim());
     });
     modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
 }
 
-export function showScreenLimitModal(user) {
+export async function showScreenLimitModal(user) {
     const safeName = sanitizeHTML(user.username);
     const body = `
         <p class="text-gray-700 dark:text-gray-300 mb-4">${i18n.selectNewLimitFor} <strong class="text-gray-900 dark:text-white">${safeName}</strong>.</p>
-        <div class="grid grid-cols-2 gap-3">
-            <button data-screens="1" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">1 ${i18n.screenSingular}</button>
-            <button data-screens="2" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">2 ${i18n.screenPlural}</button>
-            <button data-screens="3" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">3 ${i18n.screenPlural}</button>
-            <button data-screens="4" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">4 ${i18n.screenPlural}</button>
-            <button data-screens="5" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">5 ${i18n.screenPlural}</button>
-            <button data-screens="6" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">6 ${i18n.screenPlural}</button>
-        </div>
-        <button data-screens="0" class="btn w-full bg-gray-500 hover:bg-gray-400 mt-3 text-white transition-colors">${i18n.removeLimit}</button>`;
+        ${botoesDeTelas()}
+        <button data-screens="0" class="btn w-full bg-red-700 hover:bg-red-800 mt-3 text-white transition-colors">${i18n.removeLimit}</button>`;
         
     const modal = createModal('screenLimitModal', i18n.manageScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
-    modal.querySelectorAll('button[data-screens]').forEach(button => {
-        button.onclick = async () => {
-            const screens = parseInt(button.dataset.screens);
-            try {
-                const result = await api.updateUserLimit(user.id, screens);
-                showToast(result.message, result.success ? 'success' : 'error');
-                if (result.success) document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                modal.classList.add('hidden');
-            } catch (error) {
-                showToast(error.message, 'error');
-            }
+    modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
+    const botoes = modal.querySelectorAll('button[data-screens]');
+    const resumo = document.createElement('p');
+    resumo.className = 'mb-3 font-semibold';
+    resumo.setAttribute('role', 'status');
+    resumo.textContent = i18n.loading;
+    modal.querySelector('.modal-body p').after(resumo);
+    botoes.forEach(b => { b.disabled = true; });
+    let dados;
+    try {
+        dados = await api.fetchUserProfile(user.id, true);
+        if (!resumo.isConnected) return;
+        if (!dados?.profile || !dados.limit_version) throw new Error();
+        const limite = dados.profile.screen_limit;
+        resumo.textContent = i18n.limitConfigured.replace('{limit}', limite ? ui.quantidadeTelas(limite) : i18n.noPersonalLimit);
+    } catch {
+        if (resumo.isConnected) {
+            resumo.remove();
+            pedirRecarga(modal, () => showScreenLimitModal(user), i18n.operationError);
+        }
+        return;
+    }
+    botoes.forEach(button => {
+        button.disabled = false;
+        button.onclick = () => {
+            const screens = Number(button.dataset.screens);
+            const aplicar = () => duranteEnvio(modal, async () => {
+                const versao = screens ? dados.limit_version : dados.removal_version;
+                const result = await api.updateUserLimit(user.id, screens, versao);
+                if (!result.success && !result.pending) throw new Error();
+                showToast(result.message, result.pending ? 'info' : 'success');
+                if (result.success) modal.classList.add('hidden');
+                ui.loadStatus(true);
+            }, () => showScreenLimitModal(user));
+            if (screens) return aplicar();
+            showConfirmationModal({
+                title: i18n.removeLimit,
+                message: safeName + avisoPadrao(dados.stream_policy),
+                confirmText: i18n.confirm,
+                confirmClass: 'bg-red-700 text-white', onConfirm: aplicar
+            });
         };
     });
-    modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
 }
 
 // ==========================================
@@ -490,6 +676,7 @@ export async function showLibraryManagementModal(user = null) {
     const modalFooter = modal.querySelector('#lib-modal-dynamic-footer');
 
     try {
+        let versao;
         let userLibraries = [];
         let allowSync = false;
 
@@ -499,9 +686,10 @@ export async function showLibraryManagementModal(user = null) {
         // sessão expira e sem tratamento de respostas que não sejam JSON.
         if (!isBulkUpdate) {
             const responseData = await api.fetchUserLibraries(user.id);
-            if (!responseData || !responseData.success) {
+            if (!responseData?.success || !responseData.version || responseData.stale || typeof responseData.allow_sync !== 'boolean') {
                 throw new Error((responseData && responseData.message) || i18n.errorLoadingLibs || 'Erro ao carregar bibliotecas.');
             }
+            versao = responseData.version;
             userLibraries = responseData.libraries || [];
             allowSync = responseData.allow_sync || false;
         }
@@ -573,38 +761,40 @@ export async function showLibraryManagementModal(user = null) {
                 return;
             }
 
-            saveButton.disabled = true;
-            saveButton.textContent = i18n.saving || 'Salvando...';
-            
-            const allowSyncToggle = modal.querySelector('#modalAllowSync');
-            const allowSyncChecked = allowSyncToggle ? allowSyncToggle.checked : null;
-            
-            try {
-                const result = isBulkUpdate
-                    ? await api.updateAllLibraries(selectedLibs)
-                    : await api.updateUserLibraries(user.id, selectedLibs, allowSyncChecked);
-
-                if (result.success) {
-                    showToast(result.message, 'success');
-                    modal.classList.add('hidden');
-                    document.dispatchEvent(new CustomEvent('data-refresh-requested'));
-                } else {
-                    throw new Error(result.message);
-                }
-            } catch (err) {
-                showToast(err.message, 'error');
-                saveButton.disabled = false;
-                saveButton.textContent = i18n.saveChanges || 'Salvar Alterações';
+            if (isBulkUpdate) {
+                return confirmarLote(modal, options => api.updateAllLibraries(selectedLibs, options),
+                    selectedLibs.join(', '));
             }
+            const permitir = modal.querySelector('#modalAllowSync').checked;
+            const salvar = () => duranteEnvio(modal, async () => {
+                const iguais = permitir === allowSync && selectedLibs.length === userLibraries.length &&
+                    selectedLibs.every(titulo => userLibraries.includes(titulo));
+                const result = await api.updateUserLibraries(user.id, selectedLibs, permitir, iguais, versao);
+                if (result.pending) {
+                    modal.classList.add('hidden');
+                    showToast(result.reason === 'local_pending' ? i18n.localPending : i18n.remoteUnknown, 'info');
+                    return;
+                }
+                if (!result.success) throw new Error();
+                showToast(result.message, 'success');
+                modal.classList.add('hidden');
+                ui.loadStatus(true);
+            }, () => showLibraryManagementModal(user));
+            if ((allowSync && !permitir) || userLibraries.some(lib => !selectedLibs.includes(lib))) {
+                showConfirmationModal({
+                    title, message: sanitizeHTML(selectedLibs.join(', ')) + '<br>' +
+                        (permitir ? i18n.allowDownloadsShort : i18n.noDownloads),
+                    confirmClass: 'bg-red-700 text-white', confirmText: i18n.confirm, onConfirm: salvar
+                });
+            } else await salvar();
         };
-
     } catch (e) {
         if (!modalBody.isConnected) return;
         
         modalBody.innerHTML = `
             <div class="text-center">
                 <div class="inline-flex p-4 bg-red-100 dark:bg-red-900/30 text-red-500 rounded-full mb-4"><svg class="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></div>
-                <p class="text-red-500 dark:text-red-400 font-medium">${sanitizeHTML(i18n.syncError || 'Erro ao sincronizar')}: ${sanitizeHTML(e.message)}</p>
+                <p class="text-red-500 dark:text-red-400 font-medium">${i18n.errorLoadingLibs}</p>
             </div>`;
             
         modalFooter.className = "w-full flex justify-end";
@@ -613,7 +803,42 @@ export async function showLibraryManagementModal(user = null) {
     }
 }
 
-export async function showUserProfileModal(user) {
+async function registrarRenovacao(user, pedido) {
+    const resultado = await api.renewSubscription(user.id, pedido);
+    if (!resultado?.success) throw new Error();
+    showToast(resultado.message, resultado.pending ? 'info' : 'success');
+    ui.loadStatus(true);
+}
+
+export function confirmarRenovacaoRapida(user) {
+    showConfirmationModal({
+        title: i18n.addOneMonth,
+        message: `${i18n.confirmAddOneMonth} <strong>${sanitizeHTML(user.username)}</strong>?`,
+        confirmText: i18n.confirm,
+        confirmClass: 'bg-green-600 hover:bg-green-500 text-white',
+        onConfirm: async modal => {
+            try {
+                modal.querySelector('#modalConfirm').textContent = i18n.renewProgress;
+                await registrarRenovacao(user, { months: 1, base: 'expiry_date', version: user.renewal_version });
+            } catch (erro) {
+                const aviso = avisoAssinatura(erro, true);
+                if (!aviso) {
+                    modal.querySelector('#modalConfirm').textContent = i18n.confirm;
+                    throw erro;
+                }
+                // Substitui o botão consumido, inclusive depois de um timeout.
+                modal.querySelector('#modalConfirm').remove();
+                pedirRecarga(modal, () => {
+                    modal.classList.add('hidden');
+                    showUserProfileModal(user);
+                }, aviso);
+                return false;
+            }
+        }
+    });
+}
+
+export async function showUserProfileModal(user, rascunho = {}) {
     const footer = `
         <button id="saveProfileButton" class="btn bg-green-600 hover:bg-green-500 text-white transition-colors w-full sm:w-auto disabled:opacity-50">${i18n.save}</button>
         <button id="modalCancel" class="${btnCancelClass}">${i18n.cancel}</button>`;
@@ -706,7 +931,7 @@ export async function showUserProfileModal(user) {
                     <label class="block mb-2 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.renewSubscription}</label>
                     <div class="space-y-2">
                         <div class="flex items-center gap-2">
-                            <input type="number" id="renew-months" value="1" min="1" class="w-24 text-center bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:border-gray-600 rounded-lg p-2 focus:ring-blue-500">
+                            <input type="number" id="renew-months" aria-label="${i18n.renewMonths}" value="1" min="1" class="w-24 text-center bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:border-gray-600 rounded-lg p-2 focus:ring-blue-500">
                             <button type="button" id="confirm-renew" class="btn bg-sky-600 hover:bg-sky-500 text-white flex-1 transition-colors">${i18n.addMonths}</button>
                         </div>
                         <button type="button" id="renew-same-day" class="btn bg-gray-600 hover:bg-gray-500 text-white w-full transition-colors">${i18n.renewSameDay}</button>
@@ -715,7 +940,7 @@ export async function showUserProfileModal(user) {
                 
                 <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700/50">
                     <label class="block mb-2 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.manualActions}</label>
-                    <button id="sendNotificationButton" class="btn bg-blue-600 hover:bg-blue-500 text-white w-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed" ${!profile.expiration_date ? 'disabled' : ''}>${i18n.sendExpirationNotification}</button>
+                    <button id="sendNotificationButton" class="btn users-primary w-full disabled:opacity-50 disabled:cursor-not-allowed" ${!profile.expiration_date ? 'disabled' : ''}>${i18n.sendExpirationNotification}</button>
                 </div>
             </div>
         `;
@@ -740,16 +965,27 @@ export async function showUserProfileModal(user) {
                     modal.classList.add('hidden');
                     document.dispatchEvent(new CustomEvent('data-refresh-requested'));
                 } catch (error) {
-                    showToast(error.message || i18n.syncError, 'error');
+                    showToast(i18n.syncError, 'error');
                 } finally {
                     button.disabled = false;
                 }
             };
         });
+        const contatos = { name: '#profileName', phone_number: '#profilePhone', discord_user_id: '#profileDiscord' };
+        for (const [campo, edicao] of Object.entries(rascunho)) {
+            if (profile[campo] === edicao.antes) modal.querySelector(contatos[campo]).value = edicao.valor;
+        }
+        const recarregar = () => {
+            const edicoes = {};
+            for (const [campo, seletor] of Object.entries(contatos)) {
+                const valor = modal.querySelector(seletor).value;
+                if (valor !== (profile[campo] || '')) edicoes[campo] = { antes: profile[campo], valor };
+            }
+            showUserProfileModal(user, edicoes);
+        };
         const expirationTimeInput = modal.querySelector('#profileExpirationTime');
         saveButton.disabled = false;
         saveButton.onclick = async () => {
-            saveButton.disabled = true;
             const dateValue = modal.querySelector('#profileExpiration').value;
             const timeValue = expirationTimeInput.value || '00:00';
             // 🐛 A data vai com o DESLOCAMENTO de quem está a escolhê-la.
@@ -774,6 +1010,7 @@ export async function showUserProfileModal(user) {
             }
             if (dateValue !== expirationDateValue || (dateValue && timeValue !== expirationTimeValue)) {
                 profileData.expiration_datetime_local = localDateTimeString;
+                profileData.version = data.expiration_version;
             }
 
             if ('telegram_user' in profileData && profile.telegram_user && !await confirmarTelegram(saveButton, i18n.tgConfirmar, i18n)) {
@@ -781,32 +1018,52 @@ export async function showUserProfileModal(user) {
                 saveButton.focus();
                 return;
             }
-            try {
+            const salvar = () => duranteEnvio(modal, async () => {
                 if ('telegram_user' in profileData) {
                     profileData.telegram_revisao = data.telegram_revisao;
                     profileData.telegram_versao = data.telegram_versao;
                 }
                 const result = await api.updateUserProfile(user.id, profileData);
-                showToast(result.message, result.success ? 'success' : 'error');
+                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 if (result.success) { 
                     modal.classList.add('hidden'); 
                     document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
                 }
-            } catch (error) {
-                showToast(error.message, 'error');
-            } finally {
-                saveButton.disabled = false;
-            }
+            }, recarregar);
+            if ('expiration_datetime_local' in profileData && profile.expiration_date) {
+                showConfirmationModal({
+                    title: i18n.expirationDate,
+                    message: dateValue ? `${sanitizeHTML(dateValue)} · ${sanitizeHTML(timeValue)}<br>${i18n.replaceExpiry}` : i18n.clearExpiry,
+                    confirmText: i18n.confirm, confirmClass: 'bg-red-700 text-white',
+                    onConfirm: () => {
+                        profileData.confirm_replace = true;
+                        return salvar();
+                    }
+                });
+            } else await salvar();
         };
 
-        modal.querySelector('#profileOverseerrAccess').onchange = async (e) => {
+        const acesso = modal.querySelector('#profileOverseerrAccess');
+        acesso.onclick = event => {
+            if (acesso.checked) return;
+            event.preventDefault();
+            showConfirmationModal({
+                title: i18n.revokeRequests, message: sanitizeHTML(user.username),
+                confirmClass: 'bg-red-700 text-white', confirmText: i18n.confirm,
+                onConfirm: async () => {
+                    acesso.checked = false;
+                    await acesso.onchange({ target: acesso });
+                }
+            });
+        };
+        acesso.onchange = async (e) => {
             e.target.disabled = true;
             try {
                 const result = await api.toggleOverseerr(user.id, e.target.checked);
                 if (!result.success) throw new Error(result.message || i18n.syncError);
                 showToast(result.message, 'success');
             } catch (error) {
-                showToast(error.message, 'error');
+                showToast(i18n.operationError, 'error');
                 e.target.checked = !e.target.checked;
             } finally {
                 e.target.disabled = false;
@@ -821,9 +1078,9 @@ export async function showUserProfileModal(user) {
                 sendNotificationButton.textContent = i18n.sending || 'Enviando...';
                 try {
                     const result = await api.notifyUser(user.id);
-                    showToast(result.message, result.success ? 'success' : 'error');
+                    showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
                 } catch (error) {
-                    showToast(error.message, 'error');
+                    showToast(i18n.operationError, 'error');
                 } finally {
                     sendNotificationButton.textContent = origText;
                     sendNotificationButton.disabled = false;
@@ -831,42 +1088,47 @@ export async function showUserProfileModal(user) {
             };
         }
 
-        const handleRenewal = async (button, payload) => {
-            const origText = button.textContent;
-            button.disabled = true;
-            button.textContent = '...';
-            
-            const expirationInput = modal.querySelector('#profileExpiration');
-            if (expirationInput && expirationInput.value) payload.base_date = expirationInput.value;
-            const timeInput = expirationTimeInput;
-            if (timeInput && timeInput.value && !timeInput.disabled) payload.expiration_time = timeInput.value;
+        const dataBase = modal.querySelector('#profileExpiration');
+        const adicionar = modal.querySelector('#confirm-renew');
+        const personalizada = () => dataBase.value && dataBase.value !== expirationDateValue;
+        dataBase.oninput = () => { adicionar.textContent = personalizada() ? i18n.customMonths : i18n.addMonths; };
 
-            try {
-                const result = await api.renewSubscription(user.id, payload);
-                showToast(result.message, result.success ? 'success' : 'error');
-                if (result.success) { 
-                    modal.classList.add('hidden'); 
-                    document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
-                }
-            } catch (error) {
-                showToast(error.message, 'error');
-            } finally {
-                button.textContent = origText;
-                button.disabled = false;
+        const handleRenewal = (months, base) => {
+            if (modal.inert || modal.getAttribute('aria-busy') === 'true') return;
+            const pedido = { months, base, version: data.renewal_version };
+            if (base === 'custom') pedido.base_date = dataBase.value;
+            if (!expirationTimeInput.disabled && expirationTimeInput.value && expirationTimeInput.value !== expirationTimeValue) {
+                pedido.expiration_time = expirationTimeInput.value;
             }
+            const substituir = base !== 'expiry_date' && profile.expiration_date;
+            const referencia = base === 'expiry_date' ? i18n.renewExpiry : pedido.base_date
+                ? formatarData(pedido.base_date + 'T12:00')
+                : i18n.renewToday;
+            const resumo = i18n.renewSummary.replace('{months}', months).replace('{base}', sanitizeHTML(referencia));
+            showConfirmationModal({
+                title: i18n.renewSubscription,
+                message: resumo + (substituir ? `<br><strong>${i18n.replaceExpiry}</strong>` : ''),
+                confirmText: i18n.confirm,
+                confirmClass: substituir ? 'bg-red-700 text-white' : 'bg-green-600 text-white',
+                onConfirm: confirmacao => duranteEnvio(modal, async () => {
+                    if (substituir) pedido.confirm_replace = true;
+                    confirmacao.querySelector('#modalConfirm').textContent = i18n.renewProgress;
+                    await registrarRenovacao(user, pedido);
+                    modal.classList.add('hidden');
+                }, recarregar, true)
+            });
         };
 
-        modal.querySelector('#confirm-renew').onclick = (e) => {
-            const months = parseInt(modal.querySelector('#renew-months').value) || 1;
-            handleRenewal(e.target, { months, base: 'today' });
+        adicionar.onclick = () => {
+            const meses = modal.querySelector('#renew-months');
+            if (meses.reportValidity() && meses.value) handleRenewal(Number(meses.value), personalizada() ? 'custom' : 'today');
         };
-        
-        modal.querySelector('#renew-same-day').onclick = (e) => {
-            handleRenewal(e.target, { months: 1, base: 'expiry_date' });
-        };
+        modal.querySelector('#renew-same-day').onclick = () => handleRenewal(1, 'expiry_date');
 
     } catch (error) {
-        modalBody.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${i18n.errorLoadingProfile}: ${sanitizeHTML(error.message)}</p></div>`;
+        if (!modalBody.isConnected) return;
+        modalBody.replaceChildren();
+        pedirRecarga(modal, () => showUserProfileModal(user, rascunho), i18n.errorLoadingProfile);
     }
 }
 
@@ -922,13 +1184,13 @@ export function showExtendTrialModal(user) {
 
         try {
             const result = await api.extendTrial(user.id, { extend_minutes });
-            showToast(result.message, result.success ? 'success' : 'error');
+            showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
             if (result.success) {
                 modal.classList.add('hidden');
                 document.dispatchEvent(new CustomEvent('data-refresh-requested'));
             }
         } catch (error) {
-            showToast(error.message, 'error');
+            showToast(i18n.operationError, 'error');
         } finally {
             confirmButton.disabled = false;
             confirmButton.textContent = i18n.extendTrial;
@@ -987,7 +1249,7 @@ export async function showPaymentHistoryModal(user) {
             container.innerHTML = `<p class="text-gray-500 dark:text-gray-400 text-center py-8">${i18n.noPaymentsFound}</p>`;
         }
     } catch (error) {
-        container.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${sanitizeHTML(error.message)}</p></div>`;
+        container.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${i18n.operationError}</p></div>`;
     }
 }
 
@@ -1031,13 +1293,13 @@ export async function showReactivationModal(user) {
 
         try {
             const result = await api.reactivateUser(user.id, selectedLibraries);
-            showToast(result.message, result.success ? 'success' : 'error');
+            showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
             if (result.success) {
                 modal.classList.add('hidden');
                 document.dispatchEvent(new CustomEvent('data-refresh-requested'));
             }
         } catch (error) {
-            showToast(error.message, 'error');
+            showToast(i18n.operationError, 'error');
         } finally {
             confirmButton.disabled = false;
             confirmButton.textContent = i18n.confirmReactivateButton;

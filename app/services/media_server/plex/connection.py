@@ -42,6 +42,10 @@ class PlexConnectionManager:
         )
         session.mount("http://", adapter)
         session.mount("https://", adapter)
+        # O adaptador geral repete inclusive POST. Nos compartilhamentos não
+        # sabemos se a primeira escrita chegou quando o servidor deixa de responder.
+        session.mount("https://clients.plex.tv/api/v2/shared_servers/", HTTPAdapter(max_retries=0))
+        session.mount("https://plex.tv/api/v2/servers/", HTTPAdapter(max_retries=0))
 
         # Previne o erro 'DECRYPTION_FAILED_OR_BAD_RECORD_MAC' causado por 
         # reaproveitamento de sockets SSL em workers assíncronos (Eventlet/Gunicorn).

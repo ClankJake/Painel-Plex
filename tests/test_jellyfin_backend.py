@@ -1773,3 +1773,81 @@ class TestHistoricoEAparelhos:
         backend = montar({}, erros={'/Items': JellyfinApiError("boom", status_code=500)})
 
         assert backend.get_watch_history(GUID)["success"] is False
+
+
+@pytest.mark.parametrize('erro,motivo', [(JellyfinApiError('segredo', 401), 'autenticacao'),
+                                          (TimeoutError(), 'timeout'), (ConnectionError(), 'comunicacao')])
+def test_falha_nao_e_lista_vazia_nem_fica_no_cache(erro, motivo, cache_limpa):
+    from app.services.media_server.listagem import FalhaListagem
+    backend = montar({'/Users': []}, erros={'/Users': erro})
+    with pytest.raises(FalhaListagem, match=motivo):
+        backend.get_all_users()
+    backend.conn.api.erros.clear()
+    assert backend.get_all_users() == []
+
+
+@pytest.mark.parametrize('corpo', [None, {}, [{'Name': 'ana'}], [{'Id': GUID, 'Name': ''}]])
+def test_resposta_invalida_nao_pode_reconciliar(corpo, cache_limpa):
+    from app.services.media_server.listagem import FalhaListagem
+    with pytest.raises(FalhaListagem, match='invalida'):
+        montar({'/Users': corpo}).get_all_users()
+
+
+def test_lote_preserva_downloads_e_isola_erro_de_politica(cache_limpa, data_manager):
+    respostas = {'/Library/VirtualFolders': BIBLIOTECAS}
+    for uid in [GUID, OUTRO]:
+        data_manager.set_user_profile(uid, dict(username=uid, media_server_type='jellyfin'))
+        respostas[f'/Users/{uid}'] = dict(Policy=dict(POLITICA_BASE, EnableContentDownloading=True))
+    backend = montar(respostas, erros={f'/Users/{OUTRO}': JellyfinApiError('segredo')}, data_manager=data_manager)
+    resultado = backend.update_all_users_libraries(['Séries'], ids=[GUID, OUTRO], ignorados=1)
+    assert resultado['partial'] and not resultado['success']
+    assert resultado['failures'] == [dict(id=OUTRO, reason='communication')]
+    assert backend.conn.api.corpos_enviados(f'/Users/{GUID}/Policy')[0]['EnableContentDownloading'] is True
+    assert data_manager.get_user_profile(GUID)['allow_downloads'] is True
+
+
+def test_limite_sem_perfil_nao_escreve_no_plugin(cache_limpa, data_manager):
+    backend = montar(data_manager=data_manager)
+    assert backend.update_screen_limit(GUID, 2) == dict(success=False, reason='missing_profile')
+    assert not backend.conn.api.enviados
+
+
+def test_guid_com_hifens_na_listagem_e_na_busca(cache_limpa):
+    from uuid import UUID
+    recebido = str(UUID(GUID)).upper()
+    backend = montar({'/Users': [dict(Id=recebido, Name='ana')]})
+    assert backend.get_all_users()[0]['id'] == GUID
+    assert backend.get_user_by_id(recebido)['id'] == GUID
+
+
+def test_lote_jellyfin_sem_catalogo_nao_envia_politica(cache_limpa, data_manager):
+    data_manager.set_user_profile(GUID, dict(username='ana', media_server_type='jellyfin', libraries='["Séries"]'))
+    backend = montar({'/Users': [dict(Id=GUID, Name='ana', Policy=POLITICA_BASE)],
+                      f'/Users/{GUID}': dict(Policy=POLITICA_BASE)}, data_manager=data_manager)
+    resultado = backend.update_all_users_libraries(['Filmes'])
+    assert not resultado['success'] and resultado['failed'] == 1
+    assert not backend.conn.api.corpos_enviados(f'/Users/{GUID}/Policy')
+    assert data_manager.get_user_profile(GUID)['libraries'] == '["Séries"]'
+
+
+@pytest.mark.parametrize('erro,motivo', [
+    (TimeoutError(), 'remote_unknown'),
+    (JellyfinApiError('privado', status_code=403), 'rejected'),
+    (None, 'local_pending'),
+])
+def test_resultado_da_politica_sem_reenvio(cache_limpa, data_manager, monkeypatch, erro, motivo):
+    data_manager.set_user_profile(GUID, dict(username='ana', media_server_type='jellyfin'))
+    rota = f'/Users/{GUID}/Policy'
+    backend = montar({'/Library/VirtualFolders': BIBLIOTECAS,
+                      f'/Users/{GUID}': dict(Policy=dict(POLITICA_BASE))},
+                     erros={rota: erro} if erro else {}, data_manager=data_manager)
+
+    def falha(*args, **kwargs):
+        raise RuntimeError('privado')
+
+    monkeypatch.setattr(data_manager, 'set_user_profile', falha)
+    r = backend.update_all_users_libraries(['Séries'], ids=[GUID])
+    assert not r['success'] and not r['updated'] and 'privado' not in str(r)
+    assert r['issues'] == [dict(id=GUID, reason=motivo)]
+    assert r['retry_ids'] == ([GUID] if motivo == 'rejected' else [])
+    assert len(backend.conn.api.corpos_enviados(rota)) == 1

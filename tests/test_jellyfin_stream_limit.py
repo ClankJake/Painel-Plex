@@ -201,7 +201,7 @@ class TestEscritaDoLimite:
         backend = _backend(instalado=False, data_manager=data_manager)
         data_manager.set_user_profile(GUID, {"username": "ana"})
 
-        assert backend.update_screen_limit(GUID, 2) is not False
+        assert backend.update_screen_limit(GUID, 2) == dict(success=True, reason="plugin_absent")
 
         assert data_manager.get_user_profile(GUID)['screen_limit'] == 2
         assert DEFINIR not in backend.conn.api.ultimos_params
@@ -210,7 +210,7 @@ class TestEscritaDoLimite:
         backend = _backend(data_manager=data_manager)
         backend.conn.api.erros['/Plugins'] = JellyfinApiError("boom", status_code=500)
         data_manager.set_user_profile(GUID, {"username": "ana"})
-        assert backend.update_screen_limit(GUID, 2) is False
+        assert backend.update_screen_limit(GUID, 2) == dict(success=False, pending=True, reason="plugin_unreachable")
 
     def test_uma_recusa_do_plugin_nao_impede_a_gravacao_local(self, cache_limpa, data_manager):
         # O limite do painel tem de valer mesmo que o plugin esteja com problemas.
@@ -218,7 +218,7 @@ class TestEscritaDoLimite:
         backend.conn.api.erros[DEFINIR] = JellyfinApiError("boom", status_code=500)
         data_manager.set_user_profile(GUID, {"username": "ana"})
 
-        assert backend.update_screen_limit(GUID, 2) is False
+        assert backend.update_screen_limit(GUID, 2) == dict(success=False, pending=True, reason="plugin_unreachable")
 
         assert data_manager.get_user_profile(GUID)['screen_limit'] == 2
 
@@ -332,10 +332,12 @@ class TestSincronizacao:
 
         assert backend.stream_limit.sincronizar(self._perfis((GUID, 3)))["success"] is False
 
-    def test_uma_resposta_sem_limites_trata_se_como_vazia(self, cache_limpa):
+    def test_uma_resposta_sem_limites_nao_equivale_a_vazia(self, cache_limpa):
         backend = _backend(**{LISTAR: {"defaultMaxStreams": 0}})
 
-        assert backend.stream_limit.sincronizar(self._perfis((GUID, 2)))["corrigidos"] == 1
+        resultado = backend.stream_limit.sincronizar(self._perfis((GUID, 2)))
+        assert not resultado['success'] and resultado['corrigidos'] == 0
+        assert DEFINIR not in backend.conn.api.ultimos_params
 
     def test_um_limite_ilegivel_nao_rebenta_a_sincronizacao(self, cache_limpa):
         backend = _backend(limites={GUID: "muitos", OUTRO: 2})
@@ -353,3 +355,70 @@ class TestSincronizacao:
 
         backend = PlexManager.__new__(PlexManager)
         assert backend.sync_screen_limits() == {"success": True, "corrigidos": 0}
+
+
+@pytest.mark.parametrize('instalado,limites,padrao,local,estado,efetivo', [
+    (True, {}, 2, 0, 'inherited', 2),
+    (True, {}, 0, 0, 'unlimited', 0),
+    (True, {GUID: 4}, 2, 4, 'individual', 4),
+    (True, {GUID: 1}, 2, 4, 'pending', None),
+    (True, {GUID: 'erro'}, 0, 0, 'unknown', None),
+    (True, {}, None, 0, 'unknown', None),
+    (False, {}, 2, 0, 'panel', 0),
+])
+def test_limite_efetivo_em_uma_consulta(cache_limpa, instalado, limites, padrao, local, estado, efetivo):
+    backend = _backend(instalado=instalado, limites=limites, padrao=padrao)
+    usuarios = [dict(id=GUID, screen_limit=local), dict(id=OUTRO, screen_limit=2)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == estado
+    assert usuarios[0]['effective_limit'] == efetivo
+    assert backend.conn.api.enviados.count(('GET', LISTAR)) == int(instalado)
+
+
+@pytest.mark.parametrize('rota', [LISTAR, '/Plugins'])
+def test_sem_comunicacao_nao_confirma_ilimitado(cache_limpa, rota):
+    backend = _backend()
+    backend.conn.api.erros[rota] = TimeoutError()
+    usuarios = [dict(id=GUID, screen_limit=0)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == 'unknown'
+    assert usuarios[0]['effective_limit'] is None
+
+
+@pytest.mark.parametrize('limites', [
+    None, [], 'erro', {None: 2}, {'invalido': 3}, {'-' + GUID: 1},
+    {GUID: 1, GUID.upper(): 2}, {GUID: 2, '38c3a1f0-e4b2-4d7f-9c1a-0b5e6d7f8a90': 3},
+    *[{GUID: 1, OUTRO: valor} for valor in (-1, False, True, 1.5, '1', None, [], {})],
+])
+def test_mapa_invalido_impede_qualquer_escrita_ate_recuperar(cache_limpa, limites):
+    backend = _backend(**{LISTAR: dict(limits=limites, defaultMaxStreams=0)})
+    perfis = [dict(media_user_id=GUID, screen_limit=3)]
+    resultado = backend.stream_limit.sincronizar(perfis)
+    assert not resultado['success'] and resultado['corrigidos'] == 0
+    assert DEFINIR not in backend.conn.api.ultimos_params
+    usuarios = [dict(id=GUID, screen_limit=1)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == 'unknown'
+    backend.conn.api.respostas[LISTAR] = {'limits': {}}
+    assert backend.stream_limit.sincronizar(perfis)['corrigidos'] == 1
+
+
+@pytest.mark.parametrize('erro,motivo', [
+    (TimeoutError(), 'timeout'), (JellyfinApiError('segredo', status_code=401), 'autenticacao'),
+    (JellyfinApiError('segredo', status_code=206), 'parcial'), (ConnectionError(), 'comunicacao')
+])
+def test_falha_ao_ler_o_plugin(cache_limpa, erro, motivo, caplog):
+    backend = _backend()
+    backend.conn.api.erros[LISTAR] = erro
+    r = backend.stream_limit.sincronizar([dict(media_user_id=GUID, screen_limit=3)])
+    assert not r['success'] and r['reason'] == motivo
+    assert DEFINIR not in backend.conn.api.ultimos_params and 'segredo' not in caplog.text
+
+
+@pytest.mark.parametrize('padrao', [None, True, -1, 1.5, '2'])
+def test_padrao_invalido_preserva_individual_confirmado(cache_limpa, padrao):
+    backend = _backend(limites={GUID: 15}, padrao=padrao)
+    usuarios = [dict(id=GUID, screen_limit=15), dict(id=OUTRO, screen_limit=0)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == 'individual' and usuarios[0]['effective_limit'] == 15
+    assert usuarios[1]['limit_state'] == 'unknown'

@@ -17,7 +17,7 @@ except ImportError:
     fcntl = None
 
 from .config import load_or_create_config, CONFIG_DIR
-from .locks import single_instance_job
+from .locks import single_instance_job, trava_por_chave
 from .services.stats_manager import VALIDADE_DO_INDICE
 from .utils.identity import same_user
 
@@ -197,13 +197,19 @@ def _fechar_teste_de_conta_removida(media_user_id):
 def end_trial_job(media_user_id):
     """Tarefa dinâmica para finalizar períodos de teste."""
     if not _app: return
-    with _app.test_request_context('/'):
+    with _app.test_request_context('/'), trava_por_chave('acesso', media_user_id):
         from . import extensions
+        db.session.expire_all()
         user_info = extensions.media_server.get_user_by_id(media_user_id)
 
         perfil = extensions.data_manager.get_user_profile(media_user_id)
-        if perfil and perfil.get('expiration_date'):
+        if not perfil or not perfil.get('trial_end_date') or perfil.get('expiration_date'):
             return  # Um pagamento ou bônus já converteu o teste em assinatura.
+        fim = datetime.fromisoformat(perfil['trial_end_date'])
+        if fim.tzinfo is None:
+            fim = fim.replace(tzinfo=timezone.utc)
+        if fim > datetime.now(timezone.utc):
+            return  # Outra operação estendeu o teste antes da trava.
         if user_info:
             user_identifier = user_info['username']
             logger.info(f"Fim do período de teste para '{user_identifier}'. Acionando o bloqueio.")
@@ -215,8 +221,7 @@ def end_trial_job(media_user_id):
                 profile = extensions.data_manager.get_user_profile(media_user_id)
                 if profile:
                     extensions.notifier_manager.send_trial_end_notification(user_info, profile)
-                    profile['trial_job_id'] = None
-                    extensions.data_manager.set_user_profile(media_user_id, profile)
+                    extensions.data_manager.set_user_profile(media_user_id, {'trial_job_id': None})
             return
 
         # 🐛 **A conta já não existe, e sem fechar o teste deste lado isto nunca
@@ -319,24 +324,27 @@ def trial_sweep_job():
 def end_subscription_job(media_user_id):
     """Tarefa individual acionada no fim exato da assinatura."""
     if not _app: return
-    with _app.app_context():
+    with _app.app_context(), trava_por_chave('acesso', media_user_id):
         from . import extensions
+        db.session.expire_all()
         user_info = extensions.media_server.get_user_by_id(media_user_id)
         user_identifier = user_info['username'] if user_info else f"ID '{media_user_id}'"
         logger.info(f"Fim da assinatura para '{user_identifier}'. Processando vencimento da conta.")
         
         try:
             profile = extensions.data_manager.get_user_profile(media_user_id)
-            if profile and profile.get('expiration_date'):
-                vencimento = datetime.fromisoformat(profile['expiration_date'])
-                if vencimento.tzinfo is None:
-                    vencimento = vencimento.replace(tzinfo=timezone.utc)
-                if vencimento > datetime.now(timezone.utc):
-                    return  # Uma renovação ou indicação já prorrogou a assinatura.
-            if profile and profile.get('expiration_job_id'):
+            if not profile or not profile.get('expiration_date'):
+                return  # Remoção explícita ou tarefa cancelada após falha no banco.
+            vencimento = datetime.fromisoformat(profile['expiration_date'])
+            if vencimento.tzinfo is None:
+                vencimento = vencimento.replace(tzinfo=timezone.utc)
+            if vencimento > datetime.now(timezone.utc):
+                return  # Uma renovação ou indicação já prorrogou a assinatura.
+            if profile.get('expiration_job_id'):
                 extensions.data_manager.set_user_profile(media_user_id, {'expiration_job_id': None})
-        except Exception as e:
-            logger.error(f"Erro ao limpar o ID da tarefa '{media_user_id}': {e}", exc_info=True)
+        except Exception:
+            logger.error("Não foi possível confirmar o vencimento da assinatura.")
+            return
 
         if user_info:
             _execute_with_retry(

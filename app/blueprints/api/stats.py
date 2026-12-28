@@ -60,7 +60,11 @@ def _obfuscate_username(username):
 def get_statistics_data():
     days = request.args.get('days', 7, type=int)
     
-    plex_users = media_server.get_all_users() or []
+    from ...services.media_server.listagem import FalhaListagem
+    try:
+        plex_users = media_server.get_all_users() or []
+    except FalhaListagem:
+        plex_users = []
     plex_users_info = {u['id']: u['thumb'] for u in plex_users}
 
     # 🐛 O DONO do servidor não está na lista de utilizadores — no Plex nunca
