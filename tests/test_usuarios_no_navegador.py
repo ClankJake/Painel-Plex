@@ -31,7 +31,7 @@ def pagina(app, navegador):
 
     arquivos = _ficheiros_servidos(None)
     agora = datetime.now(timezone.utc)
-    users = [dict(id=str(i), username=f"Pessoa {i}", status="active") for i in range(2, 16)]
+    users = [dict(id=str(i), username=f"Pessoa {i}", status="active", renewal_version="cartao") for i in range(2, 16)]
     users[0].update(name="Júlia <b>Silva</b>", expiration_date=(agora + timedelta(days=3)).isoformat())
     users[1].update(status="inactive", expiration_date=(agora - timedelta(days=1)).isoformat())
     users[2].update(is_on_trial=True, trial_end_date=(agora + timedelta(hours=2)).isoformat())
@@ -412,7 +412,7 @@ def test_erro_no_modal_preserva_selecao_e_nao_exibe_resposta(pagina):
     assert p.locator('.library-checkbox:checked').count() == 2
 
 
-def test_limites_confirmados_herdados_e_pendentes(pagina):
+def test_limites_confirmados_herdados_e_pendentes(pagina, tmp_path):
     p = pagina
     usuarios = [
         dict(id='2', username='Ana', status='active', screen_limit=0, limit_state='inherited',
@@ -436,6 +436,7 @@ def test_limites_confirmados_herdados_e_pendentes(pagina):
     p.click('article[data-id="2"] [data-action=manage-limit]')
     p.click('#screenLimitModal [data-screens="0"]')
     assert 'padrão do servidor de 3 telas' in p.locator('#usersConfirmationModal').inner_text()
+    _validar_aviso(p, '#usersConfirmationModal', tmp_path, 'politica')
     p.keyboard.press('Escape')
     p.keyboard.press('Escape')
     p.wait_for_function("document.activeElement.dataset.action === 'manage-limit'")
@@ -622,3 +623,110 @@ def test_repeticao_preserva_relatorio_e_conflitos(pagina, elegiveis, tmp_path):
     assert not p.locator('#retryFailures').count()
     assert 'Tempo esgotado' in modal.inner_text()
     _validar_aviso(p, '#bulkResultModal', tmp_path, f'repeticao-{elegiveis}')
+
+
+def test_renovacao_conflito_recarga_e_confirmacao(pagina, tmp_path):
+    p = pagina
+    leituras, envios = [], []
+
+    def ler(r):
+        leituras.append(r)
+        data = '2027-01-15' if len(leituras) == 1 else '2027-04-15'
+        r.fulfill(json=dict(success=True, renewal_version=data, expiration_version='edicao',
+                            profile=dict(name='Ana', expiration_date=data + 'T18:00:00Z')))
+
+    p.route('**/api/users/profile/2', ler)
+    p.route('**/api/users/renew/2', lambda r: envios.append(r))
+    p.click('article[data-id="2"] [data-action=manage-profile]')
+    p.fill('#profileName', 'Rascunho')
+    p.click('#renew-same-day')
+    with p.expect_request('**/api/users/renew/2'):
+        p.eval_on_selector('#modalConfirm', 'b => { b.click(); b.click(); }')
+    p.evaluate("""() => {
+        for (const id of ['renew-same-day','confirm-renew','saveProfileButton','modalConfirm']) {
+            const b = document.getElementById(id);
+            if (!b.disabled) throw Error(id);
+            b.click();
+        }
+    }""")
+    assert envios[0].request.post_data_json == dict(months=1, base='expiry_date', version='2027-01-15')
+    envios[0].fulfill(status=409, json=dict(reason='profile_changed'))
+    p.wait_for_function("document.activeElement.textContent === 'Recarregar dados'")
+    assert p.locator('#userProfileModal [role=alert]').count() == 1
+    assert p.is_disabled('#saveProfileButton') and p.is_disabled('#renew-same-day')
+    _validar_aviso(p, '#userProfileModal', tmp_path, 'perfil')
+    p.keyboard.press('Enter')
+    p.wait_for_function("document.querySelector('#profileExpiration')?.value === '2027-04-15'")
+    assert p.input_value('#profileName') == 'Rascunho'
+    assert len(envios) == 1 and len(leituras) == 2
+    p.click('#renew-same-day')
+    with p.expect_request('**/api/users/renew/2'):
+        p.click('#modalConfirm')
+    assert envios[1].request.post_data_json == dict(months=1, base='expiry_date', version='2027-04-15')
+    envios[1].fulfill(json=dict(success=True, message='Concluído'))
+    p.wait_for_selector('#userProfileModal', state='hidden')
+    assert len(envios) == 2
+
+
+@pytest.mark.parametrize('base', ['custom', 'today', 'rapida'])
+def test_renovacao_sem_resposta_nao_repete(pagina, base, tmp_path):
+    p = pagina
+    envios = []
+
+    def enviar(r):
+        envios.append(r.request.post_data_json)
+        r.fulfill(status=504, json={})
+
+    p.route('**/api/users/profile/2', lambda r: r.fulfill(json=dict(
+        success=True, renewal_version='perfil', profile=dict(expiration_date='2027-04-15T18:00:00Z'))))
+    p.route('**/api/users/renew/2', enviar)
+    if base == 'rapida':
+        p.click('article[data-id="2"] [data-action=renew-month]')
+        esperado = dict(months=1, base='expiry_date', version='cartao')
+    else:
+        p.click('article[data-id="2"] [data-action=manage-profile]')
+        esperado = dict(months=1, base=base, version='perfil', confirm_replace=True)
+        if base == 'custom':
+            p.fill('#profileExpiration', '2027-01-15')
+            esperado['base_date'] = '2027-01-15'
+        p.click('#confirm-renew')
+        assert 'pode reduzir' in p.inner_text('#usersConfirmationModal')
+        if base == 'custom':
+            _validar_aviso(p, '#usersConfirmationModal', tmp_path, 'substituir')
+    p.click('#modalConfirm')
+    p.wait_for_function("document.activeElement.textContent === 'Recarregar dados'")
+    assert 'Resultado não confirmado' in p.inner_text('[role=alert]:visible')
+    assert envios == [esperado]
+    p.keyboard.press('Enter')
+    p.wait_for_selector('#renew-same-day:enabled')
+    assert envios == [esperado]
+
+
+def test_editar_data_requer_nova_decisao_apos_pagamento(pagina):
+    p = pagina
+    leituras, envios = [], []
+
+    def perfil(r):
+        if r.request.method == 'POST':
+            envios.append(r.request.post_data_json)
+            return r.fulfill(status=409, json=dict(reason='profile_changed'))
+        leituras.append(r)
+        data = '2027-01-15' if len(leituras) == 1 else '2027-04-15'
+        r.fulfill(json=dict(success=True, expiration_version='edicao', renewal_version='renovar',
+                            profile=dict(name='Ana' if len(leituras) == 1 else 'Bia',
+                                         expiration_date=data + 'T18:00:00Z')))
+
+    p.route('**/api/users/profile/2', perfil)
+    p.click('article[data-id="2"] [data-action=manage-profile]')
+    p.fill('#profileName', 'Rascunho')
+    p.fill('#profileExpiration', '')
+    p.click('#saveProfileButton')
+    assert 'Remover o vencimento' in p.inner_text('#usersConfirmationModal')
+    assert not envios
+    p.click('#modalConfirm')
+    p.wait_for_function("document.activeElement.textContent === 'Recarregar dados'")
+    assert p.is_disabled('#confirm-renew') and p.is_disabled('#saveProfileButton')
+    p.keyboard.press('Enter')
+    p.wait_for_function("document.querySelector('#profileExpiration')?.value === '2027-04-15'")
+    assert p.input_value('#profileName') == 'Bia'
+    assert envios == [dict(name='Rascunho', expiration_datetime_local=None, version='edicao', confirm_replace=True)]
