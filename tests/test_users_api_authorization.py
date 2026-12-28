@@ -185,7 +185,8 @@ class TestLimiteDeTelas:
         fachada = espia([{"id": "111", "username": "utilizador-111"}])
         _autenticar(client, media_user_id=1, role="admin")
 
-        resposta = client.post("/api/users/update-limit", json={"media_user_id": "111", "screens": 3})
+        resposta = client.post("/api/users/update-limit", json=dict(media_user_id="111", screens=3,
+                               version=client.get('/api/users/profile/111').json['limit_version']))
 
         assert resposta.status_code == 200
         assert fachada.limites == [("111", 3)]
@@ -413,7 +414,9 @@ class TestLimiteDeTelas:
         rota = '/api/users/update-all-limits'
         corpo = dict(screens=2, retry_ids=falhas, retry_ref=resumo['retry_ref'])
         previa = client.post(rota, json=dict(preview=True, **corpo)).json
-        assert client.post('/api/users/update-limit', json=dict(media_user_id='111', screens=4)).status_code == 200
+        versao = client.get('/api/users/profile/111').json['limit_version']
+        edicao = dict(media_user_id='111', screens=4, version=versao)
+        assert client.post('/api/users/update-limit', json=edicao).status_code == 200
         conflito = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json
         assert conflito['conflicts'] == 1 and not conflito['retry_ids']
         assert data_manager.get_user_profile('111')['screen_limit'] == 4
@@ -427,16 +430,19 @@ class TestLimiteDeTelas:
         fachada.get_libraries = lambda: [dict(title='Filmes')]
         _autenticar(client, media_user_id=1, role='admin')
         rota = '/api/users/update-libraries'
-        corpo = dict(media_user_id='111', libraries=['Filmes'], allow_sync=True)
+        atual = dict(success=True, libraries=['Filmes'], allow_sync=False)
+        fachada.get_user_libraries = lambda uid: atual
+        corpo = dict(media_user_id='111', libraries=['Filmes'], allow_sync=True,
+                     version=client.get('/api/users/libraries/111').json['version'])
         fachada.update_user_libraries = lambda *a, **kw: dict(success=False, reason='local_pending')
         resposta = client.post(rota, json=corpo)
         assert resposta.status_code == 202 and resposta.json['pending']
         fachada.update_user_libraries = lambda *a, **kw: pytest.fail('Não repetir o POST')
-        atual = dict(success=True, libraries=['Filmes'], allow_sync=False)
-        fachada.get_user_libraries = lambda uid: atual
         corpo['reconcile'] = True
         assert client.post(rota, json=corpo).status_code == 409
         atual['allow_sync'] = True
+        assert client.post(rota, json=corpo).status_code == 409
+        corpo['version'] = client.get('/api/users/libraries/111').json['version']
         assert client.post(rota, json=corpo).json['success']
         assert data_manager.get_user_profile('111')['allow_downloads'] is True
 

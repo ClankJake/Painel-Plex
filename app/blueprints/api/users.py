@@ -1,5 +1,6 @@
 # app/blueprints/api/users.py
 
+import hmac
 import logging
 import secrets
 from functools import wraps
@@ -31,7 +32,7 @@ from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
 from ...services.media_server.administracao import (administrador, atualizar_limite, executar_lote,
-                                                     persistir_bibliotecas, selecionar, tempo_de_lote)
+                                                     persistir_bibliotecas, selecionar, tempo_de_lote, versao_perfil)
 from ...services.media_server.listagem import FalhaListagem, consultar, consultar_pagina, identidade_servidor, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
@@ -514,6 +515,7 @@ def user_profile_route(media_user_id):
             "telegram_versao": telegram_vinculo.referencia(vinculo),
             "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
+            "limit_version": _versao_edicao(media_user_id, profile) if profile else None,
             "notification_settings": {
                 "telegram_enabled": config.get("TELEGRAM_ENABLED", False), 
                 "discord_enabled": config.get("DISCORD_ENABLED", False), 
@@ -868,11 +870,44 @@ def notify_user_route(user):
     logger.info(f"Admin '{current_user.username}' disparou uma notificação manual de vencimento para '{user['username']}'.")
     return jsonify({"success": True, "message": _("Notificação de vencimento enviada.")})
 
+def _versao_edicao(uid, perfil, acessos=None):
+    """Assinar o estado exibido sem devolver campos internos no identificador."""
+    servidor = identidade_servidor(extensions.media_server, load_or_create_config())
+    campos = ['edicao-usuarios', servidor, str(current_user.id), normalize_user_id(uid),
+              versao_perfil(perfil, acessos is not None)]
+    if acessos is not None:
+        titulos = acessos.get('libraries')
+        if (not acessos.get('success') or acessos.get('stale') or type(acessos.get('allow_sync')) is not bool
+                or not isinstance(titulos, list) or not all(isinstance(t, str) and t.strip() for t in titulos)
+                or len(set(titulos)) != len(titulos)):
+            return None
+        campos.extend([sorted(titulos), acessos['allow_sync']])
+    segredo = current_app.secret_key
+    if isinstance(segredo, str):
+        segredo = segredo.encode()
+    return hmac.digest(segredo, json.dumps(campos).encode(), 'sha256').hex()
+
+
+def _versao_confere(versao, atual):
+    return bool(atual and isinstance(versao, str) and versao.isascii() and secrets.compare_digest(versao, atual))
+
+
+def _edicao_desatualizada():
+    return jsonify(success=False, reason='profile_changed',
+                   message=_("Este usuário foi atualizado durante a edição. Confira os dados atuais antes de continuar.")), 409
+
+
 @users_api_bp.route('/libraries/<media_user_id>')
 @login_required
 @admin_required
 @user_lookup_by_id
-def get_user_libraries_route(user): return jsonify(extensions.media_server.get_user_libraries(user['id']))
+def get_user_libraries_route(user):
+    uid = user['id']
+    # Uma consulta lenta nunca deve receber a versão de um perfil mais novo.
+    perfil = extensions.data_manager.get_user_profile(uid)
+    acessos = extensions.media_server.get_user_libraries(uid)
+    return jsonify(dict(acessos, version=_versao_edicao(uid, perfil, acessos) if perfil else None))
+
 
 def _exclusiva(func):
     """Bibliotecas e limites não podem se sobrepor a outra edição em lote."""
@@ -919,16 +954,20 @@ def update_libraries_route(user):
     uid = user['id']
     with trava_por_chave('acesso', uid, timeout=0):
         extensions.db.session.expire_all()
-        if not extensions.data_manager.get_user_profile(uid):
+        perfil = extensions.data_manager.get_user_profile(uid)
+        if not perfil:
             return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
+        atual = extensions.media_server.get_user_libraries(uid)
+        versao = _versao_edicao(uid, perfil, atual)
+        if not versao:
+            return jsonify(success=False, reason='communication', message=_("Não foi possível conferir os acessos.")), 503
+        if not _versao_confere(corpo.get('version'), versao):
+            return _edicao_desatualizada()
         if corpo.get('reconcile') is True:
             # Salvar a seleção já vigente apenas no painel. Conferir novamente
             # sob a trava, inclusive downloads, sem reenviar a operação remota.
-            atual = extensions.media_server.get_user_libraries(uid)
-            if (not atual.get('success') or atual.get('stale') or permitir is None
-                    or atual.get('allow_sync') is not permitir or sorted(atual['libraries']) != sorted(libs)):
-                return jsonify(success=False, reason='profile_changed',
-                               message=_("Reabra as bibliotecas e confira os acessos atuais.")), 409
+            if atual['allow_sync'] is not permitir or sorted(atual['libraries']) != sorted(libs):
+                return _edicao_desatualizada()
             res = persistir_bibliotecas(extensions.data_manager, uid, libs, permitir)
         else:
             res = extensions.media_server.update_user_libraries(uid, libs, allow_sync=permitir)
@@ -1135,6 +1174,8 @@ def update_limit_route(user):
         perfil = dados.get_user_profile(uid)
         if not perfil:
             return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
+        if not _versao_confere(_corpo().get('version'), _versao_edicao(uid, perfil)):
+            return _edicao_desatualizada()
         resultado = atualizar_limite(extensions.media_server, dados, uid, screens)
     if not resultado.get('success') and not resultado.get('pending'):
         return jsonify(success=False, reason='persistence', message=_("Não foi possível salvar o limite.")), 500
