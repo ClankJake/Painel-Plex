@@ -46,6 +46,8 @@ def pagina(app, navegador):
             route.fulfill(json={"users": users, "libraries": [{"title": "Filmes"}, {"title": "Séries"}]})
         elif path.startswith("/api/invites/"):
             route.fulfill(json={"success": True, "invites": [], "ativos": 0})
+        elif path.startswith("/api/notifications"):
+            route.fulfill(json=dict(success=True, notifications=[], unread_count=0))
         elif path.startswith("/api/"):
             route.fulfill(json={"success": True})
         elif arquivos.get(path):
@@ -57,6 +59,22 @@ def pagina(app, navegador):
     aba.set_default_timeout(8000)
     erros = []
     aba.on("pageerror", lambda e: erros.append(str(e)))
+
+    def conferir_console(mensagem):
+        # Erros de rede são provocados pelas rotas simuladas de 409 e 503.
+        if mensagem.type == "error" and not mensagem.text.startswith("Failed to load resource:"):
+            erros.append(mensagem.text)
+
+    def conectar(socket):
+        def responder_conexao(mensagem):
+            if mensagem in ('40', '40/dashboard,'):
+                socket.send(mensagem + '{"sid":"teste"}')
+
+        socket.on_message(responder_conexao)
+        socket.send('0{"sid":"painel","upgrades":[],"pingInterval":25000,"pingTimeout":20000}')
+
+    aba.route_web_socket('**/socket.io/**', conectar)
+    aba.on("console", conferir_console)
     aba.add_init_script("""localStorage.setItem('userListViewState', '{"filter":"antigo","sortBy":null}');""")
     aba.route("**/*", responder)
     try:
