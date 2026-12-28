@@ -392,3 +392,94 @@ def test_erro_no_modal_preserva_selecao_e_nao_exibe_resposta(pagina):
     assert 'segredo' not in p.locator('body').inner_text()
     assert p.locator('#saveLibraryBtn').is_enabled()
     assert p.locator('.library-checkbox:checked').count() == 2
+
+
+def test_limites_confirmados_herdados_e_pendentes(pagina):
+    p = pagina
+    usuarios = [
+        dict(id='2', username='Ana', status='active', screen_limit=0, limit_state='inherited',
+             effective_limit=2, server_default=2),
+        dict(id='3', username='Bia', status='active', screen_limit=0, limit_state='unknown'),
+        dict(id='4', username='Caio', status='active', screen_limit=4, limit_state='pending'),
+        dict(id='5', username='Davi', status='active', screen_limit=1, limit_state='panel')
+    ]
+    p.route('**/api/users/status**', lambda r: r.fulfill(json=dict(users=usuarios)))
+    p.click('#refreshButton')
+    p.wait_for_selector('article[data-id="2"][aria-label="Ana"]')
+    assert 'Padrão do servidor: 2 telas' in p.locator('article[data-id="2"]').inner_text()
+    assert 'Limite efetivo não confirmado' in p.locator('article[data-id="3"]').inner_text()
+    assert 'Sincronização pendente' in p.locator('article[data-id="4"]').inner_text()
+    assert 'Limite aplicado pelo painel' in p.locator('article[data-id="5"]').inner_text()
+    assert 'ilimitadas' not in p.locator('#userGrid').inner_text()
+    p.click('article[data-id="2"] [aria-expanded]')
+    p.click('article[data-id="2"] [data-action=manage-limit]')
+    p.click('#screenLimitModal [data-screens="0"]')
+    assert 'padrão do servidor de 2 telas' in p.locator('#usersConfirmationModal').inner_text()
+    p.keyboard.press('Escape')
+    p.keyboard.press('Escape')
+    p.wait_for_function("document.activeElement.dataset.action === 'manage-limit'")
+
+
+def test_relatorio_grande_e_repeticao_seletiva(pagina):
+    p = pagina
+    p.emulate_media(reduced_motion='reduce')
+    motivos = ['profile_changed', 'local_pending', 'remote_unknown', 'timeout']
+    problemas = [dict(id=str(i), reason=motivos[i % 4]) for i in range(80)]
+    falhas = problemas[3::4]
+    ids = [f['id'] for f in falhas]
+    tentativas = []
+
+    def enviar(r):
+        corpo = r.request.post_data_json
+        if corpo.get('preview'):
+            tentativas.append(corpo)
+            r.fulfill(json=dict(scope='pre-1', eligible=80, stream_policy=dict(plugin=True, default=2)))
+        else:
+            r.fulfill(json=dict(total=80, eligible=80, updated=0, processed=80, conflicts=20,
+                                pending=40, failed=20, issues=problemas, failures=falhas, retry_ids=ids,
+                                usernames={'0': '<img src=x>' + 'A' * 100}, duration_ms=1740))
+
+    p.route('**/api/users/update-all-limits', enviar)
+    p.click('#bulkActionsButton')
+    p.click('#bulkUpdateLimits')
+    p.click('#bulkScreenLimitModal [data-screens="-1"]')
+    assert 'padrão do servidor de 2 telas' in p.locator('#usersConfirmationModal').inner_text()
+    p.click('#usersConfirmationModal #modalConfirm')
+    modal = p.locator('#bulkResultModal')
+    modal.wait_for()
+    assert modal.locator('details').count() == 4
+    assert modal.locator('li').count() == 80
+    assert not modal.locator('img').count()
+    modal.locator('summary').first.press('Enter')
+    assert 'preservados' in modal.inner_text()
+    for escuro in (True, False):
+        p.evaluate('dark => document.documentElement.classList.toggle("dark", dark)', escuro)
+        for largura in (320, 360, 390, 412, 768, 1024, 1366, 1920):
+            p.set_viewport_size(dict(width=largura, height=380))
+            assert modal.evaluate('''m => {
+                const corpo = m.querySelector('.modal-body');
+                const botao = m.querySelector('#retryFailures').getBoundingClientRect();
+                return corpo.scrollWidth <= corpo.clientWidth + 1 && corpo.scrollHeight > corpo.clientHeight &&
+                    m.scrollWidth <= innerWidth && botao.top > 0 && botao.bottom <= innerHeight;
+            }'''), (largura, escuro)
+    p.click('#retryFailures')
+    p.wait_for_selector('#usersConfirmationModal:visible')
+    assert tentativas[-1]['retry_ids'] == ids
+
+
+def test_confirmacao_vencida_exige_nova_previa(pagina):
+    p = pagina
+    def enviar(r):
+        if r.request.post_data_json.get('preview'):
+            r.fulfill(json=dict(scope='expira', eligible=2))
+        else:
+            r.fulfill(status=409, json=dict(reason='new_preview', message='segredo'))
+    p.route('**/api/users/update-all-limits', enviar)
+    p.click('#bulkActionsButton')
+    p.click('#bulkUpdateLimits')
+    p.click('#bulkScreenLimitModal [data-screens="2"]')
+    p.click('#usersConfirmationModal #modalConfirm')
+    p.wait_for_selector('#usersConfirmationModal', state='hidden')
+    assert 'confirme novamente' in p.locator('#toast').text_content()
+    assert 'segredo' not in p.locator('body').inner_text()
+    assert p.locator('#bulkScreenLimitModal [data-screens="2"]').is_enabled()

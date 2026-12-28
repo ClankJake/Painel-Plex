@@ -829,17 +829,32 @@ class TestODebounceDosEventos:
         gevent.sleep(0.12)
         assert corridas == [1]
 
-    def test_uma_rajada_da_UMA_verificacao(self, rapido):
+    def test_uma_rajada_da_UMA_verificacao(self, rapido, monkeypatch):
         import gevent
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from app.services import stream_manager
 
         gestor, corridas = rapido
-        for _ in range(10):
-            gestor._schedule_sse_check()
-            gevent.sleep(0.01)
+        # O teste vizinho exercita o timer real. Aqui uma pausa do processo
+        # maior que 50 ms não deve transformar a rajada em dois eventos.
+        agendados = []
 
-        gevent.sleep(0.25)
-        # O teto (SSE_MAX) garante que ela corre; o debounce garante que não
-        # corre dez vezes.
+        def agendar(atraso, executar):
+            timer = Mock()
+            agendados.append((timer, atraso, executar))
+            return timer
+
+        monkeypatch.setattr(gevent, 'spawn_later', agendar)
+        monkeypatch.setattr(stream_manager, 'time', SimpleNamespace(monotonic=lambda: agora))
+        for i in range(10):
+            agora = i * 0.01
+            gestor._schedule_sse_check()
+        for timer, atraso, executar in agendados:
+            assert atraso == pytest.approx(0.05)
+            if not timer.kill.called:
+                executar()
+        assert len(agendados) == 10
         assert corridas == [1]
 
     def test_encerrar_cancela_o_que_estava_marcado(self, rapido):

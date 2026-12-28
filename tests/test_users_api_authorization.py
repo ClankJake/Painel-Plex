@@ -164,6 +164,7 @@ class TestLimiteDeTelas:
     @pytest.fixture()
     def espia(self, monkeypatch):
         from app import extensions
+        extensions.limiter.reset()  # Cada cenário de prévia representa uma sessão independente.
         from app.blueprints.api import decorators as decorators_module
 
         def instalar(utilizadores=None):
@@ -294,6 +295,110 @@ class TestLimiteDeTelas:
         assert data_manager.get_user_profile('111')['screen_limit'] == mudanca.get('screen_limit', 1)
         assert resumo['conflicts'] == 1 and resumo['failed'] == 0
         assert resumo['issues'] == [dict(id='111', reason='profile_changed')]
+
+    def test_pagamento_confirmado_posterior_a_previa(self, client, configurada, db_session, espia, data_manager):
+        from app.services import pendencias
+        from app.locks import trava_por_chave
+
+        _criar_perfil(111)
+        espia([dict(id='111', username='ana')])
+        _autenticar(client, media_user_id=1, role='admin')
+        dados = data_manager
+        dados.set_user_profile('111', dict(screen_limit=1))
+        rota = '/api/users/update-all-limits'
+        previa = client.post(rota, json=dict(screens=2, preview=True)).json
+        dados.create_pix_payment('teste', '111', 'ana', 10, 'EFI', 4, 'ref', is_proration=True)
+        dados.update_pix_payment_status('teste', 'PROCESSANDO')
+        with trava_por_chave('acesso', '111'):
+            assert dados.concluir_upgrade_pix('teste', '111', 4)
+        resultado = client.post(rota, json=dict(screens=2, scope=previa['scope'])).json
+        assert not resultado['success'] and resultado['conflicts'] == 1 and not resultado['retry_ids']
+        assert dados.get_user_profile('111')['screen_limit'] == 4
+        assert dados.get_pix_payment('teste')['status'] == 'CONCLUIDA'
+        assert pendencias.existe('telas', '111')
+
+    @pytest.mark.parametrize('motivo', ['ausente', 'usada', 'expirada', 'valor', 'servidor', 'operador',
+                                       'alvos', 'repeticao', 'padrao'])
+    def test_confirmacao_obrigatoria(self, client, configurada, db_session, espia, motivo, monkeypatch, config_file):
+        from app.extensions import cache
+        _criar_perfil(111)
+        usuarios = [dict(id='111', username='ana')]
+        fachada = espia(usuarios)
+        fachada.get_server_identifier = lambda: 'servidor-1'
+        fachada.informar_limites = lambda _: dict(plugin=True, default=2)
+        _autenticar(client, media_user_id=1, role='admin')
+        rota = '/api/users/update-all-limits'
+        if motivo == 'expirada':
+            original = cache.set
+            def expirar(k, v, timeout=None, **kw):
+                if k.startswith('previa:'):
+                    assert 0 < timeout <= 180
+                    timeout = -1
+                return original(k, v, timeout=timeout, **kw)
+            monkeypatch.setattr(cache, 'set', expirar)
+        corpo = {'screens': -1}
+        previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        assert previa['stream_policy']['default'] == 2
+        if motivo != 'ausente':
+            corpo['scope'] = previa['scope']
+        if motivo == 'usada':
+            assert client.post(rota, json=corpo).json['updated'] == 1
+            fachada.limites.clear()
+        elif motivo == 'valor':
+            corpo['screens'] = 2
+        elif motivo == 'servidor':
+            fachada.get_server_identifier = lambda: 'outro'
+        elif motivo == 'operador':
+            from flask import g
+            g.pop('_login_user', None)  # O contexto de app da fixture atravessa os dois pedidos.
+            config_file(IS_CONFIGURED=True, ADMIN_USER='utilizador-55', ADMIN_USER_ID='55')
+            _autenticar(client, media_user_id=55, role='admin')
+        elif motivo == 'alvos':
+            usuarios[0]['is_disabled'] = True
+        elif motivo == 'repeticao':
+            corpo['retry_ids'] = ['111']
+        elif motivo == 'padrao':
+            fachada.informar_limites = lambda _: dict(plugin=True, default=3)
+        assert client.post(rota, json=corpo).status_code == 409
+        assert not fachada.limites
+
+    def test_repeticao_depois_de_edicao_individual(self, client, configurada, db_session, espia, data_manager):
+        _criar_perfil(111)
+        fachada = espia([dict(id='111', username='ana')])
+        _autenticar(client, media_user_id=1, role='admin')
+        aplicar = fachada.update_screen_limit
+        fachada.update_screen_limit = lambda *args: dict(success=False, reason='persistence')
+        falhas = self._confirmar(client, screens=2).json['retry_ids']
+        assert falhas == ['111']
+        fachada.update_screen_limit = aplicar
+        rota = '/api/users/update-all-limits'
+        corpo = dict(screens=2, retry_ids=falhas)
+        previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        assert client.post('/api/users/update-limit', json=dict(media_user_id='111', screens=4)).status_code == 200
+        conflito = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json
+        assert conflito['conflicts'] == 1 and not conflito['retry_ids']
+        assert data_manager.get_user_profile('111')['screen_limit'] == 4
+        assert self._confirmar(client, **corpo).json['updated'] == 1
+
+    def test_reconciliar_exige_que_o_servidor_ainda_confirme(self, client, configurada, db_session,
+                                                             espia, data_manager):
+        _criar_perfil(111)
+        fachada = espia([dict(id='111', username='ana')])
+        fachada.get_libraries = lambda: [dict(title='Filmes')]
+        _autenticar(client, media_user_id=1, role='admin')
+        rota = '/api/users/update-libraries'
+        corpo = dict(media_user_id='111', libraries=['Filmes'], allow_sync=True)
+        fachada.update_user_libraries = lambda *a, **kw: dict(success=False, reason='local_pending')
+        resposta = client.post(rota, json=corpo)
+        assert resposta.status_code == 202 and resposta.json['pending']
+        fachada.update_user_libraries = lambda *a, **kw: pytest.fail('Não repetir o POST')
+        atual = dict(success=True, libraries=['Filmes'], allow_sync=False)
+        fachada.get_user_libraries = lambda uid: atual
+        corpo['reconcile'] = True
+        assert client.post(rota, json=corpo).status_code == 409
+        atual['allow_sync'] = True
+        assert client.post(rota, json=corpo).json['success']
+        assert data_manager.get_user_profile('111')['allow_downloads'] is True
 
     def test_bibliotecas_invalidas_nao_removem_acesso(self, client, configurada, db_session, espia):
         fachada = espia([dict(id='111', username='ana')])
