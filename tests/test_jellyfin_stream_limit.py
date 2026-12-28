@@ -332,10 +332,12 @@ class TestSincronizacao:
 
         assert backend.stream_limit.sincronizar(self._perfis((GUID, 3)))["success"] is False
 
-    def test_uma_resposta_sem_limites_trata_se_como_vazia(self, cache_limpa):
+    def test_uma_resposta_sem_limites_nao_equivale_a_vazia(self, cache_limpa):
         backend = _backend(**{LISTAR: {"defaultMaxStreams": 0}})
 
-        assert backend.stream_limit.sincronizar(self._perfis((GUID, 2)))["corrigidos"] == 1
+        resultado = backend.stream_limit.sincronizar(self._perfis((GUID, 2)))
+        assert not resultado['success'] and resultado['corrigidos'] == 0
+        assert DEFINIR not in backend.conn.api.ultimos_params
 
     def test_um_limite_ilegivel_nao_rebenta_a_sincronizacao(self, cache_limpa):
         backend = _backend(limites={GUID: "muitos", OUTRO: 2})
@@ -381,3 +383,42 @@ def test_sem_comunicacao_nao_confirma_ilimitado(cache_limpa, rota):
     backend.informar_limites(usuarios)
     assert usuarios[0]['limit_state'] == 'unknown'
     assert usuarios[0]['effective_limit'] is None
+
+
+@pytest.mark.parametrize('limites', [
+    None, [], 'erro', {None: 2}, {'invalido': 3}, {'-' + GUID: 1},
+    {GUID: 1, GUID.upper(): 2}, {GUID: 2, '38c3a1f0-e4b2-4d7f-9c1a-0b5e6d7f8a90': 3},
+    *[{GUID: 1, OUTRO: valor} for valor in (-1, False, True, 1.5, '1', None, [], {})],
+])
+def test_mapa_invalido_impede_qualquer_escrita_ate_recuperar(cache_limpa, limites):
+    backend = _backend(**{LISTAR: dict(limits=limites, defaultMaxStreams=0)})
+    perfis = [dict(media_user_id=GUID, screen_limit=3)]
+    resultado = backend.stream_limit.sincronizar(perfis)
+    assert not resultado['success'] and resultado['corrigidos'] == 0
+    assert DEFINIR not in backend.conn.api.ultimos_params
+    usuarios = [dict(id=GUID, screen_limit=1)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == 'unknown'
+    backend.conn.api.respostas[LISTAR] = {'limits': {}}
+    assert backend.stream_limit.sincronizar(perfis)['corrigidos'] == 1
+
+
+@pytest.mark.parametrize('erro,motivo', [
+    (TimeoutError(), 'timeout'), (JellyfinApiError('segredo', status_code=401), 'autenticacao'),
+    (JellyfinApiError('segredo', status_code=206), 'parcial'), (ConnectionError(), 'comunicacao')
+])
+def test_falha_ao_ler_o_plugin(cache_limpa, erro, motivo, caplog):
+    backend = _backend()
+    backend.conn.api.erros[LISTAR] = erro
+    r = backend.stream_limit.sincronizar([dict(media_user_id=GUID, screen_limit=3)])
+    assert not r['success'] and r['reason'] == motivo
+    assert DEFINIR not in backend.conn.api.ultimos_params and 'segredo' not in caplog.text
+
+
+@pytest.mark.parametrize('padrao', [None, True, -1, 1.5, '2'])
+def test_padrao_invalido_preserva_individual_confirmado(cache_limpa, padrao):
+    backend = _backend(limites={GUID: 15}, padrao=padrao)
+    usuarios = [dict(id=GUID, screen_limit=15), dict(id=OUTRO, screen_limit=0)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == 'individual' and usuarios[0]['effective_limit'] == 15
+    assert usuarios[1]['limit_state'] == 'unknown'
