@@ -17,7 +17,8 @@ from ...config import load_or_create_config
 from ...models import PixPayment
 from ...utils.identity import normalize_user_id, normalize_user_ids
 from .encaminhamento import individual, rota
-from .telegram import chat_privado, contato, fragmentos
+from .telegram import contato, fragmentos
+from .teste import catalogo_teste, configurar, sem_mencoes
 from .privacidade import FINANCEIRAS, Invalida, LINKS, PUBLICAS, VARIAVEIS, campos, restricoes, resumo_push
 from .. import audit
 from ..data_manager import get_app_timezone
@@ -51,7 +52,8 @@ def identificador(valor):
 
 
 def validar(dados):
-    if not isinstance(dados, dict) or dados.get('target_audience') not in PUBLICOS:
+    publicos = ('test',) if isinstance(dados, dict) and dados.get('test') is True else PUBLICOS
+    if not isinstance(dados, dict) or dados.get('target_audience') not in publicos:
         raise Invalida(_('Público inválido.'))
     texto = dados.get('message')
     if (not isinstance(texto, str) or not texto.strip() or len(texto) > 8000
@@ -98,29 +100,44 @@ def base_pagamento(config):
     return base
 
 
-def _aparelhos(config, usuarios):
+def _aparelhos(usuarios, teste=False):
+    from ...blueprints.api.schemas import SubscricaoPushSchema
+
     aparelhos = defaultdict(list)
-    if config.get('PUSH_ENABLED') and ext.push_manager and ext.push_manager.disponivel:
-        from ...blueprints.api.schemas import SubscricaoPushSchema
-        for item in ext.data_manager.get_all_push_subscriptions():
-            uid = normalize_user_id(item.get('media_user_id'))
-            if uid in usuarios:
-                try:
-                    SubscricaoPushSchema(endpoint=item.get('endpoint'), keys=item)
-                except ValueError:
-                    continue
-                aparelhos[uid].append(item)
+    itens = (ext.data_manager.get_push_subscriptions(None) if teste
+             else ext.data_manager.get_all_push_subscriptions())
+    for item in itens:
+        dono = item.get('media_user_id')
+        uid = normalize_user_id(dono)
+        if 'media_user_id' not in item or type(item.get('id')) is not int:
+            continue
+        if (teste and dono is not None) or (not teste and uid not in usuarios):
+            continue
+        try:
+            SubscricaoPushSchema(endpoint=item.get('endpoint'), keys=item)
+        except ValueError:
+            continue
+        aparelhos['admin' if teste else uid].append(item)
     return aparelhos
 
 
-def _motivo(canal, config, aparelhos, modelo):
+def _motivo(canal, config, modelo, titulo, push_operacional):
     if config.get(canal.upper() + '_ENABLED') is not True:
         return _('Desativado nas configurações')
     if canal == 'push':
-        if not ext.push_manager or not ext.push_manager.disponivel:
+        if not ext.push_manager:
             return _('Serviço indisponível')
-        if not aparelhos:
-            return _('Nenhuma inscrição válida')
+        if not push_operacional:
+            return _('Chaves VAPID indisponíveis')
+        try:
+            if not isinstance(modelo, str) or '{message}' not in modelo or not isinstance(titulo, str) or not titulo.strip():
+                raise Invalida()
+            campos(modelo, True)
+            campos(titulo, True)
+            if SEGREDO.search(modelo + ' ' + titulo):
+                raise Invalida()
+        except Invalida:
+            return _('Modelo de mensagem inválido')
     elif canal == 'telegram':
         if not re.fullmatch(r'[0-9]+:[^\s:]+', config.get('TELEGRAM_BOT_TOKEN') or ''):
             return _('Token ausente ou inválido')
@@ -166,16 +183,28 @@ class Catalogo:
         self._identidades = {}
         self._rotas_assinadas = {}
         perfis = () if teste else ext.data_manager.perfis_para_campanha()
-        self.perfis = {normalize_user_id(p['media_user_id']): p
-                       for p in perfis
-                       if not p.get('media_server_type') or p['media_server_type'] == tipo}
-        self.aparelhos = {} if teste else _aparelhos(self.config, self.usuarios.keys() & self.perfis.keys())
+        self.perfis = {}
+        outros = set()
+        for perfil in perfis:
+            uid = normalize_user_id(perfil['media_user_id'])
+            if perfil.get('media_server_type') and perfil['media_server_type'] != tipo:
+                outros.add(uid)
+            else:
+                self.perfis[uid] = perfil
         resolver = ext.notifier_manager._resolve_template
         self.modelos = {c: resolver(self.config, c.upper(), 'bulk') for c in CANAIS}
         self.modelos['title'] = resolver(self.config, 'PUSH', 'bulk', 'TITLE')
         self.rotas = {c: rota(self.config, c) for c in ('whatsapp', 'webhook')}
         self.invalidos = {c for c, destino in self.rotas.items() if individual(self.config, c) and not destino}
-        self.motivos = {c: _motivo(c, self.config, self.aparelhos, self.modelos[c]) for c in CANAIS}
+        self.push_operacional = bool(ext.push_manager and ext.push_manager.disponivel_para_campanha(self.config)
+                                     and self.config.get('PUSH_ENABLED') is True)
+        self.motivos = {c: _motivo(c, self.config, self.modelos[c], self.modelos['title'], self.push_operacional)
+                        for c in CANAIS}
+        # A inscrição já identifica o titular. O diretório atual é obrigatório,
+        # o perfil complementar é opcional e um vínculo conflitante veta o envio.
+        self.aparelhos = _aparelhos(self.usuarios.keys() - outros, teste) if self.push_operacional else {}
+        if teste:
+            self.opcoes = catalogo_teste(self)
 
     def contatos(self, uid):
         p = self.perfis.get(uid, {})
@@ -227,12 +256,7 @@ class Plano(Catalogo):
         self.dados = validar(dados)
         super().__init__(atualizar, self.teste)
         if self.teste:
-            chat = chat_privado(self.config.get('TELEGRAM_CHAT_ID'))
-            if not chat or self.dados.get('channels') != ['telegram'] or self.dados['target_audience'] != 'all':
-                raise Invalida(_('Configure uma conversa privada no Chat ID de Administração do Telegram.'))
-            self.dados['test'] = True
-            self.usuarios = {'admin': dict(username='Ana')}
-            self.perfis = {'admin': dict(telegram_user=chat)}
+            configurar(self, dados)
         self.alterados = Counter()
         if falhas is not None:
             canais = sorted({c for cs in falhas.values() for c in cs})
@@ -252,10 +276,10 @@ class Plano(Catalogo):
             if self.alterados:
                 raise Alterada(_('Destinos alterados ou indisponíveis: %(n)s. Crie uma nova campanha.', n=sum(self.alterados.values())))
             raise Invalida(_('Selecione pelo menos um canal disponível.'))
-        ids = self.publico(self.dados)
+        ids = ['admin'] if self.teste else self.publico(self.dados)
         if not ids and not self.alterados:
             raise Invalida(_('Nenhum usuário encontrado para esse público.'))
-        self.publico_exibido = 'test' if self.teste else self.dados['target_audience']
+        self.publico_exibido = self.dados['target_audience']
         self.destinos = {}
         self.campos = {}
         self.bloqueios = {}
@@ -316,6 +340,8 @@ class Plano(Catalogo):
                 if usados & FINANCEIRAS and not self.teste:
                     financeiros.append(uid)
                     personalizacao[uid]['origem'] = (p.get('expiration_date'), p.get('screen_limit'))
+        if self.teste and (self.bloqueios or any(n != 1 for n in contagem.values())):
+            raise Invalida(_('Confira os canais e remova os dados privados de destinos compartilhados.'))
         self.revisar = bool(self.bloqueios or sem_dados or self.resumir_push)
         self.totais = dict(selected=len(ids), eligible=len(self.destinos), ignored=len(ids)-len(self.destinos),
                            no_contact=sem_contato, missing=sem_dados, incompatible=incompatibilidade,
@@ -426,14 +452,17 @@ class Plano(Catalogo):
             if self.bloqueios:
                 raise Invalida(_('Os canais selecionados não permitem dados pessoais. Confira a prévia.'))
             raise Invalida(_('Nenhum destinatário com contato e dados necessários.'))
-        if self.revisar and dados.get('acknowledge') is not True:
+        if self.revisar and dados.get('acknowledge') is not True and not (self.teste and dados.get('confirm') is True):
             raise Invalida(_('Confirme a seleção reduzida ou o resumo de privacidade na prévia.'))
 
     def render(self, canal, valores, limites=None):
         if canal in self.bloqueios or self.campos[canal] - valores.keys():
             raise Invalida(_('Canal incompatível ou dados obrigatórios indisponíveis.'))
         if canal == 'push' and self.resumir_push:
-            return resumo_push()
+            resumo = resumo_push()
+            if self.teste:
+                resumo['title'] = _('Teste administrativo')
+            return resumo
         gestor = ext.notifier_manager
         modelo = self.modelos[canal]
         texto = self.dados['message']
@@ -449,19 +478,25 @@ class Plano(Catalogo):
             valores = {k: html.escape(v) for k, v in valores.items()}
             texto = html.escape(texto)
         mensagem = substitute_placeholders(texto, valores)
+        if self.teste:
+            mensagem = '[TESTE] ' + mensagem
         campos = dict(valores, message=mensagem)
         corpo = gestor._format_template(modelo, campos, is_json=canal in ('discord', 'webhook'))
         if canal == 'push':
             titulo = gestor._format_template(self.modelos['title'], campos)
+            if self.teste:
+                titulo = '[TESTE] ' + titulo
             if limites is not None and (len(titulo) > MAXIMO_DO_TITULO or len(corpo) > MAXIMO_DO_CORPO):
                 limites.add(canal)
             return dict(title=_cortar(titulo, MAXIMO_DO_TITULO), body=_cortar(corpo, MAXIMO_DO_CORPO))
+        if self.teste and canal in ('discord', 'webhook'):
+            corpo = sem_mencoes(corpo)
         if canal == 'discord' and corpo:
             if limites is not None and (len(corpo.get('content') or '') > 2000 or any(
                     len(e.get('description') or '') > 4096 for e in corpo.get('embeds') or [])):
                 limites.add(canal)
             corpo['allowed_mentions'] = {'parse': [], 'users': [valores['discord_user_id']]
-                                         if 'discord_user_id' in valores else []}
+                                         if not self.teste and 'discord_user_id' in valores else []}
             return gestor._enforce_discord_limits(corpo)
         return corpo
 
@@ -485,7 +520,8 @@ class Plano(Catalogo):
         intervalo = max(0, float(self.config.get('BULK_SEND_INTERVAL_SECONDS', .2)))
         mensagens = sum(len(cs) for cs in self.destinos.values())
         mensagens += max(0, partes-1) * self.totais['channels'].get('telegram', {}).get('total', 0)
-        return dict(totals=self.totais, confirmation=self.confirmacao, audience=self.publico_exibido,
+        return dict(totals=self.totais, destinations=self.mascaras if self.teste else {},
+                    confirmation=self.confirmacao, audience=self.publico_exibido,
                     warnings=sorted(self.totais['variables']), samples=amostras, privacy=self.bloqueios,
                     truncated=sorted(cortes), characters=len(self.dados['message']), telegram_parts=partes,
                     push_summary=self.resumir_push, review=self.revisar,

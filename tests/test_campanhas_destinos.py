@@ -322,3 +322,72 @@ def test_json_divergente_nao_conta_como_tentativa(lote, monkeypatch):
     requests.Session.post.assert_not_called()
     assert not BulkDelivery.query.count()
     assert status['status'] == 'failed' and status['totals']['review_required']
+
+
+def test_apenas_aparelho_administrativo_confirmado(lote, monkeypatch):
+    from app import extensions as ext
+    from app.models import PushSubscription
+    from app.services import web_push
+
+    lote.config(PUSH_ENABLED=True, TELEGRAM_ENABLED=False, TELEGRAM_CHAT_ID='')
+    push = Mock(disponivel=True)
+    monkeypatch.setattr(ext, 'push_manager', push)
+    monkeypatch.setattr(ext.media_server, 'get_all_users', Mock(side_effect=AssertionError()))
+    teste = dict(message='Aviso {price}', test=True, channels=['push'])
+    assert lote.client.get(API+'/test/channels').json['channels']['push']
+    for i, dono in enumerate([None, None, '2'], 1):
+        lote.db.add(PushSubscription(id=i, media_user_id=dono, endpoint=f'https://fcm.googleapis.com/wp/{i}',
+                    auth=web_push.b64url(b'a'*16), p256dh=web_push.gerar_par_de_chaves()['publica']))
+    lote.db.commit()
+    opcoes = lote.client.get(API+'/test/channels').json
+    assert [d['id'] for d in opcoes['devices']] == [1, 2] and 'googleapis' not in str(opcoes)
+    for id_invalido in [None, 3, True]:
+        assert lote.client.post(API+'/preview', json=dict(teste, device_id=id_invalido)).status_code == 400
+    pedido = dict(confirmar(lote, dict(teste, device_id=2)), confirm=True)
+    assert lote.client.post(API+'/test', json=dict(pedido, device_id=1)).status_code == 409
+    assert lote.client.post(API+'/test', json=pedido).status_code == 202
+    push.entregar_campanha.assert_called_once()
+    aparelho, payload = push.entregar_campanha.call_args.args[:2]
+    assert aparelho['id'] == 2 and 'Teste' in payload['title'] and '29,90' not in str(payload)
+    lote.db.expire_all()
+    assert lote.db.get(PushSubscription, 2).last_success_at
+    push.entregar_campanha.side_effect = web_push.PushExpirado()
+    expirado = dict(confirmar(lote, dict(teste, device_id=1), 'teste-expirado'), confirm=True)
+    assert lote.client.post(API+'/test', json=expirado).status_code == 202
+    lote.db.expire_all()
+    assert lote.db.get(PushSubscription, 1) is None
+    assert lote.db.get(PushSubscription, 3)
+    ext.media_server.get_all_users.assert_not_called()
+
+
+def test_teste_impede_mudanca_do_webhook_e_destino_individual(lote):
+    gateway(lote)
+    dados = dict(message='Aviso', test=True, channels=['webhook'])
+    assert lote.client.post(API+'/preview', json=dados).status_code == 400
+    lote.config(BULK_WEBHOOK_INDIVIDUAL=False, WEBHOOK_BULK_MESSAGE_TEMPLATE='{"action":"charge","text":"{message}"}')
+    assert lote.client.post(API+'/preview', json=dados).status_code == 400
+    lote.config(WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}')
+    pedido = dict(confirmar(lote, dados), confirm=True, confirm_shared=True)
+    lote.config(WEBHOOK_URL='https://outro.invalid')
+    assert lote.client.post(API+'/test', json=pedido).status_code == 409
+    requests.Session.post.assert_not_called()
+
+
+def test_telefone_cifrado_e_revalidacao_antes_do_teste(lote, monkeypatch):
+    from app import extensions as ext
+    from app.models import Task
+
+    lote.config(WHATSAPP_ENABLED=True, WHATSAPP_API_URL='https://wa.test', WHATSAPP_PROVIDER='waha')
+    monkeypatch.setattr(ext.socketio, 'start_background_task', lambda f: None)
+    teste = dict(message='Aviso', channels=['whatsapp'], phone='5511999999999', test=True)
+    pedido = dict(confirmar(lote, teste), confirm=True)
+    assert lote.client.post(API+'/test', json=dict(pedido, phone='5511988888888')).status_code == 409
+    resposta = lote.client.post(API+'/test', json=pedido)
+    assert resposta.status_code == 202
+    assert teste['phone'] not in Task.query.one().payload
+    lote.config(WHATSAPP_API_URL='https://novo.test')
+    fila.consumir(resposta.json['task_id'])
+    lote.db.expire_all()
+    assert 'sealed_phone' not in Task.query.one().payload
+    assert lote.client.get(API+'/'+resposta.json['task_id']).json['status'] == 'failed'
+    requests.Session.post.assert_not_called()

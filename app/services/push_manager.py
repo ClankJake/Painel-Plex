@@ -65,9 +65,9 @@ class PushManager:
 
     # --- Configuração ------------------------------------------------------
 
-    def reload_credentials(self):
+    def reload_credentials(self, config=None):
         """Relê o config. Chamado pela recarga seletiva de `save_settings`."""
-        config = load_or_create_config()
+        config = config if config is not None else load_or_create_config()
         self.ligado = bool(config.get('PUSH_ENABLED'))
         self.chave_publica = (config.get('PUSH_VAPID_PUBLIC_KEY') or '').strip()
         self._chave_privada = (config.get('PUSH_VAPID_PRIVATE_KEY') or '').strip()
@@ -86,16 +86,25 @@ class PushManager:
             and self.data_manager is not None
         )
 
+    def disponivel_para_campanha(self, config):
+        # O processo que salvou as configurações pode ser outro. Nunca gere
+        # chaves ao listar os canais, nem misture dois pares durante a entrega.
+        self.reload_credentials(config)
+        privada = (config.get('PUSH_VAPID_PRIVATE_KEY') or '').strip()
+        return (self.disponivel and web_push.chave_privada_valida(privada)
+                and web_push.publica_de(privada) == (config.get('PUSH_VAPID_PUBLIC_KEY') or '').strip())
+
     def _assunto_do_jwt(self, config=None):
         # A Apple recusa um JWT que identifica o remetente como localhost.
-        origem = self.assunto or ((config if config is not None else load_or_create_config()).get('APP_BASE_URL') or '').strip().rstrip('/')
+        assunto = self.assunto if config is None else (config.get('PUSH_VAPID_SUBJECT') or '').strip()
+        origem = assunto or ((config if config is not None else load_or_create_config()).get('APP_BASE_URL') or '').strip().rstrip('/')
         if origem.startswith('mailto:') and '@' in origem:
             return origem
         try:
             partes = urlsplit(origem)
             if (partes.scheme == 'https' and partes.hostname and partes.username is None
                     and partes.hostname not in ('localhost', '127.0.0.1', '::1')):
-                caminho = partes.path if self.assunto else ''
+                caminho = partes.path if assunto else ''
                 return f'https://{partes.netloc}{caminho}'
         except ValueError:
             pass
@@ -103,6 +112,8 @@ class PushManager:
 
     def garantir_chaves(self):
         """Preserva uma chave privada válida, mesmo após uma restauração parcial."""
+        # Outra instância já pode ter criado o par desde o início deste processo.
+        self.reload_credentials()
         if web_push.chave_privada_valida(self._chave_privada):
             correspondente = web_push.publica_de(self._chave_privada)
             if correspondente != self.chave_publica:
@@ -211,7 +222,7 @@ class PushManager:
         """Expõe a recusa do serviço sem confundir erro de rede com falha definitiva."""
         if not self.disponivel:
             raise web_push.PushRecusado()
-        return web_push.enviar(aparelho, payload, self._chave_privada,
+        return web_push.enviar(aparelho, payload, config['PUSH_VAPID_PRIVATE_KEY'].strip(),
                                self._assunto_do_jwt(config), sessao=sessao)
 
     def _entregar(self, aparelho, payload, privada, assunto, urgencia):

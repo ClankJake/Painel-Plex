@@ -5,7 +5,18 @@
     processed=_('Processados'), accepted=_('Aceitos'), failedCount=_('Falhas'), unknown=_('Incerto'),
     partialCount=_('Parciais'), empty=_('Nenhuma campanha encontrada.'), loading=_('Carregando…'),
     error=_('Não foi possível carregar as campanhas.'), preview=_('Prévia do envio'), close=_('Fechar'),
-    noContacts=_('Nenhum destinatário elegível nos canais selecionados.'),
+    noContacts=_('Nenhum destinatário compatível com a seleção.'),
+    history=_('Histórico de envios'), refresh=_('Atualizar'), tryAgain=_('Tentar novamente'),
+    selectedChannels=_('selecionados'), oneChannel=_('selecionado'), choose=_('Selecione pelo menos um canal disponível.'),
+    available=_('Disponível'), devices=_('dispositivos'), subscribers=_('usuários inscritos'),
+    noDevices=_('Nenhum dispositivo inscrito'), placeholderTitle=_('Placeholders disponíveis'),
+    search=_('Pesquisar placeholders'), insert=_('Inserir'), copy=_('Copiar'), copied=_('Copiado'),
+    tooLong=_('A mensagem não pode ultrapassar 8.000 caracteres.'), copyError=_('Não foi possível copiar.'),
+    testTitle=_('Enviar mensagem de teste'), phone=_('Telefone de teste com DDI e DDD'),
+    shared=_('Confirmo o envio de teste aos destinos compartilhados selecionados.'),
+    device=_('Dispositivo do administrador'), testPreview=_('Revisar teste'),
+    notAttempted=_('Sem tentativa'), providerAccepted=_('Aceito pelo provedor'), notSelected=_('Não selecionado'),
+    noChannels=_('Nenhum canal disponível para teste.'),
     example=_('Exemplos com dados fictícios'), unavailable=_('Os envios com dados obrigatórios ausentes serão excluídos.'),
     retry=_('Reenviar falhas'), attempts=_('Novas tentativas'), details=_('Detalhes da campanha'),
     cancel=_('Cancelar envio'), question=_('Interromper os próximos envios? As tentativas já feitas serão preservadas.'),
@@ -18,8 +29,8 @@
     incompatible=_('Incompatíveis'), missing=_('Sem dados obrigatórios'), affected=_('Pessoas afetadas por variável'),
     privacy=_('Dados privados bloqueados'), reduced=_('Confirmar apenas os envios exibidos'),
     reviewNote=_('Confira os destinos excluídos e os resumos de privacidade antes de confirmar.'),
-    test=_('Teste administrativo'), testNote=_('Um único teste com dados fictícios será enviado ao chat privado de administração do Telegram.'),
-    testConfirm=_('Confirmar teste privado'), resume=_('Continuar envios não iniciados'),
+    test=_('Teste administrativo'), testNote=_('O teste usa dados fictícios e ignora o público da campanha.'),
+    testConfirm=_('Confirmar teste'), resume=_('Continuar envios não iniciados'),
     cannotResume=_('Não há destinos comprovadamente sem tentativa disponíveis para continuar.'),
     expired=_('O prazo de retenção dos resultados individuais terminou.'),
     deliveries=_('Resultados individuais'), query=_('Pesquisar por usuário'), allChannels=_('Todos os canais'),
@@ -39,12 +50,8 @@
         push=_('80 no título e 300 no corpo'), webhook=_('Limite definido pela integração'),
         whatsapp=_('Limite definido pelo provedor')),
     uncertain=_('Resultados incertos e partes já aceitas não serão reenviados.')) %}
-<section id="bulk-history" aria-labelledby="bulk-history-title" data-texts='{{ textos|tojson }}'
-         class="min-w-0 space-y-4 bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50 text-sm text-gray-700 dark:text-gray-200">
-    <h3 id="bulk-history-title" class="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-gray-100">
-        <svg class="w-6 h-6 shrink-0 text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4 0v4l3 2"/></svg>
-        {{ _('Histórico de envios') }}
-    </h3>
+<template id="bulk-history-template" data-texts='{{ textos|tojson }}'>
+<section id="bulk-history" class="min-w-0 space-y-4 text-sm text-gray-700 dark:text-gray-200">
     {% set campo = 'min-w-0 w-full text-sm rounded-lg bg-white dark:bg-gray-900 dark:[color-scheme:dark] border border-gray-300 dark:border-gray-600 px-3 py-2' %}
     <form id="bulk-filter" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 items-end">
         <label class="col-span-2 md:col-span-1 min-w-0">{{ _('Pesquisar') }}
@@ -72,4 +79,5 @@
     </nav>
     <p class="text-xs text-gray-600 dark:text-gray-300">{{ _('O histórico mantém os totais. Mensagens e tentativas individuais ficam disponíveis por 90 dias.') }}</p>
 </section>
-<div id="bulk-dialog" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-dialog-title"></div>
+</template>
+<div data-dialog id="bulk-dialog" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-dialog-title"></div>

@@ -684,3 +684,10 @@
     .user-filters :is(#telegramFilter, #sortSelect) { grid-column: 1 / -1; }
     .user-filters select { padding-inline: .5rem; }
 }
+
+/* O display de .btn prevalece sobre o atributo hidden do navegador. */
+#bulk-card [hidden] { display: none; }
+#bulk-toggle[aria-expanded=true] .disclosure-arrow { transform: rotate(180deg); }
+#bulk-dialog #bulk-results .btn { white-space: normal; }
+#bulk-dialog #bulk-results .truncate { white-space: nowrap; min-width: 0; }
+body:has(:is(#bulk-dialog, #userSelectionModal):not(.hidden)) { overflow: hidden; }

@@ -1,4 +1,6 @@
 // Uma campanha por painel em foco. O histórico permite alternar entre elas.
+import { acompanhar, ativo, iniciarProgresso, solicitarCancelamento } from './progresso_campanha.js';
+export { vincularSocket } from './progresso_campanha.js';
 import { dom, state } from './config.js';
 import { fetchAPI, createModal, showToast } from '../utils.js';
 import { escapeHtml } from './formatters.js';
@@ -6,12 +8,10 @@ import { sendBulkNotification } from './api.js';
 
 const el = id => document.getElementById(id);
 const api = (path, data) => fetchAPI(state.urls.bulkNotifyUrl + path, data ? 'POST' : 'GET', data);
-const ativo = status => ['pending', 'running'].includes(status);
+let filtrosHistorico = [], versaoModal = 0;
 const dataLocal = valor => valor ? new Date(valor).toLocaleString() : '—';
 const canais = {};
 let t, pagina = 1, pesquisa = 0, enviando = false;
-let socket, atual, timer, relogio, consulta, falhas = 0, versao = 0;
-const chave = 'painel.bulk.task';
 const pedido = 'painel.bulk.request';
 
 function elemento(tag, texto, classe = '') {
@@ -54,6 +54,7 @@ export function focarDialogo(modal, fechar) {
 }
 
 function dialogo(titulo, renderizar, acoes = []) {
+    versaoModal++;
     const modal = createModal('bulk-dialog', escapeHtml(titulo), '', '');
     modal.querySelector('.modal-content').classList.add('sm:!max-w-3xl');
     modal.querySelector('h3').id = 'bulk-dialog-title';
@@ -65,14 +66,17 @@ function dialogo(titulo, renderizar, acoes = []) {
     const rodape = corpo.nextElementSibling;
     rodape.append(botao(t.close, fechar));
     for (const [nome, acao, cor] of acoes) {
-        rodape.append(botao(nome, e => {
+        const controle = botao(nome, e => {
             e.currentTarget.disabled = true;
             fechar();
-            acao();
-        }, cor || 'bg-blue-600 text-white'));
+            queueMicrotask(acao);
+        }, cor || 'bg-blue-600 text-white');
+        if (nome === t.cancel) controle.dataset.cancelar = '';
+        rodape.append(controle);
     }
     modal.querySelector('.modal-content').scrollTop = 0;
-    focarDialogo(modal, fechar);
+    (corpo.querySelector('input:enabled') || corpo).focus({ preventScroll: true });
+    return modal;
 }
 
 const contadores = n => [
@@ -189,6 +193,7 @@ function totais(corpo, dados) {
             }
             if (canal === 'push' && dados.push_summary) item.append(elemento('p', t.protectedPush, aviso));
             if (dados.truncated?.includes(canal)) item.append(elemento('p', t.truncated, aviso));
+            if (!valor.total) item.append(elemento('p', t.noContacts, aviso));
             const partes = canal === 'telegram' && dados.telegram_parts ? ' · ' + t.parts + ' ' + dados.telegram_parts : '';
             item.append(elemento('p', t.limits[canal] + partes, 'text-xs mt-1'));
             exemplo(item, canal, dados.samples[canal]);
@@ -201,16 +206,24 @@ function totais(corpo, dados) {
 
 async function revisar(dados) {
     if (enviando) return;
+    const token = versaoModal, edicao = versaoMensagem;
     enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = true;
     dom.sendBulkBtnText.textContent = t.loading;
     try {
         const previa = await api('/preview', dados);
+        if (token !== versaoModal || !el('userSelectionModal').classList.contains('hidden')) return;
+        if (!previa.totals.eligible && !dados.test) expandir(true);
         const acao = dados.resume ? t.reviewResume : dados.parent_id ? t.reviewRetry : state.i18n.confirmSendButton;
         const confirmar = dados.test ? t.testConfirm : previa.review ? t.reduced : acao;
-        const acoes = previa.totals.eligible ? [[confirmar, () => enviar(dados, previa)]] : [];
+        const acoes = previa.totals.eligible ? [[confirmar, () => enviar(dados, previa, edicao)]] : [];
         const titulo = dados.test ? t.test : dados.resume ? t.resume : dados.parent_id ? t.retry : t.preview;
-        dialogo(titulo, corpo => {
-            if (dados.test) corpo.append(elemento('p', t.testNote, 'font-bold'));
+        const modal = dialogo(titulo, corpo => {
+            if (dados.test) {
+                corpo.append(elemento('p', t.testNote, 'font-bold'));
+                for (const [canal, destino] of Object.entries(previa.destinations)) {
+                    corpo.append(elemento('p', canais[canal] + ' · ' + destino));
+                }
+            }
             if (previa.review) corpo.append(elemento('p', t.reviewNote, 'bulk-warning'));
             if (dados.parent_id) {
                 const n = Object.values(previa.totals.channels).reduce((s, c) => s + c.total, 0);
@@ -219,13 +232,28 @@ async function revisar(dados) {
             if (previa.warnings.length) corpo.append(elemento('p',
                 t.unavailable + ' ' + previa.warnings.map(v => '{' + v + '}').join(', '),
                 'text-amber-800 dark:text-amber-300'));
-            if (!previa.totals.eligible && !previa.review) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
+            if (!previa.totals.eligible && !Object.keys(previa.totals.channels).length) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
             totais(corpo, previa);
         }, acoes);
+        if (dados.test && dados.channels.some(c => ['discord', 'webhook'].includes(c))) {
+            const confirmar = modal.querySelector('.modal-body + div button:last-child');
+            confirmar.disabled = true;
+            const rotulo = elemento('label', '', 'bulk-warning flex gap-2 items-center');
+            const campo = elemento('input', '', 'shrink-0');
+            campo.type = 'checkbox';
+            campo.onchange = () => {
+                dados.confirm_shared = campo.checked;
+                confirmar.disabled = !campo.checked;
+            };
+            rotulo.append(campo, t.shared);
+            modal.querySelector('.modal-body').prepend(rotulo);
+        }
     } catch (erro) {
+        if (!dados.test) expandir(true);
         showToast(erro.message || t.error, 'error');
     } finally {
-        enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = false;
+        enviando = el('bulk-test').disabled = false;
+        dom.sendBulkNotificationBtn.disabled = !carregado;
         dom.sendBulkBtnText.textContent = t.review;
     }
 }
@@ -233,11 +261,16 @@ async function revisar(dados) {
 export function handleSendBulkNotification() {
     const alvo = document.querySelector('[name=notification_target]:checked').value;
     const dados = { message: el('bulk_message').value, target_audience: alvo, channels: selecionados() };
+    if (!dados.channels.length) {
+        expandir(true);
+        el('bulk-toggle').focus();
+        return showToast(t.choose, 'error');
+    }
     if (alvo === 'specific') dados.user_ids = [...state.selectedUserIds];
     return revisar(dados);
 }
 
-async function enviar(dados, previa) {
+async function enviar(dados, previa, edicao) {
     if (enviando) return;
     enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = true;
     dom.sendBulkBtnText.textContent = state.i18n.sendingBulkNotification;
@@ -253,162 +286,48 @@ async function enviar(dados, previa) {
             await sendBulkNotification({ ...dados, ...registro, acknowledge: Boolean(previa.review) });
         if (!resposta?.task_id) throw new Error(t.error);
         sessionStorage.removeItem(pedido);
-        if (!dados.test && dados.message === el('bulk_message').value) {
+        if (!dados.test && dados.message === el('bulk_message').value && edicao === versaoMensagem) {
             el('bulk_message').value = '';
             contar();
         }
         acompanhar(resposta.task_id);
-        historico(1);
+        historico(pagina);
     } catch (erro) {
         showToast(erro.message || t.error, 'error');
     } finally {
-        enviando = dom.sendBulkNotificationBtn.disabled = el('bulk-test').disabled = false;
+        enviando = el('bulk-test').disabled = false;
+        dom.sendBulkNotificationBtn.disabled = !carregado;
         dom.sendBulkBtnText.textContent = t.review;
     }
 }
 
-function cancelar(id) {
-    dialogo(t.cancel, corpo => corpo.append(elemento('p', t.question)), [[t.cancel, async () => {
+function cancelar(id, voltar = false) {
+    const modal = dialogo(t.cancel, corpo => corpo.append(elemento('p', t.question)), [[t.cancel, async () => {
+        const atualizar = solicitarCancelamento(id);
+        const token = versaoModal;
         try {
             await api('/' + id + '/cancel', { confirm: true });
-            if (atual === id) consultar();
-            historico(pagina);
+            if (voltar && token === versaoModal && el('userSelectionModal').classList.contains('hidden')) abrirHistorico();
         } catch (erro) { showToast(erro.message || t.error, 'error'); }
+        finally { atualizar(); }
     }, 'bg-rose-600 text-white']]);
+    modal.querySelector('[data-cancelar]').dataset.cancelar = id;
 }
 
-function aguardar(espera = {}) {
-    clearInterval(relogio);
-    const destino = el('bulk-wait');
-    const canaisEmEspera = Object.entries(espera);
-    const atualizar = () => {
-        destino.textContent = canaisEmEspera.map(([canal, info]) => {
-            const segundos = Math.ceil((Date.parse(info.until) - Date.now()) / 1000);
-            return [canais[canal], t.delayed + ' ' + info.count,
-                segundos > 0 ? t.waiting + ' · ' + segundos + ' s' : t.ready].join(' · ');
-        }).join(' / ');
-    };
-    atualizar();
-    if (canaisEmEspera.length) relogio = setInterval(atualizar, 1000);
-}
-
-function acompanhar(id) {
-    aguardar();
-    clearTimeout(timer);
-    atual = id;
-    falhas = 0;
-    sessionStorage.setItem(chave, id);
-    dom.progressContainer.classList.remove('hidden');
-    dom.progressText.textContent = t.loading;
-    el('bulk-counts').textContent = '';
-    dom.progressPercent.textContent = '';
-    dom.progressBar.style.width = '0%';
-    el('bulk-stop').hidden = false;
-    el('bulk-stop').onclick = () => cancelar(id);
-    if (socket?.connected) socket.emit('bulk_watch', { task_id: id });
-    consultar();
-}
-
-function progresso(dados) {
-    if (!atual || dados.task_id !== atual) return;
-    const fim = !ativo(dados.status);
-    aguardar(fim ? {} : dados.totals?.waiting);
-    const percentual = dados.total ? Math.floor(100 * dados.current / dados.total) : 0;
-    dom.progressBar.style.width = percentual + '%';
-    dom.progressBar.setAttribute('aria-valuenow', percentual);
-    dom.progressBar.className = 'h-2 rounded-full motion-safe:transition-all duration-300 ' +
-        (fim ? (dados.status === 'completed' ? 'bg-emerald-600' : 'bg-amber-500') : 'bg-blue-600');
-    dom.progressPercent.textContent = percentual + '%';
-    dom.progressText.textContent = [dados.cancelling ? t.cancelling : t[dados.status],
-        dados.task_id.slice(0, 8), dados.current + '/' + dados.total].join(' · ');
-    el('bulk-counts').textContent = [contadores(dados.totals), dados.totals.review_required && t.stoppedNote].filter(Boolean).join(' · ');
-    el('bulk-stop').hidden = fim || Boolean(dados.cancelling);
-    el('bulk-connection').textContent = fim || socket?.connected ? '' : t.offline;
-    if (fim) {
-        atual = null;
-        versao++;
-        clearTimeout(timer);
-        sessionStorage.removeItem(chave);
-        if (socket?.connected) socket.emit('bulk_watch', {});
-        showToast(t[dados.status], dados.status === 'completed' ? 'success' :
-            (dados.status === 'failed' ? 'error' : 'info'));
-        historico(pagina);
-    }
-}
-
-async function consultar() {
-    if (!atual) return;
-    clearTimeout(timer);
-    const id = atual, numero = ++versao;
-    consulta?.abort();
-    const controle = consulta = new AbortController();
-    const limite = setTimeout(() => controle.abort(), 15000);
-    try {
-        const dados = await fetchAPI(state.urls.bulkNotifyUrl + '/' + encodeURIComponent(id),
-            'GET', null, controle.signal);
-        if (numero !== versao) return;
-        falhas = 0;
-        progresso(dados);
-    } catch {
-        if (numero !== versao) return;
-        falhas++;
-        el('bulk-connection').textContent = t.lost;
-    } finally {
-        clearTimeout(limite);
-        if (consulta === controle) consulta = null;
-    }
-    if (atual === id && numero === versao) {
-        const intervalo = falhas ? Math.min(30000, 2000 * 2 ** falhas) : socket?.connected ? 12000 : 3000;
-        timer = setTimeout(consultar, intervalo);
-    }
-}
-
-function reconectar() {
-    if (atual) {
-        socket.emit('bulk_watch', { task_id: atual });
-        consultar();
-    }
-}
-
-function desconectar() {
-    if (!atual) return;
-    el('bulk-connection').textContent = t.offline;
-    consultar();
-}
-
-function evento(dados) {
-    if (atual !== dados?.task_id || !atual) return;
-    if (ativo(dados.status)) {
-        // Uma consulta iniciada antes deste evento pode retornar dados mais antigos.
-        versao++;
-        clearTimeout(timer);
-        progresso(dados);
-        timer = setTimeout(consultar, 12000);
-    }
-    else consultar();
-}
-
-const ouvintes = { connect: reconectar, disconnect: desconectar, bulk_notification_start: evento,
-    bulk_notification_progress: evento, bulk_notification_error: evento, bulk_notification_end: evento };
-
-export function vincularSocket(conexao) {
-    for (const [nome, fn] of Object.entries(ouvintes)) {
-        socket?.off?.(nome, fn);
-        conexao?.on(nome, fn);
-    }
-    socket = conexao;
-    if (socket?.connected) reconectar();
-}
-
-async function detalhes(id) {
+async function detalhes(id, voltar = false) {
+    const token = ++versaoModal;
     try {
         const dados = await api('/' + id);
+        if (token !== versaoModal || !el('userSelectionModal').classList.contains('hidden')) return;
         const acoes = [];
         if (ativo(dados.status)) {
             acoes.push([t.watch, () => {
                 acompanhar(id);
+                dom.progressText.tabIndex = -1;
+                dom.progressText.focus({ preventScroll: true });
                 dom.progressContainer.scrollIntoView({ block: 'center' });
-            }], [t.cancel, () => cancelar(id), 'bg-rose-600 text-white']);
+            }]);
+            if (!dados.cancelling) acoes.push([t.cancel, () => cancelar(id, voltar), 'bg-rose-600 text-white']);
         }
         if (dados.resume_count) {
             acoes.push([t.resume + ' (' + dados.resume_count + ')', () => revisar({ parent_id: id, resume: true })]);
@@ -416,36 +335,43 @@ async function detalhes(id) {
         if (dados.retry_count) {
             acoes.push([t.retry + ' (' + dados.retry_count + ')', () => revisar({ parent_id: id })]);
         }
-        dialogo(t.details, corpo => {
+        if (voltar) acoes.push([t.history, abrirHistorico, 'bg-gray-200 dark:bg-gray-700']);
+        const modal = dialogo(t.details, corpo => {
             corpo.append(elemento('p', t[dados.status] + ' · ' + id, 'font-semibold'),
                 elemento('p', t.admin + ' ' + (dados.admin || '—') + ' · ' + dataLocal(dados.created)),
                 elemento('p', [t.start + ' ' + dataLocal(dados.started), t.end + ' ' + dataLocal(dados.ended),
                     t.duration + ' ' + (dados.duration == null ? '—' : dados.duration + ' s')].join(' · ')),
                 elemento('pre', dados.message || t.retention, 'text-sm'));
             if (dados.parent_id) corpo.append(botao(t.parent + ' · ' + dados.parent_id.slice(0, 8),
-                () => detalhes(dados.parent_id)));
+                () => detalhes(dados.parent_id, voltar)));
             totais(corpo, dados);
             if (dados.resume_count === 0) corpo.append(elemento('p', t.cannotResume, 'text-sm'));
             if (dados.expired) corpo.append(elemento('p', t.expired, 'bulk-warning'));
             else diario(corpo, id);
             corpo.append(elemento('p', t.uncertain, 'text-xs'));
         }, acoes);
+        const controle = modal.querySelector('[data-cancelar]');
+        if (controle) controle.dataset.cancelar = id;
     } catch (erro) { showToast(erro.message || t.error, 'error'); }
 }
 
 async function historico(p) {
     const lista = el('bulk-results');
+    if (!lista || el('bulk-dialog').classList.contains('hidden')) return;
     const busca = ++pesquisa;
+    lista.textContent = t.loading;
+    el('bulk-pages').classList.add('hidden');
     lista.setAttribute('aria-busy', 'true');
     const filtros = new URLSearchParams(new FormData(el('bulk-filter')));
+    filtrosHistorico = [...filtros];
     filtros.set('page', p);
     try {
         const resultado = await api('?' + filtros);
-        if (busca !== pesquisa) return;
+        if (busca !== pesquisa || !lista.isConnected) return;
         pagina = resultado.page;
         lista.replaceChildren();
         for (const item of resultado.items) {
-            const linha = botao('', () => detalhes(item.task_id),
+            const linha = botao('', () => detalhes(item.task_id, true),
                 'w-full !grid grid-cols-1 md:grid-cols-[auto_1fr_auto] gap-2 text-left bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700');
             const cor = corEstado(item.status);
             linha.append(elemento('span', t[item.status], 'xp-badge justify-self-start ' + cor),
@@ -461,7 +387,7 @@ async function historico(p) {
         el('bulk-next').disabled = !resultado.more;
         el('bulk-page').textContent = pagina;
     } catch {
-        if (busca === pesquisa) lista.textContent = t.error;
+        if (busca === pesquisa) lista.replaceChildren(elemento('p', t.error), botao(t.tryAgain, () => historico(p)));
     } finally {
         if (busca === pesquisa) lista.setAttribute('aria-busy', 'false');
     }
@@ -471,60 +397,211 @@ export function selecionados() {
     return [...el('bulk-channels').querySelectorAll(':checked')].map(c => c.value);
 }
 
+function expandir(aberto) {
+    el('bulk-toggle').setAttribute('aria-expanded', String(aberto));
+    el('bulk-options').inert = !aberto;
+}
+
+function resumoCanais() {
+    const lista = selecionados();
+    el('bulk-channel-count').textContent = lista.length + ' ' + (lista.length === 1 ? t.oneChannel : t.selectedChannels);
+    el('bulk-summary').textContent = lista.map(c => canais[c]).join(' · ') || t.choose;
+}
+
+let carregado = false;
 async function carregar() {
-    el('bulk-reload').classList.add('hidden');
+    const atualizar = el('bulk-reload');
+    atualizar.disabled = true;
+    const rotulo = atualizar.textContent;
+    atualizar.textContent = t.loading;
     try {
-        const catalogo = await api('/contacts');
+        const catalogo = await api(carregado ? '/contacts?refresh=1' : '/contacts');
         state.allUsersForSelection = catalogo.users.map(u => ({ ...u, id: String(u.id) }));
+        const ids = new Set(state.allUsersForSelection.map(u => u.id));
+        for (const id of state.selectedUserIds) if (!ids.has(id)) state.selectedUserIds.delete(id);
+        const n = state.selectedUserIds.size;
+        el('target-specific-count').textContent = n ? ' (' + n + ' ' + state.i18n.selected + ')' : '';
         for (const campo of el('bulk-channels').querySelectorAll('input')) {
             const motivo = catalogo.channels[campo.value];
             campo.disabled = Boolean(motivo);
-            campo.checked = !campo.disabled;
-            campo.parentElement.querySelector('small').textContent = motivo || '';
+            const push = campo.value === 'push' && catalogo.push;
+            campo.checked = !campo.disabled && (carregado ? campo.checked : !push || push.users > 0);
+            const info = push && (push.devices ? [t.available, push.users + ' ' + t.subscribers,
+                push.devices + ' ' + t.devices].join(' · ') : t.noDevices);
+            campo.parentElement.querySelector('small').textContent = motivo || info || t.available;
         }
-        el('bulk-variables').replaceChildren(...catalogo.variables.map(v => botao('{' + v + '}', () => {
-            const campo = el('bulk_message');
-            campo.setRangeText('{' + v + '}', campo.selectionStart, campo.selectionEnd, 'end');
-            contar();
-            campo.focus();
-        }, 'font-mono !text-xs !py-1 !px-2 bg-indigo-50 dark:bg-indigo-950')));
-        el('bulk-test').disabled = false;
-        dom.sendBulkNotificationBtn.disabled = false;
+        configurarPlaceholders(catalogo.placeholders);
+        carregado = true;
+        resumoCanais();
+        dom.sendBulkNotificationBtn.disabled = enviando;
     } catch {
-        el('bulk-reload').classList.remove('hidden');
+        expandir(true);
         showToast(state.i18n.errorLoadingUsers, 'error');
+    } finally {
+        atualizar.disabled = false;
+        atualizar.textContent = rotulo;
     }
 }
 
+const classeCampo = 'w-full min-w-0 mt-1 p-2 rounded-lg border bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-600';
+const discreto = 'bg-indigo-50 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200';
+
+function configurarPlaceholders(lista) {
+    const abrir = el('bulk-placeholders');
+    abrir.disabled = !lista?.length;
+    abrir.onclick = () => {
+        const campo = el('bulk_message');
+        const inicio = campo.selectionStart, fim = campo.selectionEnd;
+        dialogo(t.placeholderTitle, corpo => {
+            const busca = elemento('input', '', classeCampo);
+            busca.type = 'search';
+            busca.placeholder = t.search;
+            busca.setAttribute('aria-label', t.search);
+            const resultados = elemento('div', '', 'space-y-3');
+            corpo.append(busca, resultados);
+            const normalizar = texto => texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+            function filtrar() {
+                resultados.replaceChildren();
+                let categoria;
+                for (const v of lista) {
+                    const texto = '{' + v.name + '}';
+                    if (!normalizar([texto, v.description, v.category, v.example].join(' ')).includes(normalizar(busca.value))) continue;
+                    if (categoria !== v.category) {
+                        categoria = v.category;
+                        resultados.append(elemento('h4', categoria, 'font-bold text-indigo-700 dark:text-indigo-300'));
+                    }
+                    const linha = elemento('div', '', 'rounded-xl p-3 bg-gray-100 dark:bg-gray-900 flex flex-wrap items-center gap-2');
+                    const info = elemento('div', '', 'flex-1 min-w-[10rem]');
+                    info.append(elemento('code', texto, 'font-bold'), elemento('p', v.description),
+                        elemento('p', v.example, 'text-xs font-semibold'), elemento('small', v.restriction));
+                    const inserir = botao(t.insert, () => {
+                        if (campo.value.length - (fim - inicio) + texto.length > campo.maxLength) {
+                            showToast(t.tooLong, 'error');
+                            return;
+                        }
+                        campo.setRangeText(texto, inicio, fim, 'end');
+                        contar();
+                        el('bulk-dialog').classList.add('hidden');
+                        queueMicrotask(() => campo.focus());
+                    }, discreto);
+                    const copiar = botao(t.copy, async () => {
+                        try {
+                            await navigator.clipboard.writeText(texto);
+                            showToast(t.copied);
+                        } catch { showToast(t.copyError, 'error'); }
+                    });
+                    const acoes = elemento('div', '', 'flex gap-2');
+                    acoes.append(inserir, copiar);
+                    linha.append(info, acoes);
+                    resultados.append(linha);
+                }
+                if (!categoria) resultados.textContent = t.noItems;
+            }
+            busca.oninput = filtrar;
+            filtrar();
+        });
+    };
+}
+
+function teste() {
+    dialogo(t.testTitle, async corpo => {
+        corpo.textContent = t.loading;
+        let opcoes;
+        try {
+            opcoes = await api('/test/channels');
+        } catch {
+            corpo.replaceChildren(elemento('p', t.error), botao(t.tryAgain, teste));
+            return;
+        }
+        if (!corpo.isConnected || el('bulk-dialog').classList.contains('hidden')) return;
+        corpo.replaceChildren(elemento('p', t.testNote));
+        const campos = {};
+        const telefone = elemento('input', '', classeCampo);
+        telefone.type = 'tel';
+        telefone.autocomplete = 'off';
+        telefone.maxLength = 32;
+        const dispositivo = elemento('select', '', classeCampo);
+        for (const a of opcoes.devices) dispositivo.add(new window.Option(a.label, a.id));
+        for (const [canal, nome] of Object.entries(canais)) {
+            const motivo = opcoes.channels[canal];
+            const linha = elemento('div', '', 'rounded-xl bg-gray-100 dark:bg-gray-900 p-3');
+            const rotulo = elemento('label', '', 'flex items-center gap-2');
+            const campo = campos[canal] = elemento('input', '', 'w-4 h-4 accent-indigo-600');
+            campo.type = 'checkbox';
+            campo.value = canal;
+            campo.disabled = Boolean(motivo);
+            rotulo.append(campo, icone(canal), elemento('strong', nome));
+            linha.append(rotulo, elemento('small', motivo || opcoes.destinations[canal] || t.available));
+            if (!motivo && ['whatsapp', 'push'].includes(canal)) {
+                const detalhe = elemento('label', canal === 'push' ? t.device : t.phone, 'mt-2');
+                detalhe.hidden = true;
+                detalhe.append(canal === 'push' ? dispositivo : telefone);
+                linha.append(detalhe);
+                campo.onchange = () => { detalhe.hidden = !campo.checked; };
+            }
+            corpo.append(linha);
+        }
+        if (Object.values(campos).every(c => c.disabled)) {
+            corpo.append(elemento('p', t.noChannels, 'bulk-warning'));
+            return;
+        }
+        const avancar = botao(t.testPreview, () => {
+            const channels = Object.keys(campos).filter(c => campos[c].checked);
+            const dados = { message: el('bulk_message').value, test: true, channels };
+            if (campos.whatsapp.checked) dados.phone = telefone.value;
+            if (campos.push.checked) dados.device_id = Number(dispositivo.value);
+            revisar(dados);
+        }, 'bg-blue-600 text-white');
+        avancar.disabled = true;
+        corpo.onchange = () => {
+            avancar.disabled = !Object.values(campos).some(c => c.checked) ||
+                (campos.whatsapp.checked && !telefone.value.trim());
+        };
+        telefone.oninput = corpo.onchange;
+        corpo.nextElementSibling.append(avancar);
+    });
+}
+
+function abrirHistorico() {
+    dialogo(t.history, corpo => {
+        corpo.append(el('bulk-history-template').content.cloneNode(true));
+        const form = el('bulk-filter');
+        for (const [nome, valor] of filtrosHistorico) form.elements[nome].value = valor;
+        form.onsubmit = e => { e.preventDefault(); historico(1); };
+        el('bulk-prev').onclick = () => historico(pagina - 1);
+        el('bulk-next').onclick = () => historico(pagina + 1);
+        corpo.nextElementSibling.append(botao(t.refresh, () => historico(pagina), discreto));
+    });
+    el('bulk-dialog').querySelector('.modal-content').classList.replace('sm:!max-w-3xl', 'sm:!max-w-5xl');
+    historico(pagina);
+}
+
+let versaoMensagem = 0;
 function contar() {
+    versaoMensagem++;
     el('bulk-length').textContent = el('bulk_message').value.length + ' / 8000';
 }
 
 export function iniciarCampanhas() {
+    t = JSON.parse(el('bulk-history-template').dataset.texts);
     el('bulk_message').oninput = contar;
-    el('bulk-test').onclick = () => revisar({ test: true, message: el('bulk_message').value });
-    t = JSON.parse(el('bulk-history').dataset.texts);
+    el('bulk-test').onclick = teste;
+    el('bulk-open-history').onclick = abrirHistorico;
+    el('bulk-toggle').onclick = () => expandir(el('bulk-options').inert);
+    el('bulk-channels').onchange = resumoCanais;
     for (const campo of el('bulk-channels').querySelectorAll('input')) {
         canais[campo.value] = campo.parentElement.querySelector('strong').textContent;
     }
     el('bulk-reload').onclick = carregar;
-    el('bulk-filter').onsubmit = e => { e.preventDefault(); historico(1); };
-    el('bulk-prev').onclick = () => historico(pagina - 1);
-    el('bulk-next').onclick = () => historico(pagina + 1);
+    const modal = el('bulk-dialog');
+    new MutationObserver(() => {
+        if (!modal.classList.contains('hidden')) return;
+        versaoModal++;
+        pesquisa++;
+        modal.replaceChildren();
+    }).observe(modal, { attributes: true, attributeFilter: ['class'] });
     carregar();
-    historico(1);
-    const id = sessionStorage.getItem(chave);
-    if (id) acompanhar(id);
-    window.addEventListener('pageshow', e => {
-        if (e.persisted && atual) consultar();
-    });
-    window.addEventListener('pagehide', e => {
-        clearTimeout(timer);
-        clearInterval(relogio);
-        versao++;
-        consulta?.abort();
-        if (!e.persisted) vincularSocket(null);
-    });
+    iniciarProgresso(t, canais, { cancelar, detalhes, contadores, atualizar: () => historico(pagina) });
 }
 
 function corEstado(estado) {
