@@ -446,6 +446,161 @@ class TestLimiteDeTelas:
         assert client.post(rota, json=corpo).json['success']
         assert data_manager.get_user_profile('111')['allow_downloads'] is True
 
+    @pytest.mark.parametrize('motivo', ['ausente', 'expirada', 'inexistente', 'consumida', 'servidor',
+                                       'operador', 'valor', 'duplicada', 'outra_acao'])
+    def test_referencia_de_repeticao(self, client, configurada, db_session, espia, motivo, config_file, monkeypatch):
+        from app.extensions import cache
+        _criar_perfil(111)
+        fachada = espia([dict(id='111', username='ana')])
+        fachada.get_server_identifier = lambda: 'servidor'
+        aplicar = fachada.update_screen_limit
+        fachada.update_screen_limit = lambda *a: dict(success=False, reason='timeout')
+        _autenticar(client, media_user_id=1, role='admin')
+        gravar = cache.set
+
+        def expirar(chave, valor, timeout=None, **opcoes):
+            if chave.startswith('repeticao:'):
+                assert 0 < timeout <= 600
+                if motivo == 'expirada':
+                    timeout = -1
+            return gravar(chave, valor, timeout=timeout, **opcoes)
+
+        monkeypatch.setattr(cache, 'set', expirar)
+        r = self._confirmar(client, screens=2).json
+        fachada.update_screen_limit = aplicar
+        rota = '/api/users/update-all-limits'
+        corpo = dict(preview=True, screens=2, retry_ids=['111'], retry_ref=r['retry_ref'])
+        if motivo == 'ausente':
+            del corpo['retry_ref']
+        elif motivo == 'inexistente':
+            corpo['retry_ref'] = 'x' * 43
+        elif motivo == 'duplicada':
+            corpo['retry_ids'].append(111)
+        elif motivo == 'servidor':
+            fachada.get_server_identifier = lambda: 'novo'
+        elif motivo == 'valor':
+            corpo['screens'] = 5
+        elif motivo == 'outra_acao':
+            fachada.get_libraries = lambda: [dict(title='Filmes')]
+            rota = '/api/users/update-all-libraries'
+            corpo['libraries'] = ['Filmes']
+        elif motivo == 'operador':
+            from flask import g
+            g.pop('_login_user', None)
+            config_file(IS_CONFIGURED=True, ADMIN_USER='utilizador-55', ADMIN_USER_ID='55')
+            _autenticar(client, media_user_id=55, role='admin')
+        elif motivo == 'consumida':
+            aba1, aba2 = [client.post(rota, json=corpo).json['scope'] for _ in range(2)]
+            del corpo['preview']
+            assert client.post(rota, json=dict(scope=aba1, **corpo)).json['updated'] == 1
+            corpo['scope'] = aba2
+        resposta = client.post(rota, json=corpo)
+        assert resposta.status_code == 409 and resposta.json['reason'] == 'invalid_retry'
+        assert fachada.limites == ([('111', 2)] if motivo == 'consumida' else [])
+
+    @pytest.mark.parametrize('mudanca,bibliotecas', [
+        ({'expiration_date': '2035-01-01'}, False), ({'trial_end_date': '2035-02-10'}, False),
+        ({'screen_limit': 4}, False), ({'pending_invite_link': 'pendente'}, False),
+        ({'libraries': '["4K"]'}, True), ({'allow_downloads': True}, True),
+        ({'last_reactivation_time': 100.0}, True), ({'status': 'inactive'}, True),
+        ({'media_server_type': 'jellyfin'}, True),
+    ])
+    def test_repeticao_separa_conflitos(self, client, configurada, db_session, data_manager, espia,
+                                        mudanca, bibliotecas):
+        from app.services.media_server.administracao import executar_lote
+        for uid in (111, 222):
+            _criar_perfil(uid)
+            data_manager.set_user_profile(uid, dict(screen_limit=1, allow_downloads=False, media_server_type='plex'))
+        fachada = espia([dict(id=str(uid), username=str(uid)) for uid in (111, 222)])
+        _autenticar(client, media_user_id=1, role='admin')
+        aplicados = []
+
+        def atualizar(titulos, *, ids, ignorados, versoes):
+            def aplicar(uid):
+                aplicados.append(uid)
+                return dict(success=True)
+            return executar_lote(ids, ignorados, data_manager, 'plex', aplicar, versoes=versoes, bibliotecas=True)
+
+        fachada.get_libraries = lambda: [dict(title='Filmes')]
+        fachada.update_all_users_libraries = atualizar
+        if bibliotecas:
+            rota, corpo = '/api/users/update-all-libraries', dict(libraries=['Filmes'])
+        else:
+            rota, corpo = '/api/users/update-all-limits', dict(screens=2)
+        from app.locks import trava_por_chave
+        previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        with trava_por_chave('acesso', '111'), trava_por_chave('acesso', '222'):
+            r = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json
+        assert r['busy'] == 2
+        corpo.update(retry_ref=r['retry_ref'], retry_ids=r['retry_ids'])
+        salvo = data_manager.set_user_profile('111', mudanca)
+        data_manager.set_user_profile('222', dict(screen_limit=3) if bibliotecas else dict(allow_downloads=True))
+        previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        assert previa['original_failed'] == 2 and previa['eligible'] == previa['excluded'] == previa['conflicts'] == 1
+        resultado = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json
+        assert resultado['issues'] == [dict(id='111', reason='profile_changed')]
+        assert resultado['updated'] == resultado['conflicts'] == 1 and resultado['partial']
+        assert resultado['total'] == 2 and not resultado['skipped'] and not resultado['retry_ids']
+        assert data_manager.get_user_profile('111') == salvo
+        assert aplicados == ['222'] if bibliotecas else fachada.limites == [('222', 2)]
+
+    @pytest.mark.parametrize('mudanca', ['upgrade', 'outra_aba', 'renovacao', 'sem_versao', 'outro_usuario'])
+    def test_limite_individual_exige_versao_atual(self, client, configurada, db_session, espia, data_manager, mudanca):
+        _criar_perfil(111)
+        _criar_perfil(222)
+        fachada = espia([dict(id=str(uid), username=str(uid)) for uid in (111, 222)])
+        _autenticar(client, media_user_id=1, role='admin')
+        data_manager.set_user_profile('111', dict(screen_limit=2))
+        rota = '/api/users/update-limit'
+        corpo = dict(media_user_id='111', screens=1, version=client.get('/api/users/profile/111').json['limit_version'])
+        if mudanca == 'outra_aba':
+            assert client.post(rota, json={**corpo, 'screens': 4}).status_code == 200
+        elif mudanca == 'upgrade':
+            data_manager.set_user_profile('111', dict(screen_limit=4))
+        elif mudanca == 'renovacao':
+            data_manager.set_user_profile('111', dict(expiration_date='2036-01-02'))
+        elif mudanca == 'sem_versao':
+            del corpo['version']
+        else:
+            corpo['media_user_id'] = '222'
+        antes = data_manager.get_all_user_profiles()
+        resposta = client.post(rota, json=corpo)
+        assert resposta.status_code == 409 and resposta.json['reason'] == 'profile_changed'
+        assert data_manager.get_all_user_profiles() == antes
+        assert fachada.limites == ([('111', 4)] if mudanca == 'outra_aba' else [])
+
+    @pytest.mark.parametrize('mudanca', ['durante_leitura', 'downloads', 'remota', 'download_remoto', 'incompleta'])
+    def test_versao_de_acessos_inclui_leitura_remota(self, client, configurada, db_session, espia, data_manager, mudanca):
+        _criar_perfil(111)
+        fachada = espia([dict(id='111', username='ana')])
+        fachada.get_libraries = lambda: [dict(title='Filmes'), dict(title='4K')]
+        fachada.update_user_libraries = lambda *a, **kw: pytest.fail('Não deve gravar remotamente')
+        _autenticar(client, media_user_id=1, role='admin')
+        atual = dict(success=True, libraries=['Filmes'], allow_sync=False)
+        data_manager.set_user_profile('111', dict(allow_downloads=False))
+
+        def ler(uid):
+            if mudanca == 'durante_leitura':
+                data_manager.set_user_profile(uid, dict(libraries='["Filmes", "4K"]'))
+                fachada.get_user_libraries = lambda uid: atual
+            return atual
+
+        fachada.get_user_libraries = ler
+        versao = client.get('/api/users/libraries/111').json['version']
+        if mudanca == 'downloads':
+            data_manager.set_user_profile('111', dict(allow_downloads=True))
+        elif mudanca == 'remota':
+            atual['libraries'].append('4K')
+        elif mudanca == 'download_remoto':
+            atual['allow_sync'] = True
+        elif mudanca == 'incompleta':
+            atual['stale'] = True
+        antes = data_manager.get_user_profile('111')
+        corpo = dict(media_user_id='111', libraries=['Filmes'], allow_sync=False, version=versao)
+        resposta = client.post('/api/users/update-libraries', json=corpo)
+        assert resposta.status_code == (503 if mudanca == 'incompleta' else 409)
+        assert data_manager.get_user_profile('111') == antes
+
     def test_bibliotecas_invalidas_nao_removem_acesso(self, client, configurada, db_session, espia):
         fachada = espia([dict(id='111', username='ana')])
         _autenticar(client, media_user_id=1, role='admin')

@@ -65,3 +65,48 @@ def test_prazo_trava_e_contadores(data_manager, monkeypatch):
     r = adm.executar_lote(['1', '2'], 0, dados, 'plex', aplicar)
     assert r['not_started'] == 2 and r['processed'] == 0 and r['updated'] == 0
     assert r['retry_ids'] == ['1', '2']
+
+
+def test_pagamento_apos_selecao_da_repeticao(app, client, data_manager, monkeypatch, config_file):
+    """A seleção do POST já terminou quando o recibo muda o plano."""
+    from app import extensions
+    from tests.test_users_api_authorization import _autenticar, TestLimiteDeTelas
+
+    config_file(IS_CONFIGURED=True, ADMIN_USER="utilizador-1", ADMIN_USER_ID="1")
+    fachada = TestLimiteDeTelas.FachadaEspia([dict(id='99', username='ana')])
+    monkeypatch.setattr(extensions, 'media_server', fachada)
+    extensions.limiter.reset()
+    _autenticar(client, media_user_id=1, role='admin')
+    data_manager.set_user_profile('99', dict(username='ana', screen_limit=1))
+    data_manager.create_pix_payment('pix99', '99', 'ana', 10, 'EFI', 4, 'ref', is_proration=True)
+    data_manager.update_pix_payment_status('pix99', 'PROCESSANDO')
+    rota = '/api/users/update-all-limits'
+    previa = client.post(rota, json=dict(preview=True, screens=2)).json
+    with trava_por_chave('acesso', '99'):
+        inicial = client.post(rota, json=dict(scope=previa['scope'], screens=2)).json
+    corpo = dict(screens=2, retry_ref=inicial['retry_ref'], retry_ids=['99'])
+    previa = client.post(rota, json=dict(preview=True, **corpo)).json
+    chegou, pagou = Event(), Event()
+
+    def esperar(*args, **kwargs):
+        chegou.set()
+        assert pagou.wait(5)
+        return trava_por_chave(*args, **kwargs)
+
+    def pagar():
+        with app.app_context():
+            assert chegou.wait(5)
+            with trava_por_chave('acesso', '99'):
+                assert data_manager.concluir_upgrade_pix('pix99', '99', 4)
+            pagou.set()
+
+    monkeypatch.setattr(adm, 'trava_por_chave', esperar)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pagamento = pool.submit(pagar)
+        resultado = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json
+        pagamento.result(timeout=5)
+    assert resultado['conflicts'] == 1 and not resultado['retry_ids']
+    assert not fachada.limites
+    extensions.db.session.expire_all()
+    assert data_manager.get_user_profile('99')['screen_limit'] == 4
+    assert data_manager.get_pix_payment('pix99')['status'] == 'CONCLUIDA'

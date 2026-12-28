@@ -105,7 +105,7 @@ def test_busca_paginacao_e_vencimentos(pagina):
 def test_selecionar_bibliotecas_nao_altera_downloads(pagina):
     p = pagina
     p.route("**/api/users/libraries/2", lambda route: route.fulfill(json={
-        "success": True, "libraries": ["Filmes"], "allow_sync": False,
+        "success": True, "libraries": ["Filmes"], "allow_sync": False, "version": "v1",
     }))
     card = p.locator("#userGrid article").first
     card.locator("[aria-expanded]").click()
@@ -222,12 +222,12 @@ def test_confirmacao_lote_sem_duplicar_e_repeticao(pagina):
     p.keyboard.press('Escape')
     assert p.locator('#usersConfirmationModal').is_visible()
     pendentes.pop().fulfill(json=dict(success=False, partial=True, eligible=2, processed=2, updated=1,
-                                     skipped=0, failed=1, failures=[dict(id='5', reason='failed')]))
+                                     skipped=0, failed=1, retry_ref='origem', retry_ids=['5'], failures=[dict(id='5', reason='failed')]))
     p.click('#retryFailures')
     p.click('#usersConfirmationModal #modalConfirm')
-    assert enviados == [dict(screens=-1, scope='abc'), dict(screens=-1, scope='abc', retry_ids=['5'])]
+    assert enviados == [dict(screens=-1, scope='abc'), dict(screens=-1, scope='abc', retry_ids=['5'], retry_ref='origem')]
     pendentes.pop().fulfill(json=dict(success=True, updated=1, failures=[]))
-    p.wait_for_selector('#bulkResultModal:visible')
+    p.locator('#bulkResultModal').get_by_text('Relatório original').wait_for()
     assert not p.locator('#retryFailures').count()
 
 
@@ -412,6 +412,7 @@ def test_limites_confirmados_herdados_e_pendentes(pagina):
     assert 'Limite aplicado pelo painel' in p.locator('article[data-id="5"]').inner_text()
     assert 'ilimitadas' not in p.locator('#userGrid').inner_text()
     p.click('article[data-id="2"] [aria-expanded]')
+    p.route('**/api/users/profile/2', lambda r: r.fulfill(json=dict(profile=dict(screen_limit=0), limit_version='v1')))
     p.click('article[data-id="2"] [data-action=manage-limit]')
     p.click('#screenLimitModal [data-screens="0"]')
     assert 'padrão do servidor de 2 telas' in p.locator('#usersConfirmationModal').inner_text()
@@ -436,13 +437,15 @@ def test_relatorio_grande_e_repeticao_seletiva(pagina):
             r.fulfill(json=dict(scope='pre-1', eligible=80, stream_policy=dict(plugin=True, default=2)))
         else:
             r.fulfill(json=dict(total=80, eligible=80, updated=0, processed=80, conflicts=20,
-                                pending=40, failed=20, issues=problemas, failures=falhas, retry_ids=ids,
+                                pending=40, failed=20, issues=problemas, failures=falhas, retry_ids=ids, retry_ref="origem",
                                 usernames={'0': '<img src=x>' + 'A' * 100}, duration_ms=1740))
 
     p.route('**/api/users/update-all-limits', enviar)
     p.click('#bulkActionsButton')
     p.click('#bulkUpdateLimits')
     p.click('#bulkScreenLimitModal [data-screens="-1"]')
+    # A resposta da prévia é assíncrona. O contêiner oculto já existe antes dela.
+    p.wait_for_selector('#usersConfirmationModal:visible')
     assert 'padrão do servidor de 2 telas' in p.locator('#usersConfirmationModal').inner_text()
     p.click('#usersConfirmationModal #modalConfirm')
     modal = p.locator('#bulkResultModal')
@@ -483,3 +486,119 @@ def test_confirmacao_vencida_exige_nova_previa(pagina):
     assert 'confirme novamente' in p.locator('#toast').text_content()
     assert 'segredo' not in p.locator('body').inner_text()
     assert p.locator('#bulkScreenLimitModal [data-screens="2"]').is_enabled()
+
+
+def _validar_aviso(p, seletor, pasta, nome):
+    modal = p.locator(seletor)
+    for escuro in (True, False):
+        p.evaluate('dark => document.documentElement.classList.toggle("dark", dark)', escuro)
+        for largura in (320, 360, 390, 768, 1366, 1920):
+            p.set_viewport_size(dict(width=largura, height=380 if largura == 320 else 800))
+            assert modal.evaluate('''m => {
+                const corpo = m.querySelector('.modal-body');
+                const rodape = corpo.nextElementSibling.getBoundingClientRect();
+                const titulo = m.querySelector('h3');
+                if (titulo.clientHeight < parseFloat(getComputedStyle(titulo).lineHeight) - 1) return false;
+                return corpo.scrollWidth <= corpo.clientWidth + 1 && m.scrollWidth <= innerWidth &&
+                    rodape.top > 0 && rodape.bottom <= innerHeight + 1;
+            }'''), (largura, escuro)
+            if largura in (390, 1366):
+                tema = 'escuro' if escuro else 'claro'
+                modal.locator('.modal-body').evaluate('b => b.scrollTop = 0')
+                p.screenshot(path=pasta / f'{nome}-{largura}-{tema}.png', animations='disabled')
+
+
+@pytest.mark.parametrize('telas', [True, False])
+def test_edicao_desatualizada_recarrega_sem_reenviar(pagina, telas, tmp_path):
+    p = pagina
+    p.emulate_media(reduced_motion='reduce')
+    envios = []
+    rota = 'profile' if telas else 'libraries'
+    acao = 'limit' if telas else 'libraries'
+    seletor = '#screenLimitModal' if telas else '#libraryManagementModal'
+    modal = p.locator(seletor)
+
+    def ler(r):
+        versao = 'atual' if envios else 'antiga'
+        r.fulfill(json=dict(success=True, profile=dict(screen_limit=4 if envios else 2),
+                            limit_version=versao, libraries=['Filmes'], version=versao, allow_sync=bool(envios)))
+
+    def enviar(r):
+        envios.append(r.request.post_data_json)
+        if len(envios) == 1:
+            r.fulfill(status=409, json=dict(reason='profile_changed', message='segredo'))
+        else:
+            r.fulfill(json=dict(success=True, message='Salvo'))
+
+    p.route(f'**/api/users/{rota}/2', ler)
+    p.route(f'**/api/users/update-{acao}', enviar)
+    p.click('article[data-id="2"] [aria-expanded]')
+    p.click(f'article[data-id="2"] [data-action=manage-{acao}]')
+    if not telas:
+        p.click('#modalSelectAllLibs')
+    botao = modal.locator('[data-screens="1"]' if telas else '#saveLibraryBtn')
+    botao.click()
+    p.wait_for_function("document.activeElement.textContent === 'Recarregar dados'")
+    assert 'segredo' not in modal.inner_text() and botao.is_disabled()
+    assert envios[0]['version'] == 'antiga'
+    if not telas:
+        assert modal.locator('.library-checkbox:checked').count() == 2
+    _validar_aviso(p, seletor, tmp_path, acao)
+    p.keyboard.press('Enter')
+    p.wait_for_selector(seletor + (' [data-screens="1"]:enabled' if telas else ' #saveLibraryBtn:enabled'))
+    assert len(envios) == 1
+    if telas:
+        assert '4 telas' in modal.inner_text()
+    else:
+        assert modal.locator('#modalAllowSync').is_checked()
+        assert modal.locator('.library-checkbox:checked').count() == 1
+    botao.click()
+    modal.wait_for(state='hidden')
+    assert [e['version'] for e in envios] == ['antiga', 'atual']
+    p.wait_for_function('acao => document.activeElement.dataset.action === acao', arg='manage-' + acao)
+
+
+@pytest.mark.parametrize('elegiveis', [0, 1])
+def test_repeticao_preserva_relatorio_e_conflitos(pagina, elegiveis, tmp_path):
+    p = pagina
+    falhas = [dict(id=uid, reason='timeout') for uid in ['2', '4']]
+    envios = []
+
+    def responder(r):
+        corpo = r.request.post_data_json
+        envios.append(corpo)
+        if not corpo.get('retry_ref'):
+            if corpo.get('preview'):
+                r.fulfill(json=dict(scope='inicio', eligible=2))
+            else:
+                r.fulfill(json=dict(total=2, eligible=2, failed=2, failures=falhas,
+                                    retry_ids=['2', '4'], retry_ref='origem'))
+        elif corpo.get('preview'):
+            r.fulfill(json=dict(eligible=elegiveis, conflicts=2-elegiveis, scope='outra' if elegiveis else None,
+                                issues=[dict(id=f['id'], reason='profile_changed') for f in falhas[elegiveis:]]))
+        else:
+            r.fulfill(json=dict(total=2, eligible=1, processed=1, partial=True, updated=1, conflicts=1, failures=[],
+                                issues=[dict(id='2', reason='profile_changed')]))
+
+    p.route('**/api/users/update-all-limits', responder)
+    p.click('#bulkActionsButton')
+    p.click('#bulkUpdateLimits')
+    p.click('#bulkScreenLimitModal [data-screens="2"]')
+    p.click('#usersConfirmationModal #modalConfirm')
+    p.click('#retryFailures')
+    modal = p.locator('#bulkResultModal')
+    if elegiveis:
+        p.wait_for_selector('#usersConfirmationModal:visible')
+        assert 'Ainda elegíveis: 1' in p.locator('#usersConfirmationModal').inner_text()
+        p.click('#usersConfirmationModal #modalConfirm')
+        modal.get_by_text('Relatório original').click()
+        assert 'preservados' in modal.inner_text()
+        assert envios[-1]['retry_ref'] == 'origem'
+    else:
+        p.wait_for_function("document.activeElement.id === 'retryNotice'")
+        assert 'Excluídos: 2' in modal.inner_text() and len(envios) == 3
+        assert modal.locator('#retryNotice li').count() == 2
+    assert not p.locator('#usersConfirmationModal').is_visible()
+    assert not p.locator('#retryFailures').count()
+    assert 'Tempo esgotado' in modal.inner_text()
+    _validar_aviso(p, '#bulkResultModal', tmp_path, f'repeticao-{elegiveis}')
