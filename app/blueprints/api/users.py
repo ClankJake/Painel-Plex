@@ -906,6 +906,8 @@ def get_user_libraries_route(user):
     # Uma consulta lenta nunca deve receber a versão de um perfil mais novo.
     perfil = extensions.data_manager.get_user_profile(uid)
     acessos = extensions.media_server.get_user_libraries(uid)
+    if not isinstance(acessos, dict):
+        return jsonify(success=False, reason='communication', message=_("Não foi possível conferir os acessos.")), 503
     return jsonify(dict(acessos, version=_versao_edicao(uid, perfil, acessos) if perfil else None))
 
 
@@ -958,7 +960,7 @@ def update_libraries_route(user):
         if not perfil:
             return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
         atual = extensions.media_server.get_user_libraries(uid)
-        versao = _versao_edicao(uid, perfil, atual)
+        versao = _versao_edicao(uid, perfil, atual) if isinstance(atual, dict) else None
         if not versao:
             return jsonify(success=False, reason='communication', message=_("Não foi possível conferir os acessos.")), 503
         if not _versao_confere(corpo.get('version'), versao):
@@ -1333,10 +1335,13 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         # O administrador pode ter perfil local sem fazer parte da lista de amigos.
         if not media_user_id or media_user_id in administradores or username == admin_username:
             continue
+        # Perfis legados sem tipo continuam visíveis. Um perfil de outro
+        # backend não pode fornecer dados ou token ao cartão, mesmo com ID igual.
+        tipo = profile.get('media_server_type')
+        if tipo and tipo != getattr(extensions.media_server, 'SERVER_TYPE', tipo):
+            continue
         if media_user_id not in media_user_ids:
-            tipo = profile.get('media_server_type')
-            mesmo_servidor = not tipo or tipo == getattr(extensions.media_server, 'SERVER_TYPE', tipo)
-            if reconciliar and mesmo_servidor and profile.get('status') == 'active':
+            if reconciliar and profile.get('status') == 'active':
                 if versoes is None:
                     versao = tuple(profile.get(c) for c in _CAMPOS_AUSENCIA)
                 else:

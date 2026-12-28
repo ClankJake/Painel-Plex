@@ -95,10 +95,14 @@ def consultar_pagina(servidor, config, forcar=False):
                 # O produtor mantém apenas a trava deste diretório enquanto
                 # reconcilia. Uma exceção no bloco impede a publicação.
                 yield usuarios, True, fim
-                cache.set(chave, (fim, usuarios), timeout=20)
+                # A atualização manual que esperou por esta reconciliação
+                # também pode reutilizá-la. Preserve a hora real da leitura.
+                campos = ('id', 'username', 'email', 'thumb', 'is_admin', 'is_disabled')
+                diretorio = [{k: u[k] for k in campos if k in u} for u in usuarios]
+                cache.set(chave, (time(), diretorio, fim), timeout=20)
                 return
         # A apresentação dos leitores não precisa segurar a trava.
-        yield validar_lista(anterior[1]), False, anterior[0]
+        yield validar_lista(anterior[1]), False, anterior[-1] if len(anterior) == 3 else anterior[0]
     except TravaOcupada:
         raise FalhaListagem('timeout') from None
 

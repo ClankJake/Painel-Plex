@@ -431,15 +431,15 @@ def test_duas_abas_esperam_o_mesmo_perfil(app, configurada, db_session, servidor
     monkeypatch.setattr(users, '_sync_plex_and_local_profiles', reconciliar)
     monkeypatch.setattr(listagem, 'trava_por_chave', aguardar)
 
-    def carregar():
+    def carregar(forcar=False):
         with app.test_client() as aba:
             _autenticar(aba)
-            return aba.get('/api/users/status').json['users']
+            return aba.get('/api/users/status?force=true' if forcar else '/api/users/status').json['users']
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         a = pool.submit(carregar)
         assert inicio.wait(5)
-        b = pool.submit(carregar)
+        b = pool.submit(carregar, True)
         primeiro, segundo = a.result(timeout=8), b.result(timeout=8)
     assert primeiro == segundo and primeiro[0]['id'] == str(ANA)
     assert criacoes.call_count == backend.get_all_users.call_count == 1
@@ -472,3 +472,35 @@ def test_timeout_esperando_outra_aba(configurada, db_session, servidor, client, 
     _autenticar(client)
     assert client.get('/api/users/status').status_code == 504
     backend.get_all_users.assert_not_called()
+
+
+def test_cache_nao_mistura_perfis_de_outro_backend(configurada, db_session, servidor, client, data_manager):
+    backend = servidor([dict(id=ANA, username='outra')])
+    backend.SERVER_TYPE = 'plex'
+    backend.get_server_identifier = lambda: 'isolamento'
+    _autenticar(client)
+    for uid in (ANA, RITA):
+        data_manager.set_user_profile(uid, dict(username=str(uid), media_server_type='jellyfin'))
+    for _ in range(2):
+        resposta = client.get('/api/users/status')
+        assert resposta.status_code == 200 and resposta.json['users'] == []
+    assert data_manager.get_user_profile(ANA)['username'] == str(ANA)
+    assert data_manager.get_user_profile(RITA)['status'] == 'active'
+
+
+def test_cache_de_vinte_segundos_so_contem_o_diretorio(app_context, monkeypatch):
+    from app.services.media_server import listagem
+    backend = ServidorFalso([dict(id=ANA, username='ana', payment_token='interno')])
+    backend.get_server_identifier = lambda: 'campos'
+    publicado = []
+
+    def publicar(chave, dados, timeout):
+        publicado.append((dados, timeout))
+
+    monkeypatch.setattr(listagem.cache, 'set', publicar)
+    with listagem.consultar_pagina(backend, {}, True) as (usuarios, nova, instante):
+        assert nova and not publicado
+        usuarios[0]['pending_invite_link'] = 'convite'
+    (dados, tempo), = publicado
+    assert tempo == 20 and dados[2] == instante
+    assert dados[1] == [dict(id=ANA, username='ana')]

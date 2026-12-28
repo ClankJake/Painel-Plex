@@ -569,7 +569,7 @@ class TestLimiteDeTelas:
         assert data_manager.get_all_user_profiles() == antes
         assert fachada.limites == ([('111', 4)] if mudanca == 'outra_aba' else [])
 
-    @pytest.mark.parametrize('mudanca', ['durante_leitura', 'downloads', 'remota', 'download_remoto', 'incompleta'])
+    @pytest.mark.parametrize('mudanca', ['durante_leitura', 'downloads', 'remota', 'download_remoto', 'incompleta', 'nula'])
     def test_versao_de_acessos_inclui_leitura_remota(self, client, configurada, db_session, espia, data_manager, mudanca):
         _criar_perfil(111)
         fachada = espia([dict(id='111', username='ana')])
@@ -595,10 +595,12 @@ class TestLimiteDeTelas:
             atual['allow_sync'] = True
         elif mudanca == 'incompleta':
             atual['stale'] = True
+        elif mudanca == 'nula':
+            fachada.get_user_libraries = lambda uid: None
         antes = data_manager.get_user_profile('111')
         corpo = dict(media_user_id='111', libraries=['Filmes'], allow_sync=False, version=versao)
         resposta = client.post('/api/users/update-libraries', json=corpo)
-        assert resposta.status_code == (503 if mudanca == 'incompleta' else 409)
+        assert resposta.status_code == (503 if mudanca in ('incompleta', 'nula') else 409)
         assert data_manager.get_user_profile('111') == antes
 
     def test_bibliotecas_invalidas_nao_removem_acesso(self, client, configurada, db_session, espia):
