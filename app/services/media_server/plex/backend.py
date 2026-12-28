@@ -357,6 +357,10 @@ class PlexManager:
             user_id=user_id, page=page, length=length, search=search
         )
 
+    def informar_limites(self, usuarios):
+        # No Plex o painel é o único responsável pelo limite.
+        return None
+
     def sync_screen_limits(self):
         """Não há nada a repor: o Plex não sabe impor limites de telas."""
         return {"success": True, "corrigidos": 0}

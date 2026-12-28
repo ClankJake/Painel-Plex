@@ -27,6 +27,11 @@ from typing import Any, Dict, List, Optional
 
 from flask_babel import gettext as _
 
+from filelock import Timeout
+
+from ....extensions import db
+from ....locks import trava_por_chave
+from ..administracao import em_lote, tempo_http
 from ....utils.identity import normalize_user_id
 from ....utils.log_formatting import describe
 from .api_client import JellyfinApiError
@@ -70,13 +75,14 @@ class JellyfinStreamLimit:
             return False
 
         telas = max(0, int(telas or 0))
-        if telas == 0:
+        if telas == 0 and not em_lote():
             self._avisar_se_ha_padrao(identificador)
 
         try:
             self.conn.api.post(
                 '/StreamLimit/SetUserStreamLimit',
                 params={'userId': identificador, 'streamsAllowed': telas},
+                timeout=tempo_http(), sem_repetir=True,
             )
         except JellyfinApiError as e:
             # 404 é o utilizador não existir no servidor — acontece com um
@@ -94,7 +100,7 @@ class JellyfinStreamLimit:
         )
         return True
 
-    def sincronizar(self, perfis: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def sincronizar(self, perfis: List[Dict[str, Any]], dados=None) -> Dict[str, Any]:
         """Repõe no plugin os limites que divergirem do painel.
 
         Corre no `cleanup_job`. Serve para dois casos: o plugin foi instalado
@@ -118,8 +124,17 @@ class JellyfinStreamLimit:
             desejado = max(0, int(perfil.get('screen_limit') or 0))
             if atuais.get(chave_de(identificador), 0) == desejado:
                 continue
-            if self.definir_limite(identificador, desejado):
-                corrigidos += 1
+            try:
+                with trava_por_chave('acesso', identificador, timeout=0):
+                    if dados is not None:
+                        db.session.expire_all()
+                        atual = dados.get_user_profile(identificador)
+                        if not atual or int(atual.get('screen_limit') or 0) != desejado:
+                            continue
+                    if self.definir_limite(identificador, desejado):
+                        corrigidos += 1
+            except Timeout:
+                continue
 
         return {"success": True, "corrigidos": corrigidos}
 
@@ -129,10 +144,46 @@ class JellyfinStreamLimit:
 
     def _resposta_geral(self) -> Optional[Dict[str, Any]]:
         try:
-            return self.conn.api.get('/StreamLimit/GetAllStreamLimits') or {}
+            resposta = self.conn.api.get('/StreamLimit/GetAllStreamLimits', timeout=tempo_http(6),
+                                         sem_repetir=True)
+            return resposta if isinstance(resposta, dict) else None
         except Exception as e:
             logger.debug(f"O StreamLimiter não devolveu os limites: {describe(e)}")
             return None
+
+    def informar_limites(self, usuarios):
+        """Um único retrato do servidor. Ausência de evidência não significa zero."""
+        try:
+            instalado = self.esta_disponivel(incerto=None)
+        except Exception:
+            instalado = None
+        resposta = self._resposta_geral() if instalado else None
+        limites = (resposta or {}).get('limits')
+        padrao = (resposta or {}).get('defaultMaxStreams')
+        if type(padrao) is not int or padrao < 0:
+            padrao = None
+        mapa = None
+        if isinstance(limites, dict):
+            mapa = {chave_de(uid): n for uid, n in limites.items()}
+            if len(mapa) != len(limites) or any(len(uid) != 32 or any(c not in '0123456789abcdef' for c in uid)
+                                                for uid in mapa):
+                mapa = None
+        for usuario in usuarios:
+            local = usuario.get('screen_limit') or 0
+            proprio = (mapa or {}).get(chave_de(usuario['id']), 0)
+            estado = 'unknown'
+            efetivo = None
+            if instalado is False:
+                estado, efetivo = 'panel', local
+            elif mapa is not None and type(proprio) is int and proprio >= 0:
+                if proprio != local:
+                    estado = 'pending'
+                elif proprio:
+                    estado, efetivo = 'individual', proprio
+                elif padrao is not None:
+                    estado, efetivo = ('inherited' if padrao else 'unlimited'), padrao
+            usuario.update(limit_state=estado, effective_limit=efetivo, server_default=padrao)
+        return dict(plugin=instalado, default=padrao)
 
     def _limites_atuais(self) -> Optional[Dict[str, int]]:
         """Os limites PRÓPRIOS de cada utilizador, por id sem hífenes."""

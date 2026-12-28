@@ -476,6 +476,24 @@ function expirationInfo({ trial, date, days, expired }) {
     return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatDateTime(date)}</time>`;
 }
 
+export function quantidadeTelas(n) {
+    return n === 1 ? `1 ${i18n.screenSingular.toLowerCase()}` : `${n} ${i18n.screenPlural.toLowerCase()}`;
+}
+
+function limiteDoCartao(user) {
+    const telas = Number(user.screen_limit);
+    const definido = telas > 0 ? quantidadeTelas(telas) : i18n.unlimited;
+    const estado = user.limit_state;
+    if (!estado || estado === 'individual' || estado === 'unlimited') return definido;
+    if (estado === 'inherited') {
+        return i18n.inheritedLimit.replace('{limit}', quantidadeTelas(user.effective_limit));
+    }
+    if (estado === 'panel') return `${definido} · ${i18n.limitPanel}`;
+    const configurado = i18n.limitConfigured.replace('{limit}', telas ? definido : i18n.noPersonalLimit);
+    return `<span>${configurado}<strong class="block text-amber-800 dark:text-amber-300">
+        ${estado === 'pending' ? i18n.limitPending : i18n.limitUnknown}</strong></span>`;
+}
+
 function renderUserCard(entry) {
     const { user } = entry;
     const inactive = tabs.inactive(entry);
@@ -490,8 +508,7 @@ function renderUserCard(entry) {
         'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300';
     const telegram = { vinculado: i18n.tgVinculado, notificacoes: i18n.tgNotificacoes,
         pendente: i18n.tgPendente, disponivel: i18n.tgDisponivel }[user.telegram_estado];
-    const screens = Number(user.screen_limit);
-    const limit = screens > 0 ? `${screens} ${screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : i18n.unlimited;
+    const limit = limiteDoCartao(user);
 
     const action = (id, label, style = 'bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100') =>
         `<button type="button" data-action="${id}" class="rounded-lg px-1 sm:px-2.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${style}">${escapeHTML(label)}</button>`;
@@ -523,8 +540,8 @@ function renderUserCard(entry) {
         </div>
         <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-3 px-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-700 dark:text-gray-200">
             <span data-expiration class="tabular-nums leading-5">${expirationInfo(entry)}</span>
-            <span class="inline-flex items-center gap-1.5">
-                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+            <span data-limit class="inline-flex items-center gap-1.5">
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}
             </span>
             ${telegram ? `<span class="tg-estado" data-tipo="${escapeHTML(user.telegram_estado)}">Telegram · ${escapeHTML(telegram)}</span>` : ''}

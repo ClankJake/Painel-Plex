@@ -426,6 +426,13 @@ function resultadoLote(resultado, enviar, valor) {
         confirmarLote(modal, enviar, valor, resultado.failures.map(f => f.id));
 }
 
+function avisoPadrao(politica) {
+    if (!politica || politica.plugin === false) return '';
+    if (politica.default == null) return `<br>${i18n.limitUnknown}`;
+    if (!politica.default) return '';
+    return `<br>${i18n.serverDefaultWarning.replace('{limit}', ui.quantidadeTelas(politica.default))}`;
+}
+
 function confirmarLote(origem, enviar, valor, ids) {
     return duranteEnvio(origem, async () => {
         const previa = await enviar({ preview: true, retry_ids: ids });
@@ -437,7 +444,7 @@ function confirmarLote(origem, enviar, valor, ids) {
         const alcance = ids ? i18n.retryScope : i18n.bulkScope;
         showConfirmationModal({
             title: i18n.bulkActionsTitle,
-            message: `${alcance.replace('{count}', previa.eligible)}<br><strong>${sanitizeHTML(valor)}</strong>`,
+            message: `${alcance.replace('{count}', previa.eligible)}<br><strong>${sanitizeHTML(valor)}</strong>${avisoPadrao(previa.stream_policy)}`,
             confirmText: i18n.confirm,
             confirmClass: 'bg-red-700 hover:bg-red-800 text-white',
             onConfirm: async () => {
@@ -523,7 +530,9 @@ export function showScreenLimitModal(user) {
             });
             if (screens) return aplicar();
             showConfirmationModal({
-                title: i18n.removeLimit, message: safeName, confirmText: i18n.confirm,
+                title: i18n.removeLimit,
+                message: safeName + avisoPadrao(user.limit_state && { plugin: user.limit_state !== 'panel', default: user.server_default }),
+                confirmText: i18n.confirm,
                 confirmClass: 'bg-red-700 text-white', onConfirm: aplicar
             });
         };

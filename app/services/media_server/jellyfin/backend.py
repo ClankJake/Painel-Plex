@@ -574,8 +574,11 @@ class JellyfinManager:
         """
         return salvar_limite(self.data_manager, user_id, screens, self.stream_limit)
 
+    def informar_limites(self, usuarios):
+        return self.stream_limit.informar_limites(usuarios)
+
     def sync_screen_limits(self):
-        return self.stream_limit.sincronizar(self.data_manager.get_all_user_profiles() or [])
+        return self.stream_limit.sincronizar(self.data_manager.get_all_user_profiles() or [], self.data_manager)
 
     def importar_bloqueios_do_servidor(self):
         """Traz para a auditoria os cortes que o PLUGIN deu sozinho.

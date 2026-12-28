@@ -517,6 +517,9 @@ class MediaServerBackend(Protocol):
 
     def update_all_users_libraries(self, library_titles: List[str], *, ids: Optional[List[str]] = None, ignorados: int = 0, versoes: Optional[Dict[str, str]] = None) -> Dict[str, Any]: ...
 
+    def informar_limites(self, usuarios: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Anota os cartões com os limites confirmados, se houver controle remoto."""
+
     def sync_screen_limits(self) -> Dict[str, Any]:
         """Repõe no servidor os limites que divergirem do painel.
 

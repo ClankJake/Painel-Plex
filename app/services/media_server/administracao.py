@@ -31,6 +31,10 @@ def tempo_de_lote():
         _prazo.reset(token)
 
 
+def em_lote():
+    return _prazo.get() is not None
+
+
 def tempo_http(padrao=15):
     prazo = _prazo.get()
     if prazo is None:

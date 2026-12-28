@@ -425,6 +425,10 @@ def get_status():
     all_users_to_return = _sync_plex_and_local_profiles(
         usuarios, config.get('ADMIN_USER'), versoes, reconciliar=nova)
 
+    informar = getattr(extensions.media_server, 'informar_limites', None)
+    if informar:
+        informar(all_users_to_return)
+
     if config.get('TELEGRAM_ENABLED'):
         estados = {p.media_user_id: situacao(p, v) for p, v in
                    extensions.db.session.query(UserProfile, TelegramVinculo).outerjoin(TelegramVinculo)}
@@ -981,7 +985,9 @@ def _lote(*, bibliotecas=False):
     atuais, ignorados = selecionar(usuarios, dados, config, current_user.id, tipo, repetir,
                                    bibliotecas=bibliotecas)
     ids = list(atuais)
-    vinculo = [identidade_servidor(servidor, config), str(current_user.id), acao,
+    informar = getattr(servidor, 'informar_limites', None)
+    padrao = informar([]) if valor == 0 and informar else None
+    vinculo = [padrao, identidade_servidor(servidor, config), str(current_user.id), acao,
                valor, sorted(ids), sorted(repetir) if repetir else None]
     assinatura = sha256(json.dumps(vinculo).encode()).hexdigest()
     # O navegador recebe só uma referência opaca. O cache de arquivos e a
@@ -990,7 +996,7 @@ def _lote(*, bibliotecas=False):
         chave = secrets.token_urlsafe(32)
         if not extensions.cache.set('previa:' + chave, (assinatura, atuais), timeout=180):
             return jsonify(success=False, message=_("Prévia indisponível. Tente novamente.")), 503
-        return jsonify(success=True, eligible=len(ids), skipped=ignorados, scope=chave)
+        return jsonify(success=True, eligible=len(ids), skipped=ignorados, scope=chave, stream_policy=padrao)
     registro = extensions.cache.get('previa:' + chave)
     if not registro or not extensions.cache.delete('previa:' + chave) or registro[0] != assinatura:
         return _nova_confirmacao()

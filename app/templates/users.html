@@ -102,7 +102,7 @@
         </select>
         <select id="screenFilter" aria-label="{{ _('Filtrar por limite de telas') }}" class="{{ control }}">
             <option value="all">{{ _('Limite de telas') }}</option>
-            <option value="0">{{ _('Sem limite') }}</option>
+            <option value="0">{{ _('Sem limite próprio') }}</option>
             <option value="1">{{ _('1 tela') }}</option>
             {% for n in range(2, 7) %}<option value="{{ n }}">{{ _('%(num)d telas', num=n) }}</option>{% endfor %}
         </select>
@@ -296,6 +296,13 @@
         data-i18n-profile="{{ _('Perfil') }}"
         data-i18n-payment-link="{{ _('Link de pagamento') }}"
         data-i18n-more-actions="{{ _('Mais ações') }}"
+        data-i18n-inherited-limit="{{ _('Padrão do servidor: {limit}') }}"
+        data-i18n-server-default-warning="{{ _('Ao remover o limite individual, será aplicado o padrão do servidor de {limit}.') }}"
+        data-i18n-limit-unknown="{{ _('Limite efetivo não confirmado') }}"
+        data-i18n-limit-panel="{{ _('Limite aplicado pelo painel') }}"
+        data-i18n-limit-pending="{{ _('Sincronização pendente') }}"
+        data-i18n-limit-configured="{{ _('No painel: {limit}') }}"
+        data-i18n-no-personal-limit="{{ _('Sem limite próprio') }}"
         data-i18n-unlimited="{{ _('Telas ilimitadas') }}"
         data-i18n-error="{{ _('Erro') }}"
         data-i18n-loading-invites="{{ _('Carregando convites...') }}"

@@ -353,3 +353,31 @@ class TestSincronizacao:
 
         backend = PlexManager.__new__(PlexManager)
         assert backend.sync_screen_limits() == {"success": True, "corrigidos": 0}
+
+
+@pytest.mark.parametrize('instalado,limites,padrao,local,estado,efetivo', [
+    (True, {}, 2, 0, 'inherited', 2),
+    (True, {}, 0, 0, 'unlimited', 0),
+    (True, {GUID: 4}, 2, 4, 'individual', 4),
+    (True, {GUID: 1}, 2, 4, 'pending', None),
+    (True, {GUID: 'erro'}, 0, 0, 'unknown', None),
+    (True, {}, None, 0, 'unknown', None),
+    (False, {}, 2, 0, 'panel', 0),
+])
+def test_limite_efetivo_em_uma_consulta(cache_limpa, instalado, limites, padrao, local, estado, efetivo):
+    backend = _backend(instalado=instalado, limites=limites, padrao=padrao)
+    usuarios = [dict(id=GUID, screen_limit=local), dict(id=OUTRO, screen_limit=2)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == estado
+    assert usuarios[0]['effective_limit'] == efetivo
+    assert backend.conn.api.enviados.count(('GET', LISTAR)) == int(instalado)
+
+
+@pytest.mark.parametrize('rota', [LISTAR, '/Plugins'])
+def test_sem_comunicacao_nao_confirma_ilimitado(cache_limpa, rota):
+    backend = _backend()
+    backend.conn.api.erros[rota] = TimeoutError()
+    usuarios = [dict(id=GUID, screen_limit=0)]
+    backend.informar_limites(usuarios)
+    assert usuarios[0]['limit_state'] == 'unknown'
+    assert usuarios[0]['effective_limit'] is None
