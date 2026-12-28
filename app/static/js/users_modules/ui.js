@@ -513,7 +513,7 @@ function renderUserCard(entry) {
     const action = (id, label, style = 'bg-gray-100 hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-800 dark:text-gray-100') =>
         `<button type="button" data-action="${id}" class="rounded-lg px-1 sm:px-2.5 py-2 text-xs font-semibold transition-colors disabled:opacity-50 ${style}">${escapeHTML(label)}</button>`;
     const danger = 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/25 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300';
-    const primary = 'bg-blue-600 hover:bg-blue-700 text-white';
+    const primary = 'users-primary';
     const extra = [action('payment-history', i18n.paymentHistory)];
     if (inactive) {
         extra.push(action('delete-permanently', i18n.deletePermanently, danger));
@@ -527,7 +527,7 @@ function renderUserCard(entry) {
     card.setAttribute('aria-label', name);
     card.innerHTML = `
         <div class="flex items-start gap-2 sm:gap-3 lg:min-h-16">
-            <div aria-hidden="true" class="relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 grid place-items-center overflow-hidden rounded-full font-bold text-lg bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200">
+            <div aria-hidden="true" class="users-avatar">
                 ${escapeHTML(initial.toUpperCase())}
                 ${user.thumb ? `<img src="${escapeHTML(user.thumb)}" alt="" loading="lazy" class="absolute inset-0 w-full h-full object-cover">` : ''}
             </div>
@@ -538,10 +538,10 @@ function renderUserCard(entry) {
             </div>
             <span class="shrink-0 text-xs font-semibold rounded-full px-2.5 py-1 ${color}">${status}</span>
         </div>
-        <div class="flex items-center justify-between flex-wrap gap-2 my-3 py-3 px-2.5 rounded-xl bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-700 dark:text-gray-200">
+        <div class="users-subscription">
             <span data-expiration class="tabular-nums leading-5">${expirationInfo(entry)}</span>
             <span data-limit class="inline-flex items-center gap-1.5">
-                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
                 ${limit}
             </span>
             ${telegram ? `<span class="tg-estado" data-tipo="${escapeHTML(user.telegram_estado)}">Telegram · ${escapeHTML(telegram)}</span>` : ''}

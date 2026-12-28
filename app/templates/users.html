@@ -2,18 +2,6 @@
 
 {% block title %}{{ _('Gerenciar Usuários') }} - {{ app_title }}{% endblock %}
 
-{% block extra_head %}
-<style>
-    /* Scrollbar personalizada para as listas internas */
-    .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
-    .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-    .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
-    .dark .custom-scrollbar::-webkit-scrollbar-thumb { background: #475569; }
-    .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
-
-</style>
-{% endblock %}
-
 {% block content %}
 <!-- Cabeçalho da página -->
 <header id="usersHeader" class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-8 gap-4 animate-fade-in-up">
@@ -27,15 +15,15 @@
     
     <!-- Botões de Ação Principais -->
     <div class="shrink-0 grid grid-cols-3 sm:flex gap-2 sm:gap-3 w-full lg:w-auto">
-        <button id="createInviteButton" aria-label="{{ _('Criar Convite') }}" class="btn bg-green-600 hover:bg-green-500 text-white shadow-lg shadow-green-500/25 py-2.5 px-1 sm:px-4 rounded-xl font-bold flex-col sm:flex-row transition-all transform hover:-translate-y-0.5 flex-1 lg:flex-none flex items-center justify-center gap-2">
+        <button id="createInviteButton" aria-label="{{ _('Criar Convite') }}" class="btn users-toolbar-action bg-green-700 hover:bg-green-800">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="w-5 h-5"><path d="M11 5.5a1 1 0 011-1h1a1 1 0 110 2h-1a1 1 0 01-1-1zM11 9.5a1 1 0 011-1h4a1 1 0 110 2h-4a1 1 0 01-1-1zM5 7a1 1 0 000 2h2a1 1 0 100-2H5zM5 11a1 1 0 000 2h2a1 1 0 100-2H5zM3 3a1 1 0 00-1 1v12a1 1 0 001 1h14a1 1 0 001-1V4a1 1 0 00-1-1H3zm13 14H4V5h12v12z" /></svg>
              <span class="text-xs sm:text-sm">{{ _('Criar Convite') }}</span>
         </button>
-        <button id="bulkActionsButton" aria-label="{{ _('Ações em Massa') }}" class="btn bg-purple-600 hover:bg-purple-500 text-white shadow-lg shadow-purple-500/25 py-2.5 px-1 sm:px-4 rounded-xl font-bold flex-col sm:flex-row transition-all transform hover:-translate-y-0.5 flex-1 lg:flex-none flex items-center justify-center gap-2">
+        <button id="bulkActionsButton" aria-label="{{ _('Ações em Massa') }}" class="btn users-toolbar-action bg-purple-700 hover:bg-purple-800">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M7 3a1 1 0 000 2h6a1 1 0 100-2H7zM4 7a1 1 0 011-1h10a1 1 0 110 2H5a1 1 0 01-1-1zM2 11a2 2 0 012-2h12a2 2 0 012 2v4a2 2 0 01-2-2H4a2 2 0 01-2-2v-4z" /></svg>
             <span class="text-xs sm:text-sm">{{ _('Ações em Massa') }}</span>
         </button>
-        <button id="refreshButton" aria-label="{{ _('Atualizar') }}" class="btn bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-500/25 py-2.5 px-1 sm:px-4 rounded-xl font-bold flex-col sm:flex-row transition-all transform hover:-translate-y-0.5 flex items-center justify-center gap-2">
+        <button id="refreshButton" aria-label="{{ _('Atualizar') }}" class="btn users-toolbar-action bg-blue-700 hover:bg-blue-800">
             <svg id="refreshIcon" class="h-5 w-5" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/></svg>
             <span class="text-xs sm:text-sm">{{ _('Atualizar') }}</span>
         </button>

@@ -435,7 +435,9 @@ function resultadoLote(resultado, enviar, valor) {
     const ids = resultado.retry_ids ?? resultado.failures
         .filter(f => ['failed', 'busy', 'rejected', 'timeout', 'communication', 'persistence'].includes(f.reason))
         .map(f => f.id);
-    const segundos = (Number(resultado.duration_ms || 0) / 1000).toLocaleString(undefined, {maximumFractionDigits: 2});
+    const segundos = new Intl.NumberFormat(document.documentElement.lang || 'pt-BR', {
+        maximumFractionDigits: 2
+    }).format(Number(resultado.duration_ms || 0) / 1000);
     const modal = createModal('bulkResultModal', titulo,
         `<p class="font-semibold mb-3">${sanitizeHTML(valor)}</p>
         <dl class="bulk-metrics">${resumo}<div><dt>${i18n.duration}</dt><dd>${segundos} s</dd></div></dl>
@@ -489,8 +491,8 @@ export function showBulkActionsModal() {
     const body = `
         <p class="mb-5 text-gray-700 dark:text-gray-300">${i18n.bulkActionsDescription}</p>
         <div class="space-y-3">
-            <button id="bulkUpdateLibs" class="btn bg-blue-600 hover:bg-blue-500 text-white w-full transition-colors">${i18n.updateAllLibsButton}</button>
-            <button id="bulkUpdateLimits" class="btn bg-blue-600 hover:bg-blue-500 text-white w-full transition-colors">${i18n.updateAllLimitsButton}</button>
+            <button id="bulkUpdateLibs" class="btn users-primary w-full">${i18n.updateAllLibsButton}</button>
+            <button id="bulkUpdateLimits" class="btn users-primary w-full">${i18n.updateAllLimitsButton}</button>
         </div>`;
     const footer = `<button id="modalCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`;
     const modal = createModal('bulkActionsModal', i18n.bulkActionsTitle, body, footer);
@@ -506,18 +508,17 @@ export function showBulkActionsModal() {
     };
 }
 
+function botoesDeTelas() {
+    return `<div class="grid grid-cols-2 gap-3">${[1, 2, 3, 4, 5, 6].map(n =>
+        `<button type="button" data-screens="${n}" class="btn users-primary">${ui.quantidadeTelas(n)}</button>`
+    ).join('')}</div>`;
+}
+
 export function showBulkScreenLimitModal() {
     const body = `
         <p class="text-gray-700 dark:text-gray-300 mb-4">${i18n.selectNewLimitForAll}.</p>
-        <div class="grid grid-cols-2 gap-3">
-            <button data-screens="1" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">1 ${i18n.screenSingular}</button>
-            <button data-screens="2" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">2 ${i18n.screenPlural}</button>
-            <button data-screens="3" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">3 ${i18n.screenPlural}</button>
-            <button data-screens="4" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">4 ${i18n.screenPlural}</button>
-            <button data-screens="5" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">5 ${i18n.screenPlural}</button>
-            <button data-screens="6" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">6 ${i18n.screenPlural}</button>
-        </div>
-        <button data-screens="-1" class="btn w-full bg-red-600 hover:bg-red-500 mt-3 text-white transition-colors">${i18n.removeAllLimits}</button>`;
+        ${botoesDeTelas()}
+        <button data-screens="-1" class="btn w-full bg-red-700 hover:bg-red-800 mt-3 text-white transition-colors">${i18n.removeAllLimits}</button>`;
         
     const modal = createModal('bulkScreenLimitModal', i18n.bulkScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
@@ -533,15 +534,8 @@ export function showScreenLimitModal(user) {
     const safeName = sanitizeHTML(user.username);
     const body = `
         <p class="text-gray-700 dark:text-gray-300 mb-4">${i18n.selectNewLimitFor} <strong class="text-gray-900 dark:text-white">${safeName}</strong>.</p>
-        <div class="grid grid-cols-2 gap-3">
-            <button data-screens="1" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">1 ${i18n.screenSingular}</button>
-            <button data-screens="2" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">2 ${i18n.screenPlural}</button>
-            <button data-screens="3" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">3 ${i18n.screenPlural}</button>
-            <button data-screens="4" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">4 ${i18n.screenPlural}</button>
-            <button data-screens="5" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">5 ${i18n.screenPlural}</button>
-            <button data-screens="6" class="btn w-full bg-blue-600 hover:bg-blue-500 text-white transition-colors">6 ${i18n.screenPlural}</button>
-        </div>
-        <button data-screens="0" class="btn w-full bg-gray-500 hover:bg-gray-400 mt-3 text-white transition-colors">${i18n.removeLimit}</button>`;
+        ${botoesDeTelas()}
+        <button data-screens="0" class="btn w-full bg-red-700 hover:bg-red-800 mt-3 text-white transition-colors">${i18n.removeLimit}</button>`;
         
     const modal = createModal('screenLimitModal', i18n.manageScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
@@ -817,7 +811,7 @@ export async function showUserProfileModal(user) {
                 
                 <div class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700/50">
                     <label class="block mb-2 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.manualActions}</label>
-                    <button id="sendNotificationButton" class="btn bg-blue-600 hover:bg-blue-500 text-white w-full transition-colors disabled:opacity-50 disabled:cursor-not-allowed" ${!profile.expiration_date ? 'disabled' : ''}>${i18n.sendExpirationNotification}</button>
+                    <button id="sendNotificationButton" class="btn users-primary w-full disabled:opacity-50 disabled:cursor-not-allowed" ${!profile.expiration_date ? 'disabled' : ''}>${i18n.sendExpirationNotification}</button>
                 </div>
             </div>
         `;

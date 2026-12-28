@@ -586,7 +586,7 @@
 }
 :is(#bulk-dialog, [data-dialog]) .btn { padding: .625rem .875rem; }
 #bulk-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-#bulk-dialog .bulk-metrics {
+:is(#bulk-dialog, #bulkResultModal) .bulk-metrics {
     display: grid;
     gap: .5rem;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -598,7 +598,7 @@
     box-shadow: inset 0 0 0 2px currentColor;
 }
 @media (min-width: 640px) {
-    #bulk-dialog .bulk-metrics { grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); }
+    :is(#bulk-dialog, #bulkResultModal) .bulk-metrics { grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr)); }
 }
 @media (max-height: 460px) {
     :is(#bulk-dialog, [data-dialog]) .modal-content > div { padding-block: .5rem; }
@@ -606,7 +606,7 @@
     :is(#bulk-dialog, [data-dialog]) .modal-body + div { margin-top: .25rem; }
 }
 @media (max-width: 639px) {
-    #bulk-dialog .bulk-metrics > :last-child:nth-child(odd) {
+    :is(#bulk-dialog, #bulkResultModal) .bulk-metrics > :last-child:nth-child(odd) {
         grid-column: 1 / -1;
         flex-direction: row;
         align-items: center;
@@ -617,6 +617,33 @@
 .modal-backdrop[data-dialog][inert] { visibility: hidden; }
 .modal-backdrop[data-dialog][aria-busy="true"] button { opacity: .65; cursor: wait; }
 
+#usersHeader .users-toolbar-action {
+    @apply rounded-xl shadow-sm text-white font-semibold flex-col sm:flex-row gap-2 px-1 sm:px-4 py-2.5;
+}
+#usersHeader .users-toolbar-action:disabled { opacity: .75; cursor: wait; }
+:is(#userGrid, [data-dialog]) .users-primary {
+    @apply text-white bg-blue-600 hover:bg-blue-700 transition-colors;
+}
+#userGrid .users-avatar {
+    @apply relative shrink-0 w-10 h-10 sm:w-12 sm:h-12 grid place-items-center overflow-hidden rounded-full
+           font-bold text-lg bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200;
+}
+#userGrid .users-subscription {
+    @apply flex items-center justify-between flex-wrap gap-2 my-3 py-3 px-2.5 rounded-xl
+           bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-700 dark:text-gray-200;
+}
+#usersSection #searchInput { min-height: 2.75rem; }
+#bulkResultModal .bulk-metrics > div {
+    @apply rounded-xl p-2.5 bg-gray-100 dark:bg-gray-700/70 text-xs;
+}
+#bulkResultModal dd { @apply text-base font-semibold tabular-nums text-gray-900 dark:text-white; }
+#bulkResultModal details { @apply mt-3 rounded-xl border border-gray-200 dark:border-gray-600 text-sm; }
+#bulkResultModal summary { @apply p-3 min-h-11 cursor-pointer font-semibold text-amber-900 dark:text-amber-200; }
+#bulkResultModal li { @apply px-3 pb-2; }
+[data-dialog] .custom-scrollbar { scrollbar-width: thin; }
+@media (prefers-reduced-motion: no-preference) {
+    #bulkResultModal details[open] ul { animation: bulk-filters-in 150ms ease-out; }
+}
 #userGrid article { container-type: inline-size; overflow-wrap: anywhere; }
 #userGrid button, #userPagination button, #invitePanel button, #usersSection select,
 #retryUsers, #resetUsers, #toggleInvites, [data-dialog] button { min-height: 2.75rem; }
@@ -639,8 +666,9 @@
     #userTabs .tab-count { padding-inline: .25rem; }
 }
 @media (prefers-reduced-motion: reduce) {
-    :is(#usersHeader, #usersSection, [data-dialog]) *,
-    #usersHeader, #usersSection { animation: none; transition: none; }
+    :is(#usersHeader, #usersSection, #invitePanel, #toggleInvites, [data-dialog]) *,
+    #invitePanel,
+    [data-dialog], #usersHeader, #usersSection { animation: none; transition: none; }
 }
 
 @media (min-width: 360px) and (max-width: 639px) {
