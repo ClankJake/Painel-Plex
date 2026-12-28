@@ -47,6 +47,8 @@ class JellyfinApiClient:
         self.api_key: Optional[str] = None
         self.is_configured: bool = False
         self.session = self._create_resilient_session()
+        # Isolar escritas cujo resultado se perde em caso de timeout.
+        self.sem_repeticao = requests.Session()
         self.reload_config()
 
     def _create_resilient_session(self) -> requests.Session:
@@ -98,7 +100,7 @@ class JellyfinApiClient:
             'Content-Type': 'application/json',
         }
 
-    def request(self, method: str, endpoint: str, *, params=None, json=None, timeout=None, token=None) -> Any:
+    def request(self, method: str, endpoint: str, *, params=None, json=None, timeout=None, token=None, sem_repetir=False) -> Any:
         """Executa um pedido e devolve o corpo já descodificado.
 
         Devolve None quando a resposta não tem corpo (204, ou um 200 vazio —
@@ -108,14 +110,18 @@ class JellyfinApiClient:
             raise JellyfinApiError(_("As configurações do Jellyfin (URL, Chave de API) estão incompletas."))
 
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
-        resposta = self.session.request(
+        sessao = self.sem_repeticao if sem_repetir else self.session
+        resposta = sessao.request(
             method.upper(), url,
             headers=self._headers(token),
             params=params,
             json=json,
             timeout=timeout or self.TIMEOUT_SECONDS,
+            **({'allow_redirects': False} if sem_repetir else {}),
         )
 
+        if sem_repetir and resposta.status_code not in (200, 201, 204) and resposta.status_code < 400:
+            raise JellyfinApiError(_("Resposta inesperada."), status_code=resposta.status_code)
         if resposta.status_code == 206:
             raise JellyfinApiError(_("Resposta parcial."), status_code=206)
         if resposta.status_code >= 400:

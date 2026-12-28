@@ -4,6 +4,7 @@ import logging
 import secrets
 from functools import wraps
 from hashlib import sha256
+from time import monotonic
 from filelock import Timeout
 import json
 from datetime import date, datetime, timezone, timedelta 
@@ -29,7 +30,8 @@ from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
-from ...services.media_server.administracao import administrador, atualizar_limite, executar_lote, selecionar
+from ...services.media_server.administracao import (administrador, atualizar_limite, executar_lote,
+                                                     persistir_bibliotecas, selecionar, tempo_de_lote)
 from ...services.media_server.listagem import FalhaListagem, consultar, identidade_servidor, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
@@ -907,12 +909,29 @@ def update_libraries_route(user):
         return jsonify(success=False, message=_("Conta protegida.")), 403
     if (permitir is not None and type(permitir) is not bool) or not _bibliotecas_validas(libs):
         return jsonify(success=False, message=_("Confira as bibliotecas e permissões.")), 400
-    with trava_por_chave('acesso', user['id'], timeout=0):
-        res = extensions.media_server.update_user_libraries(user['id'], libs, allow_sync=permitir)
+    uid = user['id']
+    with trava_por_chave('acesso', uid, timeout=0):
+        extensions.db.session.expire_all()
+        if not extensions.data_manager.get_user_profile(uid):
+            return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
+        if corpo.get('reconcile') is True:
+            # Salvar a seleção já vigente apenas no painel. Conferir novamente
+            # sob a trava, inclusive downloads, sem reenviar a operação remota.
+            atual = extensions.media_server.get_user_libraries(uid)
+            if (not atual.get('success') or atual.get('stale') or permitir is None
+                    or atual.get('allow_sync') is not permitir or sorted(atual['libraries']) != sorted(libs)):
+                return jsonify(success=False, reason='profile_changed',
+                               message=_("Reabra as bibliotecas e confira os acessos atuais.")), 409
+            res = persistir_bibliotecas(extensions.data_manager, uid, libs, permitir)
+        else:
+            res = extensions.media_server.update_user_libraries(uid, libs, allow_sync=permitir)
+    motivo = res.get('reason', 'applied' if res.get('success') else 'rejected')
+    audit.registar('utilizador.bibliotecas', alvo_tipo='utilizador', alvo_id=uid,
+                   detalhes={'bibliotecas': libs, 'downloads': permitir, 'estado': motivo})
+    if motivo in ('local_pending', 'remote_unknown'):
+        return jsonify(success=False, reason=motivo, pending=True), 202
     if not res.get('success'):
-        return jsonify(success=False, message=_("Não foi possível atualizar as bibliotecas.")), 502
-    audit.registar('utilizador.bibliotecas', alvo_tipo='utilizador', alvo_id=user['id'],
-                   detalhes={'bibliotecas': libs, 'downloads': permitir})
+        return jsonify(success=False, reason=motivo, message=_("Não foi possível atualizar as bibliotecas.")), 502
     return jsonify(success=True, message=_("Bibliotecas atualizadas."))
 
 
@@ -921,7 +940,9 @@ def _nova_confirmacao():
                    message=_("Confirmação inválida, usada ou desatualizada. Confira a operação novamente.")), 409
 
 
+@tempo_de_lote()
 def _lote(*, bibliotecas=False):
+    inicio = monotonic()
     corpo = _corpo()
     servidor, dados = extensions.media_server, extensions.data_manager
     config = load_or_create_config()
@@ -976,6 +997,9 @@ def _lote(*, bibliotecas=False):
     else:
         resultado = executar_lote(ids, ignorados, dados, tipo,
                                   lambda uid: atualizar_limite(servidor, dados, uid, valor), versoes=versoes)
+    resultado['duration_ms'] = round((monotonic() - inicio) * 1000)
+    nomes = {normalize_user_id(u['id']): u['username'] for u in usuarios}
+    resultado['usernames'] = {p['id']: nomes.get(p['id']) for p in resultado['issues']}
     contagens = {k: v for k, v in resultado.items() if type(v) is int}
     audit.registar(acao, alvo_tipo='utilizador', detalhes={'depois': valor, **contagens})
     # Lote concluído, inclusive quando todos os itens falharam. O cliente

@@ -486,3 +486,31 @@ def test_consulta_plex_atrasada_nao_grava(backend, app_context, data_manager):
     assert backend.get_user_libraries(uid)['libraries'] == ['Filmes', 'Séries']
     perfil = data_manager.get_user_profile(uid)
     assert all(perfil[k] == v for k, v in recentes.items())
+
+
+@pytest.mark.parametrize('timeout,motivo', [(True, 'remote_unknown'), (False, 'local_pending')])
+def test_post_plex_sem_reenvio(backend, app_context, data_manager, monkeypatch, timeout, motivo):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import requests
+
+    data_manager.set_user_profile('9', dict(username='ana', media_server_type='plex'))
+    sessao = Mock()
+    backend.conn.account = SimpleNamespace(id=1, authToken='simulado', _session=sessao)
+    backend.conn.plex = SimpleNamespace(machineIdentifier='casa')
+    backend.users.data_manager = data_manager
+    if timeout:
+        sessao.post.side_effect = requests.Timeout('privado')
+    monkeypatch.setattr(data_manager, 'set_user_profile', Mock(return_value=None))
+    res = backend.users.update_user_libraries('9', ['Filmes'], mapa={'Filmes': 10},
+                                             partilhas={'9': dict(id=9, allowSync=True)})
+    assert not res['success'] and res['reason'] == motivo
+    assert sessao.post.call_count == 1 and 'privado' not in str(res)
+
+
+def test_transporte_das_partilhas_nao_repete_post():
+    from app.services.media_server.plex.connection import PlexConnectionManager
+
+    with PlexConnectionManager()._create_resilient_session() as sessao:
+        assert sessao.get_adapter('https://clients.plex.tv/api/v2/shared_servers/123').max_retries.total == 0
+        assert sessao.get_adapter('https://plex.tv/outro').max_retries.total == 3

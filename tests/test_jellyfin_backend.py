@@ -1801,7 +1801,7 @@ def test_lote_preserva_downloads_e_isola_erro_de_politica(cache_limpa, data_mana
     backend = montar(respostas, erros={f'/Users/{OUTRO}': JellyfinApiError('segredo')}, data_manager=data_manager)
     resultado = backend.update_all_users_libraries(['Séries'], ids=[GUID, OUTRO], ignorados=1)
     assert resultado['partial'] and not resultado['success']
-    assert resultado['failures'] == [dict(id=OUTRO, reason='rejected')]
+    assert resultado['failures'] == [dict(id=OUTRO, reason='communication')]
     assert backend.conn.api.corpos_enviados(f'/Users/{GUID}/Policy')[0]['EnableContentDownloading'] is True
     assert data_manager.get_user_profile(GUID)['allow_downloads'] is True
 
@@ -1828,3 +1828,26 @@ def test_lote_jellyfin_sem_catalogo_nao_envia_politica(cache_limpa, data_manager
     assert not resultado['success'] and resultado['failed'] == 1
     assert not backend.conn.api.corpos_enviados(f'/Users/{GUID}/Policy')
     assert data_manager.get_user_profile(GUID)['libraries'] == '["Séries"]'
+
+
+@pytest.mark.parametrize('erro,motivo', [
+    (TimeoutError(), 'remote_unknown'),
+    (JellyfinApiError('privado', status_code=403), 'rejected'),
+    (None, 'local_pending'),
+])
+def test_resultado_da_politica_sem_reenvio(cache_limpa, data_manager, monkeypatch, erro, motivo):
+    data_manager.set_user_profile(GUID, dict(username='ana', media_server_type='jellyfin'))
+    rota = f'/Users/{GUID}/Policy'
+    backend = montar({'/Library/VirtualFolders': BIBLIOTECAS,
+                      f'/Users/{GUID}': dict(Policy=dict(POLITICA_BASE))},
+                     erros={rota: erro} if erro else {}, data_manager=data_manager)
+
+    def falha(*args, **kwargs):
+        raise RuntimeError('privado')
+
+    monkeypatch.setattr(data_manager, 'set_user_profile', falha)
+    r = backend.update_all_users_libraries(['Séries'], ids=[GUID])
+    assert not r['success'] and not r['updated'] and 'privado' not in str(r)
+    assert r['issues'] == [dict(id=GUID, reason=motivo)]
+    assert r['retry_ids'] == ([GUID] if motivo == 'rejected' else [])
+    assert len(backend.conn.api.corpos_enviados(rota)) == 1

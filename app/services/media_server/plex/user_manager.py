@@ -2,7 +2,6 @@
 
 import logging
 import json
-import time
 import requests
 from datetime import datetime, timedelta
 
@@ -12,7 +11,7 @@ from plexapi.myplex import MyPlexAccount, MyPlexUser
 from apscheduler.jobstores.base import JobLookupError
 
 from ....extensions import cache
-from ..administracao import alvos_do_diretorio, executar_lote
+from ..administracao import alvos_do_diretorio, executar_lote, falha_remota, persistir_bibliotecas, tempo_http
 from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
 
@@ -194,7 +193,7 @@ class PlexUserManager:
             session = getattr(self.conn.account, '_session', None) or requests.Session()
             
             # PROTEÇÃO: Adicionado timeout=15 para evitar que a thread congele se a API Plex.tv cair
-            resp = session.get(url, params=params, headers=headers, timeout=15)
+            resp = session.get(url, params=params, headers=headers, timeout=tempo_http())
             resp.raise_for_status()
             if resp.status_code == 206:
                 raise ValueError("Resposta parcial.")
@@ -231,7 +230,7 @@ class PlexUserManager:
             session = getattr(self.conn.account, '_session', None) or requests.Session()
             
             # PROTEÇÃO: Adicionado timeout=15
-            resp = session.get(url, params=params, headers=headers, timeout=15)
+            resp = session.get(url, params=params, headers=headers, timeout=tempo_http())
             resp.raise_for_status()
             if resp.status_code == 206:
                 raise ValueError("Resposta parcial.")
@@ -254,6 +253,7 @@ class PlexUserManager:
         if str(self.conn.account.id) == str(media_user_id):
             return {"success": True, "message": _("O administrador tem acesso total por defeito.")}
             
+        enviado = False
         try:
             # 1. Obtém o ID da partilha e configurações atuais usando o endpoint V2
             share_data = self._get_share_data(media_user_id) if partilhas is None else partilhas.get(str(media_user_id))
@@ -311,31 +311,25 @@ class PlexUserManager:
             session = getattr(self.conn.account, '_session', None) or requests.Session()
 
             # PROTEÇÃO: Adicionado timeout=15
-            resp = session.post(url, params=params, headers=headers, json=payload, timeout=15)
+            espera = tempo_http()
+            enviado = True
+            resp = session.post(url, params=params, headers=headers, json=payload, timeout=espera,
+                                allow_redirects=False)
             resp.raise_for_status()
             if resp.status_code == 206:
                 raise ValueError("Resposta parcial.")
             
-            # 6. Registo na Base de Dados Local (Movido para antes da limpeza de cache)
-            profile = self.data_manager.get_user_profile(media_user_id)
-            if profile:
-                salvo = self.data_manager.set_user_profile(media_user_id, {
-                    'libraries': json.dumps(library_titles), 'allow_downloads': allow_sync,
-                })
-                if not salvo:
-                    return dict(success=False, reason='persistence')
-
-            # 5. Otimização Bulk: Evita sobrecarga de API (sleep) e invalidações de cache constantes
-            if not bulk_mode:
-                time.sleep(1.0)
-                self.conn.account._users = None
-                self.invalidate_user_cache()
-                
-            return {"success": True, "message": _("Bibliotecas e permissões de download atualizadas com sucesso!")}
-            
-        except Exception:
+            if isinstance(resp.status_code, int) and resp.status_code not in (200, 201, 204):
+                return dict(success=False, reason='remote_unknown')
+        except Exception as erro:
             logger.warning("Falha ao atualizar bibliotecas do Plex.")
-            return {"success": False, "message": _("Falha ao atualizar bibliotecas.")}
+            return falha_remota(erro, enviado=enviado)
+
+        resultado = persistir_bibliotecas(self.data_manager, media_user_id, library_titles, allow_sync)
+        if not bulk_mode:
+            self.conn.account._users = None
+            self.invalidate_user_cache()
+        return resultado
 
     def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
         if ids is None:

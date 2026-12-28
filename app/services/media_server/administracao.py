@@ -2,6 +2,10 @@
 import json
 from hashlib import sha256
 from collections import Counter
+from contextvars import ContextVar
+from contextlib import contextmanager
+
+from requests.exceptions import RequestException, Timeout as TempoHTTP
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 
@@ -12,6 +16,55 @@ from ...config import load_or_create_config
 from ...extensions import db
 from ...locks import trava_por_chave
 from ...utils.identity import normalize_user_id, same_user
+
+
+_prazo = ContextVar('prazo_lote', default=None)
+PRAZO_LOTE = 45
+
+
+@contextmanager
+def tempo_de_lote():
+    token = _prazo.set(monotonic() + PRAZO_LOTE)
+    try:
+        yield
+    finally:
+        _prazo.reset(token)
+
+
+def tempo_http(padrao=15):
+    prazo = _prazo.get()
+    if prazo is None:
+        return padrao
+    restante = prazo - monotonic()
+    if restante <= 0:
+        raise TimeoutError()
+    return min(restante, 8, padrao)
+
+
+def falha_remota(erro, *, enviado):
+    codigo = getattr(erro, 'status_code', None) or getattr(getattr(erro, 'response', None), 'status_code', None)
+    if enviado:
+        # O servidor pode ter aceitado a alteração antes de a conexão cair.
+        recusado = isinstance(codigo, int) and 400 <= codigo < 500 and codigo != 408
+        motivo = 'rejected' if recusado else 'remote_unknown'
+    else:
+        motivo = 'timeout' if isinstance(erro, (TimeoutError, TempoHTTP)) else 'communication'
+    return dict(success=False, reason=motivo)
+
+
+def persistir_bibliotecas(dados, uid, titulos, downloads):
+    """Só depois do aceite remoto. Nunca repetir o POST como compensação."""
+    try:
+        campos = {'libraries': json.dumps(titulos)}
+        if type(downloads) is bool:
+            campos['allow_downloads'] = downloads
+        if dados.get_user_profile(uid) is not None:
+            salvo = dados.set_user_profile(uid, campos)
+            if salvo and all(salvo.get(k) == v for k, v in campos.items()):
+                return dict(success=True, reason='applied')
+    except Exception:
+        db.session.rollback()
+    return dict(success=False, reason='local_pending', pending=True)
 
 
 def salvar_limite(dados, uid, telas, plugin=None):
@@ -96,11 +149,13 @@ def alvos_do_diretorio(diretorio, tipo):
 def executar_lote(ids, ignorados, dados, tipo, aplicar, *, versoes=None, bibliotecas=False):
     """Cada tarefa usa uma sessão própria. Nunca transportar objetos ORM entre threads."""
     app = current_app._get_current_object()
-    prazo = monotonic() + 45
+    inicio = monotonic()
+    prazo = _prazo.get() or inicio + PRAZO_LOTE
 
     def executar(uid):
         if monotonic() >= prazo:
-            return 'timeout'
+            return 'not_started'
+        token = _prazo.set(prazo)
         try:
             with app.app_context(), trava_por_chave('acesso', uid, timeout=0):
                 # Sessão da tarefa, depois de adquirir a mesma trava usada por
@@ -111,16 +166,23 @@ def executar_lote(ids, ignorados, dados, tipo, aplicar, *, versoes=None, bibliot
                     return 'profile_changed'
                 if not elegivel(atual, tipo) or dados.get_blocked_user(uid):
                     return 'skipped'
+                if monotonic() >= prazo:
+                    return 'not_started'
                 resultado = aplicar(uid)
                 if resultado.get('success') is True:
                     return 'plugin_absent' if resultado.get('reason') == 'plugin_absent' else 'applied'
-                if resultado.get('reason') in ('plugin_unreachable', 'persistence', 'missing_profile'):
+                if resultado.get('reason') in ('plugin_unreachable', 'persistence', 'missing_profile',
+                                               'timeout', 'communication', 'local_pending', 'remote_unknown'):
                     return resultado['reason']
                 return 'rejected'
         except Timeout:
             return 'busy'
+        except (RequestException, TimeoutError) as erro:
+            return falha_remota(erro, enviado=bibliotecas)['reason']
         except Exception:
-            return 'failed'
+            return 'remote_unknown' if bibliotecas else 'failed'
+        finally:
+            _prazo.reset(token)
 
     if len(ids) > 1:
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -132,9 +194,17 @@ def executar_lote(ids, ignorados, dados, tipo, aplicar, *, versoes=None, bibliot
     atualizados = totais['applied'] + totais['plugin_absent']
     problemas = [dict(id=uid, reason=estado) for uid, estado in zip(ids, estados)
                  if estado not in ('applied', 'plugin_absent', 'skipped')]
-    falhas = [p for p in problemas if p['reason'] != 'profile_changed']
+    # Grupos disjuntos. O total inclui quem não passou pela seleção inicial.
+    pendencias = ('local_pending', 'plugin_unreachable', 'remote_unknown')
+    falhas = [p for p in problemas if p['reason'] not in (*pendencias, 'profile_changed', 'not_started')]
+    repetiveis = [p['id'] for p in problemas if p['reason'] in
+                  ('not_started', 'busy', 'communication', 'timeout', 'persistence', 'rejected', 'failed')]
     return dict(success=bool(atualizados and not problemas), partial=bool(atualizados and problemas),
-                conflicts=totais['profile_changed'], issues=problemas,
-                eligible=len(ids), processed=len(ids) - totais['skipped'] - totais['timeout'],
-                updated=atualizados, skipped=ignorados + totais['skipped'], failed=len(falhas),
-                failures=falhas, pending=totais['plugin_unreachable'], plugin_absent=totais['plugin_absent'])
+                total=len(ids) + ignorados, eligible=len(ids),
+                processed=len(ids) - totais['skipped'] - totais['not_started'] - totais['busy'],
+                updated=atualizados, skipped=ignorados + totais['skipped'],
+                conflicts=totais['profile_changed'], not_started=totais['not_started'],
+                failed=len(falhas), pending=sum(totais[t] for t in pendencias),
+                plugin_absent=totais['plugin_absent'], busy=totais['busy'],
+                unknown=totais['remote_unknown'], duration_ms=round((monotonic() - inicio) * 1000),
+                failures=falhas, issues=problemas, retry_ids=repetiveis)

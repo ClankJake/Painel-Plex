@@ -13,14 +13,13 @@ falha se o Plex não responder a meio. Aqui é `IsDisabled`, um booleano: o
 utilizador mantém as bibliotecas todas e volta ao que era com uma escrita só.
 """
 
-import json
 import logging
 from typing import Any, Dict, List, Optional
 
 from flask_babel import gettext as _
 
 from ....extensions import cache
-from ..administracao import alvos_do_diretorio, executar_lote
+from ..administracao import alvos_do_diretorio, executar_lote, falha_remota, persistir_bibliotecas, tempo_http
 from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
 from ....utils.identity import normalize_user_id
@@ -151,9 +150,11 @@ class JellyfinUserManager:
         if not self.conn.connected:
             return {"success": False, "message": _("Jellyfin não configurado.")}
 
-        policy = self._get_policy(user_id)
-        if policy is None:
-            return {"success": False, "message": _("Usuário não encontrado no Jellyfin.")}
+        try:
+            usuario = self.conn.api.get(f'/Users/{user_id}', timeout=tempo_http(), sem_repetir=True)
+            policy = dict((usuario or {}).get('Policy') or {})
+        except Exception as erro:
+            return falha_remota(erro, enviado=False)
 
         if catalogo is None:
             catalogo = self.conn.get_libraries()
@@ -177,20 +178,17 @@ class JellyfinUserManager:
         if allow_sync is not None:
             policy['EnableContentDownloading'] = bool(allow_sync)
 
-        if not self._set_policy(user_id, policy, invalidar=not bulk_mode):
-            return {"success": False, "message": _("O Jellyfin recusou a alteração de bibliotecas.")}
-
-        # Guarda também no perfil local, como o backend do Plex faz: é daqui que
-        # o painel repõe os acessos ao reativar uma assinatura sem ter de
-        # perguntar ao servidor.
-        perfil = self.data_manager.get_user_profile(user_id)
-        if perfil is not None:
-            alteracoes = {'libraries': json.dumps(library_titles)}
-            if type(policy.get('EnableContentDownloading')) is bool:
-                alteracoes['allow_downloads'] = policy['EnableContentDownloading']
-            if not self.data_manager.set_user_profile(user_id, alteracoes):
-                return dict(success=False, reason='persistence')
-        return {"success": True, "message": _("Bibliotecas atualizadas com sucesso.")}
+        enviado = False
+        try:
+            espera = tempo_http()
+            enviado = True
+            self.conn.api.post(f'/Users/{user_id}/Policy', json=policy, timeout=espera, sem_repetir=True)
+        except Exception as erro:
+            return falha_remota(erro, enviado=enviado)
+        if not bulk_mode:
+            self.invalidate_user_cache()
+        return persistir_bibliotecas(self.data_manager, user_id, library_titles,
+                                     policy.get('EnableContentDownloading'))
 
     def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
         if ids is None:
