@@ -334,16 +334,18 @@ class PlexUserManager:
             logger.warning("Falha ao atualizar bibliotecas do Plex.")
             return {"success": False, "message": _("Falha ao atualizar bibliotecas.")}
 
-    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0):
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
         if ids is None:
-            ids, ignorados = alvos_do_diretorio(self, 'plex')
+            versoes, ignorados = alvos_do_diretorio(self, 'plex')
+            ids = list(versoes)
         mapa = self._get_all_library_global_ids() if ids else {}
         partilhas = self._partilhas() if mapa else {}
 
         def aplicar(uid):
             return self.update_user_libraries(uid, library_titles, bulk_mode=True, mapa=mapa, partilhas=partilhas)
 
-        resultado = executar_lote(ids, ignorados, self.data_manager, 'plex', aplicar)
+        resultado = executar_lote(ids, ignorados, self.data_manager, 'plex', aplicar,
+                                   versoes=versoes, bibliotecas=True)
         self.invalidate_user_cache()
         return resultado
 

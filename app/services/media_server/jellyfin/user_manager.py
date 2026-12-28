@@ -186,15 +186,17 @@ class JellyfinUserManager:
                 return dict(success=False, reason='persistence')
         return {"success": True, "message": _("Bibliotecas atualizadas com sucesso.")}
 
-    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0):
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
         if ids is None:
-            ids, ignorados = alvos_do_diretorio(self, 'jellyfin')
+            versoes, ignorados = alvos_do_diretorio(self, 'jellyfin')
+            ids = list(versoes)
         catalogo = self.conn.get_libraries()
 
         def aplicar(uid):
             return self.update_user_libraries(uid, library_titles, bulk_mode=True, catalogo=catalogo)
 
-        resultado = executar_lote(ids, ignorados, self.data_manager, 'jellyfin', aplicar)
+        resultado = executar_lote(ids, ignorados, self.data_manager, 'jellyfin', aplicar,
+                                   versoes=versoes, bibliotecas=True)
         self.invalidate_user_cache()
         return resultado
 

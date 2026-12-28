@@ -606,8 +606,8 @@ class PlexManager:
 
     def get_user_libraries(self, media_user_id): return self.users.get_user_libraries(media_user_id)
     def update_user_libraries(self, media_user_id, library_titles, allow_sync=None): return self.users.update_user_libraries(media_user_id, library_titles, allow_sync=allow_sync)
-    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0):
-        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados)
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
+        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados, versoes=versoes)
     def toggle_overseerr_access(self, media_user_id, access: bool): return self.users.toggle_overseerr_access(media_user_id, access)
     
     # --- CONVITES E TOKENS ---

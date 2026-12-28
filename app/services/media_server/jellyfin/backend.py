@@ -336,8 +336,8 @@ class JellyfinManager:
     def update_user_libraries(self, user_id, library_titles, allow_sync=None):
         return self.users.update_user_libraries(user_id, library_titles, allow_sync=allow_sync)
 
-    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0):
-        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados)
+    def update_all_users_libraries(self, library_titles, *, ids=None, ignorados=0, versoes=None):
+        return self.users.update_all_users_libraries(library_titles, ids=ids, ignorados=ignorados, versoes=versoes)
 
     def block_user(self, user_id, reason='manual'):
         if self.stream_manager and not self.users.stream_manager:

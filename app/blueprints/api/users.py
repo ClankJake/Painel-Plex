@@ -30,7 +30,7 @@ from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
 from ...services.media_server.administracao import administrador, atualizar_limite, executar_lote, selecionar
-from ...services.media_server.listagem import FalhaListagem, consultar, validar_lista
+from ...services.media_server.listagem import FalhaListagem, consultar, identidade_servidor, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
@@ -536,6 +536,12 @@ def user_profile_route(media_user_id):
 
     data = validated_data.model_dump(exclude_unset=True) if hasattr(validated_data, 'model_dump') else validated_data.dict(exclude_unset=True)
     local_datetime_str = data.pop('expiration_datetime_local', None)
+    with trava_por_chave('acesso', media_user_id):
+        extensions.db.session.expire_all()
+        return _editar_perfil(media_user_id, username, payload, data, local_datetime_str)
+
+
+def _editar_perfil(media_user_id, username, payload, data, local_datetime_str):
     perfil_antes = extensions.data_manager.get_user_profile(media_user_id) or {}
     if 'telegram_user' in data and data['telegram_user'] != perfil_antes.get('telegram_user'):
         try:
@@ -576,6 +582,12 @@ def user_profile_route(media_user_id):
 @user_lookup_by_id
 @validate_json(ExtendTrialSchema)
 def extend_trial_route(user, validated_data):
+    with trava_por_chave('acesso', user['id']):
+        extensions.db.session.expire_all()
+        return _estender_teste(user, validated_data)
+
+
+def _estender_teste(user, validated_data):
     from ...extensions import scheduler
     from ...scheduler import end_trial_job
 
@@ -616,7 +628,8 @@ def extend_trial_route(user, validated_data):
             except JobLookupError: pass
             profile['expiration_job_id'] = None
 
-        extensions.data_manager.set_user_profile(media_user_id, profile)
+        campos = ('trial_end_date', 'trial_job_id', 'expiration_date', 'expiration_job_id')
+        extensions.data_manager.set_user_profile(media_user_id, {c: profile[c] for c in campos if c in profile})
 
         blocked_info = extensions.data_manager.get_blocked_user(media_user_id)
         if blocked_info and blocked_info.get('block_reason') in ['trial_expired', 'expired']:
@@ -903,6 +916,11 @@ def update_libraries_route(user):
     return jsonify(success=True, message=_("Bibliotecas atualizadas."))
 
 
+def _nova_confirmacao():
+    return jsonify(success=False, reason='new_preview',
+                   message=_("Confirmação inválida, usada ou desatualizada. Confira a operação novamente.")), 409
+
+
 def _lote(*, bibliotecas=False):
     corpo = _corpo()
     servidor, dados = extensions.media_server, extensions.data_manager
@@ -930,20 +948,34 @@ def _lote(*, bibliotecas=False):
         repetir = {normalize_user_id(uid) for uid in alvos}
     if type(corpo.get('preview', False)) is not bool:
         return jsonify(success=False, message=_("Operação inválida.")), 400
+    previa = corpo.get('preview')
+    chave = corpo.get('scope')
+    if not previa and (not isinstance(chave, str) or len(chave) != 43):
+        return _nova_confirmacao()
     usuarios = consultar(servidor, force_refresh=True)
-    ids, ignorados = selecionar(usuarios, dados, config, current_user.id, tipo, repetir)
-    # Evitar incluir contas que não faziam parte da confirmação exibida.
-    escopo = sha256(json.dumps([tipo, acao, valor, sorted(ids)]).encode()).hexdigest()
-    if corpo.get('preview'):
-        return jsonify(success=True, eligible=len(ids), skipped=ignorados, scope=escopo)
-    if 'scope' in corpo and escopo != corpo['scope']:
-        return jsonify(success=False, message=_("A lista mudou. Confira a operação novamente.")), 409
-
+    extensions.db.session.expire_all()
+    atuais, ignorados = selecionar(usuarios, dados, config, current_user.id, tipo, repetir,
+                                   bibliotecas=bibliotecas)
+    ids = list(atuais)
+    vinculo = [identidade_servidor(servidor, config), str(current_user.id), acao,
+               valor, sorted(ids), sorted(repetir) if repetir else None]
+    assinatura = sha256(json.dumps(vinculo).encode()).hexdigest()
+    # O navegador recebe só uma referência opaca. O cache de arquivos e a
+    # trava de _exclusiva são compartilhados pelos workers do painel.
+    if previa:
+        chave = secrets.token_urlsafe(32)
+        if not extensions.cache.set('previa:' + chave, (assinatura, atuais), timeout=180):
+            return jsonify(success=False, message=_("Prévia indisponível. Tente novamente.")), 503
+        return jsonify(success=True, eligible=len(ids), skipped=ignorados, scope=chave)
+    registro = extensions.cache.get('previa:' + chave)
+    if not registro or not extensions.cache.delete('previa:' + chave) or registro[0] != assinatura:
+        return _nova_confirmacao()
+    versoes = registro[1]
     if bibliotecas:
-        resultado = servidor.update_all_users_libraries(valor, ids=ids, ignorados=ignorados)
+        resultado = servidor.update_all_users_libraries(valor, ids=ids, ignorados=ignorados, versoes=versoes)
     else:
         resultado = executar_lote(ids, ignorados, dados, tipo,
-                                  lambda uid: atualizar_limite(servidor, dados, uid, valor))
+                                  lambda uid: atualizar_limite(servidor, dados, uid, valor), versoes=versoes)
     contagens = {k: v for k, v in resultado.items() if type(v) is int}
     audit.registar(acao, alvo_tipo='utilizador', detalhes={'depois': valor, **contagens})
     # Lote concluído, inclusive quando todos os itens falharam. O cliente
@@ -1020,6 +1052,7 @@ def update_limit_route(user):
         return jsonify(success=False, message=_("Conta protegida.")), 403
     uid = user['id']
     with trava_por_chave('acesso', uid, timeout=0):
+        extensions.db.session.expire_all()
         dados = extensions.data_manager
         perfil = dados.get_user_profile(uid)
         if not perfil:

@@ -189,6 +189,11 @@ class TestLimiteDeTelas:
         assert resposta.status_code == 200
         assert fachada.limites == [("111", 3)]
 
+    def _confirmar(self, client, **corpo):
+        rota = '/api/users/update-all-limits'
+        previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        return client.post(rota, json=dict(scope=previa['scope'], **corpo))
+
     def test_o_limite_global_passa_pela_fachada_para_cada_um(self, client, configurada, db_session, espia):
         _criar_perfil(111)
         _criar_perfil(222)
@@ -198,7 +203,7 @@ class TestLimiteDeTelas:
         ])
         _autenticar(client, media_user_id=1, role="admin")
 
-        resposta = client.post("/api/users/update-all-limits", json={"screens": 2})
+        resposta = self._confirmar(client, screens=2)
 
         assert resposta.status_code == 200
         assert sorted(fachada.limites) == [("111", 2), ("222", 2)]
@@ -212,7 +217,7 @@ class TestLimiteDeTelas:
         ])
         _autenticar(client, media_user_id=1, role="admin")
 
-        client.post("/api/users/update-all-limits", json={"screens": 2})
+        self._confirmar(client, screens=2)
 
         assert fachada.limites == [("111", 2)]
 
@@ -233,7 +238,7 @@ class TestLimiteDeTelas:
         rota = '/api/users/update-all-limits'
         assert client.post(rota, json={}).status_code == 400
         assert client.post('/api/users/update-limit', json=dict(media_user_id='111', screens=-1)).status_code == 400
-        assert client.post(rota, json=dict(screens=-1)).json['updated'] == 1
+        assert self._confirmar(client, screens=-1).json['updated'] == 1
         assert fachada.limites == [('111', 0)]
 
     def test_previa_falhas_e_repeticao(self, client, configurada, db_session, espia, monkeypatch):
@@ -264,13 +269,31 @@ class TestLimiteDeTelas:
         assert resumo['updated'] == resumo['failed'] == 1
         assert resumo['failures'] == [dict(id='111', reason='failed')]
         assert registrar.call_args.kwargs['detalhes']['failed'] == 1
-        total = client.post(rota, json=dict(screens=2, retry_ids=['111', '333'])).json
+        total = self._confirmar(client, screens=2, retry_ids=['111', '333']).json
         assert not total['success'] and not total['partial'] and total['failed'] == 1
         assert fachada.limites.count('222') == 1
         usuarios[1]['is_disabled'] = True
         assert client.post(rota, json=dict(screens=2, scope=previa['scope'])).status_code == 409
-        assert client.post(rota, json=dict(screens=2, retry_ids=['111'])).json['eligible'] == 0
+        assert self._confirmar(client, screens=2, retry_ids=['111']).json['eligible'] == 0
         assert client.post(rota, json=dict(screens=2, retry_ids=[])).status_code == 400
+
+    @pytest.mark.parametrize('mudanca', [
+        {'screen_limit': 4}, {'expiration_date': '2032-05-12'}, {'last_reactivation_time': 123.0}
+    ])
+    def test_lote_preserva_plano_recente(self, client, configurada, db_session, espia, data_manager, mudanca):
+        _criar_perfil(111)
+        _criar_perfil(222)
+        data_manager.set_user_profile('111', {'screen_limit': 1})
+        fachada = espia([dict(id=str(uid), username=str(uid)) for uid in (111, 222)])
+        _autenticar(client, media_user_id=1, role="admin")
+        rota = '/api/users/update-all-limits'
+        previa = client.post(rota, json=dict(screens=2, preview=True)).json
+        data_manager.set_user_profile('111', mudanca)
+        resumo = client.post(rota, json=dict(screens=2, scope=previa['scope'])).json
+        assert fachada.limites == [('222', 2)]
+        assert data_manager.get_user_profile('111')['screen_limit'] == mudanca.get('screen_limit', 1)
+        assert resumo['conflicts'] == 1 and resumo['failed'] == 0
+        assert resumo['issues'] == [dict(id='111', reason='profile_changed')]
 
     def test_bibliotecas_invalidas_nao_removem_acesso(self, client, configurada, db_session, espia):
         fachada = espia([dict(id='111', username='ana')])

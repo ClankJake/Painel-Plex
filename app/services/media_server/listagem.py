@@ -1,7 +1,18 @@
 """Somente uma leitura integral pode servir de base para retirar acessos."""
+import json
+from hashlib import sha256
+
 from requests.exceptions import Timeout
 
 from ...utils.identity import normalize_user_id
+
+
+def identidade_servidor(servidor, config):
+    tipo = getattr(servidor, 'SERVER_TYPE', config.get('MEDIA_SERVER_TYPE', 'plex'))
+    identificador = getattr(servidor, 'get_server_identifier', lambda: None)()
+    campos = ('JELLYFIN_URL', 'JELLYFIN_API_KEY') if tipo == 'jellyfin' else ('PLEX_URL', 'PLEX_TOKEN')
+    valores = [tipo, identificador, *(config.get(c) for c in campos)]
+    return sha256(json.dumps(valores, default=str).encode()).hexdigest()
 
 
 class FalhaListagem(Exception):

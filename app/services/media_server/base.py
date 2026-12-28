@@ -515,7 +515,7 @@ class MediaServerBackend(Protocol):
     def update_screen_limit(self, user_id: Any, screens: int) -> Dict[str, Any]:
         """success, reason e pending quando falta sincronizar com o servidor."""
 
-    def update_all_users_libraries(self, library_titles: List[str], *, ids: Optional[List[str]] = None, ignorados: int = 0) -> Dict[str, Any]: ...
+    def update_all_users_libraries(self, library_titles: List[str], *, ids: Optional[List[str]] = None, ignorados: int = 0, versoes: Optional[Dict[str, str]] = None) -> Dict[str, Any]: ...
 
     def sync_screen_limits(self) -> Dict[str, Any]:
         """Repõe no servidor os limites que divergirem do painel.
