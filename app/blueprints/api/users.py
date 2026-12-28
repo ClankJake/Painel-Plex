@@ -940,6 +940,9 @@ def _politica_telas():
 
 def _versao_edicao(uid, perfil, acessos=None, *, finalidade='limite', servidor=None, politica=None):
     """Assinar o estado exibido sem devolver campos internos no identificador."""
+    # A reconciliação também pode ocorrer fora de uma sessão administrativa.
+    if not current_user or not current_user.is_authenticated or not current_user.is_admin():
+        return None
     servidor = servidor or identidade_servidor(extensions.media_server, load_or_create_config())
     campos = ['edicao-usuarios', finalidade, servidor, str(current_user.id), normalize_user_id(uid),
               versao_perfil(perfil, acessos is not None)]

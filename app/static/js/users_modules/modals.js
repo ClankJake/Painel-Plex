@@ -1,5 +1,5 @@
 import { confirmarTelegram } from '../confirmacao_telegram.js';
-import { createModal, showToast, sanitizeHTML, copyToClipboard, formatarDataHora, comDeslocamentoLocal } from '../utils.js';
+import { createModal, showToast, sanitizeHTML, copyToClipboard, formatarData, formatarDataHora, comDeslocamentoLocal } from '../utils.js';
 import { i18n } from './config.js';
 import * as state from './state.js';
 import * as api from './api.js';
@@ -1102,7 +1102,7 @@ export async function showUserProfileModal(user, rascunho = {}) {
             }
             const substituir = base !== 'expiry_date' && profile.expiration_date;
             const referencia = base === 'expiry_date' ? i18n.renewExpiry : pedido.base_date
-                ? new Date(pedido.base_date + 'T12:00').toLocaleDateString(document.documentElement.lang || 'pt-BR')
+                ? formatarData(pedido.base_date + 'T12:00')
                 : i18n.renewToday;
             const resumo = i18n.renewSummary.replace('{months}', months).replace('{base}', sanitizeHTML(referencia));
             showConfirmationModal({
