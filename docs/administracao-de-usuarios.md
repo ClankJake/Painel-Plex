@@ -44,11 +44,54 @@ O HTTP 200 de um lote indica que o relatório está disponível. Confira
 - `duration_ms` cobre também a consulta do diretório e do catálogo. A auditoria
   registra contagens e motivos, sem o conteúdo dos perfis.
 
-A repetição apresenta outra prévia com os IDs de `retry_ids`, que devem
-acompanhar também a nova confirmação. Um conflito `profile_changed` preserva
-o perfil atual e sai da repetição. Para mudar esse plano, inicie uma nova
-operação explícita. Uma gravação local com falha de sincronização de telas
-continua sujeita à rotina de reconciliação do StreamLimiter.
+## Repetir falhas sem sobrescrever pagamentos
+
+O relatório oferece repetição quando há falhas recuperáveis e o servidor
+conseguiu guardar a referência. Para repetir, envie os mesmos valores,
+`retry_ids` e `retry_ref` do resultado tanto na prévia quanto na confirmação.
+A lista de IDs precisa coincidir com a seleção do servidor, sem duplicatas.
+Os IDs sozinhos não autorizam uma repetição.
+
+A referência é opaca e fica no cache por até dez minutos. Ela vincula o
+administrador, o servidor, a operação e os valores às versões dos perfis da
+primeira prévia. Uma nova tentativa que também falhe recebe outra referência
+com as mesmas versões para as falhas restantes. O painel nunca usa o plano
+recém-pago como base para reaplicar uma solicitação antiga.
+
+A prévia informa `original_failed` (itens recebidos para esta tentativa),
+`eligible`, `excluded`, `skipped`, `conflicts` e os conflitos em `issues`.
+Uma alteração relevante gera `profile_changed`. A pessoa fica fora da
+repetição, inclusive se a mudança ocorrer entre essa prévia e a escrita.
+O painel confere as versões novamente sob a trava de acesso. Por exemplo,
+se o lote de duas telas falhou e o usuário comprou quatro, a repetição
+preserva as quatro telas e o recibo. Uma mudança apenas nas permissões de
+download não bloqueia uma edição de telas.
+
+A execução consome a referência sob a trava administrativa, mesmo quando
+duas abas receberam prévias. Se ninguém continuar elegível, a prévia encerra
+a tentativa sem emitir `scope`. O relatório original fica disponível no modal.
+Uma referência inválida, ausente, expirada ou consumida resulta em HTTP 409
+com `invalid_retry`. Para alterar os planos atuais de propósito, inicie uma
+operação independente, sem os dois campos de repetição, e confirme uma nova
+prévia. Nunca remova os campos automaticamente para contornar o conflito.
+
+## Alterações individuais
+
+- Leia `GET /api/users/profile/<id>` e apresente o limite de `profile`.
+  Envie o `limit_version` recebido como `version` em `POST /api/users/update-limit`.
+- Leia `GET /api/users/libraries/<id>`. Envie o campo `version` dessa resposta
+  em `POST /api/users/update-libraries`, inclusive ao alterar apenas downloads
+  ou usar `reconcile: true`. Uma leitura parcial ou de contingência não
+  autoriza a edição.
+
+A assinatura considera a conta, o administrador, o servidor e os campos da
+operação. Para bibliotecas inclui também a seleção remota e os downloads.
+O painel relê o perfil sob a trava e confere os acessos remotos antes de
+gravar. Dados divergentes ou versão ausente geram HTTP 409 com
+`profile_changed`. A edição permanece visível com o envio desabilitado.
+**Recarregar dados** substitui a edição pelos valores atuais. Confira-os
+antes de salvar novamente. Uma falha temporária ao conferir os acessos
+impede a gravação. Se outra atualização ocupa a trava, aguarde e tente de novo.
 
 Se o servidor de mídia confirmou os acessos e a gravação local falhou
 (`local_pending`), reabra as bibliotecas da conta, confira a seleção e os
@@ -58,13 +101,34 @@ trava e pode atualizar só a cópia local. Se o POST pode ter ocorrido
 O painel não desfaz uma escrita remota nem repete envios incertos.
 A abertura do modal e a página Minha Conta são somente leitura.
 
+## StreamLimiter no Jellyfin
+
+Os cartões e a rotina de sincronização usam a mesma validação da consulta
+geral. Um mapa `limits` vazio é válido. Campo ausente, mapa inválido, GUID
+inválido ou repetido após normalização e valores que não sejam inteiros
+não negativos interrompem a comparação inteira. A rotina registra o motivo
+sem o corpo recebido e não envia alterações nessa rodada. O próximo ciclo
+pode recuperar a sincronização. Um limite salvo localmente com envio pendente
+continua sujeito a essa rotina.
+
+Se somente `defaultMaxStreams` for desconhecido, o painel ainda apresenta
+limites individuais confirmados. Onde depender do padrão, o limite efetivo
+permanece desconhecido. Apenas a ausência confirmada do plugin indica
+controle exclusivo pelo painel.
+
 ## Operação e limites
 
 - O cache de exibição do diretório dura 20 segundos. Leituras simultâneas
-  compartilham o resultado íntegro. Só quem consultou a origem reconcilia
-  perfis. A atualização forçada aceita outra leitura concluída durante a
-  espera, apenas para exibição. Os workers precisam compartilhar o mesmo
-  volume de configuração, cache e travas.
+  aguardam até 20 segundos pela trava daquele servidor. Só a consulta nova
+  reconcilia perfis. O diretório é publicado depois que essa etapa termina.
+  As outras abas releem o banco e usam o diretório apenas para exibição.
+  Uma atualização manual pode aproveitar a publicação ocorrida durante a
+  espera. O cache não guarda os cartões montados nem tokens de pagamento.
+  Perfis identificados como pertencentes ao outro backend ficam de fora.
+  Se a reconciliação falhar, a leitura não é publicada. Se a espera expirar,
+  a API devolve HTTP 504 e a página conserva os últimos dados válidos.
+  Os workers precisam compartilhar o volume de configuração, cache e travas
+  e a mesma chave de assinatura.
 - O trabalho é síncrono, com até quatro tarefas e 45 segundos para admitir
   itens, contados desde o início da rota. Os pedidos de escrita usam o
   tempo restante, até oito segundos por espera HTTP no lote. Esse prazo não
