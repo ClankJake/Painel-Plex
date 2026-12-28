@@ -71,6 +71,7 @@ const ROTULOS = {
     'utilizador.desbloquear': 'acaoUsuarioDesbloquear',
     'utilizador.remover': 'acaoUsuarioRemover',
     'utilizador.apagar_permanentemente': 'acaoUsuarioApagar',
+    'utilizador.renovar': 'acaoUsuarioRenovar',
     'utilizador.editar_perfil': 'acaoUsuarioEditar',
     'utilizador.bibliotecas': 'acaoUsuarioBibliotecas',
     'utilizador.bibliotecas_global': 'acaoUsuarioBibliotecasGlobal',

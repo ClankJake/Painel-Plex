@@ -563,10 +563,12 @@ def _editar_perfil(media_user_id, username, payload, data, local_datetime_str):
     profile_to_update = dict(perfil_antes)
     if 'expiration_datetime_local' in payload:
         _preparar_vencimento_manual(profile_to_update, local_datetime_str)
-        if profile_to_update.get('expiration_date') != perfil_antes.get('expiration_date'):
+        mudou = profile_to_update.get('expiration_date') != perfil_antes.get('expiration_date')
+        if mudou or 'version' in payload:
             versao = _versao_edicao(media_user_id, perfil_antes, finalidade='vencimento')
             if not _versao_confere(payload.get('version'), versao):
                 return _conflito_assinatura()
+        if mudou:
             try:
                 _exigir_confirmacao(perfil_antes, payload)
             except ConfirmacaoNecessaria:
@@ -847,8 +849,10 @@ def renew_user_subscription_route(user, validated_data):
         if data.base != 'expiry_date':
             _exigir_confirmacao(perfil, corpo)
         valor = _valor_renovacao_manual(perfil, data)
-        # A chave única do recibo também protege um reenvio após timeout.
-        txid = 'manual_' + sha256(versao.encode()).hexdigest()
+        # Cada renovação troca o ID da tarefa e invalida a versão anterior.
+        # Sem tarefa, a remoção explícita pode recriar o mesmo estado inicial.
+        # Nesse caso, mantenha o ID aleatório habitual para um novo recibo.
+        txid = 'manual_' + sha256(versao.encode()).hexdigest() if perfil.get('expiration_job_id') else None
         return dict(txid=txid, nome=user['username'], valor=valor,
                     descricao=f"Renovação Admin (+{data.months} mês/meses)",
                     mensagem=_("Renovação manual de %(username)s (%(value)s) registrada.",
@@ -1421,6 +1425,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
             if not profile:
                 continue
             all_users_to_return.append({
+                'renewal_version': _versao_edicao(media_user_id, profile, finalidade='renovar', servidor=servidor),
                 'id': media_user_id, 'username': username, 'name': profile.get('name'),
                 'email': profile.get('email'), 'thumb': None, 'is_blocked': media_user_id in blocked_users_data,
                 'status': profile.get('status', 'inactive'), 'screen_limit': profile.get('screen_limit', 0),
