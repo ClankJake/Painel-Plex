@@ -612,7 +612,8 @@ async function atualizarLista(force) {
         }
         usersLoaded = true;
         renderUserGrid(currentPage);
-        dom.lastSync.textContent = i18n.lastSync.replace('{time}', formatDateTime(new Date()));
+        dom.lastSync.textContent = i18n.lastSync.replace('{time}', formatDateTime(
+            data.directory_synced_at ? new Date(data.directory_synced_at * 1000) : new Date()));
         dom.userLoadError.classList.add('hidden');
     } catch {
         if (!usersLoaded) dom.userGrid.replaceChildren();

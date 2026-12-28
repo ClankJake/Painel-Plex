@@ -329,3 +329,68 @@ def test_email_local_quando_o_servidor_nao_fornece(listagem, data_manager, email
     _perfil_completo(data_manager, uid)
     assert listagem([dict(id=uid, username='ana', email=email)])[0]['email'] == 'ana@exemplo.test'
     assert data_manager.get_user_profile(uid)['email'] == 'ana@exemplo.test'
+
+
+def test_cache_apenas_exibe_e_nao_inativa_apos_pagamento_ou_reativacao(
+        client, configurada, db_session, servidor, data_manager):
+    from app.extensions import cache
+    cache.clear()
+    backend = servidor([])
+    backend.get_server_identifier = lambda: 'diretorio-1'
+    _autenticar(client)
+    assert client.get('/api/users/status').status_code == 200
+    _perfil_completo(data_manager, ANA)
+    data_manager.set_user_profile(ANA, dict(screen_limit=4, last_reactivation_time=111.0))
+
+    def falhar(**kwargs):
+        raise TimeoutError()
+
+    backend.get_all_users = falhar
+    assert client.get('/api/users/status').json['users'][0]['screen_limit'] == 4
+    assert client.get('/api/users/status?force=true').status_code == 504
+    assert data_manager.get_user_profile(ANA)['status'] == 'active'
+    backend.get_server_identifier = lambda: 'outro-servidor'
+    assert client.get('/api/users/status').status_code == 504
+    backend.get_all_users = lambda **kw: []
+    assert client.get('/api/users/status?force=true').json['users'][0]['status'] == 'inactive'
+
+
+def test_diretorio_compartilhado_so_uma_leitura_pode_reconciliar(app, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from app.services.media_server import listagem
+    from app.extensions import cache
+
+    chegou, iniciou = Event(), Event()
+    chamadas = []
+    backend = ServidorFalso([])
+    backend.get_server_identifier = lambda: 'teste-simultaneo'
+    trava = listagem.trava_por_chave
+
+    def aguardar(*args, **kwargs):
+        if chamadas:
+            chegou.set()
+        return trava(*args, **kwargs)
+
+    def listar(**kwargs):
+        chamadas.append(kwargs)
+        iniciou.set()
+        assert chegou.wait(5)
+        return []
+
+    backend.get_all_users = listar
+    monkeypatch.setattr(listagem, 'trava_por_chave', aguardar)
+
+    def carregar():
+        with app.app_context():
+            return listagem.consultar_pagina(backend, {}, True)
+
+    with app.app_context():
+        cache.clear()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        primeira = pool.submit(carregar)
+        assert iniciou.wait(5)
+        segunda = pool.submit(carregar)
+        resultados = [f.result(timeout=8) for f in (primeira, segunda)]
+    assert chamadas == [dict(force_refresh=True)]
+    assert sorted(r[1] for r in resultados) == [False, True]

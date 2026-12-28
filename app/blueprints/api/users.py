@@ -32,7 +32,7 @@ from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
 from ...services.media_server.administracao import (administrador, atualizar_limite, executar_lote,
                                                      persistir_bibliotecas, selecionar, tempo_de_lote)
-from ...services.media_server.listagem import FalhaListagem, consultar, identidade_servidor, validar_lista
+from ...services.media_server.listagem import FalhaListagem, consultar, consultar_pagina, identidade_servidor, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
 from ...utils.identity import normalize_user_id, same_user
 from ...services.data_manager import get_app_timezone
@@ -399,6 +399,10 @@ def _erro_listagem(erro):
                    message=_("Não foi possível confirmar a lista de usuários. Tente novamente.")), erro.http
 
 
+_CAMPOS_AUSENCIA = ('expiration_date', 'last_reactivation_time', 'pending_invite_link',
+                    'screen_limit', 'libraries', 'allow_downloads', 'media_server_type')
+
+
 @users_api_bp.route('/status')
 @login_required
 @admin_required
@@ -410,18 +414,16 @@ def get_status():
     force_refresh = request.args.get('force', 'false').lower() == 'true'
     # Não desativar uma conta que voltou enquanto o servidor enviava a lista.
     versoes = {
-        p.media_user_id: (p.expiration_date, p.last_reactivation_time, p.pending_invite_link)
-        for p in extensions.db.session.query(
-            UserProfile.media_user_id, UserProfile.expiration_date, UserProfile.last_reactivation_time,
-            UserProfile.pending_invite_link,
+        linha[0]: tuple(linha[1:])
+        for linha in extensions.db.session.query(
+            UserProfile.media_user_id, *(getattr(UserProfile, c) for c in _CAMPOS_AUSENCIA)
         ).filter(UserProfile.status == 'active')
     }
-    # Um cache anterior a uma reativação não comprova ausência. Quando há
-    # perfis em risco, ler uma única vez, após capturar as versões locais.
-    all_plex_users_list = consultar(extensions.media_server, force_refresh=force_refresh or bool(versoes))
-    
     config = load_or_create_config()
-    all_users_to_return = _sync_plex_and_local_profiles(all_plex_users_list, config.get('ADMIN_USER'), versoes)
+    usuarios, nova, instante = consultar_pagina(extensions.media_server, config, force_refresh)
+    extensions.db.session.expire_all()
+    all_users_to_return = _sync_plex_and_local_profiles(
+        usuarios, config.get('ADMIN_USER'), versoes, reconciliar=nova)
 
     if config.get('TELEGRAM_ENABLED'):
         estados = {p.media_user_id: situacao(p, v) for p, v in
@@ -430,6 +432,7 @@ def get_status():
             usuario['telegram_estado'] = estados.get(str(usuario['id']), 'disponivel')
 
     return jsonify({
+        'directory_synced_at': instante,
         'users': sorted(all_users_to_return, key=lambda u: (u.get('username') or '').lower()),
         'libraries': extensions.media_server.get_libraries(),
         # Que canais de contacto podem ser pré-atribuídos a um convite. A
@@ -1179,13 +1182,12 @@ def _perfil_ausente(uid, versao):
         atual = extensions.data_manager.get_user_profile(uid)
         if not atual or atual.get('status') != 'active':
             return atual
-        campos = ('expiration_date', 'last_reactivation_time', 'pending_invite_link')
-        if tuple(atual.get(c) for c in campos) != versao:
+        if tuple(atual.get(c) for c in _CAMPOS_AUSENCIA) != versao:
             return atual
         return extensions.data_manager.set_user_profile(uid, {'status': 'inactive'})
 
 
-def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=None):
+def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=None, *, reconciliar=True):
     """Junta a lista do servidor de média aos perfis locais, para os cartões.
 
     ⚠️ **As duas metades falam da mesma pessoa em formatos diferentes**: o Plex
@@ -1222,7 +1224,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
     # O cartão novo usa o mesmo perfil que acabamos de salvar, inclusive o link
     # de pagamento e as permissões. Não é preciso recarregar a página.
     for plex_id, plex_data in plex_user_details.items():
-        if plex_id not in administradores and plex_id not in local_profile_ids and plex_data['username'] != admin_username:
+        if reconciliar and plex_id not in administradores and plex_id not in local_profile_ids and plex_data['username'] != admin_username:
             with trava_por_chave('acesso', plex_id):
                 profile = extensions.data_manager.get_user_profile(plex_id)
                 if not profile:
@@ -1242,10 +1244,9 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         if media_user_id not in media_user_ids:
             tipo = profile.get('media_server_type')
             mesmo_servidor = not tipo or tipo == getattr(extensions.media_server, 'SERVER_TYPE', tipo)
-            if mesmo_servidor and profile.get('status') == 'active':
+            if reconciliar and mesmo_servidor and profile.get('status') == 'active':
                 if versoes is None:
-                    versao = (profile.get('expiration_date'), profile.get('last_reactivation_time'),
-                              profile.get('pending_invite_link'))
+                    versao = tuple(profile.get(c) for c in _CAMPOS_AUSENCIA)
                 else:
                     versao = versoes.get(media_user_id)
                 if versao is not None:
@@ -1262,13 +1263,13 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
             continue
 
         plex_data = plex_user_details.get(media_user_id, {})
-        if profile.get('username') != plex_data.get('username'):
+        if reconciliar and profile.get('username') != plex_data.get('username'):
               profile['username'] = plex_data.get('username')
               extensions.data_manager.set_user_profile(media_user_id, {'username': plex_data.get('username')})
               username = plex_data.get('username')
 
         is_blocked = media_user_id in blocked_users_data
-        if not is_blocked and not plex_data.get('is_disabled'):
+        if reconciliar and not is_blocked and not plex_data.get('is_disabled'):
             profile = confirmar_retorno(extensions.media_server, extensions.data_manager, profile)
             if not profile:
                 continue
@@ -1282,7 +1283,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         # link nenhum. Gravar o perfil gera-o (é o `set_user_profile` que o faz),
         # e isto acontece uma vez só — na visita seguinte já lá está.
         payment_token = profile.get('payment_token')
-        if not payment_token:
+        if reconciliar and not payment_token:
             atualizado = extensions.data_manager.set_user_profile(media_user_id, {}) or {}
             payment_token = atualizado.get('payment_token')
 

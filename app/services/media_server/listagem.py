@@ -1,8 +1,13 @@
 """Somente uma leitura integral pode servir de base para retirar acessos."""
 import json
 from hashlib import sha256
+from time import time
 
+from filelock import Timeout as TravaOcupada
 from requests.exceptions import Timeout
+
+from ...extensions import cache
+from ...locks import trava_por_chave
 
 from ...utils.identity import normalize_user_id
 
@@ -62,6 +67,31 @@ def consultar(servidor, **opcoes):
         return validar_lista(servidor.get_all_users(**opcoes))
     except Exception as erro:
         raise classificar(erro) from None
+
+
+def consultar_pagina(servidor, config, forcar=False):
+    """Só quem realizou a leitura pode reconciliar. Os demais apenas exibem.
+
+    O cache e a trava usam o volume de configuração comum aos workers. Sem
+    identidade confiável é mais seguro não compartilhar a leitura.
+    """
+    inicio = time()
+    if not getattr(servidor, 'get_server_identifier', lambda: None)():
+        return consultar(servidor, force_refresh=True), True, inicio
+    chave = 'diretorio:' + identidade_servidor(servidor, config)
+    try:
+        with trava_por_chave('diretorio', chave, timeout=20):
+            anterior = cache.get(chave)
+            if anterior and (not forcar or anterior[0] >= inicio):
+                return validar_lista(anterior[1]), False, anterior[0]
+            usuarios = consultar(servidor, force_refresh=True)
+            if chave != 'diretorio:' + identidade_servidor(servidor, config):
+                raise FalhaListagem('parcial')
+            fim = time()
+            cache.set(chave, (fim, usuarios), timeout=20)
+            return usuarios, True, fim
+    except TravaOcupada:
+        raise FalhaListagem('timeout') from None
 
 
 def lista_opcional(diretorio):
