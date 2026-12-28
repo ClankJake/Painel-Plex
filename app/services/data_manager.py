@@ -414,6 +414,9 @@ class DataManager:
     # --- MÉTODOS DE NOTIFICAÇÃO ---
     @db_transaction
     def create_notification(self, message, category='info', link=None, media_user_id=None):
+        return self._criar_notificacao(message, category, link, media_user_id)
+
+    def _criar_notificacao(self, message, category, link, media_user_id=None):
         notification = Notification(
             message=message, category=category, link=link,
             media_user_id=media_user_id, timestamp=datetime.now(timezone.utc)
@@ -1830,8 +1833,17 @@ class DataManager:
             return self._concluir_pix(txid)
         return bool(mudou)
 
-    def add_manual_payment(self, media_user_id, username, value, description, payment_date_str):
-        txid = f"manual_{secrets.token_hex(12)}"
+    @db_transaction
+    def salvar_renovacao_manual(self, uid, campos, *, txid, nome, valor, descricao, mensagem, link):
+        # As operações internas apenas adicionam dados à sessão. O decorador
+        # confirma perfil, recibo e sino juntos, inclusive em caso de reenvio.
+        perfil = self._salvar_perfil(uid, campos)
+        self.add_manual_payment(uid, nome, valor, descricao, datetime.now(timezone.utc).isoformat(), txid=txid)
+        self._criar_notificacao(mensagem, 'success', link)
+        return perfil
+
+    def add_manual_payment(self, media_user_id, username, value, description, payment_date_str, *, txid=None):
+        txid = txid or f"manual_{secrets.token_hex(12)}"
         payment = PixPayment(txid=txid, media_user_id=media_user_id, username=username, value=float(value), status='CONCLUIDA', provider='Manual', description=description, created_at=payment_date_str, screens=0, external_reference=None)
         db.session.add(payment)
         return self._row_to_dict(payment)

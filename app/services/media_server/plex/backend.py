@@ -627,11 +627,11 @@ class PlexManager:
 
     # --- ASSINATURAS E RENOVAÇÕES ---
     def renew_subscription(self, media_user_id, months_to_add, screens=None, base_mode='today', base_date_str=None, expiration_time_str=None, is_reactivation=False,
-                           *, pagamento_com_credito=None, pagamento_pix=None):
+                           *, pagamento_com_credito=None, pagamento_pix=None, manual=None):
         return self.subscriptions.renew_subscription(
             media_user_id, months_to_add, screens=screens, base_mode=base_mode, 
             base_date_str=base_date_str, expiration_time_str=expiration_time_str, 
-            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito, pagamento_pix=pagamento_pix
+            is_reactivation=is_reactivation, pagamento_com_credito=pagamento_com_credito, pagamento_pix=pagamento_pix, manual=manual
         )
 
     # --- NOTIFICAÇÕES E EXPIRAÇÕES ---

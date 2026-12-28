@@ -153,7 +153,7 @@ class CreateInviteBotSchema(BaseModel):
 
 class RenewSubscriptionSchema(BaseModel):
     months: int = Field(..., gt=0)
-    base: Literal['today', 'expiry_date'] = 'today'
+    base: Literal['today', 'expiry_date', 'custom'] = 'today'
     base_date: Optional[str] = None
     expiration_time: Optional[str] = None
 

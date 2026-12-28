@@ -1,5 +1,8 @@
 """Operações administrativas em contas existentes, com resultado por usuário."""
 import json
+import logging
+import secrets
+from apscheduler.jobstores.base import JobLookupError
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -15,6 +18,57 @@ from ...config import load_or_create_config
 from ...extensions import db
 from ...locks import trava_por_chave
 from ...utils.identity import normalize_user_id, same_user
+
+
+logger = logging.getLogger(__name__)
+
+
+class AssinaturaAlterada(Exception):
+    """A decisão administrativa não corresponde mais ao perfil apresentado."""
+
+
+class ConfirmacaoNecessaria(Exception):
+    """A operação pode substituir um período já concedido."""
+
+
+def _remover_agendamento(agenda, job_id):
+    if job_id:
+        try:
+            agenda.remove_job(job_id)
+        except JobLookupError:
+            pass
+        except Exception:
+            # Os dois jobs conferem o perfil sob a trava antes de bloquear.
+            logger.warning("Não foi possível remover uma tarefa de vencimento obsoleta.")
+
+
+@contextmanager
+def agendar_vencimento(agenda, uid, anterior, campos, data):
+    """Sob a trava de acesso, conservar a tarefa anterior até o commit local."""
+    from ...scheduler import end_subscription_job
+
+    novo = f"sub_end_{uid}_{secrets.token_hex(8)}" if data else None
+    campos['expiration_job_id'] = novo
+    if data:
+        campos.update(trial_end_date=None, trial_job_id=None)
+    try:
+        if novo:
+            agenda.add_job(id=novo, func=end_subscription_job, args=[uid], trigger='date',
+                           run_date=data, misfire_grace_time=3600)
+        yield
+    except Exception:
+        # Um erro de conexão durante o commit pode deixar o resultado incerto.
+        # Só cancelar a nova tarefa se o perfil não a adotou.
+        db.session.rollback()
+        if novo:
+            from ...models import UserProfile
+            perfil = db.session.get(UserProfile, uid, populate_existing=True)
+            if not perfil or perfil.expiration_job_id != novo:
+                _remover_agendamento(agenda, novo)
+        raise
+    _remover_agendamento(agenda, anterior.get('expiration_job_id'))
+    if data:
+        _remover_agendamento(agenda, anterior.get('trial_job_id'))
 
 
 _prazo = ContextVar('prazo_lote', default=None)

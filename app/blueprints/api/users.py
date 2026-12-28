@@ -31,7 +31,8 @@ from ...extensions import limiter
 from ...services.password_reset import servidor_repoe_palavras_passe
 from ...services import audit, telegram_vinculo
 from ...locks import trava_por_chave
-from ...services.media_server.administracao import (administrador, atualizar_limite, executar_lote,
+from ...services.media_server.administracao import (AssinaturaAlterada, ConfirmacaoNecessaria, agendar_vencimento,
+                                                     administrador, atualizar_limite, executar_lote,
                                                      persistir_bibliotecas, selecionar, tempo_de_lote, versao_perfil)
 from ...services.media_server.listagem import FalhaListagem, consultar, consultar_pagina, identidade_servidor, validar_lista
 from ...services.media_server.reativacao import confirmar_retorno, reimportar_no_seerr
@@ -515,6 +516,8 @@ def user_profile_route(media_user_id):
             "telegram_versao": telegram_vinculo.referencia(vinculo),
             "telegram_confirmado_em": confirmado.isoformat() + 'Z' if confirmado else None,
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
+            "renewal_version": _versao_edicao(media_user_id, profile, finalidade='renovar') if profile else None,
+            "expiration_version": _versao_edicao(media_user_id, profile, finalidade='vencimento') if profile else None,
             "limit_version": _versao_edicao(media_user_id, profile) if profile else None,
             "notification_settings": {
                 "telegram_enabled": config.get("TELEGRAM_ENABLED", False), 
@@ -746,88 +749,122 @@ def _reativar_usuario(media_user_id, libraries):
         logger.error(f"Erro interno ao reativar {media_user_id}: {e}", exc_info=True)
         return jsonify({"success": False, "message": _("Erro interno ao processar reativação.")}), 500
 
+def _valor_renovacao_manual(profile, data):
+    config = load_or_create_config()
+    # --- LÓGICA DE FALLBACK INTELIGENTE DE PREÇO ---
+    current_screens = profile.get('screen_limit', 0)
+    screen_prices = config.get("SCREEN_PRICES", {})
+    renewal_price = config.get("RENEWAL_PRICE")
+
+    # 1. Tenta o preço exato do limite atual
+    monthly_price_str = screen_prices.get(str(current_screens))
+
+    # 2. Tenta o fallback geral
+    if not monthly_price_str or not str(monthly_price_str).strip():
+        monthly_price_str = renewal_price
+
+    # 3. Fallback inteligente (procura o menor valor ativo)
+    if not monthly_price_str or not str(monthly_price_str).strip():
+        valid_prices = []
+        for v in screen_prices.values():
+            try:
+                if v and str(v).strip():
+                    valid_prices.append(float(str(v).replace(',', '.')))
+            except ValueError:
+                continue
+        monthly_price_str = str(min(valid_prices)) if valid_prices else "0.00"
+
+    # 4. Conversão à prova de falhas
+    try:
+        clean_price = str(monthly_price_str).replace(',', '.').strip()
+        base_price = float(clean_price) if clean_price else 0.0
+    except (ValueError, TypeError):
+        base_price = 0.0
+
+    return base_price * data.months
+
+
+def _exigir_confirmacao(perfil, corpo):
+    if perfil.get('expiration_date') and corpo.get('confirm_replace') is not True:
+        anterior = datetime.fromisoformat(perfil['expiration_date'])
+        if anterior.tzinfo is None:
+            anterior = anterior.replace(tzinfo=timezone.utc)
+        if anterior > datetime.now(timezone.utc):
+            raise ConfirmacaoNecessaria()
+
+
+def _conflito_assinatura():
+    return jsonify(success=False, reason='profile_changed',
+                   message=_("A assinatura mudou durante a edição. Recarregue os dados antes de continuar.")), 409
+
+
+def _confirmar_substituicao():
+    return jsonify(success=False, reason='confirm_replace',
+                   message=_("Confirme a substituição do vencimento atual.")), 409
+
+
 @users_api_bp.route('/renew/<media_user_id>', methods=['POST'])
 @login_required
 @admin_required
 @user_lookup_by_id
 @validate_json(RenewSubscriptionSchema)
 def renew_user_subscription_route(user, validated_data):
+    data = validated_data
+    corpo = _corpo()
+    uid = user['id']
+    if administrador(user, load_or_create_config(), current_user.id):
+        return jsonify(success=False, message=_("Conta protegida.")), 403
+
+    def preparar(perfil):
+        # Executada dentro de serializar_por_conta, antes de qualquer efeito.
+        versao = _versao_edicao(uid, perfil, finalidade='renovar')
+        if not _versao_confere(corpo.get('version'), versao):
+            raise AssinaturaAlterada()
+        if (data.base == 'custom') != (data.base_date is not None) or 'base' not in corpo:
+            raise AssinaturaAlterada()
+        if data.base != 'expiry_date':
+            _exigir_confirmacao(perfil, corpo)
+        valor = _valor_renovacao_manual(perfil, data)
+        # A chave única do recibo também protege um reenvio após timeout.
+        txid = 'manual_' + sha256(versao.encode()).hexdigest()
+        return dict(txid=txid, nome=user['username'], valor=valor,
+                    descricao=f"Renovação Admin (+{data.months} mês/meses)",
+                    mensagem=_("Renovação manual de %(username)s (%(value)s) registrada.",
+                               username=user['username'], value=f"R$ {valor:.2f}"),
+                    link=url_for('main.users_page'))
+
     try:
-        data = validated_data
-        
-        logger.info(f"Admin '{current_user.username}' solicitou a renovação manual de '{user['username']}' (ID: {user['id']}) por {data.months} mês/meses.")
+        vencimento, perfil, pendente = extensions.media_server.renew_subscription(
+            uid, data.months, base_mode=data.base, base_date_str=data.base_date,
+            expiration_time_str=data.expiration_time, manual=preparar)
+    except AssinaturaAlterada:
+        return _conflito_assinatura()
+    except ConfirmacaoNecessaria:
+        return _confirmar_substituicao()
+    except Timeout:
+        return jsonify(success=False, reason='busy', message=_("Outra atualização está em andamento.")), 409
+    except Exception:
+        extensions.db.session.rollback()
+        logger.error("Não foi possível confirmar a renovação administrativa.")
+        return jsonify(success=False, reason='unknown',
+                       message=_("Confira o vencimento e o histórico antes de renovar novamente.")), 500
 
-        new_expiration_date = extensions.media_server.renew_subscription(
-            user['id'], data.months, base_mode=data.base,
-            base_date_str=data.base_date, expiration_time_str=data.expiration_time
-        )
-
-        config = load_or_create_config()
-        profile = extensions.data_manager.get_user_profile(user['id'])
-        
-        # --- LÓGICA DE FALLBACK INTELIGENTE DE PREÇO ---
-        current_screens = profile.get('screen_limit', 0)
-        screen_prices = config.get("SCREEN_PRICES", {})
-        renewal_price = config.get("RENEWAL_PRICE")
-        
-        # 1. Tenta o preço exato do limite atual
-        monthly_price_str = screen_prices.get(str(current_screens))
-        
-        # 2. Tenta o fallback geral
-        if not monthly_price_str or not str(monthly_price_str).strip():
-            monthly_price_str = renewal_price
-            
-        # 3. Fallback inteligente (procura o menor valor ativo)
-        if not monthly_price_str or not str(monthly_price_str).strip():
-            valid_prices = []
-            for v in screen_prices.values():
-                try:
-                    if v and str(v).strip():
-                        valid_prices.append(float(str(v).replace(',', '.')))
-                except ValueError:
-                    continue
-            monthly_price_str = str(min(valid_prices)) if valid_prices else "0.00"
-
-        # 4. Conversão à prova de falhas
-        try:
-            clean_price = str(monthly_price_str).replace(',', '.').strip()
-            base_price = float(clean_price) if clean_price else 0.0
-        except (ValueError, TypeError):
-            base_price = 0.0
-            
-        total_value = base_price * data.months
-        # --- FIM DA LÓGICA DE PREÇO ---
-
-        with extensions.db.session.begin_nested():
-            # Cria a entrada no histórico de pagamentos (financeiro)
-            extensions.data_manager.add_manual_payment(
-                user['id'], user['username'], total_value,
-                f"Renovação Admin (+{data.months} mês/meses)", datetime.now(timezone.utc).isoformat()
-            )
-            # Cria a notificação para o Admin (sino vermelho)
-            extensions.data_manager.create_notification(
-                message=_("Renovação manual de %(username)s (%(value)s) registrada.", username=user['username'], value=f"R$ {total_value:.2f}"),
-                category='success', link=url_for('main.users_page')
-            )
-        extensions.db.session.commit()
-        
-        # Acende a luz do sino em tempo real
+    audit.registar('utilizador.renovar', alvo_tipo='utilizador', alvo_id=uid,
+                   detalhes={'meses': data.months, 'base': data.base, 'acesso_pendente': pendente})
+    try:
         if extensions.socketio:
             extensions.socketio.emit('new_notification', namespace='/')
-            
-        logger.info(f"Renovação manual processada. Nova data de expiração para '{user['username']}': {new_expiration_date.strftime('%Y-%m-%d')}. Valor registado: R$ {total_value:.2f}")
-        
-        try:
-            extensions.media_server.notifier_manager.send_renewal_notification(user, new_expiration_date, profile)
-            logger.info(f"Notificação de renovação enviada para '{user['username']}'.")
-        except Exception as notify_error:
-            logger.error(f"Falha ao enviar notificação de renovação para '{user['username']}': {notify_error}")
+    except Exception:
+        logger.warning("Não foi possível atualizar o sino em tempo real.")
+    try:
+        extensions.media_server.notifier_manager.send_renewal_notification(user, vencimento, perfil)
+    except Exception:
+        logger.warning("Renovação concluída, sem confirmação da notificação externa.")
+    mensagem = _("Assinatura renovada. Novo vencimento em %(date)s.", date=vencimento.strftime('%d/%m/%Y'))
+    if pendente:
+        mensagem += ' ' + _("Confira o acesso no servidor de mídia. Não repita a renovação.")
+    return jsonify(success=True, pending=pendente, message=mensagem)
 
-        return jsonify({"success": True, "message": _("Assinatura renovada. Novo vencimento em %(date)s.", date=new_expiration_date.strftime('%d/%m/%Y'))})
-    except Exception as e:
-        extensions.db.session.rollback()
-        logger.error(f"Erro crítico durante a renovação manual de '{user['username']}': {e}", exc_info=True)
-        return jsonify({"success": False, "message": _("Ocorreu um erro interno ao processar a renovação.")}), 500
 
 @users_api_bp.route('/delete-permanently', methods=['POST'])
 @login_required
@@ -870,11 +907,13 @@ def notify_user_route(user):
     logger.info(f"Admin '{current_user.username}' disparou uma notificação manual de vencimento para '{user['username']}'.")
     return jsonify({"success": True, "message": _("Notificação de vencimento enviada.")})
 
-def _versao_edicao(uid, perfil, acessos=None):
+def _versao_edicao(uid, perfil, acessos=None, *, finalidade='limite', servidor=None):
     """Assinar o estado exibido sem devolver campos internos no identificador."""
-    servidor = identidade_servidor(extensions.media_server, load_or_create_config())
-    campos = ['edicao-usuarios', servidor, str(current_user.id), normalize_user_id(uid),
+    servidor = servidor or identidade_servidor(extensions.media_server, load_or_create_config())
+    campos = ['edicao-usuarios', finalidade, servidor, str(current_user.id), normalize_user_id(uid),
               versao_perfil(perfil, acessos is not None)]
+    if finalidade in ('renovar', 'vencimento'):
+        campos.extend([perfil.get('billing_day'), perfil.get('expiration_job_id'), perfil.get('trial_job_id')])
     if acessos is not None:
         titulos = acessos.get('libraries')
         if (not acessos.get('success') or acessos.get('stale') or type(acessos.get('allow_sync')) is not bool
@@ -1314,6 +1353,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
     local_profile_ids = {normalize_user_id(p.get('media_user_id')) for p in all_profiles_from_db}
 
     all_users_to_return = []
+    servidor = identidade_servidor(extensions.media_server, load_or_create_config())
 
     # O cartão novo usa o mesmo perfil que acabamos de salvar, inclusive o link
     # de pagamento e as permissões. Não é preciso recarregar a página.
@@ -1385,6 +1425,7 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
             payment_token = atualizado.get('payment_token')
 
         user_data = {
+            'renewal_version': _versao_edicao(media_user_id, profile, finalidade='renovar', servidor=servidor),
             'id': media_user_id, 'username': username, 'name': profile.get('name'),
             'email': (plex_data.get('email') or '').strip() or profile.get('email'), 'thumb': plex_data.get('thumb'),
             'is_blocked': is_blocked, 'status': final_status, 'screen_limit': profile.get('screen_limit', 0),
