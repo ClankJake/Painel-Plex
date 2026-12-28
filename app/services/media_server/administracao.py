@@ -128,25 +128,34 @@ def versao_perfil(perfil, bibliotecas):
     return sha256(json.dumps(valores, default=str).encode()).hexdigest()
 
 
-def selecionar(usuarios, dados, config, operador, tipo, repetir, *, bibliotecas=False):
+def selecionar(usuarios, dados, config, operador, tipo, originais=None, *, bibliotecas=False):
     perfis = {normalize_user_id(p['media_user_id']): p for p in dados.get_all_user_profiles()}
     bloqueados = {normalize_user_id(uid) for uid in dados.get_blocked_users_dict()}
     versoes = {}
     for u in usuarios:
         uid = normalize_user_id(u['id'])
-        if repetir is not None and uid not in repetir:
+        if originais is not None and uid not in originais:
             continue
         if administrador(u, config, operador) or u.get('is_disabled') or uid in bloqueados:
             continue
         if elegivel(perfis.get(uid), tipo):
             versoes[uid] = versao_perfil(perfis[uid], bibliotecas)
-    return versoes, (len(repetir) if repetir is not None else len(usuarios)) - len(versoes)
+    conflitos = set()
+    if originais is not None:
+        # Inclusive quem saiu do diretório ou passou a ter um convite pendente.
+        conflitos = {uid for uid, anterior in originais.items()
+                     if uid not in perfis or versao_perfil(perfis[uid], bibliotecas) != anterior}
+        versoes = {uid: originais[uid] for uid in versoes if uid not in conflitos}
+    total = len(originais) if originais is not None else len(usuarios)
+    return versoes, total - len(versoes) - len(conflitos), conflitos
 
 
 def alvos_do_diretorio(diretorio, tipo):
     """Compatibilidade com quem pede a atualização diretamente pela fachada."""
     diretorio.invalidate_user_cache()
-    return selecionar(diretorio.list_users(), diretorio.data_manager, load_or_create_config(), None, tipo, None, bibliotecas=True)
+    versoes, ignorados, _ = selecionar(diretorio.list_users(), diretorio.data_manager,
+                                       load_or_create_config(), None, tipo, bibliotecas=True)
+    return versoes, ignorados
 
 
 def executar_lote(ids, ignorados, dados, tipo, aplicar, *, versoes=None, bibliotecas=False):

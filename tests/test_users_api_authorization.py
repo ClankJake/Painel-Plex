@@ -270,12 +270,16 @@ class TestLimiteDeTelas:
         assert resumo['updated'] == resumo['failed'] == 1
         assert resumo['failures'] == [dict(id='111', reason='failed')]
         assert registrar.call_args.kwargs['detalhes']['failed'] == 1
-        total = self._confirmar(client, screens=2, retry_ids=['111', '333']).json
+        tentativa = dict(screens=2, retry_ids=['111', '333'], retry_ref=resumo['retry_ref'])
+        assert client.post(rota, json=dict(preview=True, **tentativa)).status_code == 409
+        tentativa['retry_ids'] = ['111']
+        total = self._confirmar(client, **tentativa).json
         assert not total['success'] and not total['partial'] and total['failed'] == 1
         assert fachada.limites.count('222') == 1
         usuarios[1]['is_disabled'] = True
         assert client.post(rota, json=dict(screens=2, scope=previa['scope'])).status_code == 409
-        assert self._confirmar(client, screens=2, retry_ids=['111']).json['eligible'] == 0
+        tentativa['retry_ref'] = total['retry_ref']
+        assert client.post(rota, json=dict(preview=True, **tentativa)).json['eligible'] == 0
         assert client.post(rota, json=dict(screens=2, retry_ids=[])).status_code == 400
 
     @pytest.mark.parametrize('mudanca', [
@@ -362,23 +366,59 @@ class TestLimiteDeTelas:
         assert client.post(rota, json=corpo).status_code == 409
         assert not fachada.limites
 
+    @pytest.mark.parametrize('momento', ['antes', 'depois', 'encadeada'])
+    def test_pagamento_entre_falha_e_repeticao(self, client, configurada, db_session, espia, data_manager, momento):
+        from app.locks import trava_por_chave
+        from app.services import pendencias
+        _criar_perfil(111)
+        fachada = espia([dict(id='111', username='ana')])
+        _autenticar(client, media_user_id=1, role='admin')
+        data_manager.set_user_profile('111', dict(screen_limit=1))
+        aplicar = fachada.update_screen_limit
+        fachada.update_screen_limit = lambda *a: dict(success=False, reason='persistence')
+        rota = '/api/users/update-all-limits'
+        corpo = dict(screens=2)
+        for _ in range(3 if momento == 'encadeada' else 1):
+            falha = self._confirmar(client, **corpo).json
+            assert falha['retry_ids'] == ['111']
+            corpo.update(retry_ids=['111'], retry_ref=falha.get('retry_ref'))
+        fachada.update_screen_limit = aplicar
+        if momento == 'depois':
+            previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        data_manager.create_pix_payment('teste', '111', 'ana', 10, 'EFI', 4, 'ref', is_proration=True)
+        data_manager.update_pix_payment_status('teste', 'PROCESSANDO')
+        with trava_por_chave('acesso', '111'):
+            assert data_manager.concluir_upgrade_pix('teste', '111', 4)
+        if momento != 'depois':
+            previa = client.post(rota, json=dict(preview=True, **corpo)).json
+        resultado = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json if previa['eligible'] else previa
+        assert data_manager.get_user_profile('111')['screen_limit'] == 4
+        assert data_manager.get_pix_payment('teste')['status'] == 'CONCLUIDA'
+        assert pendencias.existe('telas', '111')
+        assert resultado['conflicts'] == 1 and not resultado.get('retry_ids')
+        assert resultado['issues'] == [dict(id='111', reason='profile_changed')]
+        if momento != 'depois':
+            assert previa['eligible'] == 0 and not previa.get('scope')
+
     def test_repeticao_depois_de_edicao_individual(self, client, configurada, db_session, espia, data_manager):
         _criar_perfil(111)
         fachada = espia([dict(id='111', username='ana')])
         _autenticar(client, media_user_id=1, role='admin')
         aplicar = fachada.update_screen_limit
         fachada.update_screen_limit = lambda *args: dict(success=False, reason='persistence')
-        falhas = self._confirmar(client, screens=2).json['retry_ids']
+        resumo = self._confirmar(client, screens=2).json
+        falhas = resumo['retry_ids']
         assert falhas == ['111']
         fachada.update_screen_limit = aplicar
         rota = '/api/users/update-all-limits'
-        corpo = dict(screens=2, retry_ids=falhas)
+        corpo = dict(screens=2, retry_ids=falhas, retry_ref=resumo['retry_ref'])
         previa = client.post(rota, json=dict(preview=True, **corpo)).json
         assert client.post('/api/users/update-limit', json=dict(media_user_id='111', screens=4)).status_code == 200
         conflito = client.post(rota, json=dict(scope=previa['scope'], **corpo)).json
         assert conflito['conflicts'] == 1 and not conflito['retry_ids']
         assert data_manager.get_user_profile('111')['screen_limit'] == 4
-        assert self._confirmar(client, **corpo).json['updated'] == 1
+        assert client.post(rota, json=dict(preview=True, **corpo)).status_code == 409
+        assert self._confirmar(client, screens=2).json['updated'] == 1
 
     def test_reconciliar_exige_que_o_servidor_ainda_confirme(self, client, configurada, db_session,
                                                              espia, data_manager):

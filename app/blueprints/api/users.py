@@ -947,6 +947,21 @@ def _nova_confirmacao():
                    message=_("Confirmação inválida, usada ou desatualizada. Confira a operação novamente.")), 409
 
 
+def _repeticao_invalida():
+    return jsonify(success=False, reason='invalid_retry',
+                   message=_("Repetição indisponível. Inicie uma nova operação e confira os dados atuais.")), 409
+
+
+def _registrar_conflitos(resultado, conflitos):
+    if not conflitos:
+        return
+    resultado['conflicts'] += len(conflitos)
+    resultado['skipped'] -= len(conflitos)
+    resultado['issues'].extend(dict(id=uid, reason='profile_changed') for uid in sorted(conflitos))
+    resultado['reasons']['profile_changed'] = resultado['conflicts']
+    resultado.update(success=False, partial=bool(resultado['updated']))
+
+
 @tempo_de_lote()
 def _lote(*, bibliotecas=False):
     inicio = monotonic()
@@ -966,14 +981,22 @@ def _lote(*, bibliotecas=False):
         valor = 0 if valor == -1 else valor
         acao = 'utilizador.limite_de_telas_global'
 
-    repetir = None
-    if 'retry_ids' in corpo:
-        alvos = corpo['retry_ids']
+    vinculo = [identidade_servidor(servidor, config), str(current_user.id), acao, valor]
+    operacao = sha256(json.dumps(vinculo).encode()).hexdigest()
+    referencia = corpo.get('retry_ref')
+    originais = None
+    if 'retry_ids' in corpo or 'retry_ref' in corpo:
+        alvos = corpo.get('retry_ids')
         if not isinstance(alvos, list) or not alvos or not all(
             type(uid) in (int, str) and normalize_user_id(uid) for uid in alvos
         ):
             return jsonify(success=False, message=_("Seleção inválida.")), 400
-        repetir = {normalize_user_id(uid) for uid in alvos}
+        if not isinstance(referencia, str) or len(referencia) != 43:
+            return _repeticao_invalida()
+        origem = extensions.cache.get('repeticao:' + referencia)
+        if not origem or origem[0] != operacao or sorted(map(normalize_user_id, alvos)) != sorted(origem[1]):
+            return _repeticao_invalida()
+        originais = origem[1]
     if type(corpo.get('preview', False)) is not bool:
         return jsonify(success=False, message=_("Operação inválida.")), 400
     previa = corpo.get('preview')
@@ -982,30 +1005,52 @@ def _lote(*, bibliotecas=False):
         return _nova_confirmacao()
     usuarios = consultar(servidor, force_refresh=True)
     extensions.db.session.expire_all()
-    atuais, ignorados = selecionar(usuarios, dados, config, current_user.id, tipo, repetir,
-                                   bibliotecas=bibliotecas)
-    ids = list(atuais)
+    atuais, ignorados, conflitos = selecionar(usuarios, dados, config, current_user.id, tipo, originais,
+                                               bibliotecas=bibliotecas)
     informar = getattr(servidor, 'informar_limites', None)
     padrao = informar([]) if valor == 0 and informar else None
-    vinculo = [padrao, identidade_servidor(servidor, config), str(current_user.id), acao,
-               valor, sorted(ids), sorted(repetir) if repetir else None]
+    # Na repetição o conjunto máximo já está na referência de origem. Quem
+    # perdeu elegibilidade nunca entra de volta em uma prévia confirmada.
+    vinculo = [operacao, padrao, referencia, None if originais else sorted(atuais)]
     assinatura = sha256(json.dumps(vinculo).encode()).hexdigest()
-    # O navegador recebe só uma referência opaca. O cache de arquivos e a
-    # trava de _exclusiva são compartilhados pelos workers do painel.
     if previa:
+        resumo = dict(success=True, eligible=len(atuais), skipped=ignorados, stream_policy=padrao)
+        if originais:
+            resumo.update(original_failed=len(originais), excluded=len(originais) - len(atuais),
+                          conflicts=len(conflitos), issues=[dict(id=u, reason='profile_changed')
+                                                           for u in sorted(conflitos)])
+            if not atuais:
+                extensions.cache.delete('repeticao:' + referencia)
+                return jsonify(resumo)
         chave = secrets.token_urlsafe(32)
-        if not extensions.cache.set('previa:' + chave, (assinatura, atuais), timeout=180):
+        registro = (assinatura, atuais, conflitos)
+        if not extensions.cache.set('previa:' + chave, registro, timeout=180):
             return jsonify(success=False, message=_("Prévia indisponível. Tente novamente.")), 503
-        return jsonify(success=True, eligible=len(ids), skipped=ignorados, scope=chave, stream_policy=padrao)
+        return jsonify(**resumo, scope=chave)
     registro = extensions.cache.get('previa:' + chave)
     if not registro or not extensions.cache.delete('previa:' + chave) or registro[0] != assinatura:
         return _nova_confirmacao()
     versoes = registro[1]
+    ids = list(versoes)
+    if originais:
+        # _exclusiva serializa o consumo entre workers, inclusive se duas
+        # abas tiverem solicitado prévias diferentes da mesma repetição.
+        if not extensions.cache.delete('repeticao:' + referencia):
+            return _repeticao_invalida()
+        conflitos = registro[2] | (conflitos & versoes.keys())
+        ids = [uid for uid in versoes if uid in atuais]
+        ignorados = len(originais) - len(ids)
     if bibliotecas:
         resultado = servidor.update_all_users_libraries(valor, ids=ids, ignorados=ignorados, versoes=versoes)
     else:
         resultado = executar_lote(ids, ignorados, dados, tipo,
                                   lambda uid: atualizar_limite(servidor, dados, uid, valor), versoes=versoes)
+    _registrar_conflitos(resultado, conflitos)
+    if resultado['retry_ids']:
+        nova = secrets.token_urlsafe(32)
+        falhas = {uid: versoes[uid] for uid in resultado['retry_ids']}
+        if extensions.cache.set('repeticao:' + nova, (operacao, falhas), timeout=600):
+            resultado['retry_ref'] = nova
     resultado['duration_ms'] = round((monotonic() - inicio) * 1000)
     nomes = {normalize_user_id(u['id']): u['username'] for u in usuarios}
     resultado['usernames'] = {p['id']: nomes.get(p['id']) for p in resultado['issues']}
