@@ -89,11 +89,13 @@ export async function fetchAPI(endpoint, method = 'GET', body = null, signal = u
         }
         const data = await response.json();
         if (!response.ok) {
-            throw new Error(data.message || `HTTP error! status: ${response.status}`);
+            const erro = new Error(data.message || `HTTP error! status: ${response.status}`);
+            erro.status = response.status;
+            throw erro;
         }
         return data;
     } catch (error) {
-        console.error('Fetch API Error:', error);
+        if (!error.status) console.warn('Falha na comunicação com a API.');
         // A notificação de erro é movida para o local da chamada para ser mais específica ao contexto.
         throw error;
     }
@@ -172,7 +174,7 @@ function ativarDialogo(modal) {
 
 function navegarDialogo(event, modal) {
     if (event.key !== 'Tab') return;
-    const controles = [...modal.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], [tabindex="0"]')]
+    const controles = [...modal.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, summary, a[href], [tabindex="0"]')]
         .filter(el => el.getClientRects().length && el.tabIndex >= 0 && !el.closest('[inert]'));
     const primeiro = controles[0], ultimo = controles.at(-1);
     if (!controles.length || !controles.includes(document.activeElement) ||

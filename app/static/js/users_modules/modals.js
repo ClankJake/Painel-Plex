@@ -406,24 +406,44 @@ async function duranteEnvio(modal, executar) {
 
 function resultadoLote(resultado, enviar, valor) {
     const titulo = resultado.partial ? i18n.bulkPartial : resultado.success ? i18n.bulkSuccess : i18n.bulkFailed;
-    const resumo = ['eligible', 'processed', 'updated', 'skipped', 'failed', 'pending', 'plugin_absent']
-        .map(chave => `<div class="flex justify-between gap-3"><dt>${i18n[chave === 'plugin_absent' ? 'pluginAbsent' : chave]}</dt>
-            <dd class="font-bold tabular-nums">${Number(resultado[chave] || 0)}</dd></div>`).join('');
+    const contagens = {
+        total: i18n.total, eligible: i18n.eligible, processed: i18n.processed,
+        updated: i18n.updated, skipped: i18n.skipped, conflicts: i18n.conflicts,
+        failed: i18n.failed, pending: i18n.pending, not_started: i18n.notStarted
+    };
+    if (resultado.plugin_absent) contagens.plugin_absent = i18n.pluginAbsent;
+    const resumo = Object.entries(contagens).map(([chave, rotulo]) =>
+        `<div><dt>${rotulo}</dt><dd>${Number(resultado[chave] || 0)}</dd></div>`).join('');
     const motivos = {
         plugin_unreachable: i18n.pluginPending, persistence: i18n.persistenceError,
         missing_profile: i18n.profileMissing, timeout: i18n.bulkTimeout,
-        busy: i18n.userBusy, rejected: i18n.bulkRejected
+        busy: i18n.userBusy, rejected: i18n.bulkRejected, profile_changed: i18n.limitConflict,
+        remote_unknown: i18n.remoteUnknown, local_pending: i18n.localPending,
+        communication: i18n.readFailed, not_started: i18n.noTime
     };
-    const falhas = resultado.failures.map(f => `<li class="break-all">${sanitizeHTML(String(f.id))} ·
-        ${motivos[f.reason] || i18n.operationError}</li>`).join('');
+    const problemas = resultado.issues || resultado.failures;
+    const grupos = new Map();
+    for (const {id, reason} of problemas) {
+        if (!grupos.has(reason)) grupos.set(reason, []);
+        const nome = resultado.usernames?.[id];
+        grupos.get(reason).push(`<li>${nome ? sanitizeHTML(String(nome)) + ' · ' : ''}ID ${sanitizeHTML(String(id))}</li>`);
+    }
+    const detalhes = [...grupos].map(([motivo, itens]) =>
+        `<details ${problemas.length <= 8 ? 'open' : ''}>
+            <summary>${motivos[motivo] || i18n.operationError} (${itens.length})</summary>
+            <ul>${itens.join('')}</ul></details>`).join('');
+    const ids = resultado.retry_ids ?? resultado.failures
+        .filter(f => ['failed', 'busy', 'rejected', 'timeout', 'communication', 'persistence'].includes(f.reason))
+        .map(f => f.id);
+    const segundos = (Number(resultado.duration_ms || 0) / 1000).toLocaleString(undefined, {maximumFractionDigits: 2});
     const modal = createModal('bulkResultModal', titulo,
-        `<p class="font-semibold mb-3">${sanitizeHTML(valor)}</p><dl class="space-y-1">${resumo}</dl>
-        <ul class="text-sm mt-3 text-rose-700 dark:text-rose-300">${falhas}</ul>`,
-        `${falhas ? `<button id="retryFailures" class="btn bg-blue-600 text-white">${i18n.retryFailures}</button>` : ''}
+        `<p class="font-semibold mb-3">${sanitizeHTML(valor)}</p>
+        <dl class="bulk-metrics">${resumo}<div><dt>${i18n.duration}</dt><dd>${segundos} s</dd></div></dl>
+        ${detalhes}`,
+        `${ids.length ? `<button id="retryFailures" class="btn users-primary">${i18n.retryFailures}</button>` : ''}
         <button id="modalCancel" class="${btnCancelClass}">${i18n.close}</button>`);
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
-    if (falhas) modal.querySelector('#retryFailures').onclick = () =>
-        confirmarLote(modal, enviar, valor, resultado.failures.map(f => f.id));
+    if (ids.length) modal.querySelector('#retryFailures').onclick = () => confirmarLote(modal, enviar, valor, ids);
 }
 
 function avisoPadrao(politica) {
@@ -448,8 +468,15 @@ function confirmarLote(origem, enviar, valor, ids) {
             confirmText: i18n.confirm,
             confirmClass: 'bg-red-700 hover:bg-red-800 text-white',
             onConfirm: async () => {
-                const resultado = await enviar({ scope: previa.scope, retry_ids: ids });
-                if (!Array.isArray(resultado?.failures)) throw new Error();
+                let resultado;
+                try {
+                    resultado = await enviar({ scope: previa.scope, retry_ids: ids });
+                    if (!Array.isArray(resultado?.failures)) throw new Error();
+                } catch (erro) {
+                    // Não reapresentar o botão de envio de uma prévia já consumida.
+                    showToast(erro.status === 409 ? i18n.newPreview : i18n.batchUnknown, 'error');
+                    return;
+                }
                 origem.classList.add('hidden');
                 resultadoLote(resultado, enviar, valor);
                 if (resultado.updated || resultado.pending) ui.loadStatus(true);
@@ -652,7 +679,14 @@ export async function showLibraryManagementModal(user = null) {
             }
             const permitir = modal.querySelector('#modalAllowSync').checked;
             const salvar = () => duranteEnvio(modal, async () => {
-                const result = await api.updateUserLibraries(user.id, selectedLibs, permitir);
+                const iguais = permitir === allowSync && selectedLibs.length === userLibraries.length &&
+                    selectedLibs.every(titulo => userLibraries.includes(titulo));
+                const result = await api.updateUserLibraries(user.id, selectedLibs, permitir, iguais);
+                if (result.pending) {
+                    modal.classList.add('hidden');
+                    showToast(result.reason === 'local_pending' ? i18n.localPending : i18n.remoteUnknown, 'info');
+                    return;
+                }
                 if (!result.success) throw new Error();
                 showToast(result.message, 'success');
                 modal.classList.add('hidden');

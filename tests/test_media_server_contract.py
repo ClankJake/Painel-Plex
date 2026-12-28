@@ -514,3 +514,13 @@ def test_transporte_das_partilhas_nao_repete_post():
     with PlexConnectionManager()._create_resilient_session() as sessao:
         assert sessao.get_adapter('https://clients.plex.tv/api/v2/shared_servers/123').max_retries.total == 0
         assert sessao.get_adapter('https://plex.tv/outro').max_retries.total == 3
+
+
+def test_plex_timeout_antes_de_enviar_e_recuperavel(backend, app_context, data_manager, monkeypatch):
+    from unittest.mock import Mock
+    data_manager.set_user_profile('9', dict(username='ana', media_server_type='plex'))
+    backend.users.data_manager = data_manager
+    monkeypatch.setattr(backend.users, '_get_all_library_global_ids', Mock(side_effect=TimeoutError()))
+    resultado = backend.update_all_users_libraries(['Filmes'], ids=['9'])
+    assert resultado['retry_ids'] == ['9']
+    assert resultado['reasons'] == {'timeout': 1}

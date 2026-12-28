@@ -11,7 +11,8 @@ from plexapi.myplex import MyPlexAccount, MyPlexUser
 from apscheduler.jobstores.base import JobLookupError
 
 from ....extensions import cache
-from ..administracao import alvos_do_diretorio, executar_lote, falha_remota, persistir_bibliotecas, tempo_http
+from ..administracao import (alvos_do_diretorio, em_lote, executar_lote, falha_remota,
+                             persistir_bibliotecas, tempo_http)
 from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
 
@@ -63,7 +64,8 @@ class PlexUserManager:
             identificador = servidor.machineIdentifier
             if isinstance(conta, MyPlexAccount):
                 # users() transforma até uma página HTML com HTTP 200 em [].
-                raiz = conta.query(MyPlexUser.key)
+                opcoes = {'timeout': tempo_http()} if em_lote() else {}
+                raiz = conta.query(MyPlexUser.key, **opcoes)
                 if raiz is None or raiz.tag != 'MediaContainer' or any(f.tag != 'User' for f in raiz):
                     raise FalhaListagem('invalida')
                 if len(raiz) == 0 and raiz.get('size') != '0':
@@ -156,7 +158,7 @@ class PlexUserManager:
             # não é autorização para mudar os acessos usados na reativação.
             return {"success": True, "libraries": library_titles, "allow_sync": allow_sync}
 
-        except Exception as e:
+        except Exception:
             logger.warning("Não foi possível consultar as bibliotecas no Plex.")
             if profile and profile.get('libraries'):
                 # ⚠️ O `except:` nu que aqui estava apanhava o GreenletExit (é assim
@@ -192,7 +194,6 @@ class PlexUserManager:
             headers = {"Accept": "application/json"}
             session = getattr(self.conn.account, '_session', None) or requests.Session()
             
-            # PROTEÇÃO: Adicionado timeout=15 para evitar que a thread congele se a API Plex.tv cair
             resp = session.get(url, params=params, headers=headers, timeout=tempo_http())
             resp.raise_for_status()
             if resp.status_code == 206:
@@ -209,9 +210,9 @@ class PlexUserManager:
                         return {}
                     library_map[title] = lib_id
             return library_map
-        except Exception as e:
-            logger.error("Falha ao obter os IDs das bibliotecas.")
-            return {}
+        except Exception:
+            logger.warning("Falha ao obter os IDs das bibliotecas.")
+            raise
 
     def _partilhas(self) -> dict:
         """Obtém o objeto completo de partilha da API Oficial da Plex."""
@@ -229,7 +230,6 @@ class PlexUserManager:
             headers = {"Accept": "application/json"}
             session = getattr(self.conn.account, '_session', None) or requests.Session()
             
-            # PROTEÇÃO: Adicionado timeout=15
             resp = session.get(url, params=params, headers=headers, timeout=tempo_http())
             resp.raise_for_status()
             if resp.status_code == 206:
@@ -240,7 +240,7 @@ class PlexUserManager:
                     if s.get("machineIdentifier") == self.conn.plex.machineIdentifier}
         except Exception:
             logger.warning("Falha ao consultar compartilhamentos do Plex.")
-            return {}
+            raise
 
     def _get_share_data(self, media_user_id):
         return self._partilhas().get(str(media_user_id))
@@ -310,7 +310,6 @@ class PlexUserManager:
             
             session = getattr(self.conn.account, '_session', None) or requests.Session()
 
-            # PROTEÇÃO: Adicionado timeout=15
             espera = tempo_http()
             enviado = True
             resp = session.post(url, params=params, headers=headers, json=payload, timeout=espera,
@@ -335,10 +334,16 @@ class PlexUserManager:
         if ids is None:
             versoes, ignorados = alvos_do_diretorio(self, 'plex')
             ids = list(versoes)
-        mapa = self._get_all_library_global_ids() if ids else {}
-        partilhas = self._partilhas() if mapa else {}
+        falha = None
+        try:
+            mapa = self._get_all_library_global_ids() if ids else {}
+            partilhas = self._partilhas() if mapa else {}
+        except Exception as erro:
+            falha = falha_remota(erro, enviado=False)
 
         def aplicar(uid):
+            if falha:
+                return falha
             return self.update_user_libraries(uid, library_titles, bulk_mode=True, mapa=mapa, partilhas=partilhas)
 
         resultado = executar_lote(ids, ignorados, self.data_manager, 'plex', aplicar,

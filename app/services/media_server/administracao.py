@@ -1,16 +1,15 @@
 """Operações administrativas em contas existentes, com resultado por usuário."""
 import json
-from hashlib import sha256
 from collections import Counter
-from contextvars import ContextVar
-from contextlib import contextmanager
-
-from requests.exceptions import RequestException, Timeout as TempoHTTP
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
+from hashlib import sha256
 from time import monotonic
 
 from filelock import Timeout
 from flask import current_app
+from requests.exceptions import RequestException, Timeout as TempoHTTP
 
 from ...config import load_or_create_config
 from ...extensions import db
@@ -201,6 +200,7 @@ def executar_lote(ids, ignorados, dados, tipo, aplicar, *, versoes=None, bibliot
     # Grupos disjuntos. O total inclui quem não passou pela seleção inicial.
     pendencias = ('local_pending', 'plugin_unreachable', 'remote_unknown')
     falhas = [p for p in problemas if p['reason'] not in (*pendencias, 'profile_changed', 'not_started')]
+    motivos = dict(Counter(p['reason'] for p in problemas))
     repetiveis = [p['id'] for p in problemas if p['reason'] in
                   ('not_started', 'busy', 'communication', 'timeout', 'persistence', 'rejected', 'failed')]
     return dict(success=bool(atualizados and not problemas), partial=bool(atualizados and problemas),
@@ -211,4 +211,4 @@ def executar_lote(ids, ignorados, dados, tipo, aplicar, *, versoes=None, bibliot
                 failed=len(falhas), pending=sum(totais[t] for t in pendencias),
                 plugin_absent=totais['plugin_absent'], busy=totais['busy'],
                 unknown=totais['remote_unknown'], duration_ms=round((monotonic() - inicio) * 1000),
-                failures=falhas, issues=problemas, retry_ids=repetiveis)
+                failures=falhas, issues=problemas, retry_ids=repetiveis, reasons=motivos)

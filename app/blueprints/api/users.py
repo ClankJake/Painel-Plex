@@ -1010,7 +1010,7 @@ def _lote(*, bibliotecas=False):
     nomes = {normalize_user_id(u['id']): u['username'] for u in usuarios}
     resultado['usernames'] = {p['id']: nomes.get(p['id']) for p in resultado['issues']}
     contagens = {k: v for k, v in resultado.items() if type(v) is int}
-    audit.registar(acao, alvo_tipo='utilizador', detalhes={'depois': valor, **contagens})
+    audit.registar(acao, alvo_tipo='utilizador', detalhes={'depois': valor, **contagens, 'motivos': resultado['reasons']})
     # Lote concluído, inclusive quando todos os itens falharam. O cliente
     # precisa do resumo e dos IDs para repetir somente as falhas.
     return jsonify(resultado)

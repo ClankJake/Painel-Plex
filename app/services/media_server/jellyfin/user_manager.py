@@ -19,7 +19,8 @@ from typing import Any, Dict, List, Optional
 from flask_babel import gettext as _
 
 from ....extensions import cache
-from ..administracao import alvos_do_diretorio, executar_lote, falha_remota, persistir_bibliotecas, tempo_http
+from ..administracao import (alvos_do_diretorio, em_lote, executar_lote, falha_remota,
+                             persistir_bibliotecas, tempo_http)
 from ..listagem import FalhaListagem, classificar, lista_opcional, validar_lista
 from ..reativacao import alterar_acesso, serializar_seerr
 from ....utils.identity import normalize_user_id
@@ -53,7 +54,8 @@ class JellyfinUserManager:
         if not self.conn.connected:
             raise FalhaListagem('comunicacao')
         try:
-            usuarios = self.conn.api.get('/Users')
+            opcoes = {'timeout': tempo_http(), 'sem_repetir': True} if em_lote() else {}
+            usuarios = self.conn.api.get('/Users', **opcoes)
             if not isinstance(usuarios, list) or any(
                 not isinstance(u, dict) or not isinstance(u.get('Id'), str) for u in usuarios
             ):
@@ -96,7 +98,7 @@ class JellyfinUserManager:
     def _get_policy(self, user_id) -> Optional[dict]:
         try:
             utilizador = self.conn.api.get(f'/Users/{user_id}')
-        except JellyfinApiError as e:
+        except (JellyfinApiError, TimeoutError, OSError):
             logger.warning("Não foi possível ler a política do usuário.")
             return None
         return (utilizador or {}).get('Policy')
