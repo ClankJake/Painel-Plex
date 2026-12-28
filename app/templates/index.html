@@ -302,8 +302,6 @@
         </section>
     </div>
 
-    {% include 'partials/campanhas.html' %}
-
     <section id="healthSection" aria-labelledby="healthHeading" class="bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <h3 id="healthHeading" class="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
@@ -350,6 +348,8 @@
     </div>
 </div>
 
+{# O transform da animação do dashboard prenderia a janela fixa à altura do painel. #}
+{% include 'partials/campanhas.html' %}
 
 <!-- [INÍCIO] Modal de Seleção de Utilizador (Uniformizado) -->
 <div id="userSelectionModal" class="hidden fixed inset-0 z-50 bg-gray-900/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto" aria-labelledby="bulk-selection-title" role="dialog" aria-modal="true">

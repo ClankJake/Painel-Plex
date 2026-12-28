@@ -483,3 +483,55 @@ def test_cancelamento_pendente_e_historico_aberto(painel):
     p.keyboard.press('Escape')
     assert p.is_visible('#bulk-dismiss') and not p.is_visible('#bulk-stop')
     assert 'Aceitos 1' in p.inner_text('#bulk-counts')
+
+
+@pytest.mark.parametrize('largura,altura,movimento', [
+    (1366, 614, 'no-preference'), (390, 720, 'no-preference'), (768, 360, 'reduce'),
+])
+def test_historico_longo_com_dashboard_rolado(painel, largura, altura, movimento):
+    p = painel.p
+    p.set_viewport_size(dict(width=largura, height=altura))
+    p.emulate_media(reduced_motion=movimento)
+    itens = [dict(painel.andamento, task_id=f'aviso-{i:02d}', message=f'Comunicado de manutenção {i}',
+                  status='completed', current=2, totals=dict(painel.totais, processed=2, accepted=2))
+             for i in range(1, 11)]
+    p.route('**/bulk-notify?*', lambda rota: rota.fulfill(json=dict(page=1, more=True, items=itens)))
+    # Aguarde a animação de entrada, cujo transform persiste depois do último quadro.
+    p.locator('#dashboardContainer').evaluate('e => Promise.all(e.getAnimations().map(a => a.finished))')
+    p.locator('#bulk-open-history').evaluate("e => e.scrollIntoView({block:'center', behavior:'instant'})")
+    inicio = p.evaluate('scrollY')
+    assert inicio > 0
+    p.locator('#bulk-open-history').press('Enter')
+    p.wait_for_selector('#bulk-results button:nth-child(10)', state='attached')
+    if os.getenv('BULK_CAPTURES'):
+        p.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'historico-longo-{largura}.png')
+    fundo = p.locator('#bulk-dialog')
+    assert fundo.bounding_box() == dict(x=0, y=0, width=largura, height=altura)
+    caixa = fundo.locator('.modal-content').bounding_box()
+    assert abs(caixa['y'] + caixa['height'] / 2 - altura / 2) <= 1
+    assert caixa['y'] >= 0 and caixa['x'] >= 0 and caixa['x'] + caixa['width'] <= largura + 1
+    titulo = fundo.locator('h3')
+    fechar = fundo.get_by_role('button', name='Fechar', exact=True)
+    assert titulo.evaluate('e => e.clientHeight >= e.scrollHeight')
+    assert fechar.bounding_box()['y'] + fechar.bounding_box()['height'] <= altura
+    posicoes = titulo.bounding_box(), fechar.bounding_box()
+    corpo = fundo.locator('.modal-body')
+    assert corpo.evaluate('e => e.scrollHeight > e.clientHeight && e.scrollWidth <= e.clientWidth + 1')
+    # A distância percorrida com a roda do mouse varia entre navegadores.
+    corpo.hover()
+    p.mouse.wheel(0, 240)
+    p.wait_for_function("document.querySelector('#bulk-dialog .modal-body').scrollTop > 0")
+    corpo.evaluate('e => e.scrollTop = e.scrollHeight')
+    proxima = p.locator('#bulk-next').bounding_box()
+    assert proxima['y'] + proxima['height'] <= fechar.bounding_box()['y']
+    assert (titulo.bounding_box(), fechar.bounding_box()) == posicoes
+    p.mouse.wheel(0, -240)
+    p.wait_for_function("""() => {
+        const e = document.querySelector('#bulk-dialog .modal-body');
+        return e.scrollTop + e.clientHeight < e.scrollHeight - 1;
+    }""")
+    corpo.evaluate('e => e.scrollTop = 0')
+    assert p.evaluate('scrollY') == inicio
+    fechar.click()
+    assert not fundo.is_visible()
+    assert p.evaluate('document.activeElement.id') == 'bulk-open-history'

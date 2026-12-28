@@ -63,7 +63,7 @@ Em **Configurações**, abra a seção de comunicação do envio em massa. Confi
 
 ## Acompanhamento e recuperação
 
-Abra **Histórico de envios** no cabeçalho do card. Ele carrega sob demanda, mantém filtros e página ao voltar dos detalhes e permite atualizar manualmente. **Acompanhar** fecha o modal e volta ao progresso. O botão de cancelamento fica disponível na fila ou em andamento até a solicitação de cancelamento. O percentual mede processamento. Apenas o estado do servidor encerra o acompanhamento. Um sucesso se recolhe após cinco segundos. Nos demais desfechos, veja os detalhes ou dispense o resumo.
+Abra **Histórico de envios** no cabeçalho do card. A janela fica centralizada na tela. Role a lista para chegar à paginação ou voltar aos filtros. O título e os botões **Atualizar** e **Fechar** permanecem visíveis. O histórico carrega sob demanda, mantém filtros e página ao voltar dos detalhes e permite atualizar manualmente. **Acompanhar** fecha o modal e volta ao progresso. O botão de cancelamento fica disponível na fila ou em andamento até a solicitação de cancelamento. O percentual mede processamento. Apenas o estado do servidor encerra o acompanhamento. Um sucesso se recolhe após cinco segundos. Nos demais desfechos, veja os detalhes ou dispense o resumo.
 
 O histórico aceita busca, período, situação e canal. Abra uma campanha para consultar totais, horários e duração. Expanda **Resultados individuais** para pesquisar ou filtrar o diário, em páginas de 15. Os contadores aplicam filtros de situação. **Limpar filtros** recupera a listagem completa. O nome vem do perfil disponível. Ausências, registros antigos e contatos protegidos podem aparecer sem identificação. Os motivos são categorias sanitizadas, sem respostas externas.
 
@@ -124,6 +124,8 @@ Esta atualização mantém a revisão Alembic `f62c97b1ae03`. Ela não exige mig
 | ![Conclusão sem cancelamento](concluida-1440.png) | ![Teste com resultado parcial](parcial-390.png) |
 | ![Prévia com seleção reduzida](privacidade-1440.png) | ![Revisão do resumo em 360 px](privacidade-360.png) |
 | ![Histórico claro](bulk-history-1440.png) | ![Histórico escuro em 390 px](bulk-history-390.png) |
+
+Histórico com dez avisos e o dashboard já rolado em [1366 × 614](historico-longo-1366.png), [390 × 720](historico-longo-390.png) e [768 × 360](historico-longo-768.png).
 
 [Canais expandidos](canais-360.png) · [Placeholders](placeholders-360.png) · [Teste administrativo](teste-360.png)
 
