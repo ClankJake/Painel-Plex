@@ -77,8 +77,14 @@ prévia. Nunca remova os campos automaticamente para contornar o conflito.
 
 ## Alterações individuais
 
-- Leia `GET /api/users/profile/<id>` e apresente o limite de `profile`.
-  Envie o `limit_version` recebido como `version` em `POST /api/users/update-limit`.
+- Para editar telas, leia `GET /api/users/profile/<id>?limit_policy=true`.
+  Apresente o limite de `profile`. Em `POST /api/users/update-limit`, envie
+  `limit_version` como `version` para limites positivos. Para remover o limite
+  próprio, use `screens: 0` e envie `removal_version` como `version`.
+  No Jellyfin, a confirmação usa a política atual de `stream_policy`.
+  Se o padrão for desconhecido, informe a incerteza. Se o plugin ou o
+  padrão mudar até a verificação sob a trava, recarregue e confirme de novo.
+  No Plex, as duas versões de telas coincidem.
 - Leia `GET /api/users/libraries/<id>`. Envie o campo `version` dessa resposta
   em `POST /api/users/update-libraries`, inclusive ao alterar apenas downloads
   ou usar `reconcile: true`. Uma leitura parcial ou de contingência não
@@ -100,6 +106,67 @@ trava e pode atualizar só a cópia local. Se o POST pode ter ocorrido
 (`remote_unknown`), verifique primeiro os acessos efetivos no servidor.
 O painel não desfaz uma escrita remota nem repete envios incertos.
 A abertura do modal e a página Minha Conta são somente leitura.
+
+## Renovação manual e edição do vencimento
+
+Leia `GET /api/users/profile/<id>` ao abrir o perfil. Guarde as referências
+em memória apenas enquanto estiver editando. A ação rápida também recebe
+`renewal_version` na listagem. As versões são específicas do administrador,
+da conta, do servidor e da operação. Consideram vencimento, dia de cobrança,
+teste, tarefas, telas, situação da conta, reativação e convite pendente.
+
+Para renovar, envie `POST /api/users/renew/<id>` com `version` igual a
+`renewal_version`, `months` positivo e uma das bases abaixo.
+
+| `base` | Referência usada pelo servidor |
+| --- | --- |
+| `expiry_date` | Vencimento atual do banco ou agora, o que ocorrer por último. É a ação rápida de um mês. |
+| `today` | Hoje, observando a âncora de faturamento existente. |
+| `custom` | Data escolhida explicitamente em `base_date` no formato `AAAA-MM-DD`. Uma data passada usa hoje. |
+
+Envie `base_date` somente com `custom`. Para mudar a hora, use
+`expiration_time` quando o horário universal estiver desativado. O cálculo
+respeita o fuso configurado e o último dia de cada mês. As opções que
+substituem um vencimento futuro exigem confirmação do risco de redução
+do período pago e `confirm_replace: true`. Sem ela a API devolve HTTP 409
+com `confirm_replace`.
+
+Para editar a data diretamente, use `POST /api/users/profile/<id>` com
+`version` igual a `expiration_version` e `expiration_datetime_local` em ISO
+com deslocamento local. Use `null` para remover a data. Também confirme
+expressamente a substituição ou remoção de um vencimento futuro. Essa
+edição não gera receita. Ao salvar contatos, omita a data se ela não mudou.
+O Telegram mantém as referências próprias de vínculo.
+
+### Conflito, confirmação e recuperação
+
+A verificação ocorre após adquirir a mesma trava por conta usada na
+renovação por pagamento e reler o banco. Com HTTP 409 e `profile_changed`,
+o pedido termina antes de alterar a conta, o histórico, as tarefas ou as
+notificações. Use **Recarregar dados**, confira o novo vencimento e decida
+novamente. Nome, telefone e Discord em edição podem ser recuperados quando
+os valores originais ainda coincidem. Por exemplo, se o Pix prorrogou
+15/01/2027 até 15/04/2027, a ação de mais um mês após recarregar resulta em
+15/05/2027.
+
+O painel prepara a próxima tarefa e confirma vencimento, recibo manual e
+notificação interna na mesma transação. Só então remove as tarefas antigas.
+Se a gravação falhar, verifica no banco se a tarefa nova foi adotada antes
+de cancelá-la. Tarefas atrasadas releem a assinatura sob a trava antes
+de bloquear o acesso. Uma renovação concluída muda a versão da assinatura.
+
+- Com `busy`, aguarde a operação em curso e confira os dados atuais.
+- Após timeout, perda da resposta ou resultado `unknown`, confira o perfil
+  e o histórico financeiro antes de decidir se há algo a fazer. O painel
+  não reenvia a renovação automaticamente.
+- Com `success: true` e `pending: true`, a renovação foi registrada. Confira
+  a restauração do acesso no servidor antes de usar a ação de reativação.
+  Não gere um segundo recibo para corrigir acesso ou notificação.
+
+O agendador, a auditoria e os serviços externos não participam da transação
+financeira. Após uma interrupção do processo, confira o agendamento e o
+acesso. Uma falha de entrega de notificação externa não estorna a renovação.
+Os fluxos automáticos de Pix e crédito mantêm suas próprias regras.
 
 ## StreamLimiter no Jellyfin
 
