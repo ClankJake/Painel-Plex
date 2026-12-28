@@ -387,24 +387,44 @@ export function showInviteLinkModal(inviteUrl, title = i18n.inviteLinkGenerated,
 // MODAIS DE AÇÕES EM LOTE (BULK) E LIMITES
 // ==========================================
 
-async function duranteEnvio(modal, executar) {
+function pedirRecarga(modal, recarregar, mensagem) {
+    const corpo = modal.querySelector('.modal-body');
+    const alerta = document.createElement('div');
+    alerta.className = 'mb-3 rounded-xl p-3 bg-amber-50 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200';
+    alerta.setAttribute('role', 'alert');
+    alerta.textContent = mensagem;
+    const botao = document.createElement('button');
+    botao.className = 'btn users-primary w-full mt-2';
+    botao.textContent = i18n.reloadEdit;
+    botao.onclick = recarregar;
+    alerta.append(botao);
+    corpo.prepend(alerta);
+    modal.querySelectorAll('[data-screens], #saveLibraryBtn').forEach(c => { c.disabled = true; });
+    // A confirmação de remoção pode estar terminando de devolver o foco.
+    requestAnimationFrame(() => botao.focus());
+}
+
+async function duranteEnvio(modal, executar, recarregar) {
     if (modal.getAttribute('aria-busy') === 'true') return;
     const controles = modal.querySelectorAll('button:enabled, input:enabled, select:enabled');
     const foco = document.activeElement;
     modal.setAttribute('aria-busy', 'true');
     controles.forEach(c => { c.disabled = true; });
+    let desatualizado = false;
     try {
         await executar();
-    } catch {
-        showToast(i18n.operationError, 'error');
+    } catch (erro) {
+        desatualizado = recarregar && erro.status === 409 && erro.reason === 'profile_changed';
+        if (!desatualizado) showToast(erro.status === 409 ? i18n.userBusy : i18n.operationError, 'error');
     } finally {
         modal.removeAttribute('aria-busy');
         controles.forEach(c => { c.disabled = false; });
-        if (!modal.inert && modal.contains(foco) && !modal.classList.contains('hidden')) foco.focus({ preventScroll: true });
+        if (desatualizado) pedirRecarga(modal, recarregar, i18n.staleEdit);
+        else if (!modal.inert && modal.contains(foco) && !modal.classList.contains('hidden')) foco.focus({ preventScroll: true });
     }
 }
 
-function resultadoLote(resultado, enviar, valor) {
+function resultadoLote(resultado, enviar, valor, original) {
     const titulo = resultado.partial ? i18n.bulkPartial : resultado.success ? i18n.bulkSuccess : i18n.bulkFailed;
     const contagens = {
         total: i18n.total, eligible: i18n.eligible, processed: i18n.processed,
@@ -432,20 +452,47 @@ function resultadoLote(resultado, enviar, valor) {
         `<details ${problemas.length <= 8 ? 'open' : ''}>
             <summary>${motivos[motivo] || i18n.operationError} (${itens.length})</summary>
             <ul>${itens.join('')}</ul></details>`).join('');
-    const ids = resultado.retry_ids ?? resultado.failures
-        .filter(f => ['failed', 'busy', 'rejected', 'timeout', 'communication', 'persistence'].includes(f.reason))
-        .map(f => f.id);
+    const repetir = resultado.retry_ref && resultado.retry_ids?.length;
     const segundos = new Intl.NumberFormat(document.documentElement.lang || 'pt-BR', {
         maximumFractionDigits: 2
     }).format(Number(resultado.duration_ms || 0) / 1000);
+    const relatorio = `<dl class="bulk-metrics">${resumo}<div><dt>${i18n.duration}</dt><dd>${segundos} s</dd></div></dl>
+        ${detalhes}`;
     const modal = createModal('bulkResultModal', titulo,
-        `<p class="font-semibold mb-3">${sanitizeHTML(valor)}</p>
-        <dl class="bulk-metrics">${resumo}<div><dt>${i18n.duration}</dt><dd>${segundos} s</dd></div></dl>
-        ${detalhes}`,
-        `${ids.length ? `<button id="retryFailures" class="btn users-primary">${i18n.retryFailures}</button>` : ''}
+        `<div id="retryNotice" role="status" tabindex="-1"></div>
+        <p class="font-semibold mb-3">${sanitizeHTML(valor)}</p>${relatorio}
+        ${original ? `<details><summary>${i18n.originalReport}</summary>${original}</details>` : ''}`,
+        `${repetir ? `<button id="retryFailures" class="btn users-primary">${i18n.retryFailures}</button>` : ''}
         <button id="modalCancel" class="${btnCancelClass}">${i18n.close}</button>`);
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
-    if (ids.length) modal.querySelector('#retryFailures').onclick = () => confirmarLote(modal, enviar, valor, ids);
+    if (repetir) {
+        const origem = { retry_ids: resultado.retry_ids, retry_ref: resultado.retry_ref };
+        modal.querySelector('#retryFailures').onclick = () => confirmarLote(modal, enviar, valor, origem, original || relatorio);
+    }
+}
+
+function informarExclusoes(modal, mensagem, conflitos = []) {
+    modal.querySelector('#retryFailures').remove();
+    const aviso = modal.querySelector('#retryNotice');
+    aviso.textContent = mensagem;
+    if (conflitos.length) {
+        const detalhe = document.createElement('details');
+        const titulo = document.createElement('summary');
+        titulo.textContent = i18n.limitConflict;
+        const lista = document.createElement('ul');
+        for (const { id } of conflitos) {
+            const item = document.createElement('li');
+            item.textContent = `ID ${id}`;
+            lista.append(item);
+        }
+        detalhe.append(titulo, lista);
+        aviso.append(detalhe);
+    }
+    const titulo = document.createElement('h4');
+    titulo.textContent = i18n.originalReport;
+    aviso.after(titulo);
+    aviso.className = 'mb-3 font-semibold text-amber-900 dark:text-amber-200';
+    requestAnimationFrame(() => aviso.focus());
 }
 
 function avisoPadrao(politica) {
@@ -455,32 +502,45 @@ function avisoPadrao(politica) {
     return `<br>${i18n.serverDefaultWarning.replace('{limit}', ui.quantidadeTelas(politica.default))}`;
 }
 
-function confirmarLote(origem, enviar, valor, ids) {
+function confirmarLote(origem, enviar, valor, repeticao, original) {
     return duranteEnvio(origem, async () => {
-        const previa = await enviar({ preview: true, retry_ids: ids });
-        if (!previa.scope || !Number.isInteger(previa.eligible)) throw new Error();
+        let previa;
+        try {
+            previa = await enviar({ preview: true, ...repeticao });
+        } catch (erro) {
+            if (repeticao && erro.reason === 'invalid_retry') return informarExclusoes(origem, i18n.retryExpired);
+            throw erro;
+        }
+        if (!Number.isInteger(previa.eligible)) throw new Error();
+        const alcance = repeticao ? i18n.retryScope
+            .replace('{original}', repeticao.retry_ids.length)
+            .replace('{excluded}', repeticao.retry_ids.length - previa.eligible)
+            .replace('{changed}', Number(previa.conflicts || 0)) : i18n.bulkScope;
+        const mensagem = alcance.replace('{count}', previa.eligible);
         if (!previa.eligible) {
+            if (repeticao) return informarExclusoes(origem, mensagem + ' ' + i18n.noEligible, previa.issues);
             showToast(i18n.noEligible, 'info');
             return;
         }
-        const alcance = ids ? i18n.retryScope : i18n.bulkScope;
+        if (!previa.scope) throw new Error();
         showConfirmationModal({
             title: i18n.bulkActionsTitle,
-            message: `${alcance.replace('{count}', previa.eligible)}<br><strong>${sanitizeHTML(valor)}</strong>${avisoPadrao(previa.stream_policy)}`,
+            message: `${mensagem}<br><strong>${sanitizeHTML(valor)}</strong>${avisoPadrao(previa.stream_policy)}`,
             confirmText: i18n.confirm,
             confirmClass: 'bg-red-700 hover:bg-red-800 text-white',
             onConfirm: async () => {
                 let resultado;
                 try {
-                    resultado = await enviar({ scope: previa.scope, retry_ids: ids });
+                    resultado = await enviar({ scope: previa.scope, ...repeticao });
                     if (!Array.isArray(resultado?.failures)) throw new Error();
                 } catch (erro) {
                     // Não reapresentar o botão de envio de uma prévia já consumida.
+                    if (repeticao && erro.reason === 'invalid_retry') return informarExclusoes(origem, i18n.retryExpired);
                     showToast(erro.status === 409 ? i18n.newPreview : i18n.batchUnknown, 'error');
                     return;
                 }
                 origem.classList.add('hidden');
-                resultadoLote(resultado, enviar, valor);
+                resultadoLote(resultado, enviar, valor, original);
                 if (resultado.updated || resultado.pending) ui.loadStatus(true);
             }
         });
@@ -530,7 +590,7 @@ export function showBulkScreenLimitModal() {
     modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
 }
 
-export function showScreenLimitModal(user) {
+export async function showScreenLimitModal(user) {
     const safeName = sanitizeHTML(user.username);
     const body = `
         <p class="text-gray-700 dark:text-gray-300 mb-4">${i18n.selectNewLimitFor} <strong class="text-gray-900 dark:text-white">${safeName}</strong>.</p>
@@ -539,16 +599,40 @@ export function showScreenLimitModal(user) {
         
     const modal = createModal('screenLimitModal', i18n.manageScreenLimitTitle, body, `<button id="limitCancel" class="${btnCancelClass} w-full">${i18n.cancel}</button>`);
     
-    modal.querySelectorAll('button[data-screens]').forEach(button => {
+    modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
+    const botoes = modal.querySelectorAll('button[data-screens]');
+    const resumo = document.createElement('p');
+    resumo.className = 'mb-3 font-semibold';
+    resumo.setAttribute('role', 'status');
+    resumo.textContent = i18n.loading;
+    modal.querySelector('.modal-body p').after(resumo);
+    botoes.forEach(b => { b.disabled = true; });
+    let versao;
+    try {
+        const dados = await api.fetchUserProfile(user.id);
+        if (!resumo.isConnected) return;
+        if (!dados?.profile || !dados.limit_version) throw new Error();
+        versao = dados.limit_version;
+        const limite = dados.profile.screen_limit;
+        resumo.textContent = i18n.limitConfigured.replace('{limit}', limite ? ui.quantidadeTelas(limite) : i18n.noPersonalLimit);
+    } catch {
+        if (resumo.isConnected) {
+            resumo.remove();
+            pedirRecarga(modal, () => showScreenLimitModal(user), i18n.operationError);
+        }
+        return;
+    }
+    botoes.forEach(button => {
+        button.disabled = false;
         button.onclick = () => {
             const screens = Number(button.dataset.screens);
             const aplicar = () => duranteEnvio(modal, async () => {
-                const result = await api.updateUserLimit(user.id, screens);
+                const result = await api.updateUserLimit(user.id, screens, versao);
                 if (!result.success && !result.pending) throw new Error();
                 showToast(result.message, result.pending ? 'info' : 'success');
                 if (result.success) modal.classList.add('hidden');
                 ui.loadStatus(true);
-            });
+            }, () => showScreenLimitModal(user));
             if (screens) return aplicar();
             showConfirmationModal({
                 title: i18n.removeLimit,
@@ -558,7 +642,6 @@ export function showScreenLimitModal(user) {
             });
         };
     });
-    modal.querySelector('#limitCancel').onclick = () => modal.classList.add('hidden');
 }
 
 // ==========================================
@@ -584,6 +667,7 @@ export async function showLibraryManagementModal(user = null) {
     const modalFooter = modal.querySelector('#lib-modal-dynamic-footer');
 
     try {
+        let versao;
         let userLibraries = [];
         let allowSync = false;
 
@@ -593,9 +677,10 @@ export async function showLibraryManagementModal(user = null) {
         // sessão expira e sem tratamento de respostas que não sejam JSON.
         if (!isBulkUpdate) {
             const responseData = await api.fetchUserLibraries(user.id);
-            if (!responseData?.success || responseData.stale || typeof responseData.allow_sync !== 'boolean') {
+            if (!responseData?.success || !responseData.version || responseData.stale || typeof responseData.allow_sync !== 'boolean') {
                 throw new Error((responseData && responseData.message) || i18n.errorLoadingLibs || 'Erro ao carregar bibliotecas.');
             }
+            versao = responseData.version;
             userLibraries = responseData.libraries || [];
             allowSync = responseData.allow_sync || false;
         }
@@ -675,7 +760,7 @@ export async function showLibraryManagementModal(user = null) {
             const salvar = () => duranteEnvio(modal, async () => {
                 const iguais = permitir === allowSync && selectedLibs.length === userLibraries.length &&
                     selectedLibs.every(titulo => userLibraries.includes(titulo));
-                const result = await api.updateUserLibraries(user.id, selectedLibs, permitir, iguais);
+                const result = await api.updateUserLibraries(user.id, selectedLibs, permitir, iguais, versao);
                 if (result.pending) {
                     modal.classList.add('hidden');
                     showToast(result.reason === 'local_pending' ? i18n.localPending : i18n.remoteUnknown, 'info');
@@ -685,7 +770,7 @@ export async function showLibraryManagementModal(user = null) {
                 showToast(result.message, 'success');
                 modal.classList.add('hidden');
                 ui.loadStatus(true);
-            });
+            }, () => showLibraryManagementModal(user));
             if ((allowSync && !permitir) || userLibraries.some(lib => !selectedLibs.includes(lib))) {
                 showConfirmationModal({
                     title, message: sanitizeHTML(selectedLibs.join(', ')) + '<br>' +

@@ -91,6 +91,7 @@ export async function fetchAPI(endpoint, method = 'GET', body = null, signal = u
         if (!response.ok) {
             const erro = new Error(data.message || `HTTP error! status: ${response.status}`);
             erro.status = response.status;
+            erro.reason = data.reason;
             throw erro;
         }
         return data;

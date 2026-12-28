@@ -633,6 +633,12 @@
            bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-700 dark:text-gray-200;
 }
 #usersSection #searchInput { min-height: 2.75rem; }
+:is(#bulkResultModal, #usersConfirmationModal, #screenLimitModal, #libraryManagementModal) h3 {
+    flex-shrink: 0;
+}
+:is(#libraryManagementModal, #screenLimitModal):not([aria-busy]) .btn:disabled {
+    @apply opacity-50 cursor-not-allowed shadow-none;
+}
 #bulkResultModal .bulk-metrics > div {
     @apply rounded-xl p-2.5 bg-gray-100 dark:bg-gray-700/70 text-xs;
 }

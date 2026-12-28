@@ -36,7 +36,7 @@ export const inviteSummary = () => fetchAPI(urls.apiInvitesSummary);
 export const deleteInvite = (code) => fetchAPI(urls.apiInvitesDelete, 'POST', { code });
 export const reactivateInvite = (code) => fetchAPI(urls.apiInvitesReactivate, 'POST', { code }); 
 export const createInvite = (payload) => fetchAPI(urls.apiInvitesCreate, 'POST', payload);
-export const updateUserLimit = (plexUserId, screens) => fetchAPI(urls.apiUsersUpdateLimit, 'POST', { media_user_id: plexUserId, screens });
+export const updateUserLimit = (plexUserId, screens, version) => fetchAPI(urls.apiUsersUpdateLimit, 'POST', { media_user_id: plexUserId, screens, version });
 export const renewSubscription = (plexUserId, payload) => fetchAPI(urls.apiUsersRenewBase.replace('0', plexUserId), 'POST', payload);
 export async function fetchUserProfile(plexUserId) {
     const data = await fetchAPI(urls.apiUsersProfileBase.replace('0', plexUserId));
@@ -49,9 +49,9 @@ export const notifyUser = (plexUserId) => fetchAPI(urls.apiUsersNotifyBase.repla
 export const fetchUserLibraries = (plexUserId) => fetchAPI(urls.apiUsersLibrariesBase.replace('0', plexUserId));
 // `allowSync` só é enviado quando definido: o backend distingue "não mexer" (undefined)
 // de "ativar/desativar downloads" (true/false).
-export const updateUserLibraries = (plexUserId, libraries, allowSync = null, reconcile = false) => fetchAPI(
+export const updateUserLibraries = (plexUserId, libraries, allowSync, reconcile, version) => fetchAPI(
     urls.apiUsersUpdateLibraries, 'POST',
-    { media_user_id: plexUserId, libraries, allow_sync: allowSync, reconcile }
+    { media_user_id: plexUserId, libraries, allow_sync: allowSync, reconcile, version }
 );
 export const removeUser = (plexUserId) => fetchAPI(urls.apiUsersRemove, 'POST', { media_user_id: plexUserId });
 export const blockUser = (plexUserId) => fetchAPI(urls.apiUsersBlock, 'POST', { media_user_id: plexUserId });
