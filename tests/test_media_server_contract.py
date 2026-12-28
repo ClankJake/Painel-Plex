@@ -463,3 +463,26 @@ def test_plex_lote_nao_rebaixa_downloads_nem_aceita_mapa_parcial(backend, app_co
     assert not total['success'] and total['failed'] == 2 and total['updated'] == 0
     assert sessao.post.call_count == 1
     assert data_manager.get_user_profile('9')['allow_downloads'] is True
+
+
+def test_consulta_plex_atrasada_nao_grava(backend, app_context, data_manager):
+    import json
+    from types import SimpleNamespace
+
+    uid = '19'
+    dados = {'libraries': json.dumps(['Filmes', 'Séries']), 'allow_downloads': False}
+    data_manager.set_user_profile(uid, dict(username='ana', **dados))
+    recentes = dict(libraries=json.dumps(['Filmes', 'Séries', 'Filmes 4K']), allow_downloads=True)
+
+    def responder():
+        data_manager.set_user_profile(uid, recentes)
+        recurso = SimpleNamespace(machineIdentifier='casa', allowSync=False,
+                                  sections=[SimpleNamespace(title=t) for t in ('Filmes', 'Séries')])
+        return [SimpleNamespace(id=uid, servers=[recurso])]
+
+    backend.users.data_manager = data_manager
+    backend.conn.account = SimpleNamespace(id=1, users=responder)
+    backend.conn.plex = SimpleNamespace(machineIdentifier='casa')
+    assert backend.get_user_libraries(uid)['libraries'] == ['Filmes', 'Séries']
+    perfil = data_manager.get_user_profile(uid)
+    assert all(perfil[k] == v for k, v in recentes.items())

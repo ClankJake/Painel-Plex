@@ -136,10 +136,12 @@ class PlexUserManager:
             if getattr(server_resource, 'allLibraries', False):
                 library_titles = [sec.title for sec in self.conn.plex.library.sections()]
             else:
-                sections_attr = getattr(server_resource, 'sections', [])
+                sections_attr = getattr(server_resource, 'sections', None)
                 sections_list = sections_attr() if callable(sections_attr) else sections_attr
 
-                for section in (sections_list or []):
+                if not isinstance(sections_list, (list, tuple)):
+                    raise ValueError("Seções incompletas.")
+                for section in sections_list:
                     title = getattr(section, "title", None)
                     if title:
                         is_shared = getattr(section, "shared", True)
@@ -149,9 +151,10 @@ class PlexUserManager:
                         is_shared = section.get("shared", True)
                         if is_shared is not False:
                             library_titles.append(section['title'])
-            if profile and library_titles:
-                self.data_manager.set_user_profile(media_user_id, {'libraries': json.dumps(library_titles)})
-                
+                    else:
+                        raise ValueError("Seção incompleta.")
+            # O modal e Minha Conta são leitores. Uma resposta atrasada
+            # não é autorização para mudar os acessos usados na reativação.
             return {"success": True, "libraries": library_titles, "allow_sync": allow_sync}
 
         except Exception as e:

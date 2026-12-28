@@ -129,10 +129,16 @@ class JellyfinUserManager:
 
         catalogo = self.conn.get_libraries()
 
+        if not catalogo or type(policy.get('EnableAllFolders')) is not bool:
+            return dict(success=False, reason='incomplete')
         if policy.get('EnableAllFolders'):
             titulos = [b['title'] for b in catalogo]
         else:
-            permitidos = set(policy.get('EnabledFolders') or [])
+            if not isinstance(policy.get('EnabledFolders'), list):
+                return dict(success=False, reason='incomplete')
+            permitidos = set(policy['EnabledFolders'])
+            if not permitidos <= {b['key'] for b in catalogo}:
+                return dict(success=False, reason='incomplete')
             titulos = [b['title'] for b in catalogo if b['key'] in permitidos]
 
         return {
