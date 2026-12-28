@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from flask import render_template
 
-from tests.test_estatisticas_no_navegador import _ficheiros_servidos
+from tests.test_estatisticas_no_navegador import DIST, _ficheiros_servidos
 from tests.test_saude_das_integracoes import _autenticar
 from tests.test_usuarios_no_navegador import navegador  # noqa: F401
 
@@ -67,6 +67,32 @@ def test_socket_do_painel_restrito_a_administradores(app):
     usuario = User(id="9", username="Ana", role="user")
     with app.test_request_context("/"), patch("flask_login.utils._get_user", lambda: usuario):
         assert sockets.handle_dashboard_connect() is False
+
+
+@pytest.mark.parametrize("base,origem,proxy", [
+    ("https://Painel.test:443/conta/", "https://painel.test", {}),
+    ("https://painel.test:8443", "https://painel.test:8443", {}),
+    ("https://painel.test", "http://interno:5000", {}),
+    ("", "https://painel.test", {"X-Forwarded-Host": "painel.test:443", "X-Forwarded-Proto": "https"}),
+    ("", "https://painel.test", {"X-Forwarded-Host": "painel.test", "X-Forwarded-Proto": "wss"}),
+])
+def test_socket_aceita_origem_publica_e_acesso_direto(app, client, monkeypatch, base, origem, proxy):
+    monkeypatch.setitem(app.config, "APP_BASE_URL", base)
+    resposta = client.options("/socket.io/?EIO=4&transport=polling", base_url="http://interno:5000",
+                              headers={"Origin": origem, **proxy})
+    assert resposta.status_code == 200
+    assert resposta.headers["Access-Control-Allow-Origin"] == origem
+
+
+@pytest.mark.parametrize("origem", ["https://painel.test.evil.test", "http://painel.test",
+                                    "https://painel.test:8443", "null"])
+def test_socket_recusa_outras_origens(app, client, monkeypatch, origem):
+    monkeypatch.setitem(app.config, "APP_BASE_URL", "https://painel.test/")
+    resposta = client.get("/socket.io/?EIO=4&transport=websocket", base_url="http://interno:5000",
+                          headers={"Origin": origem, "Upgrade": "websocket"})
+    assert resposta.status_code == 400
+    assert b"Not an accepted origin" in resposta.data
+    assert "Access-Control-Allow-Origin" not in resposta.headers
 
 
 @pytest.fixture()
@@ -131,6 +157,14 @@ def painel(app, navegador):
         assert not erros
     finally:
         aba.close()
+
+
+def test_notificacoes_e_dashboard_iniciam_com_polling(painel):
+    p, _, _ = painel
+    p.route("**/socket.io.min.js*", lambda r: r.fulfill(path=DIST / "socket.io.min.js"))
+    with p.expect_request("**/socket.io/?*") as pedido:
+        p.reload(wait_until="domcontentloaded")
+    assert parse_qs(urlsplit(pedido.value.url).query)["transport"] == ["polling"]
 
 
 def test_sessoes_filtros_troca_de_midia_e_reconexao(painel):

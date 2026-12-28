@@ -44,7 +44,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
-        const socket = io('/', { transports: ['websocket'] });
+        // O primeiro namespace define o transporte da conexão compartilhada com /dashboard.
+        const transports = document.getElementById('dashboard-script') ? ['polling', 'websocket'] : ['websocket'];
+        const socket = io('/', { transports });
 
         socket.on('connect', () => {
             console.log('Conectado ao servidor para notificações em tempo real.');

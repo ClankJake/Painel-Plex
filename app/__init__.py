@@ -12,6 +12,7 @@ from click import get_current_context
 from flask.cli import FlaskGroup
 from flask import Flask, request, redirect, url_for, session, jsonify, render_template, send_from_directory, has_request_context
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.sansio.utils import get_host
 from flask_login import current_user
 from flask_babel import get_locale, gettext as _
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
@@ -379,9 +380,6 @@ def create_app() -> Flask:
     app.config['RATELIMIT_DEFAULT'] = "200 per day; 50 per hour"
     app.config['RATELIMIT_STORAGE_URI'] = "memory://"
 
-    # Confiança em Reverse Proxies (ex: Nginx, Cloudflare)
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
-
     # Configuração de Idioma Dinâmico
     app.config['LANGUAGES'] = {'pt_BR': 'Português', 'en': 'English'}
     app.config['BABEL_DEFAULT_LOCALE'] = 'pt_BR'
@@ -419,9 +417,33 @@ def create_app() -> Flask:
     if 'cache' not in app.extensions:
         app.extensions['cache'] = app.extensions.get('caching')
 
-    # Inicializa Sockets
-    extensions.socketio.init_app(app, async_mode='gevent')
+    def origem_socket_permitida(origem, environ):
+        if not origem:
+            return False
+        # Mesmo num upgrade para WSS, o Origin do navegador usa HTTPS.
+        esquema = environ['wsgi.url_scheme'].lower()
+        esquema = {'ws': 'http', 'wss': 'https'}.get(esquema, esquema)
+        host = get_host(esquema, environ.get('HTTP_HOST'))
+        if esquema in ('http', 'https') and host and origem == f'{esquema}://{host.lower()}':
+            return True
+
+        # O proxy pode encaminhar apenas o endereço interno. A URL pública
+        # pode mudar nas configurações sem reiniciar o painel.
+        try:
+            base = urlparse((app.config.get('APP_BASE_URL') or '').strip())
+            if base.scheme not in ('http', 'https') or base.username is not None:
+                return False
+            publico = get_host(base.scheme, base.netloc)
+            return bool(publico) and origem == f'{base.scheme}://{publico.lower()}'
+        except ValueError:
+            return False
+
+    extensions.socketio.init_app(app, async_mode='gevent', cors_allowed_origins=origem_socket_permitida)
     sockets.app_instance = app
+
+    # O ProxyFix precisa envolver também o Socket.IO, que valida a origem
+    # antes de encaminhar os restantes pedidos ao Flask.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_prefix=1)
 
     # ==========================================
     # INICIALIZAÇÃO DE MANAGERS E SERVIÇOS
