@@ -87,3 +87,26 @@ def test_pix_entre_abertura_e_renovacao(painel, client):
     for campo in ('billing_day', 'payment_token', 'libraries', 'allow_downloads', 'screen_limit', 'status'):
         assert atual[campo] == antes[campo]
     assert painel.dados.get_pix_payment('pix')['status'] == 'CONCLUIDA'
+
+
+@pytest.mark.parametrize('politica', [dict(plugin=True, default=3), dict(plugin=True, default=None),
+                                       dict(plugin=None, default=None), dict(plugin=False, default=None), None])
+def test_remocao_depende_da_politica_atual(painel, client, politica):
+    servidor = painel.servidor
+    servidor.informar_limites = Mock(return_value=politica)
+    servidor.update_screen_limit = Mock(return_value=dict(success=True, reason='applied'))
+    client.get(PERFIL)
+    servidor.informar_limites.assert_not_called()
+    leitura = client.get(PERFIL + '?limit_policy=true').json
+    assert leitura['stream_policy'] == politica
+    pedido = dict(media_user_id='22', screens=0, version=leitura['removal_version'])
+    if politica is not None:
+        servidor.informar_limites.return_value = dict(plugin=True, default=4)
+        conflito = client.post('/api/users/update-limit', json=pedido)
+        assert conflito.status_code == 409 and conflito.json['reason'] == 'profile_changed'
+        servidor.update_screen_limit.assert_not_called()
+        pedido['version'] = client.get(PERFIL + '?limit_policy=true').json['removal_version']
+    else:
+        assert pedido['version'] == leitura['limit_version']
+    assert client.post('/api/users/update-limit', json=pedido).status_code == 200
+    servidor.update_screen_limit.assert_called_once_with('22', 0)

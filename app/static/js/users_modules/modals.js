@@ -607,12 +607,11 @@ export async function showScreenLimitModal(user) {
     resumo.textContent = i18n.loading;
     modal.querySelector('.modal-body p').after(resumo);
     botoes.forEach(b => { b.disabled = true; });
-    let versao;
+    let dados;
     try {
-        const dados = await api.fetchUserProfile(user.id);
+        dados = await api.fetchUserProfile(user.id, true);
         if (!resumo.isConnected) return;
         if (!dados?.profile || !dados.limit_version) throw new Error();
-        versao = dados.limit_version;
         const limite = dados.profile.screen_limit;
         resumo.textContent = i18n.limitConfigured.replace('{limit}', limite ? ui.quantidadeTelas(limite) : i18n.noPersonalLimit);
     } catch {
@@ -627,6 +626,7 @@ export async function showScreenLimitModal(user) {
         button.onclick = () => {
             const screens = Number(button.dataset.screens);
             const aplicar = () => duranteEnvio(modal, async () => {
+                const versao = screens ? dados.limit_version : dados.removal_version;
                 const result = await api.updateUserLimit(user.id, screens, versao);
                 if (!result.success && !result.pending) throw new Error();
                 showToast(result.message, result.pending ? 'info' : 'success');
@@ -636,7 +636,7 @@ export async function showScreenLimitModal(user) {
             if (screens) return aplicar();
             showConfirmationModal({
                 title: i18n.removeLimit,
-                message: safeName + avisoPadrao(user.limit_state && { plugin: user.limit_state !== 'panel', default: user.server_default }),
+                message: safeName + avisoPadrao(dados.stream_policy),
                 confirmText: i18n.confirm,
                 confirmClass: 'bg-red-700 text-white', onConfirm: aplicar
             });

@@ -430,10 +430,12 @@ def test_limites_confirmados_herdados_e_pendentes(pagina):
     assert 'Limite aplicado pelo painel' in p.locator('article[data-id="5"]').inner_text()
     assert 'ilimitadas' not in p.locator('#userGrid').inner_text()
     p.click('article[data-id="2"] [aria-expanded]')
-    p.route('**/api/users/profile/2', lambda r: r.fulfill(json=dict(profile=dict(screen_limit=0), limit_version='v1')))
+    p.route('**/api/users/profile/2?limit_policy=true', lambda r: r.fulfill(json=dict(
+        profile=dict(screen_limit=0), limit_version='v1', removal_version='r1',
+        stream_policy=dict(plugin=True, default=3))))
     p.click('article[data-id="2"] [data-action=manage-limit]')
     p.click('#screenLimitModal [data-screens="0"]')
-    assert 'padrão do servidor de 2 telas' in p.locator('#usersConfirmationModal').inner_text()
+    assert 'padrão do servidor de 3 telas' in p.locator('#usersConfirmationModal').inner_text()
     p.keyboard.press('Escape')
     p.keyboard.press('Escape')
     p.wait_for_function("document.activeElement.dataset.action === 'manage-limit'")
@@ -548,7 +550,7 @@ def test_edicao_desatualizada_recarrega_sem_reenviar(pagina, telas, tmp_path):
         else:
             r.fulfill(json=dict(success=True, message='Salvo'))
 
-    p.route(f'**/api/users/{rota}/2', ler)
+    p.route(f'**/api/users/{rota}/2*', ler)
     p.route(f'**/api/users/update-{acao}', enviar)
     p.click('article[data-id="2"] [aria-expanded]')
     p.click(f'article[data-id="2"] [data-action=manage-{acao}]')

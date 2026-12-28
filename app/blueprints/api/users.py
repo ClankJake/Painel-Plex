@@ -509,6 +509,7 @@ def user_profile_route(media_user_id):
         config = load_or_create_config()
         
         is_on_trial = teste_a_decorrer(profile)
+        politica = _politica_telas() if request.args.get('limit_policy') == 'true' else None
         vinculo = extensions.db.session.get(TelegramVinculo, media_user_id)
         confirmado = vinculo.confirmado_em if vinculo else None
         return jsonify({
@@ -518,6 +519,8 @@ def user_profile_route(media_user_id):
             "success": True, "profile": profile, "is_on_trial": is_on_trial,
             "renewal_version": _versao_edicao(media_user_id, profile, finalidade='renovar') if profile else None,
             "expiration_version": _versao_edicao(media_user_id, profile, finalidade='vencimento') if profile else None,
+            "stream_policy": politica,
+            "removal_version": _versao_edicao(media_user_id, profile, politica=politica) if profile else None,
             "limit_version": _versao_edicao(media_user_id, profile) if profile else None,
             "notification_settings": {
                 "telegram_enabled": config.get("TELEGRAM_ENABLED", False), 
@@ -926,11 +929,18 @@ def notify_user_route(user):
     logger.info(f"Admin '{current_user.username}' disparou uma notificação manual de vencimento para '{user['username']}'.")
     return jsonify({"success": True, "message": _("Notificação de vencimento enviada.")})
 
-def _versao_edicao(uid, perfil, acessos=None, *, finalidade='limite', servidor=None):
+def _politica_telas():
+    informar = getattr(extensions.media_server, 'informar_limites', None)
+    return informar([]) if informar else None
+
+
+def _versao_edicao(uid, perfil, acessos=None, *, finalidade='limite', servidor=None, politica=None):
     """Assinar o estado exibido sem devolver campos internos no identificador."""
     servidor = servidor or identidade_servidor(extensions.media_server, load_or_create_config())
     campos = ['edicao-usuarios', finalidade, servidor, str(current_user.id), normalize_user_id(uid),
               versao_perfil(perfil, acessos is not None)]
+    if politica is not None:
+        campos.extend(['remover', politica.get('plugin'), politica.get('default')])
     if finalidade in ('renovar', 'vencimento'):
         campos.extend([perfil.get('billing_day'), perfil.get('expiration_job_id'), perfil.get('trial_job_id')])
     if acessos is not None:
@@ -1234,7 +1244,8 @@ def update_limit_route(user):
         perfil = dados.get_user_profile(uid)
         if not perfil:
             return jsonify(success=False, reason='missing_profile', message=_("Perfil não encontrado.")), 404
-        if not _versao_confere(_corpo().get('version'), _versao_edicao(uid, perfil)):
+        politica = _politica_telas() if screens == 0 else None
+        if not _versao_confere(_corpo().get('version'), _versao_edicao(uid, perfil, politica=politica)):
             return _edicao_desatualizada()
         resultado = atualizar_limite(extensions.media_server, dados, uid, screens)
     if not resultado.get('success') and not resultado.get('pending'):

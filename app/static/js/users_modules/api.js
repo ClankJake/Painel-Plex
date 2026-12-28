@@ -38,8 +38,9 @@ export const reactivateInvite = (code) => fetchAPI(urls.apiInvitesReactivate, 'P
 export const createInvite = (payload) => fetchAPI(urls.apiInvitesCreate, 'POST', payload);
 export const updateUserLimit = (plexUserId, screens, version) => fetchAPI(urls.apiUsersUpdateLimit, 'POST', { media_user_id: plexUserId, screens, version });
 export const renewSubscription = (plexUserId, payload) => fetchAPI(urls.apiUsersRenewBase.replace('0', plexUserId), 'POST', payload);
-export async function fetchUserProfile(plexUserId) {
-    const data = await fetchAPI(urls.apiUsersProfileBase.replace('0', plexUserId));
+export async function fetchUserProfile(plexUserId, consultarPolitica = false) {
+    const url = urls.apiUsersProfileBase.replace('0', plexUserId);
+    const data = await fetchAPI(consultarPolitica ? url + '?limit_policy=true' : url);
     if (data?.profile) normalizeDates(data.profile);
     return data;
 }
