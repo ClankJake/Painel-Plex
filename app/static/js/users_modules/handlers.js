@@ -34,19 +34,6 @@ const getBaseUrl = () => {
     return window.location.origin;
 };
 
-/**
- * Determina se a renovação deve ser a partir de hoje ou da data de expiração.
- */
-const _determineRenewalBase = (expirationDateStr) => {
-    if (!expirationDateStr) return 'today';
-    try {
-        const expDate = new Date(expirationDateStr);
-        return expDate < new Date() ? 'today' : 'expiry_date';
-    } catch (e) {
-        return 'today';
-    }
-};
-
 // ==========================================
 // HANDLERS PRINCIPAIS
 // ==========================================
@@ -89,27 +76,8 @@ export function handleInviteAction(action, code, details = null) {
 /**
  * Manipula a renovação rápida de assinatura (+1 mês).
  */
-async function handleQuickRenewal(user) {
-    modals.showConfirmationModal({
-        title: i18n.addOneMonth,
-        message: `${i18n.confirmAddOneMonth} <strong>${sanitizeHTML(user.username)}</strong>?`,
-        confirmText: i18n.confirm,
-        confirmClass: 'bg-green-600 hover:bg-green-500 text-white',
-        onConfirm: async () => {
-            try {
-                const payload = { 
-                    months: 1, 
-                    base: _determineRenewalBase(user.expiration_date) 
-                };
-
-                const result = await api.renewSubscription(user.id, payload);
-                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
-                if (result.success) ui.loadStatus(true);
-            } catch (error) {
-                showToast(i18n.operationError, 'error');
-            }
-        }
-    });
+function handleQuickRenewal(user) {
+    modals.confirmarRenovacaoRapida(user);
 }
 
 /**

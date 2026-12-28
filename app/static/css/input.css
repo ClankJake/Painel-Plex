@@ -614,6 +614,8 @@
 }
 
 /* A confirmação ocupa o lugar do formulário sem apagar a edição. */
+/* A visibilidade herdada precisa voltar imediatamente para receber o foco. */
+[data-dialog] .modal-content { transition-property: transform, opacity; }
 .modal-backdrop[data-dialog][inert] { visibility: hidden; }
 .modal-backdrop[data-dialog][aria-busy="true"] button { opacity: .65; cursor: wait; }
 
@@ -633,10 +635,10 @@
            bg-gray-50 dark:bg-gray-900/50 text-xs text-gray-700 dark:text-gray-200;
 }
 #usersSection #searchInput { min-height: 2.75rem; }
-:is(#bulkResultModal, #usersConfirmationModal, #screenLimitModal, #libraryManagementModal) h3 {
+:is(#bulkResultModal, #usersConfirmationModal, #screenLimitModal, #libraryManagementModal, #userProfileModal) h3 {
     flex-shrink: 0;
 }
-:is(#libraryManagementModal, #screenLimitModal):not([aria-busy]) .btn:disabled {
+:is(#libraryManagementModal, #screenLimitModal, #userProfileModal):not([aria-busy]) .btn:disabled {
     @apply opacity-50 cursor-not-allowed shadow-none;
 }
 #bulkResultModal .bulk-metrics > div {

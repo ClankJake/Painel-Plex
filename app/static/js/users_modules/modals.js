@@ -59,8 +59,7 @@ export function showConfirmationModal({ title, message, confirmText, confirmClas
          <button id="modalCancel" class="${btnCancelClass}">${i18n.cancel}</button>`
     );
     modal.querySelector('#modalConfirm').onclick = () => duranteEnvio(modal, async () => {
-        await onConfirm();
-        modal.classList.add('hidden');
+        if (await onConfirm(modal) !== false) modal.classList.add('hidden');
     });
     modal.querySelector('#modalCancel').onclick = () => modal.classList.add('hidden');
 }
@@ -399,27 +398,37 @@ function pedirRecarga(modal, recarregar, mensagem) {
     botao.onclick = recarregar;
     alerta.append(botao);
     corpo.prepend(alerta);
-    modal.querySelectorAll('[data-screens], #saveLibraryBtn').forEach(c => { c.disabled = true; });
+    modal.querySelectorAll('[data-screens], #saveLibraryBtn, #saveProfileButton, #confirm-renew, #renew-same-day, #modalConfirm')
+        .forEach(c => { c.disabled = true; });
     // A confirmação de remoção pode estar terminando de devolver o foco.
     requestAnimationFrame(() => botao.focus());
 }
 
-async function duranteEnvio(modal, executar, recarregar) {
+function avisoAssinatura(erro, renovacao) {
+    if (erro.status === 409 && erro.reason === 'profile_changed') return i18n.staleSubscription;
+    if (!erro.status || erro.status >= 500 || erro.status === 408) {
+        return renovacao ? i18n.renewUnknown : i18n.editUnknown;
+    }
+    return null;
+}
+
+async function duranteEnvio(modal, executar, recarregar, renovacao = false) {
     if (modal.getAttribute('aria-busy') === 'true') return;
     const controles = modal.querySelectorAll('button:enabled, input:enabled, select:enabled');
     const foco = document.activeElement;
     modal.setAttribute('aria-busy', 'true');
     controles.forEach(c => { c.disabled = true; });
-    let desatualizado = false;
+    let aviso;
     try {
         await executar();
     } catch (erro) {
-        desatualizado = recarregar && erro.status === 409 && erro.reason === 'profile_changed';
-        if (!desatualizado) showToast(erro.status === 409 ? i18n.userBusy : i18n.operationError, 'error');
+        if (recarregar && modal.id === 'userProfileModal') aviso = avisoAssinatura(erro, renovacao);
+        else if (recarregar && erro.status === 409 && erro.reason === 'profile_changed') aviso = i18n.staleEdit;
+        if (!aviso) showToast(erro.status === 409 ? i18n.userBusy : i18n.operationError, 'error');
     } finally {
         modal.removeAttribute('aria-busy');
         controles.forEach(c => { c.disabled = false; });
-        if (desatualizado) pedirRecarga(modal, recarregar, i18n.staleEdit);
+        if (aviso) pedirRecarga(modal, recarregar, aviso);
         else if (!modal.inert && modal.contains(foco) && !modal.classList.contains('hidden')) foco.focus({ preventScroll: true });
     }
 }
@@ -794,7 +803,42 @@ export async function showLibraryManagementModal(user = null) {
     }
 }
 
-export async function showUserProfileModal(user) {
+async function registrarRenovacao(user, pedido) {
+    const resultado = await api.renewSubscription(user.id, pedido);
+    if (!resultado?.success) throw new Error();
+    showToast(resultado.message, resultado.pending ? 'info' : 'success');
+    ui.loadStatus(true);
+}
+
+export function confirmarRenovacaoRapida(user) {
+    showConfirmationModal({
+        title: i18n.addOneMonth,
+        message: `${i18n.confirmAddOneMonth} <strong>${sanitizeHTML(user.username)}</strong>?`,
+        confirmText: i18n.confirm,
+        confirmClass: 'bg-green-600 hover:bg-green-500 text-white',
+        onConfirm: async modal => {
+            try {
+                modal.querySelector('#modalConfirm').textContent = i18n.renewProgress;
+                await registrarRenovacao(user, { months: 1, base: 'expiry_date', version: user.renewal_version });
+            } catch (erro) {
+                const aviso = avisoAssinatura(erro, true);
+                if (!aviso) {
+                    modal.querySelector('#modalConfirm').textContent = i18n.confirm;
+                    throw erro;
+                }
+                // Substitui o botão consumido, inclusive depois de um timeout.
+                modal.querySelector('#modalConfirm').remove();
+                pedirRecarga(modal, () => {
+                    modal.classList.add('hidden');
+                    showUserProfileModal(user);
+                }, aviso);
+                return false;
+            }
+        }
+    });
+}
+
+export async function showUserProfileModal(user, rascunho = {}) {
     const footer = `
         <button id="saveProfileButton" class="btn bg-green-600 hover:bg-green-500 text-white transition-colors w-full sm:w-auto disabled:opacity-50">${i18n.save}</button>
         <button id="modalCancel" class="${btnCancelClass}">${i18n.cancel}</button>`;
@@ -887,7 +931,7 @@ export async function showUserProfileModal(user) {
                     <label class="block mb-2 text-sm font-bold text-gray-700 dark:text-gray-300">${i18n.renewSubscription}</label>
                     <div class="space-y-2">
                         <div class="flex items-center gap-2">
-                            <input type="number" id="renew-months" value="1" min="1" class="w-24 text-center bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:border-gray-600 rounded-lg p-2 focus:ring-blue-500">
+                            <input type="number" id="renew-months" aria-label="${i18n.renewMonths}" value="1" min="1" class="w-24 text-center bg-gray-50 border border-gray-300 dark:bg-gray-800 dark:border-gray-600 rounded-lg p-2 focus:ring-blue-500">
                             <button type="button" id="confirm-renew" class="btn bg-sky-600 hover:bg-sky-500 text-white flex-1 transition-colors">${i18n.addMonths}</button>
                         </div>
                         <button type="button" id="renew-same-day" class="btn bg-gray-600 hover:bg-gray-500 text-white w-full transition-colors">${i18n.renewSameDay}</button>
@@ -927,10 +971,21 @@ export async function showUserProfileModal(user) {
                 }
             };
         });
+        const contatos = { name: '#profileName', phone_number: '#profilePhone', discord_user_id: '#profileDiscord' };
+        for (const [campo, edicao] of Object.entries(rascunho)) {
+            if (profile[campo] === edicao.antes) modal.querySelector(contatos[campo]).value = edicao.valor;
+        }
+        const recarregar = () => {
+            const edicoes = {};
+            for (const [campo, seletor] of Object.entries(contatos)) {
+                const valor = modal.querySelector(seletor).value;
+                if (valor !== (profile[campo] || '')) edicoes[campo] = { antes: profile[campo], valor };
+            }
+            showUserProfileModal(user, edicoes);
+        };
         const expirationTimeInput = modal.querySelector('#profileExpirationTime');
         saveButton.disabled = false;
         saveButton.onclick = async () => {
-            saveButton.disabled = true;
             const dateValue = modal.querySelector('#profileExpiration').value;
             const timeValue = expirationTimeInput.value || '00:00';
             // 🐛 A data vai com o DESLOCAMENTO de quem está a escolhê-la.
@@ -955,6 +1010,7 @@ export async function showUserProfileModal(user) {
             }
             if (dateValue !== expirationDateValue || (dateValue && timeValue !== expirationTimeValue)) {
                 profileData.expiration_datetime_local = localDateTimeString;
+                profileData.version = data.expiration_version;
             }
 
             if ('telegram_user' in profileData && profile.telegram_user && !await confirmarTelegram(saveButton, i18n.tgConfirmar, i18n)) {
@@ -962,7 +1018,7 @@ export async function showUserProfileModal(user) {
                 saveButton.focus();
                 return;
             }
-            try {
+            const salvar = () => duranteEnvio(modal, async () => {
                 if ('telegram_user' in profileData) {
                     profileData.telegram_revisao = data.telegram_revisao;
                     profileData.telegram_versao = data.telegram_versao;
@@ -973,11 +1029,18 @@ export async function showUserProfileModal(user) {
                     modal.classList.add('hidden'); 
                     document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
                 }
-            } catch (error) {
-                showToast(i18n.operationError, 'error');
-            } finally {
-                saveButton.disabled = false;
-            }
+            }, recarregar);
+            if ('expiration_datetime_local' in profileData && profile.expiration_date) {
+                showConfirmationModal({
+                    title: i18n.expirationDate,
+                    message: dateValue ? `${sanitizeHTML(dateValue)} · ${sanitizeHTML(timeValue)}<br>${i18n.replaceExpiry}` : i18n.clearExpiry,
+                    confirmText: i18n.confirm, confirmClass: 'bg-red-700 text-white',
+                    onConfirm: () => {
+                        profileData.confirm_replace = true;
+                        return salvar();
+                    }
+                });
+            } else await salvar();
         };
 
         const acesso = modal.querySelector('#profileOverseerrAccess');
@@ -1025,42 +1088,47 @@ export async function showUserProfileModal(user) {
             };
         }
 
-        const handleRenewal = async (button, payload) => {
-            const origText = button.textContent;
-            button.disabled = true;
-            button.textContent = '...';
-            
-            const expirationInput = modal.querySelector('#profileExpiration');
-            if (expirationInput && expirationInput.value) payload.base_date = expirationInput.value;
-            const timeInput = expirationTimeInput;
-            if (timeInput && timeInput.value && !timeInput.disabled) payload.expiration_time = timeInput.value;
+        const dataBase = modal.querySelector('#profileExpiration');
+        const adicionar = modal.querySelector('#confirm-renew');
+        const personalizada = () => dataBase.value && dataBase.value !== expirationDateValue;
+        dataBase.oninput = () => { adicionar.textContent = personalizada() ? i18n.customMonths : i18n.addMonths; };
 
-            try {
-                const result = await api.renewSubscription(user.id, payload);
-                showToast(result.success ? result.message : i18n.operationError, result.success ? 'success' : 'error');
-                if (result.success) { 
-                    modal.classList.add('hidden'); 
-                    document.dispatchEvent(new CustomEvent('data-refresh-requested')); 
-                }
-            } catch (error) {
-                showToast(i18n.operationError, 'error');
-            } finally {
-                button.textContent = origText;
-                button.disabled = false;
+        const handleRenewal = (months, base) => {
+            if (modal.inert || modal.getAttribute('aria-busy') === 'true') return;
+            const pedido = { months, base, version: data.renewal_version };
+            if (base === 'custom') pedido.base_date = dataBase.value;
+            if (!expirationTimeInput.disabled && expirationTimeInput.value && expirationTimeInput.value !== expirationTimeValue) {
+                pedido.expiration_time = expirationTimeInput.value;
             }
+            const substituir = base !== 'expiry_date' && profile.expiration_date;
+            const referencia = base === 'expiry_date' ? i18n.renewExpiry : pedido.base_date
+                ? new Date(pedido.base_date + 'T12:00').toLocaleDateString(document.documentElement.lang || 'pt-BR')
+                : i18n.renewToday;
+            const resumo = i18n.renewSummary.replace('{months}', months).replace('{base}', sanitizeHTML(referencia));
+            showConfirmationModal({
+                title: i18n.renewSubscription,
+                message: resumo + (substituir ? `<br><strong>${i18n.replaceExpiry}</strong>` : ''),
+                confirmText: i18n.confirm,
+                confirmClass: substituir ? 'bg-red-700 text-white' : 'bg-green-600 text-white',
+                onConfirm: confirmacao => duranteEnvio(modal, async () => {
+                    if (substituir) pedido.confirm_replace = true;
+                    confirmacao.querySelector('#modalConfirm').textContent = i18n.renewProgress;
+                    await registrarRenovacao(user, pedido);
+                    modal.classList.add('hidden');
+                }, recarregar, true)
+            });
         };
 
-        modal.querySelector('#confirm-renew').onclick = (e) => {
-            const months = parseInt(modal.querySelector('#renew-months').value) || 1;
-            handleRenewal(e.target, { months, base: 'today' });
+        adicionar.onclick = () => {
+            const meses = modal.querySelector('#renew-months');
+            if (meses.reportValidity() && meses.value) handleRenewal(Number(meses.value), personalizada() ? 'custom' : 'today');
         };
-        
-        modal.querySelector('#renew-same-day').onclick = (e) => {
-            handleRenewal(e.target, { months: 1, base: 'expiry_date' });
-        };
+        modal.querySelector('#renew-same-day').onclick = () => handleRenewal(1, 'expiry_date');
 
     } catch (error) {
-        modalBody.innerHTML = `<div class="text-center py-6 text-red-500"><svg class="w-12 h-12 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg><p>${i18n.errorLoadingProfile}</p></div>`;
+        if (!modalBody.isConnected) return;
+        modalBody.replaceChildren();
+        pedirRecarga(modal, () => showUserProfileModal(user, rascunho), i18n.errorLoadingProfile);
     }
 }
 
