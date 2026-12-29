@@ -37,7 +37,9 @@
 <p class="text-xs my-3">{{ _('Variáveis disponíveis') }} · {% for v in xp_variables %}{{ '{' ~ v ~ '}' }} {% endfor %}</p>
 {% for key,label in [('LEVEL',_('Nível permanente')),('SEASON_LEVEL',_('Nível da temporada')),('MISSION',_('Missão concluída')),
 ('STREAK',_('Sequência alcançada')),('START',_('Início da temporada')),('END',_('Fim da temporada')),
-('RANK',_('Classificação final')),('ADJUST',_('Ajuste de XP'))] %}
+('RANK',_('Classificação final')),('ADJUST',_('Ajuste de XP')),
+('STORE_REDEEM',_('Loja · Resgate concluído')),('STORE_EXPIRE',_('Loja · Benefício expirado')),
+('STORE_REFUND',_('Loja · Estorno')),('STORE_FAILURE',_('Loja · Falha para o administrador'))] %}
 <fieldset class="text-sm py-3">
     <legend class="font-semibold">{{ label }}</legend>
     {% for channel,name in [('INTERNAL',_('Interna')),('TELEGRAM','Telegram'),('WHATSAPP','WhatsApp'),('PUSH','Web Push')] %}
@@ -49,6 +51,7 @@
     </div>
 </details>
 
+{% include "settings/xp_store.html" %}
 {% include "settings/xp_monitor.html" %}
 <details data-expand class="xp-box xp-group text-sm" id="xp-admin"
     data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"

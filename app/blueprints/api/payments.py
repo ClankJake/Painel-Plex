@@ -177,6 +177,11 @@ def _aplicar_pagamento(payment):
     dados = extensions.data_manager
     servidor = extensions.media_server
     uid, txid = payment['media_user_id'], payment['txid']
+    if payment.get('coupon_code'):
+        coupon = dados.get_coupon_by_code(payment['coupon_code'])
+        if coupon and coupon.get('owner_id') and (
+                coupon['owner_id'] != normalize_user_id(uid) or coupon['use_count'] or not coupon['is_active']):
+            raise ValueError('Cupom indisponível.')
     if payment.get('referral_credit_used'):
         dados.garantir_reserva_pix(txid, uid, payment['referral_credit_used'])
     profile = dados.get_user_profile(uid)
@@ -577,7 +582,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
         final_price = _valor_upgrade(proration_quote, price_calculation)
         if price_calculation.get('coupon_applied'):
             logger.info(
-                f"Cupão '{coupon_code}' aplicado ao upgrade pro-rata de '{username}': "
+                f"Cupão aplicado ao upgrade pro-rata de '{username}': "
                 f"R$ {proration_quote['amount']:.2f} -> R$ {final_price:.2f}"
             )
         # Crédito de indicações não se acumula aqui (o valor já é reduzido).

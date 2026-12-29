@@ -369,3 +369,51 @@ class SubscricaoPushSchema(BaseModel):
 
 class RemocaoDeSubscricaoPushSchema(BaseModel):
     endpoint: str = Field(..., min_length=12, max_length=512)
+
+
+class StoreSchema(BaseModel, extra='forbid', strict=True, str_strip_whitespace=True):
+    pass
+
+
+class DaysPayload(StoreSchema):
+    days: int = Field(ge=1, le=365)
+
+
+class ScreenPayload(StoreSchema):
+    hours: int = Field(ge=1, le=8760)
+
+
+class CouponPayload(StoreSchema):
+    percent: int = Field(ge=1, le=100)
+    validity_days: int = Field(ge=1, le=365)
+
+
+class RewardItemSchema(StoreSchema):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field(default='', max_length=500)
+    icon: str = Field(default='🎁', min_length=1, max_length=16)
+    reward_type: Literal['extra_days', 'extra_screen_temp', 'discount_coupon']
+    cost_xp: int = Field(ge=1, le=100000000)
+    payload: dict
+    max_stock: Optional[int] = Field(default=None, ge=0, le=100000000)
+    max_per_user: Optional[int] = Field(default=None, ge=1, le=1000000)
+    limit_period: Literal['month', 'season', 'lifetime'] = 'lifetime'
+    cooldown_days: int = Field(default=0, ge=0, le=3650)
+    sort_order: int = Field(default=0, ge=0, le=1000000)
+    is_active: bool = True
+
+    @validator('payload')
+    def validate_payload(cls, payload, values):
+        schema = {'extra_days': DaysPayload, 'extra_screen_temp': ScreenPayload,
+                  'discount_coupon': CouponPayload}.get(values.get('reward_type'))
+        return schema(**payload).model_dump() if schema else payload
+
+
+class RedeemSchema(StoreSchema):
+    version: int = Field(ge=1, le=2147483647)
+
+
+class StoreOpeningSchema(StoreSchema):
+    user_id: str = Field(min_length=1, max_length=64)
+    amount: int = Field(ge=1, le=100000000)
+    reason: str = Field(min_length=1, max_length=300)

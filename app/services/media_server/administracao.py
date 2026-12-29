@@ -124,6 +124,19 @@ def persistir_bibliotecas(dados, uid, titulos, downloads):
     return dict(success=False, reason='local_pending', pending=True)
 
 
+def vencimento_com_dias(vencimento, days, now):
+    """Mesma regra para dias de indicação e resgates da loja."""
+    from datetime import datetime, timedelta
+    try:
+        base = datetime.fromisoformat(vencimento)
+        if base.tzinfo is None:
+            base = base.replace(tzinfo=now.tzinfo)
+        base = base.astimezone(now.tzinfo)
+    except (TypeError, ValueError):
+        base = now
+    return max(base, now) + timedelta(days=int(days))
+
+
 def salvar_limite(dados, uid, telas, plugin=None):
     if type(telas) is not int or not 0 <= telas <= 6:
         return dict(success=False, reason='invalid_limit')
@@ -142,7 +155,8 @@ def salvar_limite(dados, uid, telas, plugin=None):
         disponivel = plugin.esta_disponivel(incerto=None)
         if disponivel is False:
             return dict(success=True, reason='plugin_absent')
-        if disponivel and plugin.definir_limite(uid, telas):
+        from ..xp.screens import effective_limit
+        if disponivel and plugin.definir_limite(uid, effective_limit(uid, telas)):
             return dict(success=True, reason='applied')
     except Exception:
         pass

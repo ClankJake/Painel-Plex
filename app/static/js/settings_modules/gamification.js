@@ -1,3 +1,4 @@
+import {setupStoreAdmin} from './xp_store.js';
 import { conditional } from './conditional.js';
 // app/static/js/settings_modules/gamification.js
 //
@@ -299,6 +300,7 @@ export function setupXP(config, fields) {
     }
     setupLibraries();
     setupMonitor();
+    setupStoreAdmin();
     document.getElementById('saveButton').addEventListener('click', event => {
         for (const el of document.querySelectorAll('[data-xp-field][max]')) {
             if (!el.checkValidity() || el.value === '') {

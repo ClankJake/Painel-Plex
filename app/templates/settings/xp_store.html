@@ -1,0 +1,37 @@
+<details data-expand class="xp-box xp-group text-sm" id="xp-store-admin" data-url="{{ url_for('xp_store.admin_items') }}">
+    <summary class="xp-heading">{{ _('Loja de XP') }}</summary>
+    <div class="disclosure-body"><div class="space-y-5 mt-4">
+        <p class="xp-caption">{{ _('O saldo começa em zero. A conversão vale para novas atividades. Salve as alterações para aplicar as regras da loja.') }}</p>
+        {{ xp.fields([
+            ('STORE_ENABLED', _('Ativar loja'), 'checkbox'),
+            ('STORE_CARRY', _('Acumular entre temporadas'), 'checkbox'),
+            ('STORE_STACK', _('Acumular telas extras'), 'checkbox'),
+            ('STORE_ACTIVE', _('Permitir contas ativas'), 'checkbox'),
+            ('STORE_TRIAL', _('Permitir testes'), 'checkbox'),
+            ('STORE_EXPIRED', _('Permitir assinaturas vencidas'), 'checkbox'),
+            ('STORE_MISSIONS', _('Creditar missões e sequências'), 'checkbox'),
+            ('STORE_ACHIEVEMENTS', _('Creditar conquistas'), 'checkbox'),
+            ('STORE_ADJUSTMENTS', _('Creditar ajustes positivos'), 'checkbox'),
+            ('STORE_RATE', _('Conversão de XP em saldo (%%)'), 'number'),
+            ('STORE_DAYS_USER', _('Dias por pessoa ao mês'), 'number'),
+            ('STORE_DAYS_GLOBAL', _('Dias no total por mês'), 'number')]) }}
+        <p class="xp-caption">{{ _('100%% converte 1 XP em 1 ponto de saldo. Zero dias desativa o limite mensal. Contas bloqueadas pela administração não podem resgatar.') }}</p>
+        <div class="flex flex-wrap gap-2 items-center">
+            <h4 class="font-bold text-base mr-auto">{{ _('Catálogo') }}</h4>
+            <button type="button" class="btn xp-button" data-credit>{{ _('Crédito inicial') }}</button>
+            <button type="button" class="btn px-3 py-2 text-white bg-indigo-600 hover:bg-indigo-700" data-new>{{ _('Nova recompensa') }}</button>
+        </div>
+        <p role="status" data-feedback></p>
+        <div class="space-y-2" data-items></div>
+        <h4 class="font-bold text-base">{{ _('Resgates da loja') }}</h4>
+        <div data-filters class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 items-end gap-3">
+            <label>{{ _('ID do usuário') }}<input data-filter="user" class="xp-input"></label>
+            <label>{{ _('Recompensa') }}<select data-filter="item" class="xp-input"></select></label>
+            <label>{{ _('Status') }}<select data-filter="status" class="xp-input"><option value="">{{ _('Todos') }}</option></select></label>
+            <label>{{ _('De') }}<input type="date" data-filter="start" class="xp-input"></label>
+            <label>{{ _('Até') }}<input type="date" data-filter="end" class="xp-input"></label>
+            <button type="button" class="btn xp-button" data-apply>{{ _('Filtrar resgates') }}</button>
+        </div>
+        <div data-report class="space-y-3" aria-live="polite"></div>
+    </div></div>
+</details>

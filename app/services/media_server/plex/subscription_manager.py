@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from ....config import load_or_create_config
 from ... import pendencias
-from ..administracao import agendar_vencimento
+from ..administracao import agendar_vencimento, vencimento_com_dias
 from ..reativacao import reimportar_no_seerr, serializar_por_conta
 
 logger = logging.getLogger(__name__)
@@ -31,23 +31,7 @@ class PlexSubscriptionManager:
 
     @staticmethod
     def _vencimento_com_dias(vencimento, days):
-        local_tz = get_localzone()
-        now = datetime.now(local_tz)
-
-        base_date = None
-        if vencimento:
-            try:
-                parsed = datetime.fromisoformat(vencimento)
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=local_tz)
-                base_date = parsed.astimezone(local_tz)
-            except (ValueError, TypeError):
-                base_date = None
-
-        if not base_date or base_date < now:
-            base_date = now
-
-        return base_date + timedelta(days=int(days))
+        return vencimento_com_dias(vencimento, days, datetime.now(get_localzone()))
 
     def add_days_to_subscription(self, media_user_id, days, *, indicado=None, limite=0):
         """

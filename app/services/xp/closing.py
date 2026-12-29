@@ -14,6 +14,9 @@ def begin(s, season, end, c):
     from ..tautulli.stats_handler import normalize_level_table
     from .ledger import account
 
+    if not c.get('XP_STORE_CARRY', True):
+        from .ledger import close_store_season
+        close_store_season(s, season.id)
     # Protege também saldos importados sem conta após a migração.
     for p in s.scalars(select(UserProfile).outerjoin(XPAccount).where(
             XPAccount.media_user_id.is_(None), (UserProfile.xp > 0) | (UserProfile.lifetime_xp > 0))):

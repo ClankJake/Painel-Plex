@@ -1,3 +1,4 @@
+import {setupStore} from './xp_store.js';
 import {fetchAPI, formatarDataHora} from './utils.js';
 import {node, number, badge, metric, progress, levelCard, achievementIcon, disclosure} from './xp_ui.js';
 import {medals} from './medals.js';
@@ -237,6 +238,7 @@ async function load() {
         const profile = await fetchAPI(i.progress+'?'+args);
         if (request !== revision) return;
         data = profile;
+        if (!user && data.store_available) setupStore(document.getElementById('xp-store'));
         const active = data.season;
         personal.replaceChildren();
         if (!data.enabled && !user) {

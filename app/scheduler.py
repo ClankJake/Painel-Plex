@@ -688,6 +688,13 @@ def recommendations_warmup_job():
         )
 
 
+@single_instance_job('xp_store')
+def xp_store():
+    with _app.app_context():
+        from .services.xp.store_jobs import process
+        process()
+
+
 @single_instance_job('xp_notices')
 def xp_notices():
     with _app.test_request_context('/'):
@@ -898,7 +905,7 @@ def setup_scheduler(app):
         # Uma revisão incremental também pode acrescentar apenas colunas.
         if missing or any(set(table.columns.keys()) - {c['name'] for c in schema.get_columns(name)}
                           for name, table in db.metadata.tables.items()
-                          if name.startswith(('xp_', 'achievement_', 'unlocked_achievements'))):
+                          if name.startswith(('xp_', 'achievement_', 'unlocked_achievements', 'reward_', 'coupons'))):
             raise RuntimeError("Esquema incompleto. Execute flask db upgrade antes de iniciar o agendador.")
 
     config = load_or_create_config()
@@ -913,7 +920,7 @@ def setup_scheduler(app):
     except Exception: pass
 
     # A indisponibilidade de um serviço externo não atrasa as outras filas.
-    for func, segundos in ((recuperar_pix, 60), (conciliar_pix, 300),
+    for func, segundos in ((xp_store, 60), (recuperar_pix, 60), (conciliar_pix, 300),
                            (recuperar_seerr, 60), (recuperar_horarios, 60)):
         extensions.scheduler.add_job(
             id=func.__name__, func=func, trigger='interval', seconds=segundos,

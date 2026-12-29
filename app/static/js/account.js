@@ -210,7 +210,7 @@ const renderProfileBaseInfo = (data, expiration) => {
 
     state.currentScreens = data.screens ?? (parseInt(data.screen_limit, 10) || 0);
     document.getElementById('user-join-date').textContent = data.join_date || i18n.unavailable;
-    document.getElementById('user-screen-limit').textContent = state.currentScreens || data.screen_limit;
+    document.getElementById('user-screen-limit').textContent = data.effective_screens || state.currentScreens || data.screen_limit;
     const trial = data.is_on_trial || data.block_reason === 'trial_expired';
     const expired = data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
     const expiring = expiration.status === 'expiring';

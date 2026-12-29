@@ -106,7 +106,11 @@ def send(d, c, phone, chat):
             result = ext.notifier_manager._send_whatsapp_notification(phone, d.message, d.id,
                                                                         dict(c, _xp_check=True))
         else:
-            result = ext.push_manager.enviar(d.media_user_id, 'XP', d.message, url='/statistics', tag=d.id)
+            if d.kind == 'STORE_FAILURE':
+                result = ext.push_manager.enviar_ao_administrador('xp_store', 'Loja de XP', d.message,
+                                                                  url='/settings', tag=d.id)
+            else:
+                result = ext.push_manager.enviar(d.media_user_id, 'XP', d.message, url='/statistics', tag=d.id)
             # O adaptador Push agrega dispositivos e também devolve zero em timeouts.
             if not result:
                 return 'uncertain'
@@ -149,6 +153,10 @@ def deliver():
             link = s.get(TelegramVinculo, d.media_user_id) if d.channel == 'TELEGRAM' else None
             chat = (link.chat_id if link else None) or (p.telegram_user if p else None)
             phone = p.phone_number if p else None
+            if d.kind == 'STORE_FAILURE':
+                admin = s.get(UserProfile, c['ADMIN_USER_ID']) if c.get('ADMIN_USER_ID') else None
+                phone = admin.phone_number if admin else None
+                chat = c.get('TELEGRAM_CHAT_ID') or (admin.telegram_user if admin else None)
             if d.kind == 'ACHIEVEMENT':
                 from ..achievements.notifications import channels
                 from ..achievements.definitions import server_key

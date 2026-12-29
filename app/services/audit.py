@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 from flask import has_request_context, request
 from flask_login import current_user
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from ..extensions import db
 
@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 # precisamente para poder ser lida mais tarde, e que vai dentro do ZIP de
 # backup. Uma auditoria que guarda segredos é mais uma cópia dos segredos.
 PEDACOS_SENSIVEIS = (
-    'TOKEN', 'KEY', 'SECRET', 'PASSWORD', 'SENHA', 'PASS',
+    'COUPON_CODE', 'TOKEN', 'KEY', 'SECRET', 'PASSWORD', 'SENHA', 'PASS',
     'AUTHORIZATION', 'TELEGRAM_USER', 'TELEGRAM_ID', 'WEEKLY_TELEGRAM_CHATS', 'WEEKLY_WHATSAPP_GROUPS',
     # Apanha o `WEBHOOK_URL` e o `DISCORD_WEBHOOK_URL` sem apanhar os
     # `WEBHOOK_*_MESSAGE_TEMPLATE`, que são formatos e não segredos — e que
@@ -76,7 +76,7 @@ def _e_sensivel(chave):
 
 
 def _valor_e_sensivel(valor):
-    """Um valor que é um segredo por si só, independentemente do nome da chave.
+    r"""Um valor que é um segredo por si só, independentemente do nome da chave.
 
     ⚠️ É o segundo travão, sobre o VALOR: um URL com credenciais embutidas
     (`https://utilizador:senha@host/…`) é um segredo chame-se a chave como se
@@ -223,7 +223,7 @@ def registar(acao, alvo_tipo=None, alvo_id=None, detalhes=None):
                     'INSERT INTO audit_logs '
                     '(timestamp, ator, ator_id, acao, alvo_tipo, alvo_id, detalhes, endereco_ip) '
                     'VALUES (:t, :ator, :ator_id, :acao, :alvo_tipo, :alvo_id, :detalhes, :ip)'
-                ),
+                ).bindparams(bindparam('t', type_=db.DateTime())),
                 {
                     't': datetime.now(timezone.utc).replace(tzinfo=None),
                     'ator': ator,
@@ -310,3 +310,13 @@ def acoes_registadas():
         linha[0] for linha in db.session.query(AuditLog.acao).distinct().all()
         if linha[0]
     )
+
+
+def registar_na_transacao(session, acao, alvo_tipo, alvo_id, detalhes):
+    """A loja exige a auditoria no mesmo commit que o lançamento de saldo."""
+    from ..models import AuditLog
+    ator, ator_id = _quem()
+    session.add(AuditLog(timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
+                         ator=ator, ator_id=ator_id, acao=acao, alvo_tipo=alvo_tipo,
+                         alvo_id=str(alvo_id), endereco_ip=_de_onde(),
+                         detalhes=json.dumps(_serializavel(detalhes), ensure_ascii=False)))
