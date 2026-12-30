@@ -984,7 +984,7 @@ class RewardRedemption(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
     __table_args__ = (
         db.UniqueConstraint('user_id', 'idempotency_key', name='uq_reward_intent'),
-        db.CheckConstraint("status IN ('pending','processing','completed','failed','refunded','expired','manual_review')",
+        db.CheckConstraint("status IN ('pending','processing','completed','failed','refunded','expired','manual_review','closed')",
                            name='ck_reward_status'),
         db.Index('ix_reward_user_item', 'user_id', 'reward_item_id', 'created_at'),
         db.Index('ix_reward_expiry', 'status', 'expires_at'),

@@ -3,7 +3,7 @@ import {formatarDataHora} from './utils.js';
 
 export const statuses = {
     pending:'Na fila', processing:'Em processamento', completed:'Benefício aplicado', manual_review:'Revisão administrativa',
-    expired:'Expirado', refunded:'XP devolvido', failed:'Falha na entrega'
+    closed:'Encerrado após análise', expired:'Expirado', refunded:'XP devolvido', failed:'Falha na entrega'
 };
 
 export function button(text, action, primary=false) {
@@ -40,6 +40,7 @@ export async function request(url, method='GET', body, key) {
 
 export function benefit(item) {
     const p = item.payload;
+    if (!p || !Object.keys(p).length) return 'Condições originais indisponíveis';
     switch (item.reward_type || item.type) {
     case 'extra_days': return '+'+p.days+(p.days === 1?' dia':' dias')+' de assinatura';
     case 'extra_screen_temp': return '+1 tela por '+p.hours+' h';
@@ -110,7 +111,9 @@ export function redemption(row) {
     if (row.user_id) box.append(node('p',row.username+' · ID '+row.user_id,'xp-caption'));
     if (row.review && row.status !== 'manual_review') box.append(badge(statuses.manual_review,'amber','alert'));
     if (row.pending && !waiting(row)) box.append(badge('Sincronização pendente','amber','sync'));
-    if (row.old) box.append(badge('Pendente há mais de uma hora','amber','clock'));
+    if (row.status === 'manual_review') box.append(node('p','Pedido registrado. O saldo permanece reservado durante a análise.','xp-caption'));
+    if (row.stale) box.append(badge('Pendente há mais de 24 horas','amber','alert'));
+    else if (row.old) box.append(badge('Pendente há mais de uma hora','amber','clock'));
     return box;
 }
 
@@ -154,6 +157,7 @@ export function setupStore(root) {
     const feedback = find('feedback'), offers = find('offers');
     const storage = 'xp:resgate:'+root.dataset.account;
     let pending, busy = false, timer, generation = 0, mode, visibleHistory, originId;
+    let outstanding = [];
     let attempts = 0, misses = 0, poll, catalogRevision = 0, offset = 0;
     try { pending = JSON.parse(sessionStorage.getItem(storage)); } catch { pending = null; }
 
@@ -186,13 +190,14 @@ export function setupStore(root) {
     };
     function entry(row) {
         const labels = {admin_opening:'Crédito inicial',play:'Reprodução',mission:'Missão',streak:'Sequência',
-            achievement:'Conquista',adjustment:'Ajuste',reward_redeem:'Resgate',reward_refund:'Estorno',
+            achievement:'Conquista',adjustment:'Ajuste administrativo',reward_redeem:'Resgate',reward_refund:'Estorno',
             season_reset:'Fim da temporada'};
         const line = node('div','','flex items-center justify-between gap-2 flex-wrap');
         const detail = node('div');
         detail.append(node('strong',labels[row.source] || row.source),
             node('p',formatarDataHora(row.date)+(row.rate ? ' · '+row.rate+'%':''),'xp-caption'));
-        line.append(detail,badge(row.amount+' XP',row.amount.startsWith('-')?'gray':'green'));
+        const debit = row.amount.startsWith('-');
+        line.append(detail,badge((debit?'':'+')+row.amount+' XP',debit?'gray':'green',debit?'arrow':'check'));
         return line;
     }
     async function history(page=1, statement=false, status='') {
@@ -205,7 +210,13 @@ export function setupStore(root) {
             if (current !== generation) return;
             content.replaceChildren(...data.rows.map(statement?entry:redemption));
             if (statement) content.prepend(node('p','As frações são acumuladas. Os resgates usam pontos inteiros.','xp-caption'));
-            if (!data.rows.length) content.textContent = statement?'Nenhum lançamento.':'Você ainda não fez resgates.';
+            if (!data.rows.length) content.append(node('p',statement?'Nenhum lançamento.':'Você ainda não fez resgates.'));
+            if (!statement) content.prepend(button('Atualizar resgates',()=>{
+                attempts = 0;
+                account();
+                load();
+                history(page,false,status);
+            }));
             if (!statement && (page>1 || data.more || status || data.rows.length>5)) {
                 const select = node('select','','xp-input');
                 select.setAttribute('aria-label','Filtrar por estado');
@@ -233,13 +244,40 @@ export function setupStore(root) {
 
     function retry(message) {
         feedback.replaceChildren(node('p',message),button('Verificar resgate',()=>check(true)));
-        if (misses>=2 && pending?.key) feedback.append(button('Reenviar o mesmo pedido',()=>submit(pending)));
-        lockOffers();
+        if (misses>=2 && pending?.key && !pending.rid) feedback.append(button('Reenviar o mesmo pedido',()=>submit(pending)));
+        if (pending && !pending.rid) lockOffers();
+    }
+
+    function showOutstanding(rows) {
+        outstanding = rows;
+        const box = find('outstanding');
+        box.replaceChildren();
+        box.hidden = !rows.length;
+        if (!rows.length) return;
+        const review = rows.filter(r=>r.status==='manual_review').length;
+        const line = node('div','','xp-box !p-3 flex flex-wrap items-center gap-2');
+        if (review) line.append(badge(review===1?'1 resgate em análise':review+' resgates em análise','amber','alert'));
+        if (rows.length > review) line.append(badge((rows.length-review)+' em processamento','indigo','sync'));
+        line.append(node('p','O pedido está registrado e o saldo permanece reservado. Acompanhe em Meus resgates.','xp-caption'),
+            button('Ver detalhes',()=>history(1,false,review===rows.length?'manual_review':'')));
+        box.append(line);
+    }
+
+    async function checkOutstanding() {
+        const seq = catalogRevision;
+        const {rows} = await request(url+'/pending');
+        if (seq !== catalogRevision || !Array.isArray(rows)) return;
+        if (rows.length !== outstanding.length || rows.some((r,i)=>
+            r.id!==outstanding[i].id || r.status!==outstanding[i].status)) {
+            account();
+            await load('Situação dos resgates atualizada.');
+            if (visibleHistory) await history(...visibleHistory);
+        }
     }
 
     function schedule() {
         clearTimeout(poll);
-        if (!pending || document.hidden || busy) return;
+        if ((!pending && !outstanding.length) || document.hidden || busy) return;
         if (attempts>=8) {
             retry('A confirmação está demorando. Consulte Meus resgates ou verifique novamente.');
             return;
@@ -248,17 +286,17 @@ export function setupStore(root) {
     }
 
     async function check(manual=false, submitted=false) {
-        if (!pending || busy || (document.hidden && !manual)) return;
+        if ((!pending && !outstanding.length) || busy || (document.hidden && !manual)) return;
         clearTimeout(poll);
         if (manual) attempts = 0;
         attempts++;
         busy = true;
-        lockOffers();
         const intent = pending;
-        let result;
+        if (intent && !intent.rid) lockOffers();
         try {
-            result = intent.key ? await request(url+'/status','GET',undefined,intent.key) :
-                await request(url+'/redemptions/'+intent.rid);
+            if (!intent) return await checkOutstanding();
+            if (outstanding.some(row=>row.id!==intent.rid) && intent.rid) await checkOutstanding();
+            const result = await request(url+'/status','GET',undefined,intent.key);
             if (result.found === false) {
                 misses++;
                 retry('Pedido ainda não localizado. A confirmação pode estar a caminho.');
@@ -269,7 +307,8 @@ export function setupStore(root) {
                 !row.payload || !row.date || !row.name || !Number.isInteger(row.cost_xp)) throw new Error();
             if (waiting(row)) {
                 misses = 0;
-                if (submitted) {
+                if (submitted || !intent.rid) {
+                    remember({...intent,rid:row.id});
                     if (row.type === 'extra_days') account();
                     await load();
                 }
@@ -300,7 +339,7 @@ export function setupStore(root) {
     }
 
     async function submit(intent) {
-        if (busy || pending && pending.key !== intent.key) return;
+        if (busy || pending && !pending.rid && pending.key !== intent.key) return;
         clearTimeout(poll);
         busy = true;
         remember(intent);
@@ -332,7 +371,7 @@ export function setupStore(root) {
     }
 
     function confirmReward(item) {
-        if (busy || pending) return;
+        if (busy || pending && !pending.rid) return;
         originId = item.id;
         open('Confirmar resgate','confirm');
         const p = item.preview;
@@ -379,7 +418,10 @@ export function setupStore(root) {
                 continue;
             }
             const time = [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(v=>String(v).padStart(2,'0')).join(':');
-            el.textContent = (el.dataset.screen?'Termina em ':'Disponível em ')+time;
+            const soon = el.dataset.screen && t <= 3600;
+            el.classList.toggle('text-amber-800',!!soon);
+            el.classList.toggle('dark:text-amber-300',!!soon);
+            el.textContent = (soon?'Expira em ':el.dataset.screen?'Termina em ':'Disponível em ')+time;
         }
         if (timers.length) timer = setTimeout(tick,delay);
     }
@@ -397,12 +439,18 @@ export function setupStore(root) {
             if (seq !== catalogRevision) return;
             root.hidden = !data.enabled && !data.has_history && !data.total && !pending;
             find('summary').replaceChildren(metric('Saldo resgatável',number(data.balance)+' XP','trophy'),
+                metric('XP debitado',number(data.spent)+' XP','arrow'),
                 metric('Resgates',number(data.total),'check','green'),
                 metric('Telas extras ativas',number(data.active.length),'tv'));
             find('summary').firstChild.title = 'Saldo com frações · '+data.exact_balance+' XP';
+            find('summary').children[1].title = 'Resgates menos estornos, incluindo saldo reservado.';
             offset = Date.parse(data.server_time)-Date.now();
             const active = find('active');
             active.replaceChildren();
+            if (data.active.length) active.append(node('p',data.contracted ?
+                'Plano de '+data.contracted+(data.contracted===1?' tela':' telas')+' · '+data.active.length+
+                (data.active.length===1?' temporária':' temporárias')+' · Limite atual de '+data.screens :
+                'Plano ilimitado · As telas temporárias mantêm a validade original.','font-medium'));
             for (const row of data.active) {
                 const line = node('div','','flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]');
                 const time = node('span','','tabular-nums');
@@ -414,11 +462,9 @@ export function setupStore(root) {
             offers.replaceChildren(...data.items.map(item=>rewardCard(item,confirmReward,data.balance)));
             if (!data.items.length) offers.textContent = data.reason || 'Nenhuma recompensa disponível no momento.';
             feedback.textContent = message;
-            if (!pending && data.watching?.length) pending = {rid:data.watching[0]};
-            if (pending) {
-                retry('Acompanhe a confirmação do resgate.');
-                schedule();
-            }
+            showOutstanding(data.outstanding || []);
+            if (pending && !pending.rid) retry('Acompanhe a confirmação do resgate.');
+            schedule();
             tick();
             return data;
         } catch (error) {
@@ -436,7 +482,7 @@ export function setupStore(root) {
     document.addEventListener('visibilitychange',()=>{
         clearTimeout(poll);
         tick();
-        if (!document.hidden && pending && attempts<8) check();
+        if (!document.hidden && (pending || outstanding.length) && attempts<8) check();
     });
     load().then(()=>{ if (pending && !document.hidden) check(); });
 }

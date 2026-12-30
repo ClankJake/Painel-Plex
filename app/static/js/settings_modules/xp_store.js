@@ -189,14 +189,23 @@ function popup(title) {
     header.append(heading,button('Fechar',()=>dialog.close()));
     dialog.append(header);
     document.body.append(dialog);
-    dialog.onclose = ()=>dialog.remove();
+    const origin = document.activeElement;
+    dialog.onclose = ()=>{
+        dialog.remove();
+        if (origin?.isConnected) origin.focus({preventScroll:true});
+    };
     dialog.showModal();
     return dialog;
 }
 
-const actions = {retry:'Tentar sincronização novamente',verify:'Reconciliar benefício',
+const findings = {delivered:'Entrega anterior comprovada',absent:'Ausência de entrega comprovada',
+    independent:'Renovação independente sem entrega',inconclusive:'Apuração inconclusiva'};
+const actions = {record:'Registrar evidência',apply:'Aplicar tela devida',exception:'Encerrar após apuração',
+    retry:'Tentar sincronização novamente',verify:'Reconciliar benefício',
     review:'Encaminhar para revisão',resolve:'Confirmar resolução',refund:'Estornar resgate'};
-const transitions = {processing:'Processamento iniciado',completed:'Benefício aplicado',manual_review:'Em revisão',
+const transitions = {processing:'Resgate solicitado',evidencia:'Evidência registrada',debito:'XP debitado',
+    assinatura:'Alteração de assinatura',desbloqueio:'Desbloqueio registrado',closed:'Encerramento excepcional',
+    registro:'Benefício registrado',completed:'Benefício aplicado',manual_review:'Em revisão',
     refunded:'XP devolvido',failed:'Falha de entrega',expired:'Expiração',tentativa:'Tentativa de sincronização',
     envio:'Envio ao servidor',agendamento:'Vencimento agendado',revisao:'Sincronização em revisão',
     pendente:'Pendente',intervencao:'Intervenção administrativa',sincronizado:'Sincronização confirmada'};
@@ -223,15 +232,71 @@ function detailsPanel(row) {
     pair('Entrega',date(row.delivered_at));
     pair('Estorno',date(row.refunded_at));
     pair('Responsável pela resolução',row.resolved_by);
-    if (row.pending || row.review) pair('Pendência',row.review_reason || row.last_error || 'Aguardando sincronização');
-    if (row.last_error) pair('Última ocorrência',row.last_error);
-    if (row.type === 'extra_days') {
-        pair('Vencimento anterior',date(row.evidence.before));
-        pair('Vencimento aplicado',date(row.evidence.after));
-        pair('Agendamento confirmado',row.evidence.scheduled?'Sim':'Sem confirmação');
-        pair('Reativação',row.evidence.unblock?date(row.evidence.reactivated):'Dispensada');
+    const e = row.evidence;
+    const yes = value=>value == null?'Sem registro':value?'Sim':'Não';
+    if (row.pending || row.review) pair('Pendência',row.reason || row.review_reason || row.last_error || 'Aguardando sincronização');
+    if (row.last_error && row.last_error !== row.reason) pair('Última ocorrência',row.last_error);
+    if (e.legacy) body.append(badge('Registro legado','amber','clock'));
+    if (e.historical) pair('Origem da confirmação','Evidência histórica verificada');
+    if (e.uncertain) pair('Resultado externo','Sem confirmação de entrega.');
+    if (e.confirmed_at) pair('Confirmação',date(e.confirmed_at));
+    if (e.resolved_at) pair('Decisão administrativa',date(e.resolved_at));
+    body.append(info);
+    const section = node('dl','','grid sm:grid-cols-2 gap-3');
+    const fact = (label,value)=>pair(label,value,section);
+    if (row.type === 'extra_screen_temp') {
+        const limit = n=>n === 0?'Ilimitado':n;
+        fact('Plano original',limit(e.original?.base));
+        fact('Plano atual',limit(e.base));
+        fact('Limite efetivo anterior',limit(e.original?.limit ?? e.before));
+        fact('Outros bônus ativos',e.others);
+        fact('Bônus deste resgate',e.quantity);
+        fact('Limite solicitado originalmente',limit(e.original_target));
+        fact('Limite efetivo esperado',limit(e.desired));
+        fact('Último limite remoto confirmado',e.remote===0?'Sem limite individual':e.remote);
+        fact('Última verificação',date(e.checked_at));
+        fact('Envio ao servidor',date(e.requested_at));
+        if (e.original_requested_at && e.original_requested_at!==e.requested_at) {
+            fact('Envio original',date(e.original_requested_at));
+        }
+    } else if (row.type === 'extra_days') {
+        const sources = {pix:'Pagamento Pix',manual:'Renovação manual',credit:'Crédito',referral:'Indicação',edit:'Edição de perfil'};
+        fact('Vencimento anterior',date(e.before));
+        fact('Vencimento calculado pela loja',date(e.after));
+        fact('Vencimento atual',date(e.current_end));
+        fact('Dias da recompensa',row.payload.days);
+        fact('Desbloqueio necessário',yes(e.unblock));
+        fact('Desbloqueio registrado',date(e.unblocked_at));
+        fact('Reativação confirmada',date(e.reactivated));
+        if (e.included_at) fact('Incorporação na renovação',date(e.included_at));
+        fact('Agendamento confirmado',yes(e.scheduled));
+        fact('Assinatura',e.active==null?null:e.blocked?'Bloqueada':e.expired?'Vencida':e.active?'Ativa':'Inativa');
+        fact('Alteração posterior',e.source?sources[e.source]+' · '+date(e.change_at):e.changed?'Vencimento alterado':'Sem registro');
+        fact('Renovação posterior',({included:'Incorporou os dias da loja',independent:'Independente da loja'})[e.renewal] ||
+            (e.payments?.length || e.changed?'Vínculo não comprovado':'Sem registro'));
+        if (e.payment_base) fact('Base da renovação',date(e.payment_base));
+        if (e.control) fact('Projeção sem o benefício',date(e.control));
+        for (const p of e.payments || []) fact(p.linked?'Pagamento vinculado':'Pagamento localizado',
+            date(p.date)+' · '+(p.status==='CONCLUIDA'?'Concluído':'Em processamento'));
+        const events = {'utilizador.bloquear':'Bloqueio','utilizador.desbloquear':'Desbloqueio',
+            'utilizador.renovar':'Renovação','utilizador.editar_perfil':'Perfil alterado'};
+        for (const event of e.events || []) fact(events[event.action],date(event.date));
+    } else {
+        fact('Desconto',row.payload.percent==null?null:row.payload.percent+'%');
+        fact('Utilizado',yes(row.used));
+        fact('Cobrança vinculada ou reservada',yes(row.reserved));
+        fact('Permite estorno',yes(row.refundable));
     }
-    if (row.evidence.uncertain) pair('Resultado externo','Sem confirmação. Confira o servidor antes de agir.');
+    body.append(node('h4','Evidências disponíveis','font-semibold'),section);
+    if (e.missing.length) body.append(node('p','Sem registro · '+e.missing.join(' · '),'xp-caption'));
+    for (const entry of e.records) {
+        const card = node('div','','xp-box !p-3 space-y-2');
+        card.append(badge(findings[entry.finding],'indigo','users'),
+            node('p',entry.evidence),node('p',date(entry.at)+' · Administrador '+entry.actor,'xp-caption'));
+        if (entry.date) card.append(node('p','Data da entrega verificada · '+date(entry.date)));
+        body.append(card);
+    }
+    if (e.exception) body.append(node('p','Apuração encerrada sem constatação de entrega ou devolução de XP.','xp-caption'));
     const rules = node('dl','','grid grid-cols-2 gap-2');
     const snap = row.snapshot;
     pair('Versão',snap.version,rules);
@@ -241,13 +306,21 @@ function detailsPanel(row) {
     for (const [key,value] of Object.entries(snap.conditions)) {
         pair(labels[key.slice(3)] || key,typeof value==='boolean'?(value?'Sim':'Não'):value,rules);
     }
-    body.append(info,disclosure('xp-box !p-3',node('summary','Condições originais','xp-heading'),
+    body.append(disclosure('xp-box !p-3',node('summary','Condições originais','xp-heading'),
         node('p',snap.description,'xp-caption my-2'),rules),node('h4','Extrato da loja','font-semibold'));
     for (const entry of row.entries) body.append(node('p','#'+entry.id+' · '+date(entry.date)+' · '+entry.amount+' XP'));
     const timeline = node('ol','','space-y-2 mt-3');
-    for (const item of row.timeline) {
-        timeline.append(node('li',date(item.date)+' · '+(transitions[item.action.slice(5)] || item.action)+
-            (item.actor?' · ID '+item.actor:''),'xp-caption'));
+    const events = row.timeline.concat(row.entries.filter(e=>e.source==='reward_redeem')
+        .map(e=>({action:'loja.debito',date:e.date})));
+    for (const item of events.sort((a,b)=>Date.parse(a.date)-Date.parse(b.date))) {
+        const key = item.action.slice(5);
+        const line = node('li','','border-l-2 pl-3 space-y-1');
+        const alert = ['manual_review','revisao','failed','pendente'].includes(key);
+        line.append(badge(transitions[key] || 'Atualização do resgate',alert?'amber':'indigo',
+            alert?'alert':key==='completed'?'check':'clock'),
+        node('p',date(item.date)+(item.actor?' · ID '+item.actor:''),'xp-caption'));
+        if (item.operation) line.append(node('p',[actions[item.operation],item.reason].filter(Boolean).join(' · ')));
+        timeline.append(line);
     }
     body.append(disclosure('xp-box !p-3',node('summary','Linha do tempo','xp-heading'),timeline));
     return body;
@@ -284,6 +357,26 @@ export function setupStoreAdmin() {
     for (const [value,label] of Object.entries(statuses)) status.append(option(value,label));
     let revision = 0, catalogRevision = 0;
 
+    let countRevision = 0;
+    async function attention() {
+        const id = ++countRevision;
+        try {
+            const {count} = await request(url+'/attention');
+            if (id !== countRevision) return;
+            find('attention').replaceChildren(badge(count+' em atenção','amber','alert'));
+            find('attention').hidden = find('show-attention').hidden = !count;
+        } catch { /* O histórico continua disponível mesmo se o contador falhar. */ }
+    }
+    find('show-attention').onclick = ()=>{
+        const section = report.closest('details');
+        section.open = true;
+        const filter = root.querySelector('[data-filter=attention]');
+        filter.value = '1';
+        history();
+        filter.focus();
+    };
+    attention();
+
     async function details(id,page) {
         const dialog = popup('Resgate #'+id);
         const content = node('div','Carregando…','space-y-4');
@@ -298,18 +391,42 @@ export function setupStoreAdmin() {
             for (const action of row.actions) {
                 controls.append(button(actions[action],()=>{
                     const {dialog:confirm,fields} = editor(actions[action],actions[action],async data=>{
+                        const evidence = action==='record'?{finding:data.finding,reference:data.reference,
+                            delivered_at:data.delivered_at?new Date(data.delivered_at).toISOString():null}:{};
                         await request(path+'/actions','POST',{action,revision:row.revision,
-                            confirm:true,reason:data.reason || ''});
-                        await Promise.all([refresh('Intervenção registrada.',page),render('Situação atualizada.')]);
+                            context:row.evidence.context,confirm:true,reason:data.reason || '',...evidence});
+                        await Promise.all([attention(),refresh('Intervenção registrada.',page),render('Situação atualizada.')]);
                     });
                     const note = {refund:'Confirme que o benefício não foi usado ou entregue. O saldo e o estoque serão devolvidos se a verificação permitir.',
+                        record:'Registre a fonte conferida e a conclusão. Nenhum benefício ou valor será alterado nesta etapa.',
+                        apply:'Aplicar a tela sobre o plano atual pelo prazo contratado na loja. Exige ausência de entrega comprovada.',
+                        exception:'Encerrar a apuração inconclusiva. O débito, o estoque e a cota serão mantidos. Nenhuma entrega será confirmada. Decisão definitiva.',
                         resolve:'Confirme que verificou a entrega no servidor. O painel também conferirá o estado atual.',
                         verify:'Consultar a situação atual sem conceder o benefício novamente.',
                         retry:'Repetir a sincronização com o plano atual. O XP não será debitado novamente.',
                         review:'Pausar tentativas automáticas. A reserva de saldo e estoque será mantida.'};
                     fields.append(node('p',row.name+' · '+row.username+' · '+number(row.cost_xp)+' XP','sm:col-span-2 break-words'),
                         node('p',note[action],'sm:col-span-2'));
-                    if (['review','refund','resolve'].includes(action)) {
+                    if (action==='record') {
+                        const options = {'':'Selecione a conclusão',...findings};
+                        if (!row.evidence.payments?.some(p=>p.status==='CONCLUIDA')) delete options.independent;
+                        if (!row.user_id || row.type==='discount_coupon') {
+                            delete options.delivered;
+                            delete options.absent;
+                        }
+                        const finding = field(fields,'finding','Resultado da apuração','',options);
+                        const date = field(fields,'delivered_at','Entrega original (hora local)','','datetime-local');
+                        date.step = 'any';
+                        finding.onchange = ()=>{
+                            date.required = finding.value==='delivered';
+                            date.disabled = date.parentElement.hidden = !date.required;
+                        };
+                        finding.onchange();
+                        const source = field(fields,'reference','Evidência verificada (sem dados sensíveis)','','text',240);
+                        source.minLength = 12;
+                        source.parentElement.classList.add('sm:col-span-2');
+                    }
+                    if (!['retry','verify'].includes(action)) {
                         const reason = field(fields,'reason','Justificativa (sem dados sensíveis)','','text',240);
                         reason.minLength = 6;
                         reason.parentElement.classList.add('sm:col-span-2');
@@ -320,6 +437,13 @@ export function setupStoreAdmin() {
                         label.append(box,'Conferi o resgate e confirmo esta ação.');
                         fields.append(label);
                     }
+                    dialog.close();
+                    confirm.addEventListener('close',()=>{
+                        document.body.append(dialog);
+                        dialog.showModal();
+                        dialog.scrollTop = 0;
+                        dialog.querySelector('button').focus();
+                    },{once:true});
                     confirm.showModal();
                 }));
             }

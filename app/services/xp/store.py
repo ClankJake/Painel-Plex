@@ -15,11 +15,11 @@ from ..achievements.definitions import server_key
 from .. import audit
 from ..media_server.administracao import vencimento_com_dias
 from . import UNIT, ledger, notices, seasons
-from .screens import active_screens, effective_limit, extras
+from .screens import active_screens, composition, effective_limit, extras
 
 log = logging.getLogger(__name__)
 WAITING = ('pending', 'processing', 'manual_review')
-COUNTED = (*WAITING, 'completed', 'expired')
+COUNTED = (*WAITING, 'completed', 'expired', 'closed')
 EXPIRATION_BLOCKS = ('expired', 'trial_expired')
 FIELDS = ('id', 'name', 'description', 'icon', 'reward_type', 'cost_xp', 'payload',
           'max_stock', 'max_per_user', 'limit_period', 'cooldown_days', 'sort_order', 'is_active', 'version')
@@ -194,6 +194,12 @@ def reactivation_pending(uid, job):
         select(R.id).where(R.user_id == uid, R.reward_type == 'extra_days', R.status.in_(WAITING))))
 
 
+def pending_operations(s, uid):
+    rows = s.execute(select(R.id, R.status, R.reward_type).where(
+        R.user_id == uid, R.status.in_(WAITING)).order_by(R.id))
+    return [{'id': rid, 'status': status, 'type': kind} for rid, status, kind in rows]
+
+
 def catalog(uid):
     s = extensions.db.session
     c, now = load_or_create_config(), agora_utc()
@@ -209,12 +215,17 @@ def catalog(uid):
         for item in s.scalars(items().where(Item.is_active.is_(True))):
             reason, preview = state.check(item)
             rows.append(dict(snapshot(item), stock_used=item.stock_used, reason=reason, preview=preview))
-    active = [dict(name=row.snapshot['name'], expires_at=iso(row.expires_at))
+    active = [dict(name=row.snapshot.get('name') or 'Recompensa anterior', expires_at=iso(row.expires_at))
               for row in s.scalars(select(R).where(R.user_id == uid, *active_screens(now)))]
-    watching = list(s.scalars(select(R.id).where(R.user_id == uid, R.status.in_(['pending', 'processing']))))
+    outstanding = pending_operations(s, uid)
+    watching = [r['id'] for r in outstanding if r['status'] != 'manual_review']
+    spent = s.scalar(select(func.sum(StoreEntry.units)).where(StoreEntry.user_id == uid,
+                     StoreEntry.source.in_(['reward_redeem', 'reward_refund']))) or 0
     history = bool(state.total) or (not enabled and s.scalar(
         select(R.id).where(R.user_id == uid).limit(1)) is not None)
-    return dict(watching=watching, has_history=history, enabled=enabled, server_time=iso(now), items=rows,
+    return dict(watching=watching, outstanding=outstanding, spent=-spent // UNIT,
+                contracted=state.profile.screen_limit if state.profile else None, has_history=history,
+                enabled=enabled, server_time=iso(now), items=rows,
                 balance=state.balance // UNIT, balance_units=str(state.balance),
                 total=state.total, active=active, reason=state.reason, screens=state.limit)
 
@@ -226,7 +237,7 @@ def notify(s, row, c, kind):
             profile = s.get(UserProfile, row.user_id) if row.user_id else None
             if not profile and kind != 'STORE_FAILURE':
                 return
-            values = dict(reward_name=row.snapshot['name'], xp_reward=row.cost_xp,
+            values = dict(reward_name=row.snapshot.get('name') or 'Recompensa anterior', xp_reward=row.cost_xp,
                           expires_at=iso(row.expires_at) or '', redemption_id=row.id)
             if kind == 'STORE_FAILURE':
                 if row.redemption_details.get('alerted'):
@@ -256,10 +267,45 @@ def audit_event(s, row, event, **fields):
         estado=row.status, tentativa=row.attempts, **fields))
 
 
-def transition(s, row, status, c):
+def subscription_change(s, profile, fields, *, source='edit', payment=None, basis=None):
+    """Liga a mudança à prorrogação ainda pendente, dentro do commit do perfil."""
+    from .history import digest
+    job = profile.expiration_job_id or ''
+    if (not job.startswith('xp_end_') or not job[7:].isdigit() or len(job) > 17
+            or 'expiration_date' not in fields):
+        return
+    row = s.get(R, int(job[7:]), with_for_update=True)
+    if not row or row.user_id != profile.media_user_id or row.status not in WAITING or row.reward_type != 'extra_days':
+        return
+    info = row.redemption_details
+    if info.get('change') or profile.expiration_date != info.get('after'):
+        return
+    end = fields['expiration_date']
+    if end == profile.expiration_date and fields.get('expiration_job_id', job) == job:
+        return
+    now = agora_utc()
+    change = {'source': source, 'at': iso(now), 'end': end, 'job': fields.get('expiration_job_id'),
+              'reference': digest([payment]) if payment else None, 'result': 'unknown'}
+    if payment and basis and end:
+        base, control = map(utc_date, basis)
+        expected, actual = utc_date(info['after']), utc_date(end)
+        change.update(base=basis[0], control=basis[1])
+        if base and expected and control and actual:
+            if base == expected and actual > control and expected >= now:
+                # O dia de faturamento pode absorver a extensão. Uma diferença
+                # parcial pede apuração, mesmo quando o cálculo partiu da loja.
+                if actual - control >= expected - now:
+                    change['result'] = 'included'
+            elif expected <= now and base > expected and actual == control:
+                change['result'] = 'independent'
+    row.redemption_details = dict(info, change=change)
+    audit_event(s, row, 'assinatura', origem=source, resultado=change['result'])
+
+
+def transition(s, row, status, c, *, delivered_at=None):
     allowed = {'pending': ('processing', 'manual_review'),
                'processing': ('completed', 'failed', 'manual_review'),
-               'manual_review': ('processing', 'completed', 'failed'),
+               'manual_review': ('processing', 'completed', 'failed', 'closed'),
                'failed': ('refunded', 'manual_review'),
                'completed': {'extra_days': (), 'extra_screen_temp': ('expired',),
                              'discount_coupon': ('expired', 'refunded')}[row.reward_type]}
@@ -267,14 +313,16 @@ def transition(s, row, status, c):
         raise ValueError('Transição inválida.')
     details = row.redemption_details
     if status == 'completed':
-        if details.get('unblock') and not details.get('reactivated'):
+        if details.get('unblock') and not (details.get('reactivated') or details.get('included_at')):
             raise ValueError('Reativação sem confirmação.')
         if row.reward_type != 'extra_days' and not row.expires_at:
             raise ValueError('Falta validade.')
-        row.delivered_at = agora_utc()
+        row.delivered_at = delivered_at or agora_utc()
+    if status == 'closed' and not details.get('exception'):
+        raise ValueError('É necessária uma decisão excepcional registrada.')
     if status == 'refunded' and not details.get('compensated'):
         raise ValueError('Compensação sem lançamento.')
-    if status in ('failed', 'refunded', 'manual_review'):
+    if status in ('failed', 'refunded', 'manual_review', 'closed'):
         row.next_attempt = None
     row.status = status
     audit_event(s, row, status, before=details.get('before'), after=details.get('after'),
@@ -285,26 +333,42 @@ def transition(s, row, status, c):
         notify(s, row, c, kind)
 
 
-def refund(s, row, c, reason='Falha local confirmada.'):
+def coupon_state(s, row, coupon):
+    if not coupon or not row.coupon_id:
+        return {'used': False, 'reserved': False, 'refundable': False}
+    used = bool(coupon.use_count or s.scalar(select(CouponUsage.id).where(
+        CouponUsage.coupon_id == coupon.id).limit(1)))
+    reserved = bool(s.scalar(select(PixPayment.txid).where(func.upper(PixPayment.coupon_code) == coupon.code,
+                    PixPayment.status.in_(['ATIVA', 'PROCESSANDO', 'CONCLUIDA'])).limit(1)))
+    eligible = (coupon.owner_id == row.user_id and row.user_id and coupon.is_active and
+                not coupon.deleted_at and coupon.expires_at and coupon.expires_at > agora_utc())
+    return {'used': used, 'reserved': reserved, 'refundable': bool(eligible and not used and not reserved)}
+
+
+def refund(s, row, c, reason='Falha local confirmada.', *, preserve_expiry=False):
     """Única compensação, na transação serializada do resgate."""
     if not row.user_id or row.reverted_at or row.status not in ('failed', 'completed'):
         return False
+    debit = s.scalar(select(StoreEntry.units).where(StoreEntry.user_id == row.user_id,
+                     StoreEntry.source == 'reward_redeem', StoreEntry.event_id == f'redeem:{row.id}'))
+    item = s.get(Item, row.reward_item_id, with_for_update=True)
+    if not item or not item.stock_used or debit != -row.cost_xp * UNIT:
+        return False
     details = row.redemption_details
-    if details.get('uncertain') or details.get('reactivated'):
+    if details.get('uncertain') or details.get('reactivated') or details.get('included_at'):
         return False
     if row.status == 'completed':
         if row.reward_type != 'discount_coupon' or not row.coupon_id:
             return False
         coupon = s.get(Coupon, row.coupon_id, with_for_update=True)
-        if (not coupon or coupon.owner_id != row.user_id or coupon.use_count or
-                not coupon.is_active or coupon.deleted_at or coupon.expires_at <= agora_utc() or
-                s.scalar(select(CouponUsage.id).where(CouponUsage.coupon_id == coupon.id).limit(1)) or
-                s.scalar(select(PixPayment.txid).where(func.upper(PixPayment.coupon_code) == coupon.code,
-                    PixPayment.status.in_(['ATIVA', 'PROCESSANDO', 'CONCLUIDA'])).limit(1))):
+        if not coupon_state(s, row, coupon)['refundable']:
             return False
         coupon.is_active = False
     elif row.delivered_at or row.coupon_id:
         return False
+    elif row.reward_type == 'extra_days' and preserve_expiry:
+        if not details.get('absence_verified') or details.get('change', {}).get('result') == 'included':
+            return False
     elif row.reward_type == 'extra_days' and row.days:
         # Só desfaz uma prorrogação ainda nossa, sem acesso desde o vencimento.
         profile = s.get(UserProfile, row.user_id, with_for_update=True)
@@ -320,7 +384,7 @@ def refund(s, row, c, reason='Falha local confirmada.'):
         profile.trial_job_id = details.get('old_trial')
         profile.trial_end_date = details.get('trial_end')
     ledger.store_post(s, row.user_id, f'refund:{row.id}', 'reward_refund', row.cost_xp * UNIT, reason=reason)
-    s.get(Item, row.reward_item_id, with_for_update=True).stock_used -= 1
+    item.stock_used -= 1
     row.reverted_at = agora_utc()
     row.redemption_details = dict(details, compensated=True)
     row.last_error = reason
@@ -344,6 +408,8 @@ def apply_benefit(s, row, state, preview):
         profile.expiration_job_id = f'xp_end_{row.id}'
         row.next_attempt = state.now
     elif row.reward_type == 'extra_screen_temp':
+        initial = composition(s, row.user_id, state.profile.screen_limit, state.now)
+        row.redemption_details = dict(row.redemption_details, original=initial, quantity=1)
         if (state.c.get('MEDIA_SERVER_TYPE', 'plex').lower() == 'jellyfin'
                 or getattr(extensions.media_server, 'stream_limit', None) is not None):
             row.next_attempt = state.now
@@ -369,7 +435,7 @@ def redeem_reward(user_id, item_id, key, version):
             s.get(UserProfile, uid, with_for_update=True)
             existing = s.scalar(select(R).filter_by(user_id=uid, idempotency_key=key))
             if existing:
-                if existing.reward_item_id != item_id or existing.snapshot['version'] != version:
+                if existing.reward_item_id != item_id or existing.snapshot.get('version') != version:
                     raise StoreError('Esta chave já foi usada para outra operação.')
                 return existing.response
             item = s.get(Item, item_id, with_for_update=True)
@@ -403,6 +469,7 @@ def redeem_reward(user_id, item_id, key, version):
                 transition(s, row, 'failed', c)
                 refund(s, row, c)
             else:
+                audit_event(s, row, 'registro')
                 if row.next_attempt:
                     row.recovery_started = now
                 if not row.redemption_details.get('unblock') and not (

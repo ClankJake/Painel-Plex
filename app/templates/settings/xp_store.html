@@ -1,6 +1,7 @@
 <details data-expand class="xp-box xp-group text-sm" id="xp-store-admin" data-url="{{ url_for('xp_store.admin_items') }}">
-    <summary class="xp-heading">{{ _('Loja de XP') }}</summary>
+    <summary class="xp-heading">{{ _('Loja de XP') }} <span data-attention hidden></span></summary>
     <div class="disclosure-body"><div class="space-y-5 mt-4">
+        <button type="button" class="btn xp-button" data-show-attention hidden>{{ _('Ver resgates que exigem atenção') }}</button>
         <details data-expand class="xp-box xp-group" open>
             <summary class="xp-heading">{{ _('Configurações gerais') }}</summary>
             <div class="disclosure-body"><div class="mt-3 space-y-3">

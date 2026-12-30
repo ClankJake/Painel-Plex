@@ -165,6 +165,8 @@ class PlexSubscriptionManager:
         new_expiration_date = self._calculate_new_expiration_date(
             base_date, months_to_add, expiration_time_str, billing_day=billing_day
         )
+        xp_basis = self._xp_basis(profile, now, base_date, months_to_add, expiration_time_str,
+                                  base_date_str, is_reactivation) if pagamento_pix or pagamento_com_credito else None
         profile['expiration_date'] = new_expiration_date.isoformat()
         profile['billing_day'] = billing_day
 
@@ -192,6 +194,8 @@ class PlexSubscriptionManager:
         if screens is not None:
             campos += ('screen_limit',)
         alteracoes = {k: profile[k] for k in campos if k in profile}
+        if xp_basis:
+            opcoes['xp_basis'] = xp_basis
         if pagamento_pix:
             self.data_manager.salvar_renovacao_pix(pagamento_pix, media_user_id, alteracoes, **opcoes)
         elif pagamento_com_credito:
@@ -216,6 +220,14 @@ class PlexSubscriptionManager:
 
         return new_expiration_date
 
+    def _xp_basis(self, profile, now, base, months, time_str, override, reactivation):
+        """Compara o cálculo real com o da mesma renovação sem a prorrogação."""
+        if not (profile.get('expiration_job_id') or '').startswith('xp_end_') or override:
+            return None
+        day = self._resolve_billing_day(profile, now, None, reactivation)
+        control = self._calculate_new_expiration_date(now, months, time_str, billing_day=day)
+        return base.isoformat(), control.isoformat()
+
     def _renovar_manualmente(self, uid, perfil, meses, modo, data, hora, recibo):
         fuso = get_localzone()
         agora = datetime.now(fuso)
@@ -231,6 +243,9 @@ class PlexSubscriptionManager:
         dia = self._resolve_billing_day(perfil, base, data, reativar)
         vencimento = self._calculate_new_expiration_date(base, meses, hora, billing_day=dia)
         campos = dict(expiration_date=vencimento.isoformat(), billing_day=dia)
+        basis = self._xp_basis(perfil, agora, base, meses, hora, data, reativar)
+        if basis:
+            recibo = dict(recibo, xp_basis=basis)
         with agendar_vencimento(self.scheduler, uid, perfil, campos, vencimento):
             salvo = self.data_manager.salvar_renovacao_manual(uid, campos, **recibo)
 

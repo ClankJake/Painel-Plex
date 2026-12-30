@@ -400,3 +400,116 @@ def test_reenvio_manual_4xx_5xx_preserva_o_pedido(conta,client,setup,config_file
         page.get_by_text('Consultar com a mesma chave').click()
     page.wait_for_selector('#xp-store dialog :text("Resgate concluído")')
     assert not errors and len(set(keys))==1 and RewardRedemption.query.count()==2
+
+
+def pending_screen(dm, config_file, monkeypatch):
+    seed(dm, config_file)
+    config_file(XP_STORE_STACK=True, XP_STORE_ATTEMPTS=1)
+    active = RewardRedemption.query.one()
+    active.expires_at = agora_utc() + timedelta(minutes=30)
+    db.session.commit()
+    remote = Mock()
+    remote.esta_disponivel.return_value = True
+    remote.definir_limite.side_effect = TimeoutError()
+    remote.limite_individual.return_value = 4
+    monkeypatch.setattr(extensions, 'media_server', Mock(stream_limit=remote))
+    redeem(add(SCREEN, name='Tela em análise'), 'tela')
+    return RewardRedemption.query.filter_by(status='manual_review').one(), remote
+
+
+@pytest.mark.parametrize('conta', [(390, True, True, False)], indirect=True)
+def test_outra_sessao_sem_armazenamento(conta, client, setup, config_file, monkeypatch):
+    row, remote = pending_screen(setup, config_file, monkeypatch)
+    page = conta
+    errors, requests = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('request', lambda r: requests.append((r.method, urlsplit(r.url).path)))
+    page.add_init_script("""Object.defineProperty(window,'sessionStorage',{get(){throw new Error('Sem storage')}})""")
+    page.route('**/api/xp/store**', lambda route: bridge(route, client))
+    open_store(page)
+    panel = page.locator('#xp-store')
+    panel.locator('[data-outstanding] :text("1 resgate em análise")').wait_for()
+    panel.locator('[data-screen]:has-text("Expira em")').wait_for()
+    assert 'Plano de 2 telas' in panel.locator('[data-active]').inner_text()
+    assert panel.locator('article:has-text("Desconto na renovação") button').is_enabled()
+    assert panel.locator('article:has-text("Tela em análise") button').is_disabled()
+    assert '200 XP' in panel.locator('[data-summary]').inner_text()
+    capture(page, '#xp-store', 'outra-sessao-390')
+    panel.locator('[data-outstanding] button').click()
+    page.wait_for_selector('dialog[open] :text("Tela em análise")')
+    page.click('dialog[open] button:text("Atualizar resgates")')
+    page.wait_for_selector('dialog[open] .xp-badge:text("Revisão administrativa")')
+    page.keyboard.press('Escape')
+    page.click('#xp-store [data-statement]')
+    page.wait_for_selector('dialog[open] :text("Crédito inicial")')
+    assert 'Resgate' in page.inner_text('dialog[open]') and '+1' in page.inner_text('dialog[open]')
+    page.keyboard.press('Escape')
+    widths(page, '#xp-store')
+    capture(page, '#xp-store', 'outra-sessao-1920')
+    store_jobs.intervene(row.id, '1', 'resolve', row.revision, True, 'Histórico conferido')
+    page.wait_for_selector('#xp-store [data-outstanding]', state='hidden')
+    page.wait_for_selector('#xp-store [data-screen]', state='attached', strict=False)
+    assert panel.locator('[data-screen]').count() == 2
+    polls = requests.count(('GET', '/api/xp/store/pending'))
+    page.wait_for_timeout(3000)
+    assert polls > 0 and polls == requests.count(('GET', '/api/xp/store/pending'))
+    assert not [r for r in requests if r[0] == 'POST' and '/xp/store/' in r[1]]
+    assert row.status == 'completed' and remote.definir_limite.call_count == 1
+    assert not errors
+
+
+def test_painel_apuracao_mudanca_de_plano(tela, admin, data_manager, config_file, monkeypatch):
+    row, remote = pending_screen(data_manager, config_file, monkeypatch)
+    row.recovery_started = agora_utc() - timedelta(days=2)
+    db.session.get(UserProfile, '2').screen_limit = 3
+    db.session.commit()
+    store_jobs.intervene(row.id, '1', 'verify', row.revision, True, '')
+    row.recovery_started = agora_utc() - timedelta(days=2)
+    db.session.commit()
+    page, show, _ = tela
+    page.set_default_timeout(12000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.route('**/api/admin/xp/store**', lambda route: bridge(route, admin))
+    show()
+    page.select_option('#main-tabs-select', 'gamificacao')
+    page.click('[data-subtab=xp]')
+    panel = page.locator('#xp-store-admin')
+    panel.locator('summary [data-attention]:has-text("1 em atenção")').wait_for()
+    page.locator('#xp-store-admin > summary').click()
+    panel.locator('[data-show-attention]').click()
+    panel.locator('[data-report] :text("Pendente há mais de 24 horas")').wait_for()
+    assert panel.locator('[data-filter=attention]').input_value() == '1'
+    panel.locator('[data-report] button:text("Detalhes")').click()
+    page.wait_for_selector('dialog[open] :text("Plano original")')
+    for label, value in [('Plano original', '2'), ('Plano atual', '3'), ('Limite efetivo esperado', '5'),
+                         ('Último limite remoto confirmado', '4'), ('Outros bônus ativos', '1')]:
+        assert page.locator(f'dialog dt:text-is("{label}") + dd').inner_text() == value
+    page.click('dialog[open] summary:text("Linha do tempo")')
+    page.wait_for_selector('dialog[open] li :text("XP debitado")')
+    assert page.locator('dialog[open] li :text("XP debitado")').count() == 1
+    page.set_viewport_size({'width':390, 'height':850})
+    capture(page, 'dialog[open]', 'linha-do-tempo-390')
+    page.locator('dialog[open]').evaluate('el=>el.scrollTop=0')
+    capture(page, 'dialog[open]', 'conflito-390')
+    widths(page, 'dialog[open]')
+    page.set_viewport_size({'width':1366, 'height':900})
+    capture(page, 'dialog[open]', 'conflito-1366')
+    for action in ('Registrar evidência', 'Aplicar tela devida'):
+        page.click(f'dialog[open] button:text("{action}")')
+        form = page.locator('dialog[open] form')
+        assert page.locator('dialog[open]').count() == 1
+        if action == 'Registrar evidência':
+            form.locator('[name=finding]').select_option('absent')
+            form.locator('[name=reference]').fill('Registro do provedor no chamado 859')
+        else:
+            remote.definir_limite.side_effect = None
+            remote.definir_limite.return_value = True
+        form.locator('[name=reason]').fill('Ausência de acesso confirmada')
+        form.locator('[type=checkbox]').check()
+        form.locator('[type=submit]').click()
+        page.wait_for_selector('dialog[open] :text("Situação atualizada.")')
+    db.session.refresh(row)
+    assert row.status == 'completed' and panel.locator('[data-attention]').is_hidden()
+    remote.definir_limite.assert_called_with('2', 5)
+    assert not errors

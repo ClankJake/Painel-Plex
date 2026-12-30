@@ -1080,6 +1080,9 @@ class DataManager:
         anterior = {campo: getattr(perfil, campo) for campo in (
             'trial_job_id', 'trial_end_date', 'expiration_job_id', 'username'
         )}
+        if (perfil.expiration_job_id or '').startswith('xp_end_'):
+            from .xp.store import subscription_change
+            subscription_change(db.session, perfil, {"expiration_date": vencimento.isoformat()}, source='referral')
         perfil.expiration_date = vencimento.isoformat()
         perfil.trial_end_date = perfil.trial_job_id = None
         return {**anterior, 'expiration_date': perfil.expiration_date}
@@ -1243,7 +1246,7 @@ class DataManager:
                 pendencias.registrar('seerr', uid)
 
     @db_transaction
-    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False):
+    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False, xp_basis=None):
         """O débito, o vencimento e o recibo da renovação gratuita têm o mesmo commit."""
         if not math.isfinite(credito) or credito < 0 or credito != round(credito, 2):
             raise ValueError("Crédito inválido.")
@@ -1253,7 +1256,8 @@ class DataManager:
             UserProfile.media_user_id == media_user_id, func.round(saldo - reservado, 2) >= credito
         ).update({UserProfile.referral_credit: func.round(saldo - credito, 2)}, synchronize_session=False):
             raise ValueError("Saldo de indicação insuficiente para renovar.")
-        perfil = self._salvar_perfil(media_user_id, profile_data)
+        perfil = self._salvar_perfil(media_user_id, profile_data,
+            xp_change={'source': 'credit', 'payment': txid, 'basis': xp_basis})
         if reimportar:
             self._agendar_seerr(perfil)
         pendencias.registrar('pix_indicacoes', txid)
@@ -1267,7 +1271,7 @@ class DataManager:
             referral_credit_used=credito,
         ))
 
-    def _salvar_perfil(self, media_user_id, profile_data):
+    def _salvar_perfil(self, media_user_id, profile_data, *, xp_change=None):
         """Cria ou atualiza o perfil local de um utilizador.
 
         ⚠️ **Criar exige um `username`** — a coluna é NOT NULL. Quem chama isto
@@ -1304,6 +1308,9 @@ class DataManager:
             profile.payment_token = secrets.token_urlsafe(32)
             profile.payment_token_expires_at = _validade_do_payment_token()
         
+        if not novo and 'expiration_date' in profile_data and (profile.expiration_job_id or '').startswith('xp_end_'):
+            from .xp.store import subscription_change
+            subscription_change(db.session, profile, profile_data, **(xp_change or {}))
         sincronizar_edicao(profile, profile_data)
         for key, value in profile_data.items():
             # Uma cópia antiga do perfil não pode desfazer uma sincronização.
@@ -1794,10 +1801,11 @@ class DataManager:
         return self._concluir_pix(txid)
 
     @db_transaction
-    def salvar_renovacao_pix(self, txid, uid, alteracoes, reimportar=False):
+    def salvar_renovacao_pix(self, txid, uid, alteracoes, reimportar=False, xp_basis=None):
         if not self._concluir_pix(txid, uid):
             raise ValueError("Pagamento já aplicado ou indisponível.")
-        perfil = self._salvar_perfil(uid, alteracoes)
+        perfil = self._salvar_perfil(uid, alteracoes,
+            xp_change={'source': 'pix', 'payment': txid, 'basis': xp_basis})
         pendencias.registrar('pix_indicacoes', txid)
         token = pendencias.registrar('pix_token', txid)
         token.result = self._resumo_do_token(perfil.get('payment_token'))
@@ -1872,10 +1880,11 @@ class DataManager:
         return bool(mudou)
 
     @db_transaction
-    def salvar_renovacao_manual(self, uid, campos, *, txid, nome, valor, descricao, mensagem, link):
+    def salvar_renovacao_manual(self, uid, campos, *, txid, nome, valor, descricao, mensagem, link, xp_basis=None):
         # As operações internas apenas adicionam dados à sessão. O decorador
         # confirma perfil, recibo e sino juntos, inclusive em caso de reenvio.
-        perfil = self._salvar_perfil(uid, campos)
+        perfil = self._salvar_perfil(uid, campos,
+            xp_change={'source': 'manual', 'payment': txid, 'basis': xp_basis})
         self.add_manual_payment(uid, nome, valor, descricao, datetime.now(timezone.utc).isoformat(), txid=txid)
         self._criar_notificacao(mensagem, 'success', link)
         return perfil
