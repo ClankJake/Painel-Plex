@@ -69,7 +69,9 @@ const renderStatusBanner = (data, expiration) => {
     const { i18n } = state;
     let bannerHtml = '';
 
-    if (data.is_blocked) {
+    if (data.reactivation_pending && (!data.is_blocked || ['expired','trial_expired'].includes(data.block_reason))) {
+        bannerHtml = `<div class="bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 p-4 rounded-lg">${escapeHTML(i18n.reactivationNote)}</div>`;
+    } else if (data.is_blocked) {
         switch (data.block_reason) {
             case 'trial_expired':
                 bannerHtml = `<div class="bg-orange-100 dark:bg-orange-900/30 border-l-4 border-orange-500 text-orange-700 dark:text-orange-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.testEnded}</h3><p>${i18n.testEndedMessage}</p></div>`;
@@ -213,13 +215,25 @@ const renderProfileBaseInfo = (data, expiration) => {
     document.getElementById('user-screen-limit').textContent = data.effective_screens || state.currentScreens || data.screen_limit;
     const trial = data.is_on_trial || data.block_reason === 'trial_expired';
     const expired = data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
-    const expiring = expiration.status === 'expiring';
+    const awaiting = data.reactivation_pending;
+    const expiring = awaiting || expiration.status === 'expiring';
+    const plan = document.getElementById('user-screen-limit-note');
+    plan.hidden = !(data.effective_screens > state.currentScreens);
+    plan.textContent = plan.hidden ? '' : i18n.baseScreens.replace('{screens}',state.currentScreens);
+    const days = document.getElementById('user-expiration-note');
+    days.hidden = awaiting || trial || expired || !(expiration.days_left > 0);
+    days.textContent = days.hidden ? '' : expiration.days_left === 1 ? i18n.expiresTomorrow :
+        i18n.daysLeft.replace('{days}',expiration.days_left);
     const status = document.getElementById('account-status');
-    status.textContent = expired ? i18n.inactive : trial ? i18n.trial : expiring ? i18n.expiresSoon : i18n.active;
-    status.className += expired ? ' bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+    status.textContent = awaiting ? i18n.reactivating : expired ? i18n.inactive : trial ? i18n.trial : expiring ? i18n.expiresSoon : i18n.active;
+    status.dataset.base ||= status.className;
+    status.className = status.dataset.base;
+    status.className += expired && !awaiting ? ' bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
         : trial || expiring ? ' bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
             : ' bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300';
-    if (trial) document.querySelector('#user-expiration-container dt').textContent = i18n.trialUntil;
+    const caption = document.querySelector('#user-expiration-container dt');
+    caption.dataset.label ||= caption.textContent;
+    caption.textContent = trial ? i18n.trialUntil : caption.dataset.label;
     document.getElementById('user-expiration').textContent = trial
         ? formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
         : expiration.date || (expired ? i18n.unavailable : i18n.noExpiration);
@@ -1024,17 +1038,39 @@ const initGlobalEventListeners = () => {
 // INICIALIZAÇÃO PRINCIPAL (ORQUESTRADOR)
 // ==========================================
 
-document.addEventListener('DOMContentLoaded', async () => {
-    initializeConfigAndDOM();
-
+let accountRevision = 0;
+async function refreshAccount() {
+    const version = ++accountRevision;
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(),15000);
     try {
-        const data = await fetchAPI(state.urls.getAccountDetailsUrl);
+        const data = await fetchAPI(state.urls.getAccountDetailsUrl,'GET',null,controller.signal);
+        if (version !== accountRevision) return;
         if (!data?.success) throw new Error(data?.message || state.i18n.loadError);
         state.currentUser = data;
         const expiration = data.expiration_info || {};
         if (!data.is_admin) renderStatusBanner(data, expiration);
+        if (dom.accountContent.style.display !== 'none') renderProfileBaseInfo(data, expiration);
+        return data;
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    initializeConfigAndDOM();
+    try {
+        let initializing = true, requested = false;
+        document.addEventListener('xp:account',()=>{
+            if (initializing) requested = true;
+            else refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
+        });
+        const data = await refreshAccount();
+        initializing = false;
+        if (requested) {
+            refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
+        }
         if (dom.accountContent.style.display !== 'none') {
-            renderProfileBaseInfo(data, expiration);
             if (!data.is_admin) {
                 loadReferralCard();
                 initContactForm(data.profile_details);

@@ -306,7 +306,7 @@ export function setupXP(config, fields) {
             if (!el.checkValidity() || el.value === '') {
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                el.closest('details')?.setAttribute('open', '');
+                for (let part=el.closest('details'); part; part=part.parentElement.closest('details')) part.open = true;
                 el.required = true;
                 el.reportValidity();
                 return;

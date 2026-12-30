@@ -147,6 +147,9 @@
                 <div id="user-{{ id }}-container" class="{{ 'col-span-2 md:col-span-1' if id == 'expiration' }} rounded-xl bg-gray-50 dark:bg-gray-900/50 p-3">
                     <dt class="text-xs text-gray-500 dark:text-gray-400">{{ label }}</dt>
                     <dd id="user-{{ id }}" class="mt-1 font-semibold text-gray-900 dark:text-white"></dd>
+                    {% if id in ('expiration','screen-limit') %}
+                    <dd id="user-{{ id }}-note" class="mt-1 xp-caption" hidden></dd>
+                    {% endif %}
                 </div>
                 {% endfor %}
             </dl>
@@ -508,6 +511,10 @@
         data-login-url="{{ url_for('auth.login') }}"
         data-i18n-unavailable="{{ _('Não informado') }}"
         data-i18n-no-expiration="{{ _('Sem vencimento definido') }}"
+        data-i18n-reactivating="{{ _('Reativação pendente') }}"
+        data-i18n-reactivation-note="{{ _('Aguarde a confirmação do acesso em Meus resgates.') }}"
+        data-i18n-base-screens="{{ _('Plano de {screens} tela(s)') }}"
+        data-i18n-days-left="{{ _('{days} dias restantes') }}"
         data-i18n-active="{{ _('Acesso ativo') }}"
         data-i18n-inactive="{{ _('Acesso inativo') }}"
         data-i18n-trial="{{ _('Em teste') }}"

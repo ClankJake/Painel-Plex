@@ -417,3 +417,10 @@ class StoreOpeningSchema(StoreSchema):
     user_id: str = Field(min_length=1, max_length=64)
     amount: int = Field(ge=1, le=100000000)
     reason: str = Field(min_length=1, max_length=300)
+
+
+class StoreActionSchema(StoreSchema):
+    action: Literal['retry', 'verify', 'review', 'resolve', 'refund']
+    revision: int = Field(ge=1)
+    confirm: bool = False
+    reason: str = Field(default='', max_length=240)

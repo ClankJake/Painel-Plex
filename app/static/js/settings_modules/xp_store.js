@@ -1,10 +1,12 @@
-import {node, badge, metric, number} from '../xp_ui.js';
-import {request, button, benefit, statuses, pager, redemption} from '../xp_store.js';
+import {formatarDataHora} from '../utils.js';
+import {node, badge, disclosure, metric, number} from '../xp_ui.js';
+import {request, button, benefit, statuses, pager, redemption, rewardCard} from '../xp_store.js';
 
 const types = {extra_days:'Dias extras',extra_screen_temp:'Tela temporária',discount_coupon:'Cupom de desconto'};
 const periods = {lifetime:'Vitalício',month:'Mês calendário',season:'Temporada'};
 const metrics = {total:'Resgates',spent:'XP gasto',days:'Dias concedidos',screens:'Telas extras ativas',
-    coupons:'Cupons emitidos',used:'Cupons utilizados',pending:'Pendências',failed:'Falhas e estornos'};
+    coupons:'Cupons emitidos',used:'Cupons utilizados',pending:'Em processamento',sync:'Sincronizações pendentes',
+    review:'Em revisão',failed:'Falhas definitivas',refunded:'XP estornado'};
 
 function option(value, label) {
     const el = node('option',label);
@@ -132,7 +134,11 @@ function field(container, name, label, value, type='text', max=100, min=1, optio
     control.name = name;
     control.required = !optional;
     control.value = value ?? '';
-    wrap.append(control);
+    const issue = node('span','','text-xs text-red-700 dark:text-red-300');
+    const validate = ()=>{ issue.textContent = control.validationMessage; };
+    control.addEventListener('invalid',validate);
+    control.addEventListener('input',validate);
+    wrap.append(control,issue);
     container.append(wrap);
     return control;
 }
@@ -158,6 +164,7 @@ function editor(title, submit, save) {
     dialog.oncancel = e=>{ if (confirm.disabled) e.preventDefault(); };
     form.onsubmit = async event=>{
         event.preventDefault();
+        if (confirm.disabled) return;
         cancel.disabled = confirm.disabled = true;
         confirm.textContent = 'Salvando…';
         try {
@@ -173,9 +180,101 @@ function editor(title, submit, save) {
     return {dialog,fields};
 }
 
+function popup(title) {
+    const dialog = node('dialog','','xp-box m-auto w-[94vw] max-w-2xl max-h-[90vh] overflow-auto text-sm text-gray-900 dark:text-gray-100 backdrop:bg-gray-900/70 [overflow-wrap:anywhere] space-y-4');
+    const heading = node('h3',title,'text-lg font-bold');
+    heading.id = 'store-detail-heading';
+    dialog.setAttribute('aria-labelledby',heading.id);
+    const header = node('div','','flex justify-between gap-3 items-center');
+    header.append(heading,button('Fechar',()=>dialog.close()));
+    dialog.append(header);
+    document.body.append(dialog);
+    dialog.onclose = ()=>dialog.remove();
+    dialog.showModal();
+    return dialog;
+}
+
+const actions = {retry:'Tentar sincronização novamente',verify:'Reconciliar benefício',
+    review:'Encaminhar para revisão',resolve:'Confirmar resolução',refund:'Estornar resgate'};
+const transitions = {processing:'Processamento iniciado',completed:'Benefício aplicado',manual_review:'Em revisão',
+    refunded:'XP devolvido',failed:'Falha de entrega',expired:'Expiração',tentativa:'Tentativa de sincronização',
+    envio:'Envio ao servidor',agendamento:'Vencimento agendado',revisao:'Sincronização em revisão',
+    pendente:'Pendente',intervencao:'Intervenção administrativa',sincronizado:'Sincronização confirmada'};
+const labels = {STORE_ENABLED:'Loja ativa',STORE_STACK:'Acúmulo de telas',STORE_CARRY:'Acúmulo entre temporadas',
+    STORE_ACTIVE:'Contas ativas',STORE_EXPIRED:'Vencidos',STORE_TRIAL:'Testes',STORE_MISSIONS:'Missões',
+    STORE_ACHIEVEMENTS:'Conquistas',STORE_ADJUSTMENTS:'Ajustes',STORE_RATE:'Conversão (%)',
+    STORE_DAYS_USER:'Dias por conta',STORE_DAYS_GLOBAL:'Dias no total',STORE_ATTEMPTS:'Tentativas máximas',
+    STORE_TIMEOUT_MINUTES:'Prazo (min)',STORE_BACKOFF_MINUTES:'Intervalo máximo (min)'};
+
+function detailsPanel(row) {
+    const body = node('div','','space-y-3');
+    body.append(redemption(row));
+    const info = node('dl','','grid sm:grid-cols-2 gap-3');
+    function pair(label,value,container=info) {
+        const part = node('div','','min-w-0');
+        part.append(node('dt',label,'xp-caption'),node('dd',value ?? '—','font-medium'));
+        container.append(part);
+    }
+    const date = v=>v ? formatarDataHora(v) : '—';
+    pair('Tipo',types[row.type]);
+    pair('Tentativas',row.attempts);
+    pair('Última tentativa',date(row.last_attempt));
+    pair('Próxima tentativa',date(row.next_attempt));
+    pair('Entrega',date(row.delivered_at));
+    pair('Estorno',date(row.refunded_at));
+    pair('Responsável pela resolução',row.resolved_by);
+    if (row.pending || row.review) pair('Pendência',row.review_reason || row.last_error || 'Aguardando sincronização');
+    if (row.last_error) pair('Última ocorrência',row.last_error);
+    if (row.type === 'extra_days') {
+        pair('Vencimento anterior',date(row.evidence.before));
+        pair('Vencimento aplicado',date(row.evidence.after));
+        pair('Agendamento confirmado',row.evidence.scheduled?'Sim':'Sem confirmação');
+        pair('Reativação',row.evidence.unblock?date(row.evidence.reactivated):'Dispensada');
+    }
+    if (row.evidence.uncertain) pair('Resultado externo','Sem confirmação. Confira o servidor antes de agir.');
+    const rules = node('dl','','grid grid-cols-2 gap-2');
+    const snap = row.snapshot;
+    pair('Versão',snap.version,rules);
+    pair('Estoque',snap.max_stock ?? 'Ilimitado',rules);
+    pair('Limite por pessoa',snap.max_per_user ? snap.max_per_user+' · '+periods[snap.limit_period] : 'Sem limite',rules);
+    pair('Intervalo em dias',snap.cooldown_days,rules);
+    for (const [key,value] of Object.entries(snap.conditions)) {
+        pair(labels[key.slice(3)] || key,typeof value==='boolean'?(value?'Sim':'Não'):value,rules);
+    }
+    body.append(info,disclosure('xp-box !p-3',node('summary','Condições originais','xp-heading'),
+        node('p',snap.description,'xp-caption my-2'),rules),node('h4','Extrato da loja','font-semibold'));
+    for (const entry of row.entries) body.append(node('p','#'+entry.id+' · '+date(entry.date)+' · '+entry.amount+' XP'));
+    const timeline = node('ol','','space-y-2 mt-3');
+    for (const item of row.timeline) {
+        timeline.append(node('li',date(item.date)+' · '+(transitions[item.action.slice(5)] || item.action)+
+            (item.actor?' · ID '+item.actor:''),'xp-caption'));
+    }
+    body.append(disclosure('xp-box !p-3',node('summary','Linha do tempo','xp-heading'),timeline));
+    return body;
+}
+
+function formValues(data) {
+    const payload = {};
+    for (const k of ['days','hours','percent','validity_days']) {
+        if (k in data) { payload[k] = Number(data[k]); delete data[k]; }
+    }
+    for (const k of ['max_per_user','max_stock','cost_xp','sort_order','cooldown_days']) {
+        data[k] = data[k] === '' ? null : Number(data[k]);
+    }
+    return {...data,payload,is_active:data.is_active === 'yes'};
+}
+
 export function setupStoreAdmin() {
     const root = document.getElementById('xp-store-admin');
-    if (!root) return;
+    if (!root || root.dataset.ready) return;
+    root.dataset.ready = '1';
+    for (const part of [root,...root.querySelectorAll('details[data-expand]')]) {
+        const sync = ()=>part.querySelector('summary').setAttribute('aria-expanded',String(part.open));
+        part.addEventListener('toggle',sync);
+        sync();
+    }
+    const typeFilter = root.querySelector('[data-filter=type]');
+    for (const [value,label] of Object.entries(types)) typeFilter.append(option(value,label));
     const url = root.dataset.url;
     const find = key=>root.querySelector('[data-'+key+']');
     const feedback = find('feedback'), list = find('items'), report = find('report');
@@ -183,7 +282,50 @@ export function setupStoreAdmin() {
     const itemFilter = root.querySelector('[data-filter=item]');
     const account = userSearch(find('user-search'),url,()=>history());
     for (const [value,label] of Object.entries(statuses)) status.append(option(value,label));
-    let revision = 0;
+    let revision = 0, catalogRevision = 0;
+
+    async function details(id,page) {
+        const dialog = popup('Resgate #'+id);
+        const content = node('div','Carregando…','space-y-4');
+        dialog.append(content);
+        const path = url+'/redemptions/'+id;
+        async function render(message='') {
+            const {row} = await request(path);
+            const controls = node('div','','flex flex-wrap gap-2');
+            const feedback = node('div',message,'font-medium');
+            feedback.role = 'status';
+            content.replaceChildren(detailsPanel(row),controls,feedback);
+            for (const action of row.actions) {
+                controls.append(button(actions[action],()=>{
+                    const {dialog:confirm,fields} = editor(actions[action],actions[action],async data=>{
+                        await request(path+'/actions','POST',{action,revision:row.revision,
+                            confirm:true,reason:data.reason || ''});
+                        await Promise.all([refresh('Intervenção registrada.',page),render('Situação atualizada.')]);
+                    });
+                    const note = {refund:'Confirme que o benefício não foi usado ou entregue. O saldo e o estoque serão devolvidos se a verificação permitir.',
+                        resolve:'Confirme que verificou a entrega no servidor. O painel também conferirá o estado atual.',
+                        verify:'Consultar a situação atual sem conceder o benefício novamente.',
+                        retry:'Repetir a sincronização com o plano atual. O XP não será debitado novamente.',
+                        review:'Pausar tentativas automáticas. A reserva de saldo e estoque será mantida.'};
+                    fields.append(node('p',row.name+' · '+row.username+' · '+number(row.cost_xp)+' XP','sm:col-span-2 break-words'),
+                        node('p',note[action],'sm:col-span-2'));
+                    if (['review','refund','resolve'].includes(action)) {
+                        const reason = field(fields,'reason','Justificativa (sem dados sensíveis)','','text',240);
+                        reason.minLength = 6;
+                        reason.parentElement.classList.add('sm:col-span-2');
+                        const label = node('label','','flex items-center gap-2 sm:col-span-2');
+                        const box = node('input');
+                        box.type = 'checkbox';
+                        box.required = true;
+                        label.append(box,'Conferi o resgate e confirmo esta ação.');
+                        fields.append(label);
+                    }
+                    confirm.showModal();
+                }));
+            }
+        }
+        try { await render(); } catch (error) { content.textContent = error.message; }
+    }
 
     async function history(page=1) {
         const id = ++revision;
@@ -202,22 +344,28 @@ export function setupStoreAdmin() {
             for (const [key,label] of Object.entries(metrics)) grid.append(metric(label,number(data.metrics[key])));
             const top = data.metrics.popular.map(r=>r.name+' ('+r.count+')').join(' · ');
             report.replaceChildren(grid,node('p',top?'Mais resgatadas · '+top:'Nenhum resgate concluído.','xp-caption break-words'));
-            for (const row of data.rows) report.append(redemption(row));
+            for (const row of data.rows) {
+                const box = redemption(row);
+                box.append(button('Detalhes',()=>details(row.id,page)));
+                report.append(box);
+            }
             if (page>1 || data.more) report.append(pager(page,data.more,history));
         } catch (error) { if (id === revision) report.textContent = error.message; }
     }
 
-    async function refresh(message='') {
+    async function refresh(message='',page=1) {
+        const current = ++catalogRevision;
         feedback.textContent = message;
         list.textContent = 'Carregando…';
         try {
             const data = await request(url);
+            if (current !== catalogRevision) return;
             const filter = itemFilter.value;
             itemFilter.replaceChildren(option('','Todas'));
             list.replaceChildren();
             for (const item of data.items) {
                 itemFilter.append(option(item.id,item.name));
-                const card = node('div','','xp-box space-y-3 md:space-y-0 md:flex md:gap-3 md:items-center !p-3');
+                const card = node('div','','xp-box space-y-3 !p-3 [overflow-wrap:anywhere]');
                 const info = node('div','','flex-1 min-w-0 break-words');
                 info.append(node('strong',item.icon+' '+item.name+' · '+number(item.cost_xp)+' XP'),
                     node('p',benefit(item)+' · Estoque usado '+item.stock_used+' / '+(item.max_stock ?? '∞'),'xp-caption'));
@@ -225,13 +373,22 @@ export function setupStoreAdmin() {
                 info.prepend(badge(item.is_active?'Ativa':'Inativa',item.is_active?'green':'gray'),' ');
                 actions.append(button('Editar',()=>edit(item)),
                     button(item.is_active?'Desativar':'Ativar',()=>change(item)),
-                    button('Arquivar',()=>change(item,true)));
+                    button('Duplicar',()=>edit({...item,id:null,is_active:false,stock_used:0,
+                        name:(item.name.slice(0,91)+' (cópia)')})),
+                    button('Prévia',()=>popup('Prévia da recompensa').append(rewardCard(item))),
+                    button('Histórico',()=>{
+                        const section = report.closest('details');
+                        section.open = true;
+                        itemFilter.value = String(item.id);
+                        history();
+                        section.scrollIntoView({block:'start'});
+                    }),button('Arquivar',()=>change(item,true)));
                 card.append(info,actions);
                 list.append(card);
             }
             if (!data.items.length) list.textContent = 'Cadastre a primeira recompensa da loja.';
             itemFilter.value = filter;
-            await history();
+            await history(page);
         } catch (error) { list.replaceChildren(error.message,button('Tentar novamente',()=>refresh())); }
     }
 
@@ -246,15 +403,7 @@ export function setupStoreAdmin() {
 
     function edit(item={}) {
         const {dialog,fields} = editor(item.id?'Editar recompensa':'Nova recompensa','Salvar recompensa',async data=>{
-            const payload = {};
-            for (const k of ['days','hours','percent','validity_days']) {
-                if (k in data) { payload[k] = Number(data[k]); delete data[k]; }
-            }
-            for (const k of ['max_per_user','max_stock','cost_xp','sort_order','cooldown_days']) {
-                data[k] = data[k] === '' ? null : Number(data[k]);
-            }
-            data.is_active = data.is_active === 'yes';
-            await request(url+(item.id?'/'+item.id:''),item.id?'PUT':'POST',{...data,payload});
+            await request(url+(item.id?'/'+item.id:''),item.id?'PUT':'POST',formValues(data));
             await refresh('Recompensa salva.');
         });
         field(fields,'name','Nome',item.name);
@@ -282,6 +431,20 @@ export function setupStoreAdmin() {
         field(fields,'limit_period','Período do limite',item.limit_period || 'lifetime',periods);
         field(fields,'cooldown_days','Intervalo em dias',item.cooldown_days ?? 0,'number',3650,0);
         fields.append(node('p','Sem valor, o estoque e o limite são ilimitados. O intervalo é contado a partir do último resgate.','xp-caption self-end'));
+        const preview = node('div','','sm:col-span-2 min-w-0');
+        fields.append(preview);
+        function update() {
+            const values = formValues(Object.fromEntries(new FormData(dialog.querySelector('form'))));
+            values.name ||= 'Nome da recompensa';
+            values.stock_used = item.stock_used || 0;
+            values.cost_xp ||= 0;
+            const stock = fields.querySelector('[name=max_stock]');
+            stock.min = values.stock_used;
+            preview.replaceChildren(node('p','Prévia','xp-caption mb-2'),rewardCard(values));
+        }
+        fields.addEventListener('input',update);
+        fields.addEventListener('change',update);
+        update();
         dialog.showModal();
     }
 
@@ -301,5 +464,5 @@ export function setupStoreAdmin() {
     };
     find('new').onclick = ()=>edit();
     find('apply').onclick = ()=>history();
-    root.ontoggle = ()=>{ if (root.open) refresh(); };
+    root.addEventListener('toggle',()=>{ if (root.open) refresh(); });
 }

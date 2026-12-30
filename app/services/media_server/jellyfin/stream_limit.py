@@ -180,6 +180,11 @@ class JellyfinStreamLimit:
             logger.warning("Não foi possível verificar os limites do StreamLimiter (%s).", motivo)
             return None, None, motivo
 
+    def limite_individual(self, uid):
+        """None indica leitura inconclusiva. Zero indica ausência de limite próprio."""
+        mapa, _, _ = self._resposta_geral()
+        return None if mapa is None else mapa.get(chave_de(uid), 0)
+
     def informar_limites(self, usuarios):
         """Um único retrato do servidor. Ausência de evidência não significa zero."""
         try:

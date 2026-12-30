@@ -226,6 +226,7 @@ def get_account_details():
     # não se lhe aplica.
     e_administrador = current_user.is_admin()
     from ...services.xp.screens import effective_limit
+    from ...services.xp.store import reactivation_pending
     screens = profile.get('screen_limit') or 0
     effective = effective_limit(media_user_id, screens)
 
@@ -239,6 +240,7 @@ def get_account_details():
         "screen_limit": _("%(num)d Tela(s)", num=effective) if effective > 0 else _("Ilimitado"),
         "screens": screens,
         "effective_screens": effective,
+        "reactivation_pending": reactivation_pending(media_user_id, profile.get('expiration_job_id')),
         "inactive": profile.get('status') == 'inactive',
         "libraries_available": libraries_data.get('success', 'libraries' in libraries_data),
         "libraries": libraries_data.get('libraries', []),

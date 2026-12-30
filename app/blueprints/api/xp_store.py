@@ -8,12 +8,13 @@ from flask_login import current_user, login_required
 from sqlalchemy import case, func, select
 
 from ...extensions import db
-from ...models import Coupon, RewardRedemption as R, StoreEntry, UserProfile, agora_utc
-from ...services.xp import seasons, store
+from ...xp_settings import DEFAULTS
+from ...models import AuditLog, Coupon, RewardRedemption as R, StoreEntry, UserProfile, agora_utc
+from ...services.xp import seasons, store, store_jobs
 from ...utils.identity import normalize_user_id
 from ..auth import admin_required
 from .decorators import validate_json
-from .schemas import RedeemSchema, RewardItemSchema, StoreOpeningSchema
+from .schemas import RedeemSchema, RewardItemSchema, StoreOpeningSchema, StoreActionSchema
 from .xp import exact, iso, page, private
 
 store_bp = Blueprint('xp_store', __name__)
@@ -29,7 +30,7 @@ def origin():
 
 @store_bp.errorhandler(store.StoreError)
 def rejected(error):
-    return jsonify(success=False, message=str(error)), error.status
+    return jsonify(success=False, message=str(error), business=True), error.status
 
 
 def uid():
@@ -140,6 +141,12 @@ def filters():
         conditions.append(R.user_id == user)
     elif term := search_term():
         conditions.append(R.user_id.in_(select(UserProfile.media_user_id).where(matching_users(term))))
+    if kind := request.args.get('type'):
+        conditions.append(R.reward_type == kind)
+    if request.args.get('attention') == '1':
+        old = func.coalesce(R.recovery_started, R.created_at) < agora_utc() - timedelta(hours=1)
+        conditions.append(R.review_reason.is_not(None) | R.status.in_(['failed', 'manual_review']) |
+                          (R.next_attempt.is_not(None) & old))
     if status := request.args.get('status'):
         conditions.append(R.status == status)
     try:
@@ -161,39 +168,129 @@ def metrics(conditions):
         return func.coalesce(func.sum(case((predicate, amount), else_=0)), 0)
 
     delivered = R.status.in_(['completed', 'expired'])
-    query = select(func.count().label('total'), total(R.status.in_(store.COUNTED), R.cost_xp).label('spent'),
+    query = select(func.count().label('total'), total(delivered, R.cost_xp).label('spent'),
+                   total(R.status == 'refunded', R.cost_xp).label('refunded'),
                    total(delivered, R.days).label('days'),
                    total((R.reward_type == 'extra_screen_temp') & (R.expires_at > agora_utc()) &
-                         R.status.in_(['completed', 'processing'])).label('screens'),
+                         (R.status == 'completed')).label('screens'),
                    func.count(R.coupon_id).label('coupons'), total(Coupon.use_count > 0).label('used'),
-                   total(R.status.in_(['pending', 'processing']) | R.next_attempt.is_not(None)).label('pending'),
-                   total(R.status.in_(['failed', 'refunded'])).label('failed')
+                   total(R.status.in_(['pending', 'processing'])).label('pending'),
+                   total(delivered & R.next_attempt.is_not(None)).label('sync'),
+                   total(R.review_reason.is_not(None) | (R.status == 'manual_review')).label('review'),
+                   total((R.status == 'failed') | ((R.status == 'refunded') &
+                         R.delivered_at.is_(None))).label('failed')
                    ).outerjoin(Coupon, Coupon.id == R.coupon_id).where(*conditions)
     result = dict(db.session.execute(query).mappings().one())
-    top = select(func.max(R.id), func.count()).where(*conditions, delivered).group_by(
-        R.reward_item_id).order_by(func.count().desc(), R.reward_item_id).limit(5)
-    result['popular'] = [dict(name=db.session.get(R, rid).snapshot['name'], count=n)
-                         for rid, n in db.session.execute(top)]
+    top = select(func.max(R.id).label('rid'), func.count().label('amount')).where(*conditions, delivered).group_by(
+        R.reward_item_id).order_by(func.count().desc(), R.reward_item_id).limit(5).subquery()
+    result['popular'] = [dict(name=snapshot['name'], count=n) for snapshot, n in db.session.execute(
+        select(R.snapshot, top.c.amount).join(top, top.c.rid == R.id).order_by(top.c.amount.desc(), R.id))]
     return result
+
+
+def describe(row, coupon, name, admin):
+    data = dict(id=row.id, name=row.snapshot['name'], cost_xp=row.cost_xp, type=row.reward_type,
+                payload=row.snapshot['payload'], status=row.status, date=iso(row.created_at),
+                expires_at=iso(row.expires_at), used=bool(coupon and coupon.use_count),
+                delivered_at=iso(row.delivered_at), refunded_at=iso(row.reverted_at) if row.status == 'refunded' else None,
+                pending=row.next_attempt is not None, review=bool(row.review_reason))
+    if not admin and row.status == 'completed' and not data['used'] and row.expires_at and row.expires_at <= agora_utc():
+        data['status'] = 'expired'
+    if admin:
+        data['snapshot'] = {key: row.snapshot.get(key) for key in store.FIELDS}
+        data['snapshot']['conditions'] = {k: v for k, v in row.snapshot.get('conditions', {}).items()
+                                          if k in DEFAULTS and k.startswith('XP_STORE_') and type(v) in (int, bool)}
+        data.update(user_id=row.user_id, username=name, attempts=row.attempts, revision=row.revision,
+                    last_attempt=iso(row.last_attempt), next_attempt=iso(row.next_attempt),
+                    last_error=row.last_error, review_reason=row.review_reason, resolved_by=row.resolved_by,
+                    old=bool((row.next_attempt or row.review_reason) and
+                             (row.recovery_started or row.created_at) < agora_utc()-timedelta(hours=1)))
+    elif coupon and coupon.owner_id == uid() and row.status != 'refunded':
+        data.update(code=coupon.code)
+    return data
+
+
+def records():
+    return select(R, Coupon, UserProfile.username).outerjoin(Coupon, Coupon.id == R.coupon_id).outerjoin(
+        UserProfile, UserProfile.media_user_id == R.user_id)
 
 
 def history(admin=False):
     conditions = filters() if admin else [R.user_id == uid()]
-    query = select(R, Coupon, UserProfile.username).outerjoin(Coupon, Coupon.id == R.coupon_id).outerjoin(
-        UserProfile, UserProfile.media_user_id == R.user_id).where(*conditions).order_by(R.id.desc())
+    if not admin and (state := request.args.get('status')):
+        expired = (R.status == 'completed') & R.expires_at.is_not(None) & (R.expires_at <= agora_utc()) & (
+            func.coalesce(Coupon.use_count, 0) == 0)
+        if state == 'expired':
+            conditions.append((R.status == state) | expired)
+        elif state == 'completed':
+            conditions.append((R.status == state) & ~expired)
+        else:
+            conditions.append(R.status == state)
+    query = records().where(*conditions).order_by(R.id.desc())
     rows = db.session.execute(query.offset(page()).limit(26)).all()
-    result = []
-    for row, coupon, name in rows[:25]:
-        data = dict(id=row.id, name=row.snapshot['name'], cost_xp=row.cost_xp, type=row.reward_type,
-                    payload=row.snapshot['payload'], status=row.status, date=iso(row.created_at),
-                    expires_at=iso(row.expires_at), used=bool(coupon and coupon.use_count),
-                    pending=row.next_attempt is not None)
-        if admin:
-            data.update(user_id=row.user_id, username=name, snapshot=row.snapshot)
-        elif coupon and coupon.owner_id == uid():
-            data.update(code=coupon.code)
-        result.append(data)
-    return jsonify(success=True, rows=result, more=len(rows) > 25, metrics=metrics(conditions) if admin else None)
+    return jsonify(success=True, rows=[describe(*record, admin) for record in rows[:25]],
+                   more=len(rows) > 25, metrics=metrics(conditions) if admin else None)
+
+
+@store_bp.get('/xp/store/status')
+@login_required
+def status():
+    key = request.headers.get('Idempotency-Key', '')
+    if not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', key):
+        raise store.StoreError('Informe uma Idempotency-Key válida.', 400)
+    record = db.session.execute(records().where(R.user_id == uid(), R.idempotency_key == key)).one_or_none()
+    if not record:
+        return jsonify(success=True, found=False)
+    return jsonify(success=True, found=True, row=describe(*record, False))
+
+
+@store_bp.get('/xp/store/redemptions/<int:rid>')
+@login_required
+def own_status(rid):
+    if not 0 < rid < 2**31:
+        abort(404)
+    record = db.session.execute(records().where(R.user_id == uid(), R.id == rid)).one_or_none()
+    if not record:
+        abort(404)
+    return jsonify(success=True, found=True, row=describe(*record, False))
+
+
+@store_bp.get('/admin/xp/store/redemptions/<int:rid>')
+@login_required
+@admin_required
+def details(rid):
+    if not 0 < rid < 2**31:
+        abort(404)
+    record = db.session.execute(records().where(R.id == rid)).one_or_none()
+    if not record:
+        abort(404)
+    row, coupon, name = record
+    data = describe(row, coupon, name, True)
+    data['evidence'] = {k: row.redemption_details.get(k) for k in
+                        ('before', 'after', 'scheduled', 'unblock', 'reactivated', 'uncertain')}
+    data['actions'] = [] if data['used'] else store_jobs.actions(row)
+    data['timeline'] = [dict(action=a.acao, date=iso(a.timestamp), actor=a.ator_id)
+                        for a in db.session.scalars(select(AuditLog).where(
+                            AuditLog.alvo_tipo == 'resgate', AuditLog.alvo_id == str(rid),
+                            AuditLog.acao.startswith('loja.')).order_by(AuditLog.id))]
+    data['entries'] = [dict(id=e.id, date=iso(e.created_at), amount=exact(e.units), source=e.source)
+                       for e in db.session.scalars(select(StoreEntry).where(
+                           StoreEntry.user_id == row.user_id, StoreEntry.event_id.in_(
+                               [f'redeem:{rid}', f'refund:{rid}'])).order_by(StoreEntry.id))]
+    return jsonify(success=True, row=data)
+
+
+@store_bp.post('/admin/xp/store/redemptions/<int:rid>/actions')
+@login_required
+@admin_required
+@validate_json(StoreActionSchema)
+def intervene(rid, validated_data):
+    if not 0 < rid < 2**31:
+        abort(404)
+    if re.search(r'(?i)https?://|XP[0-9a-f]{32}|token|senha|password|bearer|secret|api.key', validated_data.reason):
+        raise store.StoreError('Remova códigos, endereços e credenciais da justificativa.', 400)
+    store_jobs.intervene(rid, uid(), **validated_data.model_dump())
+    return jsonify(success=True)
 
 
 @store_bp.get('/xp/store/redemptions')

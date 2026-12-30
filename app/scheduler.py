@@ -321,7 +321,7 @@ def trial_sweep_job():
             end_trial_job(media_user_id)
 
 
-def end_subscription_job(media_user_id):
+def end_subscription_job(media_user_id, expected_job_id=None):
     """Tarefa individual acionada no fim exato da assinatura."""
     if not _app: return
     with _app.app_context(), trava_por_chave('acesso', media_user_id):
@@ -340,7 +340,13 @@ def end_subscription_job(media_user_id):
                 vencimento = vencimento.replace(tzinfo=timezone.utc)
             if vencimento > datetime.now(timezone.utc):
                 return  # Uma renovação ou indicação já prorrogou a assinatura.
-            if profile.get('expiration_job_id'):
+            job = profile.get('expiration_job_id')
+            if expected_job_id and job != expected_job_id:
+                return  # Tarefa da loja substituída ou estornada.
+            if str(job).startswith('xp_end_') and extensions.data_manager.get_blocked_user(media_user_id):
+                # Preserve o motivo e a data originais, inclusive para a reconciliação.
+                return
+            if job:
                 extensions.data_manager.set_user_profile(media_user_id, {'expiration_job_id': None})
         except Exception:
             logger.error("Não foi possível confirmar o vencimento da assinatura.")

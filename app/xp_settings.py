@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 DEFAULTS = dict(
+    XP_STORE_ATTEMPTS=8, XP_STORE_TIMEOUT_MINUTES=1440, XP_STORE_BACKOFF_MINUTES=60,
     XP_STORE_ENABLED=False, XP_STORE_RATE=100, XP_STORE_CARRY=True,
     XP_STORE_ACTIVE=True, XP_STORE_TRIAL=False, XP_STORE_EXPIRED=False,
     XP_STORE_MISSIONS=False, XP_STORE_ACHIEVEMENTS=False, XP_STORE_ADJUSTMENTS=False,
@@ -19,7 +20,8 @@ DEFAULTS = dict(
 )
 
 CHOICES = {'XP_SOURCE': ('auto', 'plex', 'tautulli'), 'XP_SEASON_MODE': ('months', 'manual', 'custom')}
-RANGES = {'XP_STORE_RATE': (0, 1000), 'XP_NOTICE_MAX_ATTEMPTS': (1, 10), 'XP_OVERLAP_TOLERANCE_SECONDS': (0, 300), 'XP_SEASON_CLOSING_GRACE_HOURS': (0, 720), 'XP_LOOKBACK_HOURS': (1, 8760), 'XP_SYNC_HOURS': (1, 168), 'XP_COOLDOWN_DAYS': (0, 3650),
+RANGES = {'XP_STORE_ATTEMPTS': (1, 50), 'XP_STORE_TIMEOUT_MINUTES': (1, 10080),
+          'XP_STORE_BACKOFF_MINUTES': (1, 240), 'XP_STORE_RATE': (0, 1000), 'XP_NOTICE_MAX_ATTEMPTS': (1, 10), 'XP_OVERLAP_TOLERANCE_SECONDS': (0, 300), 'XP_SEASON_CLOSING_GRACE_HOURS': (0, 720), 'XP_LOOKBACK_HOURS': (1, 8760), 'XP_SYNC_HOURS': (1, 168), 'XP_COOLDOWN_DAYS': (0, 3650),
           'XP_MINUTES': (0, 1440), 'XP_COMPLETION_THRESHOLD_PERCENT': (1, 100)}
 EXISTING = dict(XP_RESET_ENABLED=False, XP_RESET_MONTHS=[], XP_LEVEL_TABLE=[],
                 XP_PER_MINUTE_WATCHED=1.0, XP_BONUS_PER_COMPLETED_ITEM=20, XP_COMPLETION_THRESHOLD_PERCENT=90)
@@ -115,6 +117,7 @@ for key, (period, metric, goal, reward) in MISSIONS.items():
 RANGES['XP_ACTIVE_MINUTES'] = (1, 1440)
 
 NOTICES = {
+    'STORE_REVIEW': 'O resgate #{redemption_id} de {reward_name} está em revisão pela administração.',
     'STORE_REDEEM': 'Resgate concluído! {reward_name} · {xp_reward} XP.',
     'STORE_EXPIRE': 'O benefício {reward_name} expirou em {expires_at}.',
     'STORE_REFUND': 'Devolvemos {xp_reward} XP do resgate de {reward_name}.',
@@ -135,4 +138,4 @@ VARIABLES = ('username', 'level', 'level_name', 'level_icon', 'previous_level', 
 for key, message in NOTICES.items():
     DEFAULTS['XP_TEMPLATE_'+key] = message
     for channel in CHANNELS:
-        DEFAULTS[f'XP_NOTIFY_{key}_{channel}'] = key in ('LEVEL', 'STORE_REDEEM', 'STORE_EXPIRE', 'STORE_REFUND', 'STORE_FAILURE') and channel == 'INTERNAL'
+        DEFAULTS[f'XP_NOTIFY_{key}_{channel}'] = key in ('LEVEL', 'STORE_REVIEW', 'STORE_REDEEM', 'STORE_EXPIRE', 'STORE_REFUND', 'STORE_FAILURE') and channel == 'INTERNAL'

@@ -8,16 +8,18 @@ from sqlalchemy import case, func, select
 from ... import extensions
 from ...config import load_or_create_config
 from ...locks import trava_por_chave
-from ...models import (BlockedUser, Coupon, Notification, RewardItem as Item,
+from ...models import (BlockedUser, Coupon, CouponUsage, PixPayment, Notification, RewardItem as Item,
                        RewardRedemption as R, StoreEntry, UserProfile, agora_utc)
 from ...utils.identity import normalize_user_id
+from ..achievements.definitions import server_key
 from .. import audit
 from ..media_server.administracao import vencimento_com_dias
 from . import UNIT, ledger, notices, seasons
 from .screens import active_screens, effective_limit, extras
 
 log = logging.getLogger(__name__)
-COUNTED = ('pending', 'processing', 'completed', 'expired')
+WAITING = ('pending', 'processing', 'manual_review')
+COUNTED = (*WAITING, 'completed', 'expired')
 EXPIRATION_BLOCKS = ('expired', 'trial_expired')
 FIELDS = ('id', 'name', 'description', 'icon', 'reward_type', 'cost_xp', 'payload',
           'max_stock', 'max_per_user', 'limit_period', 'cooldown_days', 'sort_order', 'is_active', 'version')
@@ -132,8 +134,7 @@ class Eligibility:
         self.days, self.personal = s.execute(select(func.sum(R.days),
             func.sum(case((R.user_id == uid, R.days)))).where(month, R.status.in_(COUNTED))).one()
         self.extra = extras([uid], s, now)
-        self.pending_screen = s.scalar(select(R.id).where(
-            R.user_id == uid, R.reward_type == 'extra_screen_temp', R.status == 'processing').limit(1))
+        self.waiting = set(s.scalars(select(R.reward_type).where(R.user_id == uid, R.status.in_(WAITING))))
         self.limit = effective_limit(uid, self.profile.screen_limit if self.profile else 0, self.extra)
 
     def check(self, item):
@@ -146,6 +147,8 @@ class Eligibility:
             return 'Estoque esgotado.', preview
         if item.max_per_user and item.limit_period == 'season' and not self.season_id:
             return 'Aguarde uma temporada ativa.', preview
+        if item.reward_type == 'extra_days' and 'extra_days' in self.waiting:
+            return 'Aguarde a reativação anterior.', preview
         if item.id in self.used:
             last, counts = self.used[item.id]
             if item.max_per_user and counts[item.limit_period] >= item.max_per_user:
@@ -170,14 +173,25 @@ class Eligibility:
             if self.block or (utc_date(self.profile.expiration_date or self.profile.trial_end_date) or
                               datetime.max) <= self.now:
                 return 'Renove o acesso antes de adicionar telas.', preview
-            if self.pending_screen:
+            if 'extra_screen_temp' in self.waiting:
                 return 'Aguarde a ativação da tela anterior.', preview
             if self.extra and not self.c.get('XP_STORE_STACK'):
                 return 'Você já tem uma tela extra ativa.', preview
-            preview.update(before=self.limit, after=self.limit + 1)
+            preview.update(before=self.limit, after=self.limit + 1,
+                           expected_end=iso(self.now + timedelta(hours=item.payload['hours'])))
+        else:
+            preview.update(expected_end=iso(self.now + timedelta(days=item.payload['validity_days'])))
         if self.balance < item.cost_xp * UNIT:
             return 'Saldo insuficiente.', preview
+        preview.update(balance=self.balance // UNIT, remaining=self.balance // UNIT - item.cost_xp)
         return None, preview
+
+
+def reactivation_pending(uid, job):
+    if not isinstance(job, str) or not job.startswith('xp_end_'):
+        return False
+    return any(job == f'xp_end_{rid}' for rid in extensions.db.session.scalars(
+        select(R.id).where(R.user_id == uid, R.reward_type == 'extra_days', R.status.in_(WAITING))))
 
 
 def catalog(uid):
@@ -197,7 +211,11 @@ def catalog(uid):
             rows.append(dict(snapshot(item), stock_used=item.stock_used, reason=reason, preview=preview))
     active = [dict(name=row.snapshot['name'], expires_at=iso(row.expires_at))
               for row in s.scalars(select(R).where(R.user_id == uid, *active_screens(now)))]
-    return dict(enabled=enabled, server_time=iso(now), items=rows, balance=state.balance // UNIT, balance_units=str(state.balance),
+    watching = list(s.scalars(select(R.id).where(R.user_id == uid, R.status.in_(['pending', 'processing']))))
+    history = bool(state.total) or (not enabled and s.scalar(
+        select(R.id).where(R.user_id == uid).limit(1)) is not None)
+    return dict(watching=watching, has_history=history, enabled=enabled, server_time=iso(now), items=rows,
+                balance=state.balance // UNIT, balance_units=str(state.balance),
                 total=state.total, active=active, reason=state.reason, screens=state.limit)
 
 
@@ -206,19 +224,22 @@ def notify(s, row, c, kind):
     try:
         with s.begin_nested():
             profile = s.get(UserProfile, row.user_id) if row.user_id else None
-            if not profile:
+            if not profile and kind != 'STORE_FAILURE':
                 return
             values = dict(reward_name=row.snapshot['name'], xp_reward=row.cost_xp,
                           expires_at=iso(row.expires_at) or '', redemption_id=row.id)
             if kind == 'STORE_FAILURE':
+                if row.redemption_details.get('alerted'):
+                    return
+                row.redemption_details = dict(row.redemption_details, alerted=True)
                 from ...xp_settings import DEFAULTS, VARIABLES
                 channels = notices.enabled(c, kind)
                 message = c.get('XP_TEMPLATE_' + kind, DEFAULTS['XP_TEMPLATE_' + kind]).format_map(
-                    dict(dict.fromkeys(VARIABLES, ''), username=profile.username, **values))
+                    dict(dict.fromkeys(VARIABLES, ''), username=profile.username if profile else 'Conta removida', **values))
                 if 'INTERNAL' in channels:
                     s.add(Notification(message=message, category='error', link='/settings'))
                 external = [ch for ch in channels if ch != 'INTERNAL']
-                if external:
+                if external and profile:
                     # O administrador pode não ter perfil. O registro pertence à
                     # conta do evento, os destinos são resolvidos no envio.
                     notices.enqueue(s, row.user_id, kind, row.id, message, external)
@@ -228,45 +249,103 @@ def notify(s, row, c, kind):
         log.warning('Falha ao enfileirar aviso %s do resgate %s.', kind, row.id)
 
 
+def audit_event(s, row, event, **fields):
+    row.revision += 1
+    audit.registar_na_transacao(s, 'loja.' + event, 'resgate', row.id, dict(
+        usuario=row.user_id, item=row.reward_item_id, xp=row.cost_xp,
+        estado=row.status, tentativa=row.attempts, **fields))
+
+
 def transition(s, row, status, c):
-    allowed = {'pending': ('processing',), 'processing': ('completed', 'failed'),
-               'failed': ('refunded',), 'completed': ('expired',) if row.reward_type != 'extra_days' else ()}
+    allowed = {'pending': ('processing', 'manual_review'),
+               'processing': ('completed', 'failed', 'manual_review'),
+               'manual_review': ('processing', 'completed', 'failed'),
+               'failed': ('refunded', 'manual_review'),
+               'completed': {'extra_days': (), 'extra_screen_temp': ('expired',),
+                             'discount_coupon': ('expired', 'refunded')}[row.reward_type]}
     if status not in allowed.get(row.status, ()):
         raise ValueError('Transição inválida.')
+    details = row.redemption_details
+    if status == 'completed':
+        if details.get('unblock') and not details.get('reactivated'):
+            raise ValueError('Reativação sem confirmação.')
+        if row.reward_type != 'extra_days' and not row.expires_at:
+            raise ValueError('Falta validade.')
+        row.delivered_at = agora_utc()
+    if status == 'refunded' and not details.get('compensated'):
+        raise ValueError('Compensação sem lançamento.')
+    if status in ('failed', 'refunded', 'manual_review'):
+        row.next_attempt = None
     row.status = status
-    audit.registar_na_transacao(s, 'loja.' + status, 'resgate', row.id, dict(
-        usuario=row.user_id, item=row.reward_item_id, xp=row.cost_xp, **row.redemption_details))
-    kind = {'completed': 'STORE_REDEEM', 'failed': 'STORE_FAILURE',
+    audit_event(s, row, status, before=details.get('before'), after=details.get('after'),
+                motivo=row.review_reason or row.last_error)
+    kind = {'completed': 'STORE_REDEEM', 'failed': 'STORE_FAILURE', 'manual_review': 'STORE_REVIEW',
             'expired': 'STORE_EXPIRE', 'refunded': 'STORE_REFUND'}.get(status)
     if kind:
         notify(s, row, c, kind)
 
 
-def refund(s, row, c):
-    # Somente o rollback confirmado da entrega local permite este caminho.
-    if row.status != 'failed':
+def refund(s, row, c, reason='Falha local confirmada.'):
+    """Única compensação, na transação serializada do resgate."""
+    if not row.user_id or row.reverted_at or row.status not in ('failed', 'completed'):
         return False
-    ledger.store_post(s, row.user_id, f'refund:{row.id}', 'reward_refund', row.cost_xp * UNIT)
-    s.get(Item, row.reward_item_id).stock_used -= 1
+    details = row.redemption_details
+    if details.get('uncertain') or details.get('reactivated'):
+        return False
+    if row.status == 'completed':
+        if row.reward_type != 'discount_coupon' or not row.coupon_id:
+            return False
+        coupon = s.get(Coupon, row.coupon_id, with_for_update=True)
+        if (not coupon or coupon.owner_id != row.user_id or coupon.use_count or
+                not coupon.is_active or coupon.deleted_at or coupon.expires_at <= agora_utc() or
+                s.scalar(select(CouponUsage.id).where(CouponUsage.coupon_id == coupon.id).limit(1)) or
+                s.scalar(select(PixPayment.txid).where(func.upper(PixPayment.coupon_code) == coupon.code,
+                    PixPayment.status.in_(['ATIVA', 'PROCESSANDO', 'CONCLUIDA'])).limit(1))):
+            return False
+        coupon.is_active = False
+    elif row.delivered_at or row.coupon_id:
+        return False
+    elif row.reward_type == 'extra_days' and row.days:
+        # Só desfaz uma prorrogação ainda nossa, sem acesso desde o vencimento.
+        profile = s.get(UserProfile, row.user_id, with_for_update=True)
+        block = s.get(BlockedUser, row.user_id)
+        if (not profile or not block or not details.get('unblock') or
+                block.block_reason not in EXPIRATION_BLOCKS or block.blocked_at != details.get('blocked_at') or
+                profile.expiration_job_id != f'xp_end_{row.id}' or profile.expiration_date != details.get('after') or
+                profile.trial_job_id or profile.trial_end_date or
+                not utc_date(details.get('before')) or utc_date(details['before']) > row.created_at):
+            return False
+        profile.expiration_date = details['before']
+        profile.expiration_job_id = details.get('old_job')
+        profile.trial_job_id = details.get('old_trial')
+        profile.trial_end_date = details.get('trial_end')
+    ledger.store_post(s, row.user_id, f'refund:{row.id}', 'reward_refund', row.cost_xp * UNIT, reason=reason)
+    s.get(Item, row.reward_item_id, with_for_update=True).stock_used -= 1
     row.reverted_at = agora_utc()
+    row.redemption_details = dict(details, compensated=True)
+    row.last_error = reason
+    row.review_reason = None
     transition(s, row, 'refunded', c)
     return True
 
 
 def apply_benefit(s, row, state, preview):
     payload = row.snapshot['payload']
-    row.redemption_details = preview
+    row.redemption_details = dict(preview, server=server_key(state.c))
     if row.reward_type == 'extra_days':
         profile = state.profile
         row.days = payload['days']
-        row.redemption_details = dict(preview, old_job=profile.expiration_job_id,
+        row.redemption_details = dict(row.redemption_details, trial_end=profile.trial_end_date,
+                                      blocked_at=state.block.blocked_at if state.block else None,
+                                      old_job=profile.expiration_job_id,
                                       old_trial=profile.trial_job_id, unblock=bool(state.block))
         profile.expiration_date = preview['after']
         profile.trial_end_date = profile.trial_job_id = None
         profile.expiration_job_id = f'xp_end_{row.id}'
         row.next_attempt = state.now
     elif row.reward_type == 'extra_screen_temp':
-        if getattr(extensions.media_server, 'stream_limit', None) is not None:
+        if (state.c.get('MEDIA_SERVER_TYPE', 'plex').lower() == 'jellyfin'
+                or getattr(extensions.media_server, 'stream_limit', None) is not None):
             row.next_attempt = state.now
         else:
             row.expires_at = state.now + timedelta(hours=payload['hours'])
@@ -304,7 +383,8 @@ def redeem_reward(user_id, item_id, key, version):
             reason, preview = state.check(item)
             if reason:
                 raise StoreError(reason)
-            conditions = {k: v for k, v in c.items() if k.startswith('XP_STORE_')}
+            from ...xp_settings import DEFAULTS
+            conditions = {k: c.get(k, v) for k, v in DEFAULTS.items() if k.startswith('XP_STORE_')}
             row = R(user_id=uid, idempotency_key=key, reward_item_id=item.id,
                     cost_xp=item.cost_xp, snapshot=dict(snapshot(item), conditions=conditions),
                     reward_type=item.reward_type, season_id=state.season_id, created_at=now)
@@ -323,6 +403,8 @@ def redeem_reward(user_id, item_id, key, version):
                 transition(s, row, 'failed', c)
                 refund(s, row, c)
             else:
+                if row.next_attempt:
+                    row.recovery_started = now
                 if not row.redemption_details.get('unblock') and not (
                         row.reward_type == 'extra_screen_temp' and row.next_attempt):
                     transition(s, row, 'completed', c)

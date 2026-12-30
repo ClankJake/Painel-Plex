@@ -1,15 +1,18 @@
 """Fluxo real da loja em Chromium. As requisições da loja passam pelo Flask."""
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
+from unittest.mock import Mock
 
 import pytest
 
-from app.models import RewardRedemption, Coupon, StoreEntry
-from app.services.xp import store
-from tests.test_configuracoes_painel import admin, tela
-from tests.test_usuarios_no_navegador import navegador
-from tests.test_xp_browser import conta, capture
-from tests.test_xp_ledger import setup
+from app import extensions
+from app.extensions import db
+from app.models import RewardRedemption, Coupon, StoreEntry, RewardItem, UserProfile, agora_utc
+from app.services.xp import store, screens, store_jobs
+from tests.test_configuracoes_painel import admin as admin, tela as tela
+from tests.test_usuarios_no_navegador import navegador as navegador
+from tests.test_xp_browser import conta as conta, capture
+from tests.test_xp_ledger import setup as setup
 from tests.test_xp_store import add, SCREEN, DAYS, COUPON, redeem
 
 
@@ -42,6 +45,10 @@ def seed(dm, config_file):
 def test_loja_e_repeticao_pos_timeout(conta, client, setup, config_file):
     seed(setup, config_file)
     page = conta
+    if page.viewport_size['width'] < 500:
+        page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:undefined})")
+    else:
+        page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText:t=>window.copied=t}})")
     keys = []
     page.route('**/api/xp/store**',lambda route:bridge(route,client,keys))
     page.goto('http://127.0.0.1/account')
@@ -52,12 +59,22 @@ def test_loja_e_repeticao_pos_timeout(conta, client, setup, config_file):
     page.wait_for_selector('#xp-store [data-offers] article')
     assert page.locator('#xp-store article button:disabled').count() == 1
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.locator('#xp-store').evaluate('el=>Promise.all(el.getAnimations().map(a=>a.finished))')
     capture(page,'#xp-store','loja-'+str(width))
     page.locator('#xp-store article button').last.click()
     page.wait_for_selector('#xp-store dialog[open]')
     capture(page,'#xp-store dialog','confirmar-'+str(width))
     page.locator('#xp-store dialog [data-content] button').click()
     page.get_by_text('Consultar com a mesma chave').click()
+    page.wait_for_selector('#xp-store dialog code')
+    assert 'Resgate concluído' in page.inner_text('#xp-store dialog')
+    assert page.inner_text('#xp-store dialog code') == Coupon.query.one().code
+    capture(page,'#xp-store dialog','comprovante-'+str(width))
+    page.get_by_text('Copiar código').click()
+    page.wait_for_selector('dialog :text("Código copiado.")')
+    if width >= 500:
+        assert page.evaluate('window.copied') == Coupon.query.one().code
+    page.keyboard.press('Escape')
     page.wait_for_selector('#xp-store dialog',state='hidden')
     page.click('#xp-store [data-history]')
     page.wait_for_selector('#xp-store dialog code')
@@ -88,6 +105,7 @@ def test_gerenciar_loja(tela, admin, data_manager, config_file, width):
     page.check('#XP_STORE_ENABLED')
     page.evaluate('dark=>document.documentElement.classList.toggle("dark", dark)',width < 500)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.locator('#xp-store-admin').evaluate('el=>Promise.all(el.getAnimations().map(a=>a.finished))')
     capture(page,'#xp-store-admin','admin-'+str(width))
     search = page.locator('#store-filter-user')
     search.fill('mari')
@@ -127,3 +145,258 @@ def test_gerenciar_loja(tela, admin, data_manager, config_file, width):
     page.click('#saveButton')
     page.wait_for_selector('#save-bar',state='hidden')
     assert posts[0]['XP_STORE_ENABLED'] is True
+
+
+def open_store(page):
+    page.set_default_timeout(12000)
+    page.goto('http://127.0.0.1/account')
+    page.locator('#xp-store > summary').press('Enter')
+    page.wait_for_selector('#xp-store article button')
+
+
+@pytest.mark.parametrize('conta', [(390, True, True, False)], indirect=True)
+def test_recupera_com_mesma_chave_apos_erros_e_reload(conta, client, setup, config_file):
+    seed(setup, config_file)
+    page = conta
+    attempts = []
+    errors = [429, 401, 403, 408, 500, 'json', 'ausente']
+    def respond(route):
+        req = route.request
+        key = req.headers.get('idempotency-key')
+        if key:
+            assert key not in req.url
+            attempts.append((req.method, key))
+        if req.method == 'POST':
+            return bridge(route, client, [])
+        if key and errors:
+            result = errors.pop(0)
+            if result == 'json':
+                return route.fulfill(body='<!doctype html>')
+            if result == 'ausente':
+                return route.fulfill(json=dict(success=True, found=False))
+            return route.fulfill(status=result, json=dict(success=False, message='Indisponível'))
+        return bridge(route, client)
+
+    page.route('**/api/xp/store**', respond)
+    open_store(page)
+    page.evaluate("""() => { Object.defineProperty(document,'hidden',{value:true});
+        document.dispatchEvent(new Event('visibilitychange')); }""")
+    page.locator('#xp-store article button').last.click()
+    page.locator('dialog[open] [data-content] button').evaluate('b=>{b.click();b.click()}')
+    page.get_by_text('Consultar com a mesma chave').click()
+    for _ in range(6):
+        page.wait_for_selector('#xp-store [data-feedback] :text("A chave do pedido foi preservada.")')
+        btn = page.get_by_text('Verificar resgate')
+        old = btn.element_handle()
+        btn.click()
+        page.wait_for_function('b=>!b.isConnected',arg=old)
+    page.wait_for_selector('#xp-store [data-feedback] :text("Pedido ainda não localizado")')
+    assert not errors and not page.locator('#xp-store article button:enabled').count()
+    saved = page.evaluate("JSON.parse(sessionStorage.getItem('xp:resgate:2'))")
+    assert set(saved) == {'id','version','key'} and saved['key'] == attempts[0][1]
+    page.reload()
+    page.wait_for_function("!sessionStorage.getItem('xp:resgate:2')")
+    page.locator('#xp-store > summary').press('Enter')
+    page.wait_for_selector('#xp-store [data-feedback]:has-text("Benefício aplicado")')
+    assert '700 XP' in page.inner_text('#xp-store [data-summary]')
+    assert attempts == [('POST',saved['key'])]+[('GET',saved['key'])]*8
+    assert RewardRedemption.query.count() == 2
+
+
+@pytest.mark.parametrize('conta', [(1366, False, True, False)], indirect=True)
+def test_conta_datas_limites_e_timers(conta, client, setup, config_file):
+    seed(setup,config_file)
+    page = conta
+    profile = db.session.get(UserProfile, '2')
+    def account(route):
+        with client.application.app_context():
+            end = datetime.fromisoformat(db.session.get(UserProfile,'2').expiration_date).strftime('%d/%m/%Y')
+            effective = screens.effective_limit('2',2)
+        route.fulfill(json=dict(success=True, username='Marina', profile_details={}, requests=[],
+                                screens=2, effective_screens=effective,
+                                expiration_info=dict(date=end, status='active', days_left=33)))
+    page.route('**/account/details*',account)
+    page.route('**/api/xp/store**',lambda route:bridge(route,client))
+    open_store(page)
+    original = page.inner_text('#user-expiration')
+    assert page.inner_text('#user-screen-limit') == '3'
+    assert '2' in page.inner_text('#user-screen-limit-note')
+    page.locator('#xp-store article button').first.click()
+    page.get_by_text('Confirmar por 600 XP').click()
+    page.wait_for_selector('#xp-store dialog :text("Resgate concluído")')
+    page.wait_for_function("d=>document.querySelector('#user-expiration').textContent!==d",arg=original)
+    db.session.refresh(profile)
+    assert page.inner_text('#user-expiration') == datetime.fromisoformat(profile.expiration_date).strftime('%d/%m/%Y')
+    assert '450 XP' in page.inner_text('#xp-store [data-summary]')
+    assert '33' in page.inner_text('#user-expiration-note')
+    page.get_by_text('Meus resgates',exact=True).last.click()
+    page.wait_for_selector('dialog[open] strong:text("Tempo de sobra")')
+    page.keyboard.press('Escape')
+    row = RewardRedemption.query.filter_by(reward_type='extra_screen_temp').one()
+    item = db.session.get(RewardItem,row.reward_item_id)
+    item.cooldown_days = 1
+    row.expires_at = agora_utc()+timedelta(seconds=5)
+    row.created_at = row.expires_at - timedelta(days=1)
+    db.session.commit()
+    open_store(page)
+    page.wait_for_selector('[data-screen][data-until]')
+    page.wait_for_selector('article [data-until]')
+    page.wait_for_selector('#xp-store [data-active] [data-screen]',state='detached')
+    page.wait_for_selector(f'article button[data-reward="{item.id}"]:enabled')
+    page.wait_for_function("document.querySelector('#user-screen-limit').textContent==='2'")
+    assert profile.screen_limit == 2
+
+
+def widths(page, selector):
+    for width in [360,390,768,1024,1366,1920]:
+        page.set_viewport_size(dict(width=width,height=850))
+        for dark in [True, False]:
+            page.evaluate('dark=>document.documentElement.classList.toggle("dark",dark)',dark)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,dark)
+            assert page.locator(selector).evaluate('e=>e.scrollWidth<=e.clientWidth+1'), (width,dark)
+
+
+@pytest.mark.parametrize('conta', [(360,True,True,False)], indirect=True)
+def test_larguras_progressao_e_historico(conta, client, setup, config_file):
+    seed(setup,config_file)
+    add(DAYS, cost_xp=100000000, name='M'*100, description='a'*500)
+    for i in range(5):
+        redeem(add(COUPON, cost_xp=1), 'teste'+str(i))
+    page = conta
+    page.route('**/api/xp/store**',lambda route:bridge(route,client))
+    open_store(page)
+    page.wait_for_selector('article :text("Faltam")')
+    widths(page,'#xp-store')
+    page.click('#xp-store [data-history]')
+    page.select_option('dialog[open] select','expired')
+    page.wait_for_selector('dialog[open] :text("Você ainda não fez resgates.")')
+    page.select_option('dialog[open] select','completed')
+    page.wait_for_selector('dialog[open] code')
+    widths(page,'#xp-store dialog[open]')
+    page.keyboard.press('Escape')
+    assert page.locator('#xp-store [data-history]').evaluate('el=>el===document.activeElement')
+
+
+def test_duplicar_revisar_e_filtrar(tela,admin,data_manager,config_file,monkeypatch):
+    seed(data_manager, config_file)
+    config_file(XP_STORE_STACK=True, XP_STORE_ATTEMPTS=1)
+    remote = Mock()
+    remote.esta_disponivel.return_value = True
+    remote.definir_limite.side_effect = TimeoutError()
+    remote.limite_individual.return_value = 4
+    monkeypatch.setattr(extensions, 'media_server', Mock(stream_limit=remote))
+    redeem(add(SCREEN,name='Tela pendente'),'outro')
+    row = RewardRedemption.query.filter_by(status='manual_review').one()
+    page, show, _ = tela
+    page.set_default_timeout(12000)
+    page.route('**/api/admin/xp/store**',lambda route:bridge(route,admin))
+    show()
+    page.select_option('#main-tabs-select','gamificacao')
+    page.click('[data-subtab=xp]')
+    page.click('#xp-store-admin > summary')
+    panel = page.locator('#xp-store-admin')
+    panel.locator('[data-report] button:text("Detalhes")').first.wait_for()
+    recovery = panel.locator('summary:has-text("Recuperação de falhas")')
+    recovery.click()
+    page.wait_for_selector('#XP_STORE_ATTEMPTS')
+    assert recovery.get_attribute('aria-expanded') == 'true'
+    page.emulate_media(reduced_motion='reduce')
+    recovery.press('Enter')
+    page.wait_for_selector('#XP_STORE_ATTEMPTS',state='hidden')
+    assert recovery.get_attribute('aria-expanded') == 'false'
+    panel.locator('[data-items] button:text("Duplicar")').nth(1).click()
+    assert page.input_value('dialog[open] [name=is_active]') == 'no'
+    page.fill('dialog[open] [name=name]','Segunda tela')
+    page.wait_for_selector('dialog[open] article :text("Segunda tela")')
+    page.click('dialog[open] [type=submit]')
+    panel.locator('[data-items] strong:has-text("Segunda tela")').wait_for()
+    duplicate = RewardItem.query.filter_by(name='Segunda tela').one()
+    assert not duplicate.is_active and duplicate.stock_used == 0
+    panel.locator('[data-filter=status]').select_option('manual_review')
+    panel.locator('[data-apply]').click()
+    panel.locator('[data-report] :text("Sessão em família")').wait_for(state='detached')
+    panel.locator('[data-report] button:text("Detalhes")').click()
+    page.wait_for_selector('dialog[open] button:text("Confirmar resolução")')
+    capture(page,'dialog[open]','revisao-390')
+    widths(page,'dialog[open]')
+    page.click('dialog[open] button:text("Confirmar resolução")')
+    confirm = page.locator('dialog[open]').last
+    confirm.locator('[name=reason]').fill('Tela verificada no servidor')
+    confirm.locator('[type=checkbox]').check()
+    confirm.locator('[type=submit]').click()
+    page.wait_for_selector('dialog[open] :text("Situação atualizada.")')
+    db.session.refresh(row)
+    assert row.status == 'completed' and row.resolved_by and row.delivered_at
+    assert remote.definir_limite.call_count==1
+    page.keyboard.press('Escape')
+    store_jobs.process()
+    assert row.status == 'completed'
+
+
+@pytest.mark.parametrize('conta', [(390,False,True,False)], indirect=True)
+def test_polling_pausa_retorna_e_termina_sem_novo_post(conta,client,setup,config_file,monkeypatch):
+    seed(setup,config_file)
+    config_file(XP_STORE_STACK=True)
+    remote = Mock()
+    remote.esta_disponivel.return_value = None
+    monkeypatch.setattr(extensions, 'media_server', Mock(stream_limit=remote))
+    page, calls = conta, []
+    def serve(route):
+        if key := route.request.headers.get('idempotency-key'):
+            calls.append((route.request.method,key))
+        bridge(route,client)
+    page.route('**/api/xp/store**',serve)
+    open_store(page)
+    page.locator('article:has-text("Sessão em família") button').click()
+    page.wait_for_selector('dialog[open] :text("4 telas")')
+    page.get_by_text('Confirmar por 150 XP').click()
+    page.wait_for_selector('#xp-store [data-feedback]:has-text("Em processamento")')
+    assert not page.locator('#xp-store dialog[open]').count()
+    page.evaluate("""() => {Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));}""")
+    row = RewardRedemption.query.filter_by(status='processing').one()
+    row.next_attempt = agora_utc()
+    db.session.commit()
+    remote.esta_disponivel.return_value = remote.definir_limite.return_value = True
+    store_jobs.process()
+    assert row.status == 'completed'
+    page.wait_for_timeout(5200)
+    assert [c[0] for c in calls] == ['POST','GET']
+    page.evaluate("() => {delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));}")
+    page.wait_for_selector('#xp-store dialog :text("Resgate concluído")')
+    assert '900 XP' in page.inner_text('#xp-store [data-summary]')
+    page.keyboard.press('Escape')
+    page.wait_for_timeout(3000)
+    assert [c[0] for c in calls] == ['POST','GET','GET'] and len(set(c[1] for c in calls)) == 1
+    assert page.locator('#xp-store [data-screen]').count() == 2
+
+
+@pytest.mark.parametrize('conta', [(390,False,True,False)], indirect=True)
+def test_reenvio_manual_4xx_5xx_preserva_o_pedido(conta,client,setup,config_file):
+    seed(setup,config_file)
+    page, keys, errors = conta, [], [0,429,401,500]
+    def serve(route):
+        if key := route.request.headers.get('idempotency-key'):
+            keys.append(key)
+            if route.request.method == 'GET' and errors:
+                return route.fulfill(json=dict(success=True,found=False))
+            if route.request.method == 'POST' and errors:
+                status = errors.pop(0)
+                if status:
+                    return route.fulfill(status=status,json=dict(success=False))
+                return bridge(route,client,[])
+        bridge(route,client)
+    page.route('**/api/xp/store**',serve)
+    open_store(page)
+    page.evaluate("Object.defineProperty(document,'hidden',{value:true})")
+    page.locator('#xp-store article button').last.click()
+    page.locator('dialog[open] [data-content] button').click()
+    page.get_by_text('Consultar com a mesma chave').click()
+    page.get_by_text('Verificar resgate').click()
+    for _ in range(3):
+        page.get_by_text('Reenviar o mesmo pedido').click()
+        page.get_by_text('Consultar com a mesma chave').wait_for()
+        assert page.evaluate("JSON.parse(sessionStorage.getItem('xp:resgate:2')).key")==keys[0]
+        page.get_by_text('Consultar com a mesma chave').click()
+    page.wait_for_selector('#xp-store dialog :text("Resgate concluído")')
+    assert not errors and len(set(keys))==1 and RewardRedemption.query.count()==2

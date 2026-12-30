@@ -968,6 +968,13 @@ class RewardRedemption(db.Model):
     status = db.Column(db.String(16), nullable=False, default='pending')
     days = db.Column(db.Integer, nullable=False, default=0)
     coupon_id = db.Column(db.Integer, unique=True)
+    delivered_at = db.Column(db.DateTime)
+    last_attempt = db.Column(db.DateTime)
+    recovery_started = db.Column(db.DateTime)
+    last_error = db.Column(db.String(200))
+    review_reason = db.Column(db.String(200))
+    resolved_by = db.Column(UserId())
+    revision = db.Column(db.Integer, nullable=False, default=1, server_default='1')
     redemption_details = db.Column(db.JSON, nullable=False, default=dict)
     response = db.Column(db.JSON)
     next_attempt = db.Column(db.DateTime)
@@ -977,7 +984,7 @@ class RewardRedemption(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
     __table_args__ = (
         db.UniqueConstraint('user_id', 'idempotency_key', name='uq_reward_intent'),
-        db.CheckConstraint("status IN ('pending','processing','completed','failed','refunded','expired')",
+        db.CheckConstraint("status IN ('pending','processing','completed','failed','refunded','expired','manual_review')",
                            name='ck_reward_status'),
         db.Index('ix_reward_user_item', 'user_id', 'reward_item_id', 'created_at'),
         db.Index('ix_reward_expiry', 'status', 'expires_at'),

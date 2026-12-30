@@ -238,7 +238,12 @@ async function load() {
         const profile = await fetchAPI(i.progress+'?'+args);
         if (request !== revision) return;
         data = profile;
-        if (!user && data.store_available) setupStore(document.getElementById('xp-store'));
+        const store = document.getElementById('xp-store');
+        if (!user && store) {
+            let saved = false;
+            try { saved = !!sessionStorage.getItem('xp:resgate:'+store.dataset.account); } catch { /* sem armazenamento */ }
+            if (data.store_available || saved) setupStore(store);
+        }
         const active = data.season;
         personal.replaceChildren();
         if (!data.enabled && !user) {
