@@ -301,6 +301,11 @@ def test_legado_apuracao_auditada(shop, config_file, monkeypatch, client, findin
         'inconclusive': ('exception', 'closed'),
     }[finding]
     params = {'action': op, 'revision': row.revision, 'confirm': True, 'reason': REASON}
+    if op == 'exception':
+        # O encerramento agora exige ciência específica e uma nova referência.
+        assert client.post(path + '/actions', json=params).status_code == 400
+        params.update(acknowledge=True, reference='Conferência do chamado 123',
+                      context=client.get(path).json['row']['evidence']['context'])
     assert client.post(path + '/actions', json=dict(params, confirm=False)).status_code == 400
     for _ in range(2):
         assert client.post(path + '/actions', json=params).status_code == 200
@@ -393,14 +398,20 @@ def test_plano_novo_com_limite_antigo_e_uso_comprovado(shop, config_file, monkey
 @pytest.mark.parametrize('legacy', [True, False])
 def test_dias_com_evidencia_anterior_ao_pagamento(shop, config_file, monkeypatch, legacy):
     profile, row = renewal(shop, config_file, monkeypatch, True)
-    start = row.created_at + timedelta(minutes=10)
+    # Uma data de ativação dez minutos depois deixava parte do período sem prova.
+    # Para confirmar o uso integral, documente também o fim, desde o início real.
+    start = row.created_at
     paid = profile.expiration_date
     if legacy:
-        row.redemption_details = {'uncertain': True, 'legacy': True, 'after': row.redemption_details['after']}
+        row.redemption_details = {'uncertain': True, 'legacy': True, 'after': row.redemption_details['after'],
+                                  'before': row.redemption_details['before']}
         db.session.commit()
     with pytest.raises(store.StoreError):
         document(row, 'delivered', agora_utc())
-    document(row, 'delivered', start)
+    with pytest.raises(store.StoreError):
+        document(row, 'delivered', start + timedelta(minutes=10))
+    act(row, 'record', finding='delivered', delivered_at=store.iso(start),
+        access_until=row.redemption_details['after'], reference='Histórico de acesso original conferido')
     with pytest.raises(store.StoreError):
         act(row, 'refund')
     act(row, 'resolve')

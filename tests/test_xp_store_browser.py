@@ -13,7 +13,11 @@ from tests.test_configuracoes_painel import admin as admin, tela as tela
 from tests.test_usuarios_no_navegador import navegador as navegador
 from tests.test_xp_browser import conta as conta, capture
 from tests.test_xp_ledger import setup as setup
+from tests import test_loja_periodos as periods
 from tests.test_xp_store import add, SCREEN, DAYS, COUPON, redeem
+
+
+shop = periods.shop
 
 
 def bridge(route, client, lost=None):
@@ -513,3 +517,121 @@ def test_painel_apuracao_mudanca_de_plano(tela, admin, data_manager, config_file
     assert row.status == 'completed' and panel.locator('[data-attention]').is_hidden()
     remote.definir_limite.assert_called_with('2', 5)
     assert not errors
+
+
+def partial_order(config_file, monkeypatch):
+    row, _ = periods.paid(config_file, monkeypatch)
+    row.next_attempt = periods.ORIGIN
+    db.session.commit()
+    with monkeypatch.context() as clock:
+        clock.setattr(store_jobs, 'agora_utc', lambda: periods.ORIGIN + timedelta(days=5))
+        store_jobs.process()
+    periods.document(row, 'inconclusive')
+    return row
+
+
+def open_investigation(tela, client):
+    periods.admin(client)
+    page, show, _ = tela
+    page.set_default_timeout(12000)
+    page.route('**/api/admin/xp/store**', lambda route: bridge(route, client))
+    page.route('**/socket.io.min.js*', lambda r: r.fulfill(content_type='text/javascript',
+               body='window.io=()=>({on(){},emit(){},off(){}})'))
+    page.emulate_media(reduced_motion='reduce')
+    show()
+    page.select_option('#main-tabs-select', 'gamificacao')
+    page.click('[data-subtab=xp]')
+    page.click('#xp-store-admin > summary')
+    page.click('#xp-store-admin [data-show-attention]')
+    page.click('#xp-store-admin [data-report] button:text("Detalhes")')
+    page.wait_for_selector('dialog[open] :text("Evidências disponíveis")')
+    return page
+
+
+def test_apuracao_parcial_e_encerramento(tela, shop, client, config_file, monkeypatch):
+    row = partial_order(config_file, monkeypatch)
+    page = open_investigation(tela, client)
+    posts, errors = [], []
+    page.on('request', lambda r: posts.append(r.url) if r.method == 'POST' else None)
+    page.on('console', lambda msg: errors.append(msg.text) if msg.type == 'error' else None)
+    dialog = page.locator('dialog[open]')
+    for label, value in [('Duração adquirida', '72 h'), ('Acesso comprovado', '0 h'),
+                         ('Período incorporado', '1 h'), ('Tempo não comprovado', '71 h')]:
+        assert dialog.locator(f'dt:text-is("{label}") + dd').inner_text() == value
+    assert 'Entrega parcial' in dialog.inner_text()
+    assert not dialog.locator('button:text("Estornar resgate")').count()
+    widths(page, 'dialog[open]')
+    for width in (390, 1366):
+        page.set_viewport_size({'width': width, 'height': 880})
+        page.evaluate('dark=>document.documentElement.classList.toggle("dark",dark)', width == 390)
+        dialog.locator('dt:text("Acesso comprovado")').evaluate('el=>el.scrollIntoView({block:"center"})')
+        capture(page, 'dialog[open]', f'periodo-{width}')
+    dialog.locator('button:text("Encerrar após apuração")').click()
+    assert dialog.count() == 1
+    page.keyboard.press('Escape')
+    page.wait_for_selector('dialog[open] button:text("Encerrar após apuração")')
+    assert dialog.locator('button:focus').count() == 1
+    dialog.locator('button:text("Encerrar após apuração")').click()
+    assert 'o estoque consumido e a cota utilizada' in dialog.inner_text()
+    assert 'sem devolução de XP' in dialog.inner_text()
+    assert dialog.locator('[type=submit]').is_disabled()
+    widths(page, 'dialog[open]')
+    for width in (390, 1366):
+        page.set_viewport_size({'width': width, 'height': 880})
+        page.evaluate('dark=>document.documentElement.classList.toggle("dark",dark)', width == 390)
+        dialog.evaluate('el=>el.scrollTop=0')
+        capture(page, 'dialog[open]', f'encerrar-{width}')
+    dialog.locator('[name=acknowledge]').check()
+    dialog.locator('[name=reason]').fill('Curto')
+    dialog.locator('[name=reference]').fill(periods.REF)
+    assert dialog.locator('[type=submit]').is_disabled()
+    dialog.locator('[name=reason]').fill(periods.NOTE)
+    dialog.locator('[name=acknowledge]').uncheck()
+    assert dialog.locator('[type=submit]').is_disabled()
+    dialog.locator('[name=acknowledge]').check()
+    dialog.locator('[type=submit]').press('Enter')
+    page.wait_for_selector('dialog[open] :text("Situação atualizada.")')
+    assert row.status == 'closed' and len(posts) == 1 and not errors
+    assert 'Encerrado sem compensação' in dialog.inner_text()
+    assert not dialog.locator('button:text("Encerrar após apuração")').count()
+
+
+def test_reconstrucao_documental_na_interface(tela, shop, client, config_file, monkeypatch):
+    row, _, _ = periods.legacy_screen(config_file, monkeypatch, previous=True)
+    page = open_investigation(tela, client)
+    dialog = page.locator('dialog[open]')
+    assert 'Encerrar uso sem prazo recuperável' in dialog.inner_text()
+    dialog.locator('button:text("Registrar evidência")').click()
+    dialog.locator('[name=finding]').select_option('delivered')
+    assert not dialog.locator('[name=delivered_at]').count()
+    dialog.locator('[name=historical_hours]').fill('12')
+    dialog.locator('[name=reference]').fill(periods.REF)
+    dialog.locator('[name=reason]').fill(periods.NOTE)
+    dialog.locator('[type=checkbox]').check()
+    dialog.locator('[type=submit]').click()
+    page.wait_for_selector('dialog[open] :text("Reconstrução administrativa")')
+    assert row.snapshot == {} and row.redemption_details['reconstructed']['hours'] == 12
+    assert 'Confirmar resolução' in dialog.inner_text()
+
+
+@pytest.mark.parametrize('conta', [(360, True, True, False)], indirect=True)
+def test_historico_parcial_fechado_e_extrato(conta, shop, client, config_file, monkeypatch):
+    row = partial_order(config_file, monkeypatch)
+    page = conta
+    page.route('**/api/xp/store**', lambda route: bridge(route, client))
+    open_store(page)
+    page.click('#xp-store [data-outstanding] button')
+    dialog = page.locator('#xp-store dialog[open]')
+    dialog.locator('.xp-badge:text("Entrega parcial")').wait_for()
+    assert 'saldo permanece reservado' in dialog.inner_text()
+    capture(page, '#xp-store dialog[open]', 'parcial-assinante-360')
+    store_jobs.intervene(row.id, '1', **periods.close_args(row))
+    dialog.locator('button:text("Atualizar resgates")').click()
+    dialog.locator('.xp-badge:text("Encerrado sem compensação")').wait_for()
+    assert 'XP permaneceu debitado' in dialog.inner_text() and periods.REF not in dialog.inner_text()
+    widths(page, '#xp-store dialog[open]')
+    page.keyboard.press('Escape')
+    page.click('#xp-store [data-statement]')
+    dialog.locator(':text("Gasto líquido de 50 XP")').wait_for()
+    assert '0 XP reservados' in dialog.inner_text()
+    capture(page, '#xp-store dialog[open]', 'extrato-1920')

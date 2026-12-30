@@ -226,7 +226,7 @@ class PlexSubscriptionManager:
             return None
         day = self._resolve_billing_day(profile, now, None, reactivation)
         control = self._calculate_new_expiration_date(now, months, time_str, billing_day=day)
-        return base.isoformat(), control.isoformat()
+        return base.isoformat(), control.isoformat(), now.isoformat()
 
     def _renovar_manualmente(self, uid, perfil, meses, modo, data, hora, recibo):
         fuso = get_localzone()

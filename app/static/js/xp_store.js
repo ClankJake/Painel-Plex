@@ -3,7 +3,7 @@ import {formatarDataHora} from './utils.js';
 
 export const statuses = {
     pending:'Na fila', processing:'Em processamento', completed:'Benefício aplicado', manual_review:'Revisão administrativa',
-    closed:'Encerrado após análise', expired:'Expirado', refunded:'XP devolvido', failed:'Falha na entrega'
+    closed:'Encerrado sem compensação', expired:'Expirado', refunded:'XP devolvido', failed:'Falha na entrega'
 };
 
 export function button(text, action, primary=false) {
@@ -42,9 +42,9 @@ export function benefit(item) {
     const p = item.payload;
     if (!p || !Object.keys(p).length) return 'Condições originais indisponíveis';
     switch (item.reward_type || item.type) {
-    case 'extra_days': return '+'+p.days+(p.days === 1?' dia':' dias')+' de assinatura';
-    case 'extra_screen_temp': return '+1 tela por '+p.hours+' h';
-    default: return p.percent+'% de desconto · válido por '+p.validity_days+' dias';
+    case 'extra_days': return !p.days?'Dias extras · prazo indisponível':'+'+p.days+(p.days === 1?' dia':' dias')+' de assinatura';
+    case 'extra_screen_temp': return !p.hours?'Tela extra · duração indisponível':'+1 tela por '+p.hours+' h';
+    default: return !p.percent || !p.validity_days?'Cupom · condições indisponíveis':p.percent+'% de desconto · válido por '+p.validity_days+' dias';
     }
 }
 
@@ -112,6 +112,10 @@ export function redemption(row) {
     if (row.review && row.status !== 'manual_review') box.append(badge(statuses.manual_review,'amber','alert'));
     if (row.pending && !waiting(row)) box.append(badge('Sincronização pendente','amber','sync'));
     if (row.status === 'manual_review') box.append(node('p','Pedido registrado. O saldo permanece reservado durante a análise.','xp-caption'));
+    if (row.partial) box.append(badge('Entrega parcial','amber','clock'),
+        node('p','Identificamos uma diferença no período do benefício e estamos verificando a situação.','xp-caption'));
+    if (row.status === 'closed') box.append(node('p',
+        'Resgate encerrado após análise administrativa. O XP permaneceu debitado e o benefício não foi concedido novamente.','xp-caption'));
     if (row.stale) box.append(badge('Pendente há mais de 24 horas','amber','alert'));
     else if (row.old) box.append(badge('Pendente há mais de uma hora','amber','clock'));
     return box;
@@ -200,22 +204,29 @@ export function setupStore(root) {
         line.append(detail,badge((debit?'':'+')+row.amount+' XP',debit?'gray':'green',debit?'arrow':'check'));
         return line;
     }
-    async function history(page=1, statement=false, status='') {
+    async function history(page=1, statement=false, status='', fromAlert=false) {
         open(statement?'Extrato da loja':'Meus resgates','history');
-        if (!statement) visibleHistory = [page,statement,status];
+        if (!statement) visibleHistory = [page,statement,status,fromAlert];
         const current = ++generation;
         content.textContent = 'Carregando…';
         try {
             const data = await request(url+(statement?'/entries':'/redemptions')+'?'+new URLSearchParams({page,status}));
             if (current !== generation) return;
+            // Após a última decisão, o filtro do aviso esconderia o resultado.
+            if (fromAlert && status && !data.rows.length) return history();
             content.replaceChildren(...data.rows.map(statement?entry:redemption));
             if (statement) content.prepend(node('p','As frações são acumuladas. Os resgates usam pontos inteiros.','xp-caption'));
+            if (statement && data.totals) {
+                const t = data.totals;
+                content.prepend(node('p','Débitos de '+number(t.debited)+' XP · '+number(t.refunded)+' XP devolvidos · '+
+                    number(t.reserved)+' XP reservados · Gasto líquido de '+number(t.net)+' XP','font-medium'));
+            }
             if (!data.rows.length) content.append(node('p',statement?'Nenhum lançamento.':'Você ainda não fez resgates.'));
             if (!statement) content.prepend(button('Atualizar resgates',()=>{
                 attempts = 0;
                 account();
                 load();
-                history(page,false,status);
+                history(page,false,status,fromAlert);
             }));
             if (!statement && (page>1 || data.more || status || data.rows.length>5)) {
                 const select = node('select','','xp-input');
@@ -259,7 +270,7 @@ export function setupStore(root) {
         if (review) line.append(badge(review===1?'1 resgate em análise':review+' resgates em análise','amber','alert'));
         if (rows.length > review) line.append(badge((rows.length-review)+' em processamento','indigo','sync'));
         line.append(node('p','O pedido está registrado e o saldo permanece reservado. Acompanhe em Meus resgates.','xp-caption'),
-            button('Ver detalhes',()=>history(1,false,review===rows.length?'manual_review':'')));
+            button('Ver detalhes',()=>history(1,false,review===rows.length?'manual_review':'',true)));
         box.append(line);
     }
 
@@ -439,11 +450,11 @@ export function setupStore(root) {
             if (seq !== catalogRevision) return;
             root.hidden = !data.enabled && !data.has_history && !data.total && !pending;
             find('summary').replaceChildren(metric('Saldo resgatável',number(data.balance)+' XP','trophy'),
-                metric('XP debitado',number(data.spent)+' XP','arrow'),
+                metric('XP debitado',number(data.debited ?? data.spent)+' XP','arrow'),
                 metric('Resgates',number(data.total),'check','green'),
                 metric('Telas extras ativas',number(data.active.length),'tv'));
             find('summary').firstChild.title = 'Saldo com frações · '+data.exact_balance+' XP';
-            find('summary').children[1].title = 'Resgates menos estornos, incluindo saldo reservado.';
+            find('summary').children[1].title = 'Total antes de estornos. Consulte o extrato para ver as reservas e o gasto líquido.';
             offset = Date.parse(data.server_time)-Date.now();
             const active = find('active');
             active.replaceChildren();

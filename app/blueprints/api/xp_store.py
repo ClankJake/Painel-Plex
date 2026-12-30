@@ -63,7 +63,7 @@ def redeem(item_id, validated_data):
 def entries():
     rows = db.session.scalars(select(StoreEntry).where(StoreEntry.user_id == uid())
                               .order_by(StoreEntry.id.desc()).offset(page()).limit(26)).all()
-    return jsonify(success=True, more=len(rows) > 25, rows=[
+    return jsonify(success=True, more=len(rows) > 25, totals=store.expenditure(db.session, uid()), rows=[
         dict(source=r.source, units=str(r.units), hundredths=r.hundredths, rate=r.rate,
              amount=exact(Decimal(r.units) + Decimal(r.hundredths) / 100),
              date=iso(r.created_at), event_id=r.event_id) for r in rows[:25]])
@@ -180,8 +180,14 @@ def metrics(conditions):
         return func.coalesce(func.sum(case((predicate, amount), else_=0)), 0)
 
     delivered = R.status.in_(['completed', 'expired'])
+    expired = (R.status == 'expired') | ((R.status == 'completed') & (R.expires_at <= agora_utc()) &
+                                         (func.coalesce(Coupon.use_count, 0) == 0))
     query = select(func.count().label('total'), total(delivered, R.cost_xp).label('spent'),
                    total(R.status == 'refunded', R.cost_xp).label('refunded'),
+                   func.coalesce(func.sum(R.cost_xp), 0).label('debited'),
+                   total(R.status.in_((*store.WAITING, 'failed')), R.cost_xp).label('reserved'),
+                   total(R.status == 'closed').label('closed'),
+                   total(delivered).label('delivered'), total(expired).label('expired'),
                    total(delivered, R.days).label('days'),
                    total((R.reward_type == 'extra_screen_temp') & (R.expires_at > agora_utc()) &
                          (R.status == 'completed')).label('screens'),
@@ -193,26 +199,33 @@ def metrics(conditions):
                          R.delivered_at.is_(None))).label('failed')
                    ).outerjoin(Coupon, Coupon.id == R.coupon_id).where(*conditions)
     result = dict(db.session.execute(query).mappings().one())
+    result['net'] = result['debited'] - result['refunded'] - result['reserved']
     top = select(func.max(R.id).label('rid'), func.count().label('amount')).where(*conditions, delivered).group_by(
         R.reward_item_id).order_by(func.count().desc(), R.reward_item_id).limit(5).subquery()
-    result['popular'] = [dict(name=snapshot.get('name') or 'Recompensa anterior', count=n) for snapshot, n in db.session.execute(
+    result['popular'] = [dict(name=(snapshot or {}).get('name') or 'Recompensa anterior', count=n) for snapshot, n in db.session.execute(
         select(R.snapshot, top.c.amount).join(top, top.c.rid == R.id).order_by(top.c.amount.desc(), R.id))]
     return result
 
 
 def describe(row, coupon, name, admin):
-    data = dict(id=row.id, name=row.snapshot.get('name') or 'Recompensa anterior', cost_xp=row.cost_xp, type=row.reward_type,
-                payload=row.snapshot.get('payload') or {}, status=row.status, date=iso(row.created_at),
+    snapshot = row.snapshot or {}
+    payload = {key: value for key, value in (snapshot.get('payload') or {}).items()
+               if key in ('percent', 'validity_days', 'days', 'hours') and type(value) is int}
+    data = dict(id=row.id, name=snapshot.get('name') or 'Recompensa anterior', cost_xp=row.cost_xp, type=row.reward_type,
+                payload=payload, status=row.status, date=iso(row.created_at),
                 expires_at=iso(row.expires_at), used=bool(coupon and coupon.use_count),
                 delivered_at=iso(row.delivered_at), refunded_at=iso(row.reverted_at) if row.status == 'refunded' else None,
                 pending=row.next_attempt is not None, review=bool(row.review_reason))
+    data['partial'] = bool(row.status == 'manual_review' and
+                           row.redemption_details.get('change', {}).get('result') == 'partial')
     if not admin and row.status == 'completed' and not data['used'] and row.expires_at and row.expires_at <= agora_utc():
         data['status'] = 'expired'
     if admin:
         data['stale'] = bool((row.next_attempt or row.review_reason)
                              and (row.recovery_started or row.created_at) < agora_utc()-timedelta(days=1))
-        data['snapshot'] = {key: row.snapshot.get(key) for key in store.FIELDS}
-        data['snapshot']['conditions'] = {k: v for k, v in row.snapshot.get('conditions', {}).items()
+        data['snapshot'] = {key: snapshot.get(key) for key in store.FIELDS}
+        data['snapshot']['payload'] = payload
+        data['snapshot']['conditions'] = {k: v for k, v in (snapshot.get('conditions') or {}).items()
                                           if k in DEFAULTS and k.startswith('XP_STORE_') and type(v) in (int, bool)}
         data.update(user_id=row.user_id, username=name, attempts=row.attempts, revision=row.revision,
                     last_attempt=iso(row.last_attempt), next_attempt=iso(row.next_attempt),
@@ -307,6 +320,13 @@ def details(rid):
     data['actions'] = store_jobs.actions(row)
     facts = data['evidence']
     if row.status == 'manual_review':
+        facts['has_delivery'] = store_evidence.has_delivery(row.redemption_details)
+        facts['can_investigate'] = store_jobs.exceptional(row.redemption_details)
+        if not store.valid_reservation(db.session, row, lock=False):
+            data['actions'] = [a for a in data['actions'] if a not in store_jobs.CLOSING]
+        if facts.get('renewal') == 'partial':
+            data['partial'] = True
+            data['actions'] = [a for a in data['actions'] if a in ('record', 'exception')]
         # Mostre somente decisões aplicáveis. O serviço repete as verificações sob trava.
         if row.reward_type == 'extra_screen_temp':
             if not facts.get('base') or not data['payload'].get('hours') or facts.get('blocked'):
@@ -316,7 +336,7 @@ def details(rid):
                 if facts.get('original') and facts.get('base') != facts['original'].get('base'):
                     data['actions'] = [a for a in data['actions'] if a not in ('retry', 'resolve')]
         if row.reward_type == 'extra_days' and (
-                facts.get('renewal') == 'included' or facts.get('unblocked_at') or facts.get('reactivated')):
+                facts.get('renewal') in ('included', 'partial') or facts.get('unblocked_at') or facts.get('reactivated')):
             data['actions'] = [a for a in data['actions'] if a != 'refund']
     if row.reward_type == 'discount_coupon':
         coupon_info = store.coupon_state(db.session, row, coupon)

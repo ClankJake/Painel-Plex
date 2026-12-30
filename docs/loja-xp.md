@@ -18,6 +18,8 @@ A revisão seguinte, `b724cf876e01`, adiciona `manual_review`, os campos de recu
 
 A revisão incremental `c50ae81f94d2` amplia a restrição de estado para aceitar `closed`. As evidências usam o JSON existente do resgate. Nenhum registro anterior recebe uma entrega presumida. A migração não altera chaves, vencimentos, limites, pagamentos ou lançamentos. A reversão para `b724cf876e01` é recusada se houver decisões excepcionais que aquela versão não representa. Confira se `flask db heads` e `flask db current` mostram apenas `c50ae81f94d2`.
 
+A verificação de períodos e a recuperação de durações usam as evidências JSON da mesma revisão. Não há nova migração. Antes de ativar em produção, restaure uma cópia em ambiente isolado, desative integrações externas e execute `flask db upgrade`, `flask db heads`, `flask db current` e `flask db check`. Compare eventuais diferenças com a versão instalada. Não aplique automaticamente alterações sugeridas por essa comparação. Confira os totais de estoque, extrato, pagamentos, cupons privados e decisões encerradas. Execute o roteiro no fim deste documento com contas de teste. Atualize juntos o painel, os assets e os processos do agendador.
+
 ## Saldo e limites
 
 A ativação pelo painel registra `XP_STORE_SINCE` em UTC. A conversão incide sobre novos eventos elegíveis a partir desse instante, após as proteções de XP. Ao reativar a loja, o painel renova esse marco. O padrão é 100%. São aceitos percentuais inteiros de 0 a 1.000. Zero pausa os créditos automáticos. Missões e sequências, conquistas e ajustes positivos têm opções próprias, inicialmente desligadas. Ajustes negativos da progressão não retiram saldo da loja.
@@ -31,7 +33,20 @@ O extrato é a fonte do saldo. Cada crédito identifica o evento original, com u
 | Vitalício | Conta todos os resgates do item para a mesma conta. |
 | Intervalo | Conta períodos de 24 horas desde o último resgate do item. Continua valendo na troca de mês ou temporada. |
 
-Em **Minha conta → Loja de XP**, o indicador **XP debitado** soma os débitos de resgate e desconta todos os estornos. Inclui reservas e encerramentos sem devolução. **Extrato da loja** detalha data, origem, créditos, resgates, ajustes, estornos e encerramento de temporada. A administração mede **XP gasto** apenas nas entregas concluídas ou expiradas.
+### Como conferir os indicadores
+
+O **Extrato da loja** mostra as movimentações do saldo resgatável, incluindo abertura, ajustes, resgates, estornos e encerramento de temporada. O resumo do assinante abrange o histórico completo, inclusive nas páginas seguintes. Na administração, as métricas seguem o filtro aplicado à data de criação dos resgates.
+
+| Indicador | Cálculo |
+| --- | --- |
+| Saldo disponível | Soma exata do extrato. Os débitos já incluem as reservas. Não desconte o reservado de novo. |
+| XP debitado | Soma bruta dos custos originais, inclusive os que tiveram devolução posterior. |
+| XP reservado | Custos de `pending`, `processing`, `manual_review` e de uma eventual falha ainda sem compensação. |
+| XP estornado | Devoluções de resgates `refunded`, uma vez por débito. |
+| Gasto líquido | Débitos menos devoluções e reservas. Inclui `closed`, que conserva o custo. |
+| Benefícios entregues | `completed` e `expired`. A sincronização complementar não retira a entrega. O campo administrativo `spent` mantém a soma desses custos por compatibilidade. |
+| Expirados | Entregas que chegaram ao fim do prazo, incluindo as que aguardam o agendador. Cupons já utilizados têm indicação própria. |
+| Em revisão e encerrados | O primeiro conta pedidos em análise e sincronizações que exigem intervenção. O segundo conta somente decisões `closed`. |
 
 Uma recompensa expirada continua contando para as cotas. Um estorno libera a unidade e a cota. As datas da loja ficam em UTC. Só as contas ativas estão habilitadas por padrão. É possível habilitar assinaturas vencidas e testes separadamente. Bloqueios administrativos, contas removidas e convites pendentes impedem o resgate.
 
@@ -57,7 +72,7 @@ O débito, a atualização do estoque, as condições do catálogo, a chave de i
 | `manual_review` | Suspende a automação e conserva as reservas. Um administrador pode retomar o processamento, confirmar uma entrega verificável, registrar a falha antes do estorno ou, em conflito inconclusivo documentado, decidir pelo encerramento excepcional. |
 | `failed` | Falha de entrega. Segue para `refunded` se a compensação for segura ou para `manual_review` se houver dúvida. |
 | `refunded` | Estado final com um lançamento de devolução e liberação do estoque e da cota. |
-| `closed` | Encerrado após apuração inconclusiva. Estado final com histórico, débito, estoque consumido e cotas mantidos. Não certifica entrega, não gera benefício e não cria estorno. |
+| `closed` | Encerrado após apuração inconclusiva ou identificação de uso sem prazo recuperável. Estado final com histórico, débito, estoque consumido e cotas mantidos. Não certifica entrega, não gera benefício e não cria estorno. |
 | `expired` | Fim da validade. Uma tela pode ainda precisar sincronizar o limite no servidor. O resgate continua contando para a cota. |
 
 O processo com agendador consulta a fila a cada minuto. As instâncias do painel precisam compartilhar a pasta de configuração e suas travas. A reserva da tentativa e a gravação do resultado usam transações curtas separadas. A chamada externa acontece entre elas, sob a trava de acesso da conta. A revisão do registro impede gravar uma resposta sobre uma operação que já mudou.
@@ -79,7 +94,7 @@ Em **Recuperação de falhas**, configure os três limites. Os intervalos aument
 
 ### Atendimento e intervenção
 
-1. Em **Histórico de resgates**, filtre por **Exigem atenção**. O contador no cabeçalho abre o filtro de pendências. Há marcas para atrasos de uma hora e de 24 horas. Abra **Detalhes** e confira condições originais, datas, tentativas, estado da integração, linha do tempo, débito e eventual estorno. XP gasto e dias concedidos contam entregas concluídas ou já expiradas. O total do histórico administrativo inclui também operações pendentes e devolvidas.
+1. Em **Histórico de resgates**, filtre por **Exigem atenção**. O contador no cabeçalho abre o filtro de pendências. Há marcas para atrasos de uma hora e de 24 horas. Abra **Detalhes** e confira condições originais, datas, tentativas, estado da integração, linha do tempo, débito e eventual estorno. Dias concedidos contam apenas as entregas concluídas ou já expiradas. O total do histórico administrativo inclui também operações pendentes e devolvidas.
 2. Para interromper as tentativas, use **Encaminhar para revisão**. Verifique o servidor correto, o perfil, bloqueios, a agenda, renovações e pagamentos antes de intervir. **Reconciliar benefício** verifica a entrega sem reenviar a concessão. **Tentar sincronização novamente** permite uma nova execução com o estado atual da conta. O processo com agendador assume o reagendamento quando necessário.
 3. Use **Confirmar resolução** apenas após conferir a entrega. A leitura do servidor e as condições locais precisam ser compatíveis. Após uma renovação, confirme que os dias originais foram incluídos. A confirmação preserva o vencimento atual. Um erro ao consultar o servidor não comprova ausência de uso.
 4. Use **Estornar resgate** quando a ausência de entrega ou o cancelamento de um cupom puder ser comprovado. Justifique e confirme a ação, sem incluir segredos, endereços ou códigos. O servidor valida a revisão exibida e a disponibilidade da ação sob a trava da conta. Se o estado mudou, atualize os detalhes. Uma conta removida ou um caso legado sem provas suficientes exige apuração externa.
@@ -111,12 +126,33 @@ A loja guarda separadamente vencimentos anterior e calculado, necessidade de des
 
 A loja acompanha a primeira alteração da prorrogação pendente. Novas alterações que desfaçam o vínculo entre tarefa, pagamento e vencimento exigem apuração. A consulta apresenta datas e situações dos pagamentos, sem compartilhar identificadores bancários.
 
+#### Como interpretar o período
+
+A quantidade original de dias define o prazo, mesmo se o pagamento chegar no último minuto. O início é o mais recente entre resgate e vencimento anterior. A loja valida o fim pelo calendário no fuso comercial da concessão e compara instantes UTC. Um dia pode durar 23 ou 25 horas. A projeção sem recompensa usa a mesma referência temporal da renovação, com a âncora de faturamento, a duração real dos meses e o horário universal configurado. Uma base manual sem projeção verificável exige apuração.
+
+A loja considera o acesso disponibilizado sem exigir reprodução. Limita o intervalo comprovado ao período da recompensa, à renovação e ao bloqueio posterior identificado. Só a diferença positiva entre o vencimento efetivo e a projeção sem recompensa pode ser atribuída à loja. A união dos intervalos evita contar sobreposições. O cálculo usa durações inteiras e tolera até um segundo no total para diferenças de precisão entre datas. A interface informa segundos inteiros e arredonda para cima a lacuna restante.
+
+| Resultado | Conduta |
+| --- | --- |
+| `included` | A soma sem sobreposição cobre o benefício. Por exemplo, 24 h disponíveis mais 48 h incorporadas, ou 72 h incorporadas para três dias de 24 h. Confirme sem reaplicar. O início de entrega ou a incorporação e a decisão administrativa ficam em datas separadas. |
+| `partial` | Há tempo comprovado e há uma lacuna. Uma hora incorporada após 71 h sem acesso deixa 71 h por apurar. Com 24 h comprovadas mais 12 h incorporadas, faltam 36 h. O pedido permanece em revisão com débito, estoque e cota reservados. Registre evidências complementares ou mantenha a análise. Não há estorno proporcional, estorno integral automático ou reinício do prazo. |
+| `independent` | A renovação posterior não prolongou o período por conta da recompensa. Verifique se houve acesso anterior. Só estorne se a ausência total estiver comprovada. Preserve o vencimento pago. |
+| `unknown` | Faltam datas, vínculo, projeção ou há dados contraditórios. Confira o histórico de bloqueios e a operação responsável pelo vencimento. Uma lacuna de informação não prova ausência de entrega. |
+
+O agendador reavalia classificações antigas `included` ainda pendentes em lotes de até 40. Uma mudança guarda a classificação anterior e gera `loja.reclassificacao`. Uma intervenção também revalida o registro. Nos resgates já concluídos, filtre por dias extras e estado concluído, abra **Detalhes** e procure o alerta **Rever classificação histórica**. Compare a projeção com o recibo da renovação e a linha do tempo. A consulta preserva o registro e não cria crédito retroativo. Registre divergências para apuração separada.
+
+O teste `test_dias_com_evidencia_anterior_ao_pagamento` passou a exigir as duas extremidades do período. A antiga expectativa aceitava uma data de início dez minutos após o resgate e deixava parte da entrega sem comprovação.
+
 ### Evidência histórica e encerramento excepcional
 
 1. Acesse **Detalhes**. Confira o indicador de registro legado, os dados ausentes, as condições originais, o extrato, a linha do tempo e os registros externos. Um legado incompleto (`LEGACY_INCOMPLETE`) não autoriza novo envio automático.
-2. Use **Registrar evidência**. Selecione a conclusão, informe uma referência verificável, justifique e confirme. Para entrega comprovada informe também a data e hora original no fuso do navegador. Evite dados pessoais, segredos, links e códigos. Registrar a evidência não movimenta saldo.
+2. Use **Registrar evidência**. Selecione a conclusão, informe uma referência verificável, justifique e confirme. Informe a ativação original no fuso do navegador. Para dias, informe também o fim comprovado do acesso anterior à renovação. Evite dados pessoais, segredos, links e códigos. Registrar a evidência não movimenta saldo.
 3. Verifique os dados mais uma vez antes de confirmar, aplicar ou estornar. A revisão, a conta, o plano, os demais bônus, os pagamentos pertinentes e o servidor são conferidos novamente. Se mudarem, reabra os detalhes e refaça a conferência. Um reenvio idêntico pelo mesmo administrador não repete o efeito.
-4. Em conflito realmente inconclusivo, é possível manter a revisão aberta. **Encerrar após apuração** só fica disponível após registrar a conclusão inconclusiva. A ação exige nova confirmação e justificativa. É definitiva e mantém o débito e as cotas. Não serve para conceder crédito ou declarar entrega. As duas intervenções guardam administrador, data e justificativa.
+4. Para uma tela antiga sem duração, consulte o documento da época. Informe **Duração original verificada** em horas inteiras de 1 a 8.760. A data de ativação precisa estar entre o resgate e o momento da apuração. Se já existir expiração, os horários devem coincidir com a duração. A reconstrução é registrada separadamente, com administrador, data e referência. O snapshot e o catálogo permanecem intactos. Uma ativação documentada e já expirada não reinicia o prazo nem exige contato com o servidor antigo.
+5. Se o uso estiver provado e o prazo for irrecuperável, registre **Uso comprovado sem duração recuperável**. Quando uma entrega já consta do histórico incompleto, use diretamente **Encerrar uso sem prazo recuperável**. A prova permanece no histórico. É proibido mudar uma evidência de uso para ausência a fim de obter estorno.
+6. Em conflito realmente inconclusivo, mantenha a revisão aberta ou registre **Apuração inconclusiva**. Use **Encerrar após apuração** somente após esgotar as verificações. Confira o assinante, a recompensa, a evidência, o custo e o período faltante. Uma ausência comprovada deve seguir a via de recuperação ou estorno.
+
+Os dois encerramentos exigem nova referência, justificativa detalhada e ciência explícita das consequências. O servidor confere a autorização, a revisão atual, o contexto da conta, o débito, a ausência de estorno e o estoque. Divergências exigem apuração. **Encerrar sem compensação** preserva XP debitado, estoque consumido e cota utilizada. A decisão final `closed` não confirma entrega técnica, não reativa telas, não devolve XP e não altera pagamentos. O histórico do titular informa a manutenção do débito. Referências e justificativas permanecem na área administrativa.
 
 ### Resposta perdida
 
@@ -143,7 +179,7 @@ Use uma sessão autenticada. Envie JSON nas escritas. Os históricos aceitam `pa
 | `POST /api/admin/xp/store/credit` | Abertura única com `user_id`, `amount` e `reason` |
 | `GET /api/admin/xp/store/redemptions` | Métricas e histórico com filtros `user` (ID selecionado, tem prioridade), `q` (busca livre), `item`, `type`, `status`, `attention=1`, `start`, `end`. As datas usam AAAA-MM-DD e incluem o último dia. |
 | `GET /api/admin/xp/store/redemptions/<id>` | Evidências, ações disponíveis, versão `revision`, linha do tempo e extrato |
-| `POST /api/admin/xp/store/redemptions/<id>/actions` | Envie `revision`, o `context` recebido nas evidências e `action`. As ações `retry` e `verify` consultam ou sincronizam. Para `review`, `record`, `apply`, `resolve`, `refund` e `exception`, inclua `confirm=true` e `reason` com 6 a 240 caracteres. Para `record`, informe `reference` com 12 a 240 caracteres e `finding` entre `delivered`, `absent`, `independent` e `inconclusive`. Somente `delivered` exige `delivered_at` em ISO 8601. |
+| `POST /api/admin/xp/store/redemptions/<id>/actions` | Envie `revision`, o `context` recebido nas evidências e `action`. As ações `retry` e `verify` consultam ou sincronizam. Para `review`, `record`, `apply`, `resolve` e `refund`, inclua `confirm=true` e `reason` com 6 a 240 caracteres. Para `record`, informe `reference` com 12 a 240 caracteres e `finding` entre `delivered`, `absent`, `independent`, `used_unknown` e `inconclusive`. Para `delivered`, envie `delivered_at` e, em dias extras, `access_until` em ISO 8601. Use `historical_hours` apenas ao reconstruir a duração ausente de uma tela legada. Para `exception` ou `close_usage`, são obrigatórios `revision`, `context`, `confirm=true`, `acknowledge=true`, `reason` de 24 a 240 caracteres e `reference` de 12 a 240 caracteres. |
 
 1. Em uma conta de teste com assinatura vigente e duas telas, credite 300 XP e cadastre os três tipos por 100 XP cada. Confira o saldo, o nível e o ranking antes de resgatar.
 2. Abra um modal e edite o preço em outra sessão. A confirmação deve voltar com HTTP 409 e exigir nova conferência. Restaure o preço.

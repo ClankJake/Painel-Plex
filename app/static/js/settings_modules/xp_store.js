@@ -4,7 +4,8 @@ import {request, button, benefit, statuses, pager, redemption, rewardCard} from 
 
 const types = {extra_days:'Dias extras',extra_screen_temp:'Tela temporária',discount_coupon:'Cupom de desconto'};
 const periods = {lifetime:'Vitalício',month:'Mês calendário',season:'Temporada'};
-const metrics = {total:'Resgates',spent:'XP gasto',days:'Dias concedidos',screens:'Telas extras ativas',
+const metrics = {total:'Resgates',debited:'XP debitado',reserved:'XP reservado',net:'Gasto líquido em XP',
+    delivered:'Benefícios entregues',expired:'Expirados',closed:'Encerrados sem compensação',days:'Dias concedidos',screens:'Telas extras ativas',
     coupons:'Cupons emitidos',used:'Cupons utilizados',pending:'Em processamento',sync:'Sincronizações pendentes',
     review:'Em revisão',failed:'Falhas definitivas',refunded:'XP estornado'};
 
@@ -145,7 +146,7 @@ function field(container, name, label, value, type='text', max=100, min=1, optio
 
 function editor(title, submit, save) {
     const dialog = node('dialog','','xp-box m-auto w-[94vw] max-w-2xl max-h-[90vh] overflow-auto text-sm text-gray-900 dark:text-gray-100 backdrop:bg-gray-900/70');
-    const form = node('form','','space-y-4');
+    const form = node('form','','space-y-4 [overflow-wrap:anywhere]');
     const heading = node('h3',title,'text-lg font-bold');
     heading.id = 'store-action-title';
     dialog.setAttribute('aria-labelledby',heading.id);
@@ -161,7 +162,7 @@ function editor(title, submit, save) {
     dialog.append(form);
     document.body.append(dialog);
     dialog.onclose = ()=>dialog.remove();
-    dialog.oncancel = e=>{ if (confirm.disabled) e.preventDefault(); };
+    dialog.oncancel = e=>{ if (cancel.disabled) e.preventDefault(); };
     form.onsubmit = async event=>{
         event.preventDefault();
         if (confirm.disabled) return;
@@ -175,9 +176,10 @@ function editor(title, submit, save) {
         } finally {
             cancel.disabled = confirm.disabled = false;
             confirm.textContent = submit;
+            fields.oninput?.();
         }
     };
-    return {dialog,fields};
+    return {dialog,fields,confirm,cancel};
 }
 
 function popup(title) {
@@ -198,12 +200,12 @@ function popup(title) {
     return dialog;
 }
 
-const findings = {delivered:'Entrega anterior comprovada',absent:'Ausência de entrega comprovada',
+const findings = {used_unknown:'Uso comprovado sem duração recuperável',delivered:'Entrega anterior comprovada',absent:'Ausência de entrega comprovada',
     independent:'Renovação independente sem entrega',inconclusive:'Apuração inconclusiva'};
-const actions = {record:'Registrar evidência',apply:'Aplicar tela devida',exception:'Encerrar após apuração',
+const actions = {close_usage:'Encerrar uso sem prazo recuperável',record:'Registrar evidência',apply:'Aplicar tela devida',exception:'Encerrar após apuração',
     retry:'Tentar sincronização novamente',verify:'Reconciliar benefício',
     review:'Encaminhar para revisão',resolve:'Confirmar resolução',refund:'Estornar resgate'};
-const transitions = {processing:'Resgate solicitado',evidencia:'Evidência registrada',debito:'XP debitado',
+const transitions = {reclassificacao:'Período reavaliado',processing:'Resgate solicitado',evidencia:'Evidência registrada',debito:'XP debitado',
     assinatura:'Alteração de assinatura',desbloqueio:'Desbloqueio registrado',closed:'Encerramento excepcional',
     registro:'Benefício registrado',completed:'Benefício aplicado',manual_review:'Em revisão',
     refunded:'XP devolvido',failed:'Falha de entrega',expired:'Expiração',tentativa:'Tentativa de sincronização',
@@ -214,6 +216,12 @@ const labels = {STORE_ENABLED:'Loja ativa',STORE_STACK:'Acúmulo de telas',STORE
     STORE_ACHIEVEMENTS:'Conquistas',STORE_ADJUSTMENTS:'Ajustes',STORE_RATE:'Conversão (%)',
     STORE_DAYS_USER:'Dias por conta',STORE_DAYS_GLOBAL:'Dias no total',STORE_ATTEMPTS:'Tentativas máximas',
     STORE_TIMEOUT_MINUTES:'Prazo (min)',STORE_BACKOFF_MINUTES:'Intervalo máximo (min)'};
+
+function duration(seconds) {
+    if (seconds == null) return 'Informação indisponível';
+    const hours = Math.floor(seconds/3600), minutes = Math.floor(seconds%3600/60);
+    return [hours && hours+' h',minutes && minutes+' min',seconds%60 && seconds%60+' s'].filter(Boolean).join(' ') || '0 h';
+}
 
 function detailsPanel(row) {
     const body = node('div','','space-y-3');
@@ -246,6 +254,8 @@ function detailsPanel(row) {
     const fact = (label,value)=>pair(label,value,section);
     if (row.type === 'extra_screen_temp') {
         const limit = n=>n === 0?'Ilimitado':n;
+        fact('Duração histórica',e.hours?e.hours+' h':'Não comprovada');
+        if (e.reconstructed) fact('Reconstrução administrativa',date(e.reconstructed.at)+' · Administrador '+e.reconstructed.actor);
         fact('Plano original',limit(e.original?.base));
         fact('Plano atual',limit(e.base));
         fact('Limite efetivo anterior',limit(e.original?.limit ?? e.before));
@@ -264,7 +274,7 @@ function detailsPanel(row) {
         fact('Vencimento anterior',date(e.before));
         fact('Vencimento calculado pela loja',date(e.after));
         fact('Vencimento atual',date(e.current_end));
-        fact('Dias da recompensa',row.payload.days);
+        fact('Dias da recompensa',e.days ?? row.payload.days);
         fact('Desbloqueio necessário',yes(e.unblock));
         fact('Desbloqueio registrado',date(e.unblocked_at));
         fact('Reativação confirmada',date(e.reactivated));
@@ -272,8 +282,19 @@ function detailsPanel(row) {
         fact('Agendamento confirmado',yes(e.scheduled));
         fact('Assinatura',e.active==null?null:e.blocked?'Bloqueada':e.expired?'Vencida':e.active?'Ativa':'Inativa');
         fact('Alteração posterior',e.source?sources[e.source]+' · '+date(e.change_at):e.changed?'Vencimento alterado':'Sem registro');
-        fact('Renovação posterior',({included:'Incorporou os dias da loja',independent:'Independente da loja'})[e.renewal] ||
-            (e.payments?.length || e.changed?'Vínculo não comprovado':'Sem registro'));
+        const classifications = {included:'Comprovado integralmente',partial:'Parcialmente comprovado',
+            independent:'Renovação independente',unknown:'Não comprovado · requer apuração'};
+        if (e.period?.total) fact('Duração adquirida',duration(e.period.total));
+        if (e.change_at || e.payments?.length || e.changed) {
+            fact('Classificação do período',classifications[e.renewal]);
+            fact('Motivo da classificação',e.explanation);
+            fact('Acesso comprovado',duration(e.period?.access));
+            fact('Período incorporado',duration(e.period?.added));
+            fact('Tempo não comprovado',duration(e.period?.missing));
+            if (e.paid_end) fact('Vencimento após alteração',date(e.paid_end));
+            for (const old of e.prior || []) fact('Classificação anterior',classifications[old.result] || 'Sem registro');
+            if (e.suspect) body.append(badge('Rever classificação histórica · decisão preservada','amber','alert'));
+        }
         if (e.payment_base) fact('Base da renovação',date(e.payment_base));
         if (e.control) fact('Projeção sem o benefício',date(e.control));
         for (const p of e.payments || []) fact(p.linked?'Pagamento vinculado':'Pagamento localizado',
@@ -294,9 +315,13 @@ function detailsPanel(row) {
         card.append(badge(findings[entry.finding],'indigo','users'),
             node('p',entry.evidence),node('p',date(entry.at)+' · Administrador '+entry.actor,'xp-caption'));
         if (entry.date) card.append(node('p','Data da entrega verificada · '+date(entry.date)));
+        if (entry.access_until) card.append(node('p','Acesso verificado até '+date(entry.access_until)));
         body.append(card);
     }
-    if (e.exception) body.append(node('p','Apuração encerrada sem constatação de entrega ou devolução de XP.','xp-caption'));
+    if (e.exception) body.append(node('p',e.closure?.kind==='usage_without_term'?
+        'Uso histórico identificado sem prazo recuperável. O XP permaneceu debitado.':
+        'Apuração encerrada sem comprovação integral da entrega ou devolução de XP.','xp-caption'));
+    if (e.closure) body.append(node('p',e.closure.reason+' · '+e.closure.reference));
     const rules = node('dl','','grid grid-cols-2 gap-2');
     const snap = row.snapshot;
     pair('Versão',snap.version,rules);
@@ -390,9 +415,19 @@ export function setupStoreAdmin() {
             content.replaceChildren(detailsPanel(row),controls,feedback);
             for (const action of row.actions) {
                 controls.append(button(actions[action],()=>{
-                    const {dialog:confirm,fields} = editor(actions[action],actions[action],async data=>{
+                    const closing = ['exception','close_usage'].includes(action);
+                    const title = closing?'Encerrar resgate sem compensação?':actions[action];
+                    const facts = row.evidence;
+                    const previous = facts.records.at(-1);
+                    const locked = previous?.finding==='delivered' && previous.date;
+                    const {dialog:confirm,fields,confirm:submit,cancel} = editor(title,
+                        closing?'Encerrar sem compensação':actions[action],async data=>{
                         const evidence = action==='record'?{finding:data.finding,reference:data.reference,
-                            delivered_at:data.delivered_at?new Date(data.delivered_at).toISOString():null}:{};
+                            historical_hours:data.historical_hours?Number(data.historical_hours):null,
+                            access_until:data.access_until?new Date(data.access_until).toISOString():null,
+                            delivered_at:data.delivered_at?new Date(data.delivered_at).toISOString():
+                                data.finding==='delivered' && locked?locked:null}:
+                            closing?{reference:data.reference,acknowledge:data.acknowledge==='on'}:{};
                         await request(path+'/actions','POST',{action,revision:row.revision,
                             context:row.evidence.context,confirm:true,reason:data.reason || '',...evidence});
                         await Promise.all([attention(),refresh('Intervenção registrada.',page),render('Situação atualizada.')]);
@@ -400,42 +435,79 @@ export function setupStoreAdmin() {
                     const note = {refund:'Confirme que o benefício não foi usado ou entregue. O saldo e o estoque serão devolvidos se a verificação permitir.',
                         record:'Registre a fonte conferida e a conclusão. Nenhum benefício ou valor será alterado nesta etapa.',
                         apply:'Aplicar a tela sobre o plano atual pelo prazo contratado na loja. Exige ausência de entrega comprovada.',
-                        exception:'Encerrar a apuração inconclusiva. O débito, o estoque e a cota serão mantidos. Nenhuma entrega será confirmada. Decisão definitiva.',
+                        exception:'Não foi possível comprovar integralmente a entrega desta recompensa.',
+                        close_usage:'O uso anterior foi identificado, mas não foi possível reconstruir o prazo do benefício para a conta.',
                         resolve:'Confirme que verificou a entrega no servidor. O painel também conferirá o estado atual.',
                         verify:'Consultar a situação atual sem conceder o benefício novamente.',
                         retry:'Repetir a sincronização com o plano atual. O XP não será debitado novamente.',
                         review:'Pausar tentativas automáticas. A reserva de saldo e estoque será mantida.'};
-                    fields.append(node('p',row.name+' · '+row.username+' · '+number(row.cost_xp)+' XP','sm:col-span-2 break-words'),
+                    fields.append(node('p',row.name+' · '+(row.username || 'Conta removida')+' · '+number(row.cost_xp)+' XP','sm:col-span-2 break-words'),
                         node('p',note[action],'sm:col-span-2'));
+                    if (closing) {
+                        const warning = node('div','','sm:col-span-2 xp-box !p-3 space-y-2');
+                        warning.append(badge('Decisão permanente','amber','alert'),
+                            node('p','Resgate #'+row.id+' · '+formatarDataHora(row.date)+' · '+statuses[row.status]),
+                            node('p',row.reason || row.review_reason || 'Apuração administrativa'),
+                            node('p','Evidência conferida · '+previous.evidence),
+                            node('strong','O encerramento manterá o XP debitado, o estoque consumido e a cota utilizada.'),
+                            node('p','A decisão ficará registrada permanentemente na auditoria.'));
+                        if (row.partial) warning.append(node('p','Tempo não comprovado · '+duration(facts.period?.missing)));
+                        fields.append(warning);
+                    }
                     if (action==='record') {
                         const options = {'':'Selecione a conclusão',...findings};
-                        if (!row.evidence.payments?.some(p=>p.status==='CONCLUIDA')) delete options.independent;
-                        if (!row.user_id || row.type==='discount_coupon') {
-                            delete options.delivered;
+                        const days = row.type==='extra_days';
+                        const reconstruct = row.type==='extra_screen_temp' && facts.legacy && !facts.hours;
+                        if (!days || !facts.payments?.some(p=>p.status==='CONCLUIDA')) delete options.independent;
+                        if (!reconstruct || !row.user_id || locked) delete options.used_unknown;
+                        if (!row.user_id || row.type==='discount_coupon') delete options.delivered;
+                        if (!row.user_id || row.type==='discount_coupon' || facts.has_delivery) {
                             delete options.absent;
+                            delete options.independent;
                         }
+                        if (!facts.can_investigate) delete options.inconclusive;
                         const finding = field(fields,'finding','Resultado da apuração','',options);
-                        const date = field(fields,'delivered_at','Entrega original (hora local)','','datetime-local');
-                        date.step = 'any';
+                        const date = locked?null:field(fields,'delivered_at','Entrega original (hora local)','','datetime-local');
+                        if (locked) fields.append(node('p','Entrega registrada em '+formatarDataHora(locked)));
+                        const until = days?field(fields,'access_until','Fim comprovado (hora local)','','datetime-local'):null;
+                        const hours = reconstruct?field(fields,'historical_hours','Duração original verificada (horas)','','number',8760):null;
+                        if (hours) fields.append(node('p','Use somente a duração documentada na época do resgate. Sem esse dado, registre o uso sem duração.','sm:col-span-2 xp-caption'));
+                        if (date) date.step = 'any';
+                        if (until) until.step = 'any';
                         finding.onchange = ()=>{
-                            date.required = finding.value==='delivered';
-                            date.disabled = date.parentElement.hidden = !date.required;
+                            for (const input of [date,until,hours].filter(Boolean)) {
+                                input.required = finding.value==='delivered';
+                                input.disabled = input.parentElement.hidden = !input.required;
+                            }
                         };
                         finding.onchange();
-                        const source = field(fields,'reference','Evidência verificada (sem dados sensíveis)','','text',240);
+                    }
+                    if (action==='record' || closing) {
+                        const source = field(fields,'reference',closing?'Referência da apuração (mínimo de 12 caracteres)':
+                            'Evidência verificada (sem dados sensíveis)','','text',240);
                         source.minLength = 12;
                         source.parentElement.classList.add('sm:col-span-2');
                     }
                     if (!['retry','verify'].includes(action)) {
-                        const reason = field(fields,'reason','Justificativa (sem dados sensíveis)','','text',240);
-                        reason.minLength = 6;
+                        const reason = field(fields,'reason',closing?'Justificativa detalhada (mínimo de 24 caracteres)':
+                            'Justificativa (sem dados sensíveis)','','text',240);
+                        reason.minLength = closing?24:6;
                         reason.parentElement.classList.add('sm:col-span-2');
                         const label = node('label','','flex items-center gap-2 sm:col-span-2');
                         const box = node('input');
                         box.type = 'checkbox';
                         box.required = true;
-                        label.append(box,'Conferi o resgate e confirmo esta ação.');
+                        label.append(box,closing?'Estou ciente de que esta ação encerrará o resgate sem devolução de XP ou nova concessão do benefício.':
+                            'Conferi o resgate e confirmo esta ação.');
                         fields.append(label);
+                        if (closing) {
+                            box.name = 'acknowledge';
+                            const ref = fields.querySelector('[name=reference]');
+                            fields.oninput = ()=>{
+                                submit.disabled = cancel.disabled || !box.checked || reason.value.trim().length<24 || ref.value.trim().length<12;
+                            };
+                            fields.oninput();
+                        }
                     }
                     dialog.close();
                     confirm.addEventListener('close',()=>{

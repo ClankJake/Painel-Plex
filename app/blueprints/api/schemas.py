@@ -420,11 +420,14 @@ class StoreOpeningSchema(StoreSchema):
 
 
 class StoreActionSchema(StoreSchema):
-    action: Literal['retry', 'verify', 'review', 'resolve', 'refund', 'record', 'apply', 'exception']
-    finding: Literal['delivered', 'absent', 'independent', 'inconclusive'] | None = None
+    action: Literal['retry', 'verify', 'review', 'resolve', 'refund', 'record', 'apply', 'exception', 'close_usage']
+    finding: Literal['delivered', 'absent', 'independent', 'inconclusive', 'used_unknown'] | None = None
     context: str | None = Field(default=None, min_length=64, max_length=64)
     reference: str = Field(default='', max_length=240)
     delivered_at: str | None = Field(default=None, max_length=40)
+    access_until: str | None = Field(default=None, max_length=40)
+    historical_hours: int | None = Field(default=None, ge=1, le=8760)
+    acknowledge: bool = False
     revision: int = Field(ge=1)
     confirm: bool = False
     reason: str = Field(default='', max_length=240)

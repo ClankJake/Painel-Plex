@@ -69,7 +69,7 @@ def _invalid(row, profile, block, c, now):
     if row.reward_type == SCREEN:
         if block:
             return BLOCKED
-        if not (row.snapshot.get('payload') or {}).get('hours'):
+        if not evidence.screen_hours(row):
             return LEGACY
         if not profile.screen_limit or profile.screen_limit < 0:
             return UNLIMITED
@@ -90,7 +90,7 @@ def _stop(s, row, c, reason):
     row.last_error = evidence.MESSAGES[reason]
     if (row.status == 'processing' and not row.redemption_details.get('uncertain')
             and not row.redemption_details.get('operator')
-            and reason not in (MISSING, CHANGED, SUBSCRIPTION, PAYMENT, LEGACY, UNKNOWN, PLAN, SCREENS)
+            and reason not in (MISSING, CHANGED, SUBSCRIPTION, PAYMENT, LEGACY, UNKNOWN, PLAN, SCREENS, 'PARTIAL_PERIOD')
             and (row.reward_type == SCREEN or row.redemption_details.get('unblock'))):
         store.transition(s, row, 'failed', c)
         if store.refund(s, row, c, row.last_error):
@@ -106,6 +106,10 @@ def _claim(s, row, c, now, mode):
     profile = s.get(UserProfile, row.user_id) if row.user_id else None
     block = s.get(BlockedUser, row.user_id) if profile else None
     invalid = _invalid(row, profile, block, c, now)
+    if row.status in store.WAITING and row.reward_type == DAYS and row.redemption_details.get('change'):
+        evidence.reassess(s, row)
+        if row.redemption_details['change']['result'] == 'partial':
+            invalid = 'PARTIAL_PERIOD'
     if invalid == SUBSCRIPTION and evidence.payments(s, row):
         invalid = PAYMENT
     if invalid:
@@ -126,7 +130,7 @@ def _claim(s, row, c, now, mode):
     store.audit_event(s, row, 'tentativa', modo=mode)
     uid = row.user_id
     return dict(id=row.id, uid=uid, type=row.reward_type, details=row.redemption_details,
-                hours=row.snapshot.get('payload', {}).get('hours'),
+                hours=evidence.screen_hours(row),
                 revision=row.revision, blocked=bool(block), delivery=row.status == 'processing',
                 active=row.status == 'completed' and row.expires_at and row.expires_at > now,
                 job=profile.expiration_job_id, end=store.utc_date(profile.expiration_date),
@@ -261,6 +265,10 @@ def _finish(s, plan, c, error, mode):
     now = agora_utc()
     profile, block = s.get(UserProfile, row.user_id), s.get(BlockedUser, row.user_id)
     invalid = _invalid(row, profile, block, c, now)
+    if row.status in store.WAITING and row.reward_type == DAYS and row.redemption_details.get('change'):
+        evidence.reassess(s, row)
+        if row.redemption_details['change']['result'] == 'partial':
+            invalid = 'PARTIAL_PERIOD'
     if invalid == SUBSCRIPTION and evidence.payments(s, row):
         invalid = PAYMENT
     if invalid:
@@ -293,7 +301,7 @@ def _finish(s, plan, c, error, mode):
         info = row.redemption_details
         if row.reward_type == SCREEN:
             start = store.utc_date(info.get('requested_at')) or now
-            row.expires_at = start + timedelta(hours=row.snapshot['payload']['hours'])
+            row.expires_at = start + timedelta(hours=plan['hours'])
         else:
             start = store.utc_date(info['unblocked_at'])
             info = dict(info, reactivated=store.iso(now))
@@ -359,6 +367,17 @@ def reconcile(rid):
 def process():
     now, config = agora_utc(), load_or_create_config()
     with ledger.transaction() as s:
+        # Atualização incremental dos antigos "included". A revisão de
+        # concorrência invalida os modais abertos antes da reclassificação.
+        change = R.redemption_details['change']
+        old = select(R).where(R.status.in_(store.WAITING), R.reward_type == DAYS,
+                              change['result'].as_string() == 'included',
+                              change['period'].as_string().is_(None)).order_by(R.id).limit(40)
+        for row in s.scalars(old):
+            evidence.reassess(s, row)
+            result = row.redemption_details['change']['result']
+            if result != 'included':
+                review(s, row, config, 'PARTIAL_PERIOD' if result == 'partial' else 'MISSING_LINK')
         consumed = select(Coupon.id).where(Coupon.id == R.coupon_id, Coupon.use_count > 0).exists()
         due = select(R).where(R.status == 'completed', R.expires_at <= now, ~consumed)
         for row in s.scalars(due.order_by(R.expires_at).limit(200)):
@@ -382,9 +401,31 @@ def _finding(info):
     return {}
 
 
-def _exceptional(info):
-    return bool(info.get('legacy') or info.get('uncertain') or info.get('change')
-                or info.get('reason_code') in (SUBSCRIPTION, PAYMENT, CHANGED, MISSING))
+def exceptional(info):
+    if not (info.get('legacy') or info.get('uncertain') or info.get('change') or evidence.has_delivery(info)):
+        return False
+    if info.get('absence_verified') or any(r.get('finding') in ('absent', 'independent')
+                                            for r in info.get('records', [])):
+        return False
+    result = info.get('change', {}).get('result')
+    if result == 'included' or (result == 'independent' and not info.get('uncertain')):
+        return False
+    return bool(info.get('legacy') or result in ('partial', 'unknown')
+                or info.get('reason_code') in (SUBSCRIPTION, PAYMENT, CHANGED, MISSING, PLAN, SCREENS,
+                                               MISMATCH, LEGACY, UNLIMITED, EXPIRED, BLOCKED))
+
+
+def _screen_period(row, record):
+    start = store.utc_date(record.get('date'))
+    hours = evidence.screen_hours(row)
+    if not hours or not start or not row.created_at <= start <= agora_utc():
+        return None
+    end = start + timedelta(hours=hours)
+    if row.expires_at:
+        if row.expires_at <= start or abs(row.expires_at - end) > evidence.PRECISION:
+            return None
+        end = min(row.expires_at, end)
+    return start, end
 
 
 def actions(row):
@@ -394,15 +435,20 @@ def actions(row):
     if row.status == 'manual_review':
         finding = _finding(info).get('finding')
         result = ['record']
-        if finding == 'inconclusive' and _exceptional(info):
+        if finding == 'inconclusive' and exceptional(info):
             result.append('exception')
+        if (finding in ('delivered', 'used_unknown') and row.reward_type == SCREEN and info.get('legacy')
+                and (not _screen_period(row, _finding(info)) or not row.user_id)):
+            return result + ['close_usage']
         if not row.user_id or row.reward_type == 'discount_coupon':
+            return result
+        if row.reward_type == DAYS and info.get('change', {}).get('result') == 'partial':
             return result
         if finding == 'delivered':
             return result + ['resolve']
         if finding in ('absent', 'independent'):
             return result + ['refund'] + (['apply'] if row.reward_type == SCREEN else [])
-        if finding == 'inconclusive' and _exceptional(info):
+        if finding == 'inconclusive' and exceptional(info):
             return result
         if info.get('legacy') and not info.get('reissued'):
             return result + ['verify']
@@ -434,14 +480,29 @@ def _proof(row, c):
     return None
 
 
-def _record(s, row, actor, state, c, finding, note, date):
+def _record(s, row, actor, state, c, finding, note, date, hours, access_until):
     info = row.redemption_details
-    if len(note.strip()) < 12 or finding not in ('delivered', 'absent', 'independent', 'inconclusive'):
+    if len(note.strip()) < 12 or finding not in ('delivered', 'absent', 'independent', 'inconclusive', 'used_unknown'):
         raise store.StoreError('Registre a conclusão e a referência verificada durante a apuração.', 400)
     previous = _finding(info)
-    if previous.get('finding') == 'delivered' and (finding != 'delivered' or date != previous['date']):
-        raise store.StoreError('Já há evidência de utilização registrada.')
-    if finding == 'inconclusive' and not _exceptional(info):
+    if previous.get('finding') in ('delivered', 'used_unknown'):
+        old_date = store.utc_date(previous.get('date'))
+        partial_review = (finding == 'inconclusive' and row.reward_type == DAYS
+                          and (info.get('legacy') or info.get('change', {}).get('result') in ('partial', 'unknown')))
+        same_usage = finding == previous['finding'] == 'used_unknown'
+        if not partial_review and not same_usage and (finding != 'delivered' or (old_date and old_date != store.utc_date(date))):
+            raise store.StoreError('Já há evidência de utilização registrada.')
+    if previous.get('finding') in ('absent', 'independent') and finding not in ('absent', 'independent'):
+        raise store.StoreError('Apure a ausência já comprovada antes de prosseguir.')
+    if finding == 'used_unknown' and (row.reward_type != SCREEN or not info.get('legacy')
+                                     or evidence.screen_hours(row)):
+        raise store.StoreError('Use esta conclusão apenas para tela antiga sem duração verificável.')
+    if hours is not None and (finding != 'delivered' or row.reward_type != SCREEN or not info.get('legacy')
+                              or evidence.screen_hours(row) or type(hours) is not int or not 1 <= hours <= 8760):
+        raise store.StoreError('Informe de 1 a 8760 horas somente para reconstruir uma duração ausente.', 400)
+    if access_until and (finding != 'delivered' or row.reward_type != DAYS):
+        raise store.StoreError('O período comprovado se aplica somente aos dias extras.', 400)
+    if finding == 'inconclusive' and not exceptional(info):
         raise store.StoreError('A ocorrência não exige uma decisão excepcional.')
     if finding != 'inconclusive' and (not row.user_id or row.reward_type == 'discount_coupon'):
         raise store.StoreError('Não há como atribuir essa entrega à conta.')
@@ -452,22 +513,44 @@ def _record(s, row, actor, state, c, finding, note, date):
             p['status'] == 'PROCESSANDO' for p in state.get('payments', [])):
         raise store.StoreError('Aguarde o processamento do pagamento.')
     if finding in ('absent', 'independent') and (
-            row.delivered_at or info.get('unblocked_at') or info.get('reactivated')
-            or info.get('change', {}).get('result') == 'included' or row.coupon_id):
+            row.delivered_at or evidence.has_delivery(info) or row.coupon_id):
         raise store.StoreError('Os dados registrados contradizem a ausência de entrega.')
     if finding == 'delivered':
         at = store.utc_date(date)
         end = store.utc_date(info.get('after')) if row.reward_type == DAYS else None
         if not at or at < row.created_at or at > agora_utc() or (end and at >= end):
             raise store.StoreError('A entrega precisa estar dentro do período original do resgate.', 400)
-        if row.reward_type == SCREEN and info.get('requested_at') and at < store.utc_date(info['requested_at']):
-            raise store.StoreError('A ativação não pode anteceder o envio ao servidor.')
+        if row.reward_type == SCREEN:
+            requested = store.utc_date(info.get('requested_at'))
+            if requested and at < requested:
+                raise store.StoreError('A ativação não pode anteceder o envio ao servidor.')
+            duration = evidence.screen_hours(row) or hours
+            if not duration:
+                raise store.StoreError('Informe a duração original verificada ou registre uso sem duração.', 400)
+            if row.expires_at and (row.expires_at <= at or
+                                   abs(row.expires_at - at - timedelta(hours=duration)) > evidence.PRECISION):
+                raise store.StoreError('A duração diverge da expiração já registrada.')
+            if hours:
+                info = dict(info, reconstructed={'hours': hours, 'at': store.iso(agora_utc()),
+                                                  'actor': actor, 'evidence': note})
+        if row.reward_type == DAYS:
+            until = store.utc_date(access_until)
+            changed_at = store.utc_date(info.get('change', {}).get('at'))
+            if not until or not end or not at < until <= min(end, changed_at or end, agora_utc()):
+                raise store.StoreError('Informe o início e o fim comprovados dentro do prazo da recompensa.', 400)
+            if any(at <= store.utc_date(b) < until for b in state['blocks'] if store.utc_date(b)):
+                raise store.StoreError('O intervalo inclui um bloqueio registrado.')
+            access_until = store.iso(until)
+        date = store.iso(at)
     elif date:
         raise store.StoreError('Informe a data apenas para uma entrega comprovada.', 400)
     record = {'actor': actor, 'at': store.iso(agora_utc()), 'finding': finding,
-              'evidence': note, 'date': date, 'basis': evidence.signature(state, c)}
+              'evidence': note, 'date': date, 'basis': evidence.signature(state, c),
+              'access_until': access_until}
     row.redemption_details = dict(info, records=[*info.get('records', []), record], reissued=False)
-    store.audit_event(s, row, 'evidencia', conclusao=finding, referencia=note, data=date, administrador=actor)
+    store.audit_event(s, row, 'evidencia', conclusao=finding, referencia=note, data=date,
+                      administrador=actor, horas=hours, fim=access_until)
+    evidence.reassess(s, row)
 
 
 def _confirm_days(s, row, c, state, proof, record):
@@ -475,15 +558,23 @@ def _confirm_days(s, row, c, state, proof, record):
     info = row.redemption_details
     start = store.utc_date(record.get('date') or info.get('unblocked_at') or info.get('reactivated'))
     end = store.utc_date(state['end'])
-    included = evidence.renewal(row, state) == 'included'
+    facts = evidence.assessment(row, state)
+    included = facts['result'] == 'included'
+    if facts['result'] == 'partial':
+        raise store.StoreError(evidence.MESSAGES['PARTIAL_PERIOD'])
     if not row.days or state['block'] or state['status'] != 'active' or state['invite']:
         raise store.StoreError('Confira a assinatura e o bloqueio da conta.')
-    if record.get('finding') == 'delivered':
-        # Evidência histórica identificada. O acesso atual não data o desbloqueio.
+    if proof is True and end and end > agora_utc() and included:
+        start = store.utc_date(facts.get('access_start') or info['change']['at'])
+        info = dict(info, included_at=info['change']['at'])
+    elif record.get('finding') == 'delivered':
+        # Uma data de início isolada não comprova todo o intervalo.
+        until = store.utc_date(record.get('access_until'))
+        original = evidence.original_period(row)
+        if (not start or not until or not original or start > original[0] + evidence.PRECISION
+                or until < original[1] - evidence.PRECISION):
+            raise store.StoreError('O período integral ainda não foi comprovado.')
         info = dict(info, reactivated=store.iso(start), historical=True)
-    elif (proof is True and end and end > agora_utc() and included):
-        start = store.utc_date(info['change']['at'])
-        info = dict(info, included_at=store.iso(start))
     elif (proof is True and start and end and row.created_at <= start < end and end > agora_utc()
           and state['job'] == f'xp_end_{row.id}' and state['end'] == info.get('after')):
         info = dict(info, reactivated=store.iso(start))
@@ -500,20 +591,18 @@ def _confirm_days(s, row, c, state, proof, record):
 def _confirm_screen(s, row, c, state, proof, record):
     """Uma ativação passada mantém seu fim original, inclusive após mudança de plano."""
     now, info = agora_utc(), row.redemption_details
-    start = store.utc_date(record['date'])
-    hours = (row.snapshot.get('payload') or {}).get('hours')
-    if not hours:
-        raise store.StoreError('Não há registro da duração contratada.')
-    end = start + timedelta(hours=hours)
-    if row.expires_at:
-        end = min(row.expires_at, end)
+    interval = _screen_period(row, record)
+    if not interval:
+        raise store.StoreError('Confira a ativação, a duração e a expiração históricas.')
+    start, end = interval
     if end > now and (state['block'] or state['status'] != 'active' or state['invite']
                       or (state['end'] and store.utc_date(state['end']) <= now)):
         raise store.StoreError('Conta sem acesso para o período restante.')
     desired = state['limit'] + int(end > now) if state['base'] else 0
     # Uma apuração histórica já provou o uso. Um limite obsoleto conhecido
     # pode exigir sincronização, inclusive ao fim do prazo original.
-    if proof is None or proof not in (state['limit'], desired, info.get('target')):
+    if ((proof is None and (end > now or not info.get('legacy'))) or
+            (proof is not None and proof not in (state['limit'], desired, info.get('target')))):
         raise store.StoreError(evidence.MESSAGES[MISMATCH])
     row.expires_at = end
     row.redemption_details = dict(info, uncertain=False, historical=True, reason_code=None,
@@ -523,7 +612,7 @@ def _confirm_screen(s, row, c, state, proof, record):
     if end <= now:
         row.reverted_at = now
         store.transition(s, row, 'expired', c)
-    if proof != desired:
+    if proof is not None and proof != desired:
         # Normalização complementar pelo mesmo caminho usado na expiração.
         row.attempts, row.next_attempt, row.recovery_started = 0, now, now
 
@@ -532,7 +621,7 @@ def _manual_refund(s, row, c, state, proof, record):
     preserve = False
     info = row.redemption_details
     if row.status in store.WAITING:
-        if not state or row.delivered_at or info.get('unblocked_at') or info.get('reactivated'):
+        if not state or row.delivered_at or evidence.has_delivery(info):
             raise store.StoreError('Conta indisponível ou benefício já entregue.')
         if info.get('uncertain') or info.get('legacy'):
             if row.status != 'manual_review' or record.get('finding') not in ('absent', 'independent'):
@@ -540,6 +629,8 @@ def _manual_refund(s, row, c, state, proof, record):
             if row.reward_type == SCREEN and proof != state['limit']:
                 raise store.StoreError('O servidor não confirmou o limite atual sem a recompensa.')
         if row.reward_type == DAYS:
+            if any(p['status'] == 'PROCESSANDO' for p in state['payments']):
+                raise store.StoreError('Aguarde o processamento do pagamento.')
             unchanged = state['job'] == f'xp_end_{row.id}' and state['end'] == info.get('after')
             if not unchanged or info.get('legacy'):
                 independent = evidence.renewal(row, state) == 'independent' and not info.get('uncertain')
@@ -560,20 +651,56 @@ def _manual_refund(s, row, c, state, proof, record):
         raise store.StoreError('Estorno inseguro. Verifique entrega, uso, reserva e alterações posteriores.')
 
 
-def _decide(s, row, c, state, action, actor, proof):
+CLOSING = ('exception', 'close_usage')
+
+
+def _close(s, row, c, state, action, actor, record, reference, reason):
+    info = row.redemption_details
+    used = action == 'close_usage'
+    if used:
+        if (not info.get('legacy') or row.reward_type != SCREEN
+                or record.get('finding') not in ('delivered', 'used_unknown')
+                or (_screen_period(row, record) and row.user_id)):
+            raise store.StoreError('É necessária evidência de uso sem prazo histórico reconstruível.')
+    elif record.get('finding') != 'inconclusive' or not exceptional(info):
+        raise store.StoreError('A decisão excepcional exige um conflito inconclusivo documentado.')
+    if (row.status != 'manual_review' or row.next_attempt or row.reverted_at or row.coupon_id or (row.delivered_at and not used)
+            or not record.get('evidence') or not store.valid_reservation(s, row)):
+        raise store.StoreError('Confira a apuração, o débito, o estoque e as reservas antes de encerrar.')
+    if state and row.reward_type == DAYS:
+        result = evidence.renewal(row, state)
+        if (result == 'included' or (result == 'independent' and not info.get('uncertain'))
+                or any(p['status'] == 'PROCESSANDO' for p in state['payments'])):
+            raise store.StoreError('A renovação exige verificação ou compensação.')
+    now = store.iso(agora_utc())
+    kind = 'usage_without_term' if used else 'inconclusive'
+    decision = {'kind': kind, 'actor': actor, 'at': now, 'reference': reference, 'reason': reason,
+                'acknowledged': True, 'review_reason': row.review_reason, 'context': evidence.signature(state, c)}
+    row.redemption_details = dict(info, exception=True, closure=decision, resolved_at=now)
+    row.review_reason = row.last_error = None
+    row.resolved_by = actor
+    store.transition(s, row, 'closed', c)
+
+
+def _decide(s, row, c, state, action, actor, proof, reference, reason):
     info = row.redemption_details
     record = _finding(info) if row.status == 'manual_review' else {}
     now = store.iso(agora_utc())
-    if record and record['basis'] != evidence.signature(state, c):
+    # No uso legado sem prazo, uma mudança de plano não invalida o fato
+    # histórico. A ciência obrigatória é vinculada ao contexto atual em intervene.
+    if record and action != 'close_usage' and record.get('basis') != evidence.signature(state, c):
         raise store.StoreError('A conta mudou desde a apuração. Verifique e registre a evidência novamente.')
-    if action == 'exception':
-        if record.get('finding') != 'inconclusive' or not _exceptional(info):
-            raise store.StoreError('A decisão excepcional exige um conflito inconclusivo documentado.')
-        row.redemption_details = dict(info, exception=True, resolved_at=now)
-        row.review_reason = row.last_error = None
-        row.resolved_by = actor
-        store.transition(s, row, 'closed', c)
+    if action in CLOSING:
+        _close(s, row, c, state, action, actor, record, reference, reason)
         return False
+    if action == 'resolve' and row.reward_type == SCREEN and info.get('legacy') and state:
+        interval = _screen_period(row, record)
+        if interval and interval[1] <= agora_utc():
+            # Uma entrega histórica expirada não requer acesso ao antigo servidor.
+            _confirm_screen(s, row, c, state, None, record)
+            row.resolved_by = actor
+            row.redemption_details = dict(row.redemption_details, resolved_at=now)
+            return False
     if (not state or info.get('server', store.server_key(c)) != store.server_key(c)
             or (state.get('server') and c.get('MEDIA_SERVER_TYPE') and
                 state['server'].lower() != c['MEDIA_SERVER_TYPE'].lower())):
@@ -583,7 +710,7 @@ def _decide(s, row, c, state, action, actor, proof):
     if action == 'apply':
         if (record.get('finding') != 'absent' or not state['base'] or proof != state['limit']
                 or state['block'] or state['status'] != 'active' or state['invite']
-                or not (row.snapshot.get('payload') or {}).get('hours')):
+                or not evidence.screen_hours(row)):
             raise store.StoreError('A aplicação exige comprovação de ausência e o limite sem este bônus.')
         current = {k: state[k] for k in ('base', 'bonuses', 'limit')}
         row.redemption_details = dict(info, authorized_delivery=current, requested_at=None,
@@ -604,9 +731,15 @@ def _decide(s, row, c, state, action, actor, proof):
 
 
 def intervene(rid, actor, action, revision, confirm, reason, finding=None, reference='', delivered_at=None,
-              context=None):
+              context=None, historical_hours=None, access_until=None, acknowledge=False):
     uid = _owner(rid)
-    fingerprint = digest([actor, action, revision, confirm, reason, finding, reference, delivered_at, context])
+    key = [actor, action, revision, confirm, reason, finding, reference, delivered_at, context]
+    if historical_hours is not None or access_until or acknowledge:
+        key.extend([historical_hours, access_until, acknowledge])
+    fingerprint = digest(key)
+    if action in CLOSING and (not actor or not acknowledge or not context or len(reason.strip()) < 24
+                              or len(reference.strip()) < 12):
+        raise store.StoreError('Confirme as consequências, justifique com 24 caracteres e informe a referência.', 400)
     if action not in ('verify', 'retry') and (not confirm or len(reason.strip()) < 6):
         raise store.StoreError('Confirme a ação e informe uma justificativa de pelo menos 6 caracteres.', 400)
     try:
@@ -625,8 +758,12 @@ def intervene(rid, actor, action, revision, confirm, reason, finding=None, refer
             if context and context != evidence.signature(before, c):
                 raise store.StoreError('A conta mudou. Atualize os detalhes antes de continuar.')
             proof = None
+            prior_info = prior.redemption_details
+            interval = (_screen_period(prior, _finding(prior_info))
+                        if prior.reward_type == SCREEN and action == 'resolve' and prior_info.get('legacy') else None)
+            historical = interval and interval[1] <= agora_utc()
             legacy_read = action == 'verify' and prior.redemption_details.get('legacy') and not prior.redemption_details.get('reissued')
-            if (legacy_read or action == 'apply' or action == 'resolve' and (
+            if (legacy_read or action == 'apply' or action == 'resolve' and not historical and (
                     prior.reward_type == DAYS or _finding(prior.redemption_details))
                     or action == 'refund' and prior.redemption_details.get('uncertain')):
                 _release_reads()
@@ -643,7 +780,9 @@ def intervene(rid, actor, action, revision, confirm, reason, finding=None, refer
                     raise store.StoreError('Conta alterada durante a consulta. Verifique novamente.')
                 ids = row.redemption_details.get('actions', [])
                 row.redemption_details = dict(row.redemption_details, actions=[*ids, fingerprint])
-                store.audit_event(s, row, 'intervencao', operacao=action, justificativa=reason, administrador=actor)
+                store.audit_event(s, row, 'intervencao', operacao=action, justificativa=reason, administrador=actor,
+                                  referencia=reference if action in CLOSING else None, ciente=acknowledge)
+                evidence.reassess(s, row)
                 if legacy_read:
                     if row.reward_type == SCREEN and type(proof) is int:
                         row.redemption_details = dict(row.redemption_details, remote=proof, checked_at=store.iso(agora_utc()))
@@ -653,9 +792,9 @@ def intervene(rid, actor, action, revision, confirm, reason, finding=None, refer
                     review(s, row, c, 'OPERATOR_REVIEW')
                     return
                 if action == 'record':
-                    _record(s, row, actor, state, c, finding, reference, delivered_at)
+                    _record(s, row, actor, state, c, finding, reference, delivered_at, historical_hours, access_until)
                     return
-                if not _decide(s, row, c, state, action, actor, proof):
+                if not _decide(s, row, c, state, action, actor, proof, reference, reason):
                     return
                 if row.status in ('manual_review', 'pending'):
                     store.transition(s, row, 'processing', c)
