@@ -12,6 +12,111 @@ function option(value, label) {
     return el;
 }
 
+// O histórico aceita texto livre. Um crédito exige uma conta escolhida na lista.
+function userSearch(container, url, filter) {
+    const key = filter ? 'store-filter-user' : 'store-credit-user';
+    const label = node('label','Usuário');
+    const wrap = node('div','','relative');
+    const input = node('input','','xp-input');
+    const list = node('ul','','w-full mt-1 max-h-48 overflow-y-auto rounded-lg border border-gray-300 dark:border-gray-600 shadow-lg bg-white dark:bg-gray-900');
+    if (filter) list.classList.add('absolute','z-20');
+    const hint = node('p','','xp-caption mt-1');
+    label.htmlFor = input.id = key;
+    input.type = 'search';
+    input.placeholder = 'Digite o nome, login ou ID';
+    input.autocomplete = 'off';
+    input.maxLength = 100;
+    input.required = !filter;
+    list.id = key+'-users';
+    list.setAttribute('role','listbox');
+    list.setAttribute('aria-label','Usuários encontrados');
+    hint.setAttribute('role','status');
+    input.setAttribute('role','combobox');
+    input.setAttribute('aria-autocomplete','list');
+    input.setAttribute('aria-controls',list.id);
+    wrap.append(input,list);
+    container.append(label,wrap,hint);
+
+    let timer, revision = 0, selected, active, users;
+    function close() {
+        clearTimeout(timer);
+        revision++;
+        active = -1;
+        list.hidden = true;
+        list.replaceChildren();
+        input.setAttribute('aria-expanded','false');
+        input.removeAttribute('aria-activedescendant');
+        hint.textContent = '';
+    }
+    function choose(user) {
+        close();
+        selected = user;
+        input.value = user.username+' · ID '+user.id;
+        input.setCustomValidity('');
+        if (filter) filter();
+    }
+    async function suggest(term, current) {
+        try {
+            const data = await request(url+'/users?'+new URLSearchParams({q:term}));
+            if (current !== revision) return;
+            users = data.users;
+            if (!users.length) {
+                hint.textContent = 'Nenhum usuário encontrado.';
+                return;
+            }
+            users.forEach((user,index)=>{
+                const row = node('li','','cursor-pointer px-3 py-2 break-words hover:bg-gray-100 dark:hover:bg-gray-800 aria-selected:bg-indigo-100 dark:aria-selected:bg-indigo-900');
+                row.id = list.id+'-'+index;
+                row.setAttribute('role','option');
+                row.setAttribute('aria-selected','false');
+                const name = user.name && user.name !== user.username ? user.name+' · ' : '';
+                row.append(node('strong',user.username),node('div',name+'ID '+user.id,'xp-caption'));
+                row.onmousedown = event=>event.preventDefault();
+                row.onclick = ()=>choose(user);
+                list.append(row);
+            });
+            list.hidden = false;
+            input.setAttribute('aria-expanded','true');
+        } catch {
+            if (current === revision) hint.textContent = 'Falha ao buscar usuários. Tente novamente.';
+        }
+    }
+    function search() {
+        close();
+        const term = input.value.trim();
+        if (term && !selected) timer = setTimeout(suggest,250,term,revision);
+    }
+    input.oninput = ()=>{
+        selected = null;
+        if (!filter) input.setCustomValidity('Selecione um usuário na lista.');
+        search();
+    };
+    input.onfocus = search;
+    input.onblur = close;
+    input.onkeydown = event=>{
+        if (event.isComposing) return;
+        if (event.key === 'Escape' && !list.hidden) {
+            event.preventDefault();
+            close();
+        } else if (event.key === 'Enter') {
+            event.preventDefault();
+            if (active >= 0) choose(users[active]);
+            else if (filter) { close(); filter(); }
+            else input.reportValidity();
+        } else if (!list.hidden && ['ArrowDown','ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            if (active >= 0) list.children[active].setAttribute('aria-selected','false');
+            active = event.key === 'ArrowDown' ? (active+1)%users.length : (active<=0 ? users.length : active)-1;
+            const row = list.children[active];
+            row.setAttribute('aria-selected','true');
+            input.setAttribute('aria-activedescendant',row.id);
+            row.scrollIntoView({block:'nearest'});
+        }
+    };
+    close();
+    return ()=>({user:selected,term:input.value.trim()});
+}
+
 function field(container, name, label, value, type='text', max=100, min=1, optional=false) {
     const wrap = node('label',label,'min-w-0 font-medium');
     const control = node(typeof type === 'object' ? 'select':'input','','xp-input');
@@ -76,12 +181,16 @@ export function setupStoreAdmin() {
     const feedback = find('feedback'), list = find('items'), report = find('report');
     const status = root.querySelector('[data-filter=status]');
     const itemFilter = root.querySelector('[data-filter=item]');
+    const account = userSearch(find('user-search'),url,()=>history());
     for (const [value,label] of Object.entries(statuses)) status.append(option(value,label));
     let revision = 0;
 
     async function history(page=1) {
         const id = ++revision;
         const params = new URLSearchParams({page});
+        const {user,term} = account();
+        if (user) params.set('user',user.id);
+        else if (term) params.set('q',term);
         for (const el of root.querySelectorAll('[data-filter]')) {
             if (el.value) params.set(el.dataset.filter,el.value);
         }
@@ -95,7 +204,7 @@ export function setupStoreAdmin() {
             report.replaceChildren(grid,node('p',top?'Mais resgatadas · '+top:'Nenhum resgate concluído.','xp-caption break-words'));
             for (const row of data.rows) report.append(redemption(row));
             if (page>1 || data.more) report.append(pager(page,data.more,history));
-        } catch (error) { report.textContent = error.message; }
+        } catch (error) { if (id === revision) report.textContent = error.message; }
     }
 
     async function refresh(message='') {
@@ -178,10 +287,14 @@ export function setupStoreAdmin() {
 
     find('credit').onclick = ()=>{
         const {dialog,fields} = editor('Crédito inicial único','Creditar saldo',async data=>{
-            await request(url+'/credit','POST',{...data,amount:Number(data.amount)});
-            feedback.textContent = 'Crédito inicial registrado.';
+            const {user} = recipient();
+            if (!user) throw new Error('Selecione um usuário na lista.');
+            await request(url+'/credit','POST',{...data,user_id:user.id,amount:Number(data.amount)});
+            feedback.textContent = 'Crédito inicial registrado para '+user.username+' · ID '+user.id+'.';
         });
-        field(fields,'user_id','ID do usuário','','text',64);
+        const picker = node('div','','sm:col-span-2 min-w-0 font-medium');
+        fields.append(picker);
+        const recipient = userSearch(picker,url);
         field(fields,'amount','XP resgatável','','number',100000000);
         field(fields,'reason','Motivo','','text',300);
         dialog.showModal();

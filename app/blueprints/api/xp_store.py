@@ -96,6 +96,35 @@ def archive(item_id):
     return jsonify(success=True)
 
 
+def search_term():
+    term = request.args.get('q', '').strip()
+    if len(term) > 100:
+        raise store.StoreError('Informe até 100 caracteres na busca.', 400)
+    return term
+
+
+def matching_users(term):
+    return ((UserProfile.media_user_id == term) |
+            UserProfile.username.icontains(term, autoescape=True) |
+            UserProfile.name.icontains(term, autoescape=True))
+
+
+@store_bp.get('/admin/xp/store/users')
+@login_required
+@admin_required
+def suggest_users():
+    term = search_term()
+    if not term:
+        return jsonify(success=True, users=[])
+    uid, username = UserProfile.media_user_id, UserProfile.username
+    priority = case((uid == term, 0), (func.lower(username) == term.lower(), 1),
+                    (username.istartswith(term, autoescape=True), 2), else_=3)
+    query = (select(uid, username, UserProfile.name).where(matching_users(term))
+             .order_by(priority, func.lower(username), uid).limit(10))
+    return jsonify(success=True, users=[dict(id=user_id, username=login, name=name)
+                                        for user_id, login, name in db.session.execute(query)])
+
+
 @store_bp.post('/admin/xp/store/credit')
 @login_required
 @admin_required
@@ -109,6 +138,8 @@ def filters():
     conditions = []
     if user := request.args.get('user'):
         conditions.append(R.user_id == user)
+    elif term := search_term():
+        conditions.append(R.user_id.in_(select(UserProfile.media_user_id).where(matching_users(term))))
     if status := request.args.get('status'):
         conditions.append(R.status == status)
     try:

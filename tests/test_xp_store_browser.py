@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from app.models import RewardRedemption, Coupon
+from app.models import RewardRedemption, Coupon, StoreEntry
 from app.services.xp import store
 from tests.test_configuracoes_painel import admin, tela
 from tests.test_usuarios_no_navegador import navegador
@@ -73,6 +73,7 @@ def test_loja_e_repeticao_pos_timeout(conta, client, setup, config_file):
 @pytest.mark.parametrize('width',[390,1366])
 def test_gerenciar_loja(tela, admin, data_manager, config_file, width):
     seed(data_manager, config_file)
+    data_manager.set_user_profile('3',dict(username='marina.s', name='Marina Santos'))
     page, show, posts = tela
     page.route('**/api/admin/xp/store**', lambda route:bridge(route,admin))
     page.set_viewport_size(dict(width=width,height=870))
@@ -88,6 +89,35 @@ def test_gerenciar_loja(tela, admin, data_manager, config_file, width):
     page.evaluate('dark=>document.documentElement.classList.toggle("dark", dark)',width < 500)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     capture(page,'#xp-store-admin','admin-'+str(width))
+    search = page.locator('#store-filter-user')
+    search.fill('mari')
+    page.wait_for_selector('#store-filter-user-users [role=option]:has-text("Marina Santos")')
+    capture(page,'#xp-store-admin','busca-'+str(width))
+    search.press('ArrowDown')
+    search.press('ArrowDown')
+    search.press('Enter')
+    page.wait_for_selector('[data-report] :text("Nenhum resgate concluído.")')
+    search.fill('Marina')
+    search.press('Enter')
+    page.wait_for_selector('[data-report] :text("Sessão em família")')
+    page.click('#xp-store-admin [data-credit]')
+    recipient = page.locator('#store-credit-user')
+    recipient.fill('mari')
+    choice = page.locator('#store-credit-user-users [role=option]:has-text("Marina Santos")')
+    choice.wait_for()
+    capture(page,'dialog[open]','credito-'+str(width))
+    choice.click()
+    assert recipient.input_value() == 'marina.s · ID 3'
+    recipient.fill('outra')
+    assert not recipient.evaluate('el=>el.checkValidity()')
+    page.wait_for_selector('dialog[open] :text("Nenhum usuário encontrado.")')
+    recipient.fill('santos')
+    choice.click()
+    page.fill('dialog[open] [name=amount]','120')
+    page.fill('dialog[open] [name=reason]','Abertura da loja')
+    page.click('dialog[open] [type=submit]')
+    page.wait_for_selector('#xp-store-admin [data-feedback]:has-text("marina.s")')
+    assert StoreEntry.query.filter_by(user_id='3',event_id='opening').count() == 1
     page.click('#xp-store-admin [data-new]')
     page.fill('dialog[open] [name=name]','Acesso por dois dias')
     page.fill('dialog[open] [name=cost_xp]','300')

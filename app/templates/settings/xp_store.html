@@ -25,7 +25,7 @@
         <div class="space-y-2" data-items></div>
         <h4 class="font-bold text-base">{{ _('Resgates da loja') }}</h4>
         <div data-filters class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 items-end gap-3">
-            <label>{{ _('ID do usuário') }}<input data-filter="user" class="xp-input"></label>
+            <div data-user-search class="min-w-0"></div>
             <label>{{ _('Recompensa') }}<select data-filter="item" class="xp-input"></select></label>
             <label>{{ _('Status') }}<select data-filter="status" class="xp-input"><option value="">{{ _('Todos') }}</option></select></label>
             <label>{{ _('De') }}<input type="date" data-filter="start" class="xp-input"></label>

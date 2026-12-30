@@ -307,6 +307,34 @@ def test_permissoes_crud_credito_historico_e_metricas(client, shop):
     assert client.get(ADMIN+'/redemptions?user=3').json['metrics']['total'] == 0
 
 
+def test_sugestoes_privadas_e_filtro_de_resgates_por_nome(shop, client):
+    path = ADMIN+'/users'
+    assert client.get(path+'?q=ana').status_code == 403
+    g.pop('_login_user', None)
+    _autenticar(client, 1, 'admin')
+    shop.set_user_profile('2', dict(name='Ana Silva', email='privado@example.com'))
+    shop.set_user_profile('3', dict(name='Ana Souza'))
+    for i in range(12):
+        shop.set_user_profile(str(i+10), dict(username='ana_'+str(i)))
+    assert client.get(path+'?q=  ').json['users'] == []
+    assert client.get(path+'?q='+'a'*101).status_code == 400
+    assert client.get(path+'?q=%25').json['users'] == []
+    assert len(client.get(path+'?q=ana').json['users']) == 10
+    result = client.get(path+'?q=SilV').json['users']
+    assert result == [dict(username='ana2', name='Ana Silva', id='2')]
+    assert client.get(path+'?q=2').json['users'][0] == result[0]
+    assert client.get(path+'?q=ANA2').json['users'][0] == result[0]
+    item = add(COUPON)
+    redeem(item)
+    redeem(item, uid='3')
+    history = ADMIN+'/redemptions'
+    assert client.get(history+'?q=ana').json['metrics']['total'] == 2
+    filtered = client.get(history+'?q=silva').json
+    assert [row['user_id'] for row in filtered['rows']] == ['2']
+    assert filtered['metrics']['spent'] == 50 and filtered['metrics']['popular'][0]['count'] == 1
+    assert client.get(history+'?user=3&q=ana').json['metrics']['total'] == 1
+
+
 def test_creditos_fracionarios_recalculo_ranking_e_temporada(setup, config_file, client, monkeypatch):
     c = dict(MANUAL, XP_STORE_ENABLED=True, XP_STORE_CARRY=False, XP_STORE_RATE=33,
              XP_STORE_ADJUSTMENTS=True)

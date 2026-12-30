@@ -7,8 +7,10 @@ A loja começa desativada. O assinante troca saldo por dias de assinatura, uma t
 1. Faça um backup do diretório de configuração, incluindo os bancos do painel e do agendador. Pare os processos da versão antiga. Na instalação a partir do código, execute `flask db upgrade` e `npm run build`, depois reinicie o painel e confira o agendador.
 2. Abra **Configurações → Gamificação → Sistema de XP e Níveis → Loja de XP**. Escolha quem pode resgatar, a conversão e os limites. Ative o XP e a loja e use **Salvar alterações**.
 3. Use **Nova recompensa** para cadastrar os itens. Criar, editar, desativar ou arquivar um item tem efeito imediato. O arquivamento preserva o histórico. O estoque total inclui unidades já entregues e reservadas. Deixe o campo vazio para estoque ilimitado ou use zero para esgotá-lo.
-4. Se desejar, use **Crédito inicial** para informar o ID da conta, o valor inteiro e a justificativa. Cada conta pode receber uma abertura. Reenviar os mesmos dados devolve sucesso sem repetir o crédito. Dados diferentes para a mesma conta geram conflito.
+4. Em **Crédito inicial**, digite parte do nome, o login ou o ID exato. Selecione a conta sugerida com um clique ou use as setas e Enter. Confira o login e o ID antes de informar o valor inteiro e a justificativa. Editar a busca desfaz a seleção. Cada conta pode receber uma abertura. Reenviar os mesmos dados devolve sucesso sem repetir o crédito. Dados diferentes para a mesma conta geram conflito.
 5. Em **Notificações de XP**, ajuste os canais e textos de conclusão, expiração, estorno e falha administrativa. Os avisos internos vêm ligados. Telegram, WhatsApp e Web Push podem ser habilitados separadamente e dependem da configuração e dos destinos disponíveis.
+
+Em **Resgates da loja**, escolha uma sugestão para ver apenas os resgates daquela conta ou digite parte do nome e clique em **Filtrar resgates** para incluir todas as correspondências. O histórico e as métricas usam o mesmo filtro.
 
 A revisão `a47b820cd135`, posterior a `f62c97b1ae03`, acrescenta `reward_items`, `reward_redemptions`, `xp_store_entries` e `coupons.owner_id`. Os cupons anteriores continuam públicos. A migração não converte os saldos antigos. Para reverter a instalação, restaure o backup em conjunto com a versão anterior. O downgrade só é permitido se a loja estiver vazia e não houver cupons privados.
 
@@ -58,8 +60,9 @@ Use uma sessão autenticada. Envie JSON nas escritas. Os históricos aceitam `pa
 | `GET /api/xp/store/redemptions` e `GET /api/xp/store/entries` | Histórico e extrato do próprio titular |
 | `GET` e `POST /api/admin/xp/store` | Listar e criar itens |
 | `PUT` e `DELETE /api/admin/xp/store/<id>` | Enviar o cadastro completo ou arquivar |
+| `GET /api/admin/xp/store/users?q=ana` | Até dez sugestões de conta por nome, login ou ID exato |
 | `POST /api/admin/xp/store/credit` | Abertura única com `user_id`, `amount` e `reason` |
-| `GET /api/admin/xp/store/redemptions` | Métricas e histórico com filtros `user`, `item`, `status`, `start`, `end`. As datas usam AAAA-MM-DD e incluem o último dia. |
+| `GET /api/admin/xp/store/redemptions` | Métricas e histórico com filtros `user` (ID selecionado, tem prioridade), `q` (busca livre), `item`, `status`, `start`, `end`. As datas usam AAAA-MM-DD e incluem o último dia. |
 
 1. Em uma conta de teste com assinatura vigente e duas telas, credite 300 XP e cadastre os três tipos por 100 XP cada. Confira o saldo, o nível e o ranking antes de resgatar.
 2. Abra um modal e edite o preço em outra sessão. A confirmação deve voltar com HTTP 409 e exigir nova conferência. Restaure o preço.
