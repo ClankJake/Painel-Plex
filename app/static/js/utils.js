@@ -66,7 +66,7 @@ export const copyToClipboard = async (text) => {
  * @returns {Promise<any>} A resposta JSON da API.
  * @throws {Error} Lança um erro se a requisição falhar ou a resposta não for OK.
  */
-export async function fetchAPI(endpoint, method = 'GET', body = null, signal = undefined) {
+export async function fetchAPI(endpoint, method = 'GET', body = null, signal = undefined, headers = {}) {
     if (!endpoint) {
         const errorMsg = 'Erro de configuração: URL da API não encontrada.';
         console.error('Fetch API Error: Endpoint is undefined.');
@@ -74,7 +74,7 @@ export async function fetchAPI(endpoint, method = 'GET', body = null, signal = u
         throw new Error(errorMsg);
     }
 
-    const options = { method, signal, headers: { 'Content-Type': 'application/json' } };
+    const options = { method, signal, headers: { 'Content-Type': 'application/json', ...headers } };
     if (body) {
         options.body = JSON.stringify(body);
     }
@@ -92,6 +92,9 @@ export async function fetchAPI(endpoint, method = 'GET', body = null, signal = u
             const erro = new Error(data.message || `HTTP error! status: ${response.status}`);
             erro.status = response.status;
             erro.reason = data.reason;
+            erro.code = data.code;
+            erro.priceChanged = response.status === 409 && data.price_changed === true;
+            erro.pending = data.pending;
             throw erro;
         }
         return data;
@@ -371,15 +374,15 @@ function idiomaDaInterface() {
  *   • nunca levanta: uma data estragada não pode derrubar a linha da tabela
  *     onde ela aparece.
  */
-export function formatarDataHora(valor, { ausente = '' } = {}) {
+export function formatarDataHora(valor, { ausente = '', timeZone } = {}) {
     if (valor === null || valor === undefined || valor === '') return ausente;
 
     const data = valor instanceof Date ? valor : new Date(valor);
     if (Number.isNaN(data.getTime())) return ausente;
 
     const idioma = idiomaDaInterface();
-    const dia = data.toLocaleDateString(idioma, { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const hora = data.toLocaleTimeString(idioma, { hour: '2-digit', minute: '2-digit' });
+    const dia = data.toLocaleDateString(idioma, { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' });
+    const hora = data.toLocaleTimeString(idioma, { timeZone, hour: '2-digit', minute: '2-digit' });
     return `${dia} ${hora}`;
 }
 

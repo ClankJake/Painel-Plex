@@ -1,6 +1,11 @@
+import { bindPlexPopup } from './plex_popup.js';
+import { openPix, pendingCard } from './payments/payment_card.js';
+import { cents, paymentSummary } from './payments/payment_summary.js';
+import { chooseProvider, operationKey } from './payments/payment_provider.js';
+import { accessProgress } from './payments/payment_access.js';
 import { iniciarTelegram } from './telegram.js';
-import { initWatchHistory, loadDevices, loadPayments, loadSection, offerRetry } from './account_lists.js';
-import { fetchAPI, showToast, createModal, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
+import { initWatchHistory, loadDevices, loadPayments, loadSection, sectionData, offerRetry } from './account_lists.js';
+import { fetchAPI, showToast, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
          soDigitos, separarCodigoDoPais, paisesComOPadrao, juntarTelefone } from './utils.js';
 
 // ==========================================
@@ -21,7 +26,7 @@ const state = {
     urls: {},
     i18n: {},
     config: {},
-    pollingIntervalId: null,
+    paymentActive: false,
     requestVersion: 0,
     currentRequestFilter: 'all',
 
@@ -85,7 +90,7 @@ const renderStatusBanner = (data, expiration) => {
                 break;
         }
     } else if (data.is_on_trial) {
-        const fim = formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable });
+        const fim = data.trial_formatted || formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable });
         bannerHtml = `<div class="bg-blue-100 dark:bg-blue-900/30 border-l-4 border-blue-500 text-blue-800 dark:text-blue-200 p-4 rounded-lg shadow-md">
             <h3 class="font-bold">${escapeHTML(i18n.trialActive)}</h3>
             <p>${escapeHTML(i18n.trialEndsAt.replace('{date}', fim))}</p>
@@ -97,7 +102,7 @@ const renderStatusBanner = (data, expiration) => {
             ? i18n.expiresTodayMessage.replace('{date}', `<strong>${escapeHTML(expiration.date)}</strong>`)
             : expiration.days_left === 1 ? i18n.expiresTomorrow
             : i18n.expiringAccessMessage.replace('{days}', `<strong>${escapeHTML(expiration.days_left)}</strong>`).replace('{date}', `<strong>${escapeHTML(expiration.date)}</strong>`);
-        bannerHtml = `<div class="bg-yellow-100 dark:bg-yellow-500/20 border-l-4 border-yellow-500 text-yellow-700 dark:text-yellow-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiringAccess}</h3><p>${expiringMessage}</p></div>`;
+        bannerHtml = `<div class="bg-yellow-100 dark:bg-yellow-500/20 border-l-4 border-yellow-500 text-yellow-900 dark:text-yellow-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiringAccess}</h3><p>${expiringMessage}</p></div>`;
     }
 
     dom.statusBanner.innerHTML = bannerHtml;
@@ -111,9 +116,13 @@ async function loadReferralCard() {
     const card = document.getElementById('referral-card');
     if (!card || !state.urls.referralInfoUrl) return;
 
-    try {
-        const data = await fetchAPI(state.urls.referralInfoUrl);
-        if (!data.success || !data.enabled) return;
+    const target = document.getElementById('referral-state');
+    return loadSection(target, state.urls.referralInfoUrl, state.i18n, data => {
+        card.classList.add('hidden');
+        if (!data.enabled) return;
+        for (const id of ['referral-actions', 'referral-credit-box', 'referral-credit-reserved',
+                          'referral-history', 'referral-limit']) document.getElementById(id).classList.add('hidden');
+        document.getElementById('referral-empty').classList.remove('hidden');
         if (!data.pode_indicar) {
             card.classList.remove('hidden');
             return;
@@ -152,6 +161,7 @@ async function loadReferralCard() {
         document.getElementById('referral-confirmed').textContent = data.total_confirmed || 0;
 
         const lista = document.getElementById('referral-list');
+        lista.replaceChildren();
         const rotulos = {
             rewarded: state.i18n.referralConfirmedLabel,
             held: state.i18n.referralHeldLabel,
@@ -176,32 +186,39 @@ async function loadReferralCard() {
             document.getElementById('referral-history').classList.remove('hidden');
         }
 
-        document.getElementById('copy-referral-link')?.addEventListener('click', async () => {
+        document.getElementById('copy-referral-link').onclick = async () => {
             const ok = await copyToClipboard(data.link);
             showToast(ok ? (state.i18n.referralLinkCopied || 'Link copiado!') : (state.i18n.error || 'Erro'), ok ? 'success' : 'error');
-        });
+        };
 
         document.getElementById('referral-actions').classList.remove('hidden');
         card.classList.remove('hidden');
-    } catch (error) {
-        // Silencioso: o programa de indicações é um extra e nunca deve estragar a
-        // página de conta se a chamada falhar.
-        console.warn('Não foi possível carregar o programa de indicações:', error);
-    }
+    });
 }
 
-const renderProfileBaseInfo = (data, expiration) => {
-    const { i18n } = state;
+function renderAvatar(data) {
     const avatar = document.getElementById('user-thumb');
-    document.getElementById('avatar-initial').textContent = Array.from(data.username || '?')[0].toUpperCase();
     if (data.thumb) {
         avatar.onerror = () => { avatar.hidden = true; };
         avatar.src = data.thumb;
         avatar.hidden = false;
     }
+}
+
+const renderProfileBaseInfo = (data, expiration) => {
+    const { i18n } = state;
+    document.getElementById('avatar-initial').textContent = Array.from(data.username || '?')[0].toUpperCase();
+    if (!state.initialized) renderAvatar(data);
     document.getElementById('user-username').textContent = data.username;
     document.getElementById('user-email').textContent = data.email || '';
-    dom.privacyToggle.checked = Boolean(data.hide_from_leaderboard);
+    if (!state.initialized) dom.privacyToggle.checked = Boolean(data.hide_from_leaderboard);
+    if (data.deferred && !state.initialized) {
+        loadExtra('avatar', 'account-avatar-state', renderAvatar);
+        if (!data.is_admin) {
+            loadExtra('libraries', 'library-list', renderLibraries);
+            loadExtra('stats', 'account-stats-state', renderStats);
+        }
+    }
     if (data.is_admin) {
         const badge = document.getElementById('user-admin-badge');
         badge.classList.remove('hidden');
@@ -213,13 +230,24 @@ const renderProfileBaseInfo = (data, expiration) => {
     state.currentScreens = data.screens ?? (parseInt(data.screen_limit, 10) || 0);
     document.getElementById('user-join-date').textContent = data.join_date || i18n.unavailable;
     document.getElementById('user-screen-limit').textContent = data.effective_screens || state.currentScreens || data.screen_limit;
-    const trial = data.is_on_trial || data.block_reason === 'trial_expired';
-    const expired = data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
-    const awaiting = data.reactivation_pending;
+    const trial = data.trial_ended || data.is_on_trial || data.block_reason === 'trial_expired';
+    const expired = data.trial_ended || data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
+    const awaiting = data.reactivation_pending || data.invite_pending;
     const expiring = awaiting || expiration.status === 'expiring';
+    const renew = document.getElementById('account-renew');
+    renew.disabled = Boolean(data.reactivation_pending && !data.invite_pending);
+    document.getElementById('renew-label').textContent = data.pending_payment || state.paymentActive ? i18n.track :
+        data.invite_pending ? i18n.invitePending : awaiting ? i18n.reactivating :
+        trial ? (expired ? i18n.activate : i18n.subscribe) : expired ? i18n.reactivate :
+        expiration.days_left === 0 ? i18n.renewToday : expiring ? i18n.renewNow : i18n.managePlan;
+    document.getElementById('user-plan').textContent = state.currentScreens
+        ? state.currentScreens + ' ' + (state.currentScreens === 1 ? i18n.screenSingular : i18n.screenPlural)
+        : i18n.unlimited;
     const plan = document.getElementById('user-screen-limit-note');
     plan.hidden = !(data.effective_screens > state.currentScreens);
-    plan.textContent = plan.hidden ? '' : i18n.baseScreens.replace('{screens}',state.currentScreens);
+    const extras = data.effective_screens - state.currentScreens;
+    const temporary = extras === 1 ? i18n.extraScreen : i18n.extraScreens.replace('{n}', extras);
+    plan.textContent = plan.hidden ? '' : document.getElementById('user-plan').textContent + ' + ' + temporary;
     const days = document.getElementById('user-expiration-note');
     days.hidden = awaiting || trial || expired || !(expiration.days_left > 0);
     days.textContent = days.hidden ? '' : expiration.days_left === 1 ? i18n.expiresTomorrow :
@@ -235,25 +263,67 @@ const renderProfileBaseInfo = (data, expiration) => {
     caption.dataset.label ||= caption.textContent;
     caption.textContent = trial ? i18n.trialUntil : caption.dataset.label;
     document.getElementById('user-expiration').textContent = trial
-        ? formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
+        ? data.trial_formatted || formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
         : expiration.date || (expired ? i18n.unavailable : i18n.noExpiration);
 
+    if (data.deferred && document.getElementById('xp-store')) {
+        loadExtra('benefits', 'benefits', renderBenefits);
+    }
+    if (!data.deferred) {
+        renderLibraries(data);
+        renderStats(data);
+    }
+};
+
+function renderBenefits({ coupons, screens }) {
+    const target = document.getElementById('benefits');
+    if (!coupons && !screens.length) return;
+    const rows = screens.map(date => target.dataset.until.replace('{date}', date));
+    if (coupons) rows.push(target.dataset.coupons.replace('{n}', coupons));
+    for (const text of rows) {
+        const line = document.createElement('p');
+        line.textContent = text;
+        target.append(line);
+    }
+    const link = document.createElement('button');
+    link.className = 'font-semibold py-3 text-blue-700 dark:text-blue-300';
+    link.textContent = target.dataset.link;
+    link.onclick = () => {
+        document.getElementById('account-overview-tab').click();
+        const store = document.getElementById('xp-store');
+        store.open = true;
+        store.querySelector('summary').focus();
+    };
+    target.append(link);
+}
+
+function loadExtra(part, id, render) {
+    const url = new URL(state.urls.getAccountDetailsUrl, location.href);
+    url.searchParams.set('part', part);
+    loadSection(document.getElementById(id), url.href, state.i18n, render);
+}
+
+function renderLibraries(data) {
+    const { i18n } = state;
     const libraryList = document.getElementById('library-list');
     libraryList.innerHTML = (data.libraries || []).map(lib =>
         `<span class="break-all bg-blue-100 text-blue-800 text-xs font-medium px-2.5 py-1 rounded-lg dark:bg-blue-900/40 dark:text-blue-300">${escapeHTML(lib)}</span>`
     ).join('') || `<p class="text-gray-500 dark:text-gray-400 text-sm">${data.libraries_available === false ? i18n.noLibrariesData : i18n.noSharedLibrary}</p>`;
 
+}
+
+function renderStats(data) {
     // 🎮 Sistema de XP/Nível: reaproveita 'level_info' já calculado pelo backend
     // dentro de watch_stats (o mesmo objeto usado na página de Estatísticas).
     const levelInfo = data.watch_stats && data.watch_stats.level_info;
     const levelBadge = document.getElementById('user-level-badge');
 
-    if (levelInfo) {
-        if (levelBadge) {
-            levelBadge.textContent = levelInfo.level_icon;
-            levelBadge.title = `${state.i18n.level || 'Nível'} ${levelInfo.level_number}: ${levelInfo.level_name}`;
-            levelBadge.classList.remove('hidden');
-        }
+    if (levelBadge) {
+        const level = levelInfo?.level_number;
+        levelBadge.classList.toggle('hidden', level == null);
+        if (level == null) return;
+        levelBadge.textContent = [levelInfo.level_icon, state.i18n.level, level].filter(Boolean).join(' ');
+        levelBadge.title = levelInfo.level_name || '';
     }
 };
 
@@ -424,7 +494,7 @@ async function fetchRequests(append = false) {
 
     try {
         const url = `${state.urls.getAccountRequestsUrl}?filter=${encodeURIComponent(state.currentRequestFilter)}&skip=${state.requestsSkip}&limit=20`;
-        const data = await fetchAPI(url);
+        const data = await sectionData(container, url);
 
         if (version !== state.requestVersion) return;
         if (data.overseerr_disabled) {
@@ -481,7 +551,7 @@ async function fetchRequests(append = false) {
     } catch (error) {
         if (version !== state.requestVersion) return;
         const target = append ? document.getElementById('requests-load-more-wrapper') : container;
-        offerRetry(target, state.i18n, () => fetchRequests(append), error.message);
+        offerRetry(target, state.i18n, () => fetchRequests(append), state.i18n.loadError);
     }
 }
 
@@ -504,8 +574,7 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     const paymentCard = document.getElementById('payment-card');
     if (!dom.paymentSection || !paymentCard) return;
 
-    const anyProviderEnabled = providers && Object.values(providers).some(enabled => enabled);
-    if (!anyProviderEnabled || !prices || Object.keys(prices).length === 0) {
+    if (!prices || Object.keys(prices).length === 0) {
         dom.paymentSection.innerHTML = `<p class="text-gray-500 dark:text-gray-400">${state.i18n.noProvider}</p>`;
         return;
     }
@@ -514,7 +583,7 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     let optionsHtml = '<div class="space-y-3">';
     Object.keys(prices).sort((a,b) => parseInt(a) - parseInt(b)).forEach(screens => {
         const priceStr = parseFloat(prices[screens]).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-        const planText = screens === "0" ? "Plano Padrão" : `${screens} ${parseInt(screens) > 1 ? state.i18n.screenPlural : state.i18n.screenSingular}`;
+        const planText = screens === "0" ? state.i18n.defaultPlan : `${screens} ${parseInt(screens) > 1 ? state.i18n.screenPlural : state.i18n.screenSingular}`;
 
         optionsHtml += `
             <label class="flex items-center flex-wrap gap-2 justify-between p-3 sm:p-4 rounded-xl border-2 border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30 has-[:checked]:border-yellow-500 has-[:checked]:bg-yellow-50/30 dark:has-[:checked]:bg-yellow-900/10 has-[:checked]:ring-1 has-[:checked]:ring-yellow-500 cursor-pointer transition-all hover:border-yellow-400">
@@ -538,18 +607,20 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     dom.paymentSection.innerHTML = `
         ${optionsHtml}
         <div class="mt-6 pt-6 border-t border-gray-100 dark:border-gray-700">
-            <label for="couponCodeInput" class="text-sm font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Código de Desconto</label>
+            <label for="couponCodeInput" class="text-sm font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">${escapeHTML(state.i18n.couponLabel)}</label>
             <div class="flex gap-2 mt-2">
-                <input type="text" id="couponCodeInput" class="min-w-0 w-full p-3 text-sm font-mono uppercase tracking-wider rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="INSERIR CUPOM">
-                <button id="applyCouponBtn" class="btn bg-gray-800 hover:bg-gray-700 dark:bg-gray-600 dark:hover:bg-gray-500 text-white px-6 font-semibold" disabled>Aplicar</button>
+                <input type="text" id="couponCodeInput" class="min-w-0 w-full p-3 text-sm font-mono uppercase tracking-wider rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="${escapeHTML(state.i18n.couponHint)}">
+                <button id="applyCouponBtn" class="btn bg-gray-800 hover:bg-gray-700 dark:bg-gray-600 dark:hover:bg-gray-500 text-white px-6 font-semibold" disabled>${escapeHTML(state.i18n.applyCoupon)}</button>
             </div>
             <div id="coupon-status" role="status" class="text-xs font-medium mt-2 min-h-[20px]"></div>
         </div>
-        <p id="price-credit" hidden class="text-sm text-emerald-700 dark:text-emerald-300"></p>
-        <button id="initiatePixButton" class="w-full mt-6 btn bg-green-600 hover:bg-green-500 text-white text-lg py-3 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:shadow-none transition-all" disabled>${state.i18n.generatePix}</button>
+        <button id="initiatePixButton" class="w-full mt-6 btn bg-emerald-700 hover:bg-emerald-800 text-white text-lg py-3 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:shadow-none transition-all" disabled>${state.i18n.generatePix}</button>
     `;
 
-    bindPaymentEvents(providers, credit);
+    const summary = document.getElementById('account-summary');
+    summary.hidden = true;
+    dom.paymentSection.before(summary);
+    bindPaymentEvents(providers || {}, credit);
 };
 
 const bindPaymentEvents = (providers, credit = 0) => {
@@ -563,26 +634,30 @@ const bindPaymentEvents = (providers, credit = 0) => {
     let quote;
     let coupon;
     let version = 0;
+    const generation = state.planVersion;
     let waiting = false;
     const prorata = () => Boolean(quote && document.getElementById('proration-toggle')?.checked !== false);
     const total = () => coupon?.price ?? (prorata()
         ? (quote.is_free ? 0 : Number(quote.amount))
-        : Math.max(0, Number(plan.dataset.price) - credit));
+        : Math.max(0, cents(plan.dataset.price) - cents(credit)) / 100);
 
     // O botão e o pedido usam a mesma escolha, inclusive após editar o cupom.
     function renderPrice() {
         const amount = total();
         const applied = coupon?.credit ?? (prorata() ? 0 : Math.min(credit, Number(plan.dataset.price)));
-        const creditInfo = document.getElementById('price-credit');
-        creditInfo.hidden = !applied;
-        creditInfo.textContent = i18n.creditUsed.replace('{amount}', applied.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+        const summary = document.getElementById('account-summary');
+        pix.before(summary);
+        summary.hidden = false;
+        paymentSummary(cents(prorata() ? quote.amount : plan.dataset.price), cents(amount), cents(applied));
         const free = amount === 0;
         const text = prorata() ? i18n.upgradeButton : i18n.generatePixForPrice;
         pix.textContent = free ? (prorata() ? i18n.upgradeFreeButton : i18n.activateFreeSubscription)
             : text.replace('{price}', amount.toFixed(2).replace('.', ','));
-        pix.disabled = !Number.isFinite(amount);
+        const unavailable = !free && !Object.values(providers).some(Boolean);
+        if (unavailable) pix.textContent = i18n.noProvider;
+        pix.disabled = unavailable || !Number.isFinite(amount);
         apply.disabled = !input.value.trim() || Boolean(prorata() && quote.is_free);
-        apply.textContent = label;
+        apply.textContent = coupon ? i18n.removeCoupon : label;
     }
 
     function invalidateCoupon() {
@@ -601,7 +676,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         const request = ++version;
         coupon = quote = null;
         status.textContent = input.value = '';
-        document.getElementById('price-credit').hidden = true;
+        document.getElementById('account-summary').hidden = true;
         renderProrationBox(null);
         waiting = false;
         input.disabled = false;
@@ -611,8 +686,8 @@ const bindPaymentEvents = (providers, credit = 0) => {
         waiting = input.disabled = pix.disabled = apply.disabled = true;
         pix.textContent = i18n.checkingPrice;
         try {
-            const result = await fetchAPI(urls.upgradeQuoteUrl, 'POST', { screens });
-            if (request !== version) return;
+            const result = await sectionData(status, urls.upgradeQuoteUrl, 'POST', { screens });
+            if (request !== version || generation !== state.planVersion) return;
             if (!result?.success) throw new Error(result?.message || i18n.loadError);
             if (result.eligible) {
                 quote = result;
@@ -620,10 +695,10 @@ const bindPaymentEvents = (providers, credit = 0) => {
                 document.getElementById('proration-toggle')?.addEventListener('change', invalidateCoupon);
             }
         } catch (error) {
-            if (request !== version) return;
+            if (request !== version || generation !== state.planVersion) return;
             if (state.requiresProrationForUpgrade) {
                 pix.textContent = i18n.generatePix;
-                offerRetry(status, i18n, () => choose(radio), error.message);
+                offerRetry(status, i18n, () => choose(radio), error.status ? error.message : i18n.loadError);
                 return;
             }
             status.textContent = i18n.fullPlanOnly;
@@ -639,22 +714,31 @@ const bindPaymentEvents = (providers, credit = 0) => {
     apply.addEventListener('click', async () => {
         const code = input.value.trim().toUpperCase();
         if (!code || !plan || waiting) return;
+        if (coupon) {
+            input.value = '';
+            invalidateCoupon();
+            input.focus();
+            return;
+        }
         const request = ++version;
         apply.disabled = pix.disabled = true;
         apply.textContent = '…';
         coupon = null;
         try {
-            const result = await fetchAPI(urls.validateCouponUrl, 'POST', {
+            const result = await sectionData(status, urls.validateCouponUrl, 'POST', {
                 code, screens: plan.value, proration: prorata(), include_credit: true
             });
-            if (request !== version) return;
+            if (request !== version || generation !== state.planVersion) return;
             if (!result?.success) throw new Error(result?.message || i18n.error);
             coupon = { code, price: Number(result.discounted_price), credit: Number(result.referral_credit_applied || 0) };
             status.innerHTML = `<span class="text-green-700 dark:text-green-400">${escapeHTML(result.message)}</span>`;
         } catch (error) {
-            if (request === version) status.innerHTML = `<span class="text-red-600 dark:text-red-400">${escapeHTML(error.message)}</span>`;
+            if (request === version && generation === state.planVersion) {
+                const message = error.status && error.status < 500 ? error.message : i18n.loadError;
+                status.innerHTML = `<span class="text-red-600 dark:text-red-400">${escapeHTML(message)}</span>`;
+            }
         } finally {
-            if (request === version) renderPrice();
+            if (request === version && generation === state.planVersion) renderPrice();
         }
     });
 
@@ -662,46 +746,68 @@ const bindPaymentEvents = (providers, credit = 0) => {
         if (!plan || waiting || pix.disabled) return;
         handlePixGenerationRequest({
             screens: plan.value, coupon_code: coupon?.code || null, proration: prorata(),
-            expected_cents: Math.round((total() + Number.EPSILON) * 100)
+            expected_cents: cents(total())
         }, providers, total() === 0);
     });
 };
 
-const handlePixGenerationRequest = async (payload, providers, isFree) => {
-    const activeProviders = Object.keys(providers).filter(p => providers[p]).map(p => p.toUpperCase());
-    if (isFree) {
-        await executePixGeneration(payload); // Ignora provedores se for gratuito
-        return;
-    }
-
-    if (activeProviders.length === 1) {
-        payload.provider = activeProviders[0];
-        await executePixGeneration(payload);
-    } else if (activeProviders.length > 1) {
-        // Modal de escolha se houver +1 gateway configurado
-        const buttonsHtml = activeProviders.map(p => {
-            // Mesma correção: os provedores chegam em MAIÚSCULAS (ver .toUpperCase acima).
-            const colors = p === 'MERCADOPAGO' ? 'bg-blue-600 hover:bg-blue-500' : p === 'GATES2B' ? 'bg-purple-600 hover:bg-purple-500' : 'bg-green-600 hover:bg-green-500';
-            const name = p === 'MERCADOPAGO' ? state.i18n.payWithMp : p === 'GATES2B' ? (state.i18n.payWithGates2b || 'Pagar com Gates2b') : state.i18n.payWithEfi;
-            return `<button data-provider="${p}" class="btn ${colors} text-white w-full mb-2 shadow-md">${name}</button>`;
-        }).join('');
-
-        const modal = createModal('providerChoiceModal', state.i18n.chooseProvider, `<div class="pt-2">${buttonsHtml}</div>`, `<button id="cancel-provider" class="btn bg-gray-200 dark:bg-gray-700 w-full mt-2">${state.i18n.cancel}</button>`);
-        
-        if (modal) {
-            modal.querySelectorAll('button[data-provider]').forEach(btn => {
-                btn.onclick = async () => {
-                    modal.classList.add('hidden');
-                    payload.provider = btn.dataset.provider;
-                    await executePixGeneration(payload);
-                };
-            });
-            modal.querySelector('#cancel-provider').onclick = () => modal.classList.add('hidden');
-        }
-    } else {
-        showToast(state.i18n.noProvider, "error");
-    }
+const handlePixGenerationRequest = (payload, providers, isFree) => {
+    if (isFree) executePixGeneration(payload);
+    else chooseProvider(providers, state.i18n, provider => executePixGeneration({ ...payload, provider }));
 };
+
+function showPix(result) {
+    state.paymentActive = true;
+    document.getElementById('renew-label').textContent = state.i18n.track;
+    dom.paymentSection.hidden = true;
+    openPix(result, state.urls.paymentStatusUrl, finishPayment, loadPlans);
+}
+
+function finishPayment(result) {
+    state.paymentActive = false;
+    dom.paymentSection.hidden = true;
+    dom.pixDisplay.classList.add('hidden');
+    const panel = document.getElementById('payment-result');
+    panel.hidden = false;
+    document.getElementById('result-title').textContent = result.resume_invite
+        ? state.i18n.invitePending : result.message || state.i18n.paymentConfirmed;
+    state.receipt = result;
+    const { pending } = accessProgress(result, finishPayment);
+    const plex = document.getElementById('reactivate-plex-login-btn');
+    if (plex) plex.hidden = !result.invite_link;
+    document.getElementById('back-to-plans').hidden = pending;
+    const invite = document.getElementById('account-invite');
+    invite.hidden = !/^https:\/\/([a-z0-9-]+\.)*plex\.tv\//i.test(result.invite_link);
+    if (!invite.hidden) invite.href = result.invite_link;
+    document.getElementById('back-to-plans').onclick = loadPlans;
+    panel.focus();
+    if (result.resume_invite) return;
+    refreshAccount().catch(() => showToast(state.i18n.loadError, 'error'));
+    loadReferralCard();
+    loadPayments(state);
+}
+
+function loadPlans() {
+    state.planVersion = (state.planVersion || 0) + 1;
+    document.getElementById('providerChoiceModal').close();
+    state.paymentActive = false;
+    document.getElementById('payment-result').hidden = true;
+    const summary = document.getElementById('account-summary');
+    summary.hidden = true;
+    dom.paymentSection.before(summary);
+    dom.paymentSection.hidden = false;
+    loadSection(dom.paymentSection, state.urls.getPaymentOptionsUrl, state.i18n, options => {
+        if (options.reactivation) return finishPayment({ ...options.reactivation, resume_invite: true });
+        if (options.pending) {
+            state.paymentActive = true;
+            dom.paymentSection.hidden = true;
+            return pendingCard(options.pending, showPix);
+        }
+        state.quoteRevision = options.quote_revision;
+        state.requiresProrationForUpgrade = !!options.requires_proration_for_upgrade;
+        setupPaymentSection(options.prices, options.providers, options.can_downgrade, options.available_credit);
+    });
+}
 
 const executePixGeneration = async (payload) => {
     const btn = document.getElementById('initiatePixButton');
@@ -709,69 +815,49 @@ const executePixGeneration = async (payload) => {
     const originalText = btn.textContent;
     const controls = [...dom.paymentSection.querySelectorAll('input:enabled,button:enabled')];
     controls.forEach(control => { control.disabled = true; });
-    btn.innerHTML = `<svg class="animate-spin h-5 w-5 mr-2 inline-block" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> A processar...`;
-
+    btn.textContent = state.i18n.wait;
+    state.charging = true;
+    const control = new AbortController();
+    const timeout = setTimeout(() => control.abort(), 45000);
+    const notice = document.getElementById('payment-notice');
+    notice.textContent = '';
     try {
-        const result = await fetchAPI(state.urls.createChargeUrl, 'POST', payload);
-        
+        const result = await fetchAPI(state.urls.createChargeUrl, 'POST',
+            { ...payload, quote_revision: state.quoteRevision }, control.signal,
+            { 'Idempotency-Key': operationKey() });
         if (result && result.success) {
-            if (result.free_renewal || result.free_upgrade) {
-                // Upgrade abaixo do mínimo cobrável: aplicado de imediato, sem PIX.
-                showToast(result.message, 'success');
-                setTimeout(() => window.location.reload(), 2500);
-            } else {
-                dom.paymentSection.style.display = 'none';
-                dom.pixDisplay.style.display = 'block';
-                document.getElementById('pix-qr-code').src = result.qr_code_image;
-                document.getElementById('pix-copy-paste').value = result.pix_copy_paste;
-                startPaymentPolling(result.payment_id || result.txid);
-            }
+            if (result.free_renewal || result.free_upgrade) finishPayment(result);
+            else showPix({ value: payload.expected_cents / 100, screens: payload.screens, ...result });
         } else {
-            throw new Error(result?.message || 'Erro desconhecido ao gerar pagamento.');
+            notice.textContent = result?.message || state.i18n.loadError;
+            controls.forEach(control => { control.disabled = false; });
+            btn.textContent = originalText;
         }
     } catch (error) {
-        showToast(error.message, 'error');
+        if (error.pending) {
+            state.paymentActive = true;
+            dom.paymentSection.hidden = true;
+            return pendingCard(error.pending, showPix);
+        }
+        if (['subscription_changed', 'reservation_changed'].includes(error.code)) {
+            notice.textContent = error.message;
+            refreshAccount().catch(() => showToast(state.i18n.loadError, 'error'));
+            loadPlans();
+            return;
+        }
+        if (error.priceChanged || !error.status || error.status >= 500) {
+            notice.textContent = error.priceChanged ? state.i18n.priceChanged : state.i18n.checkCharge;
+            loadPlans();
+            loadReferralCard();
+            return;
+        }
+        notice.textContent = error.message;
         controls.forEach(control => { control.disabled = false; });
         btn.textContent = originalText;
+    } finally {
+        clearTimeout(timeout);
+        state.charging = false;
     }
-};
-
-const startPaymentPolling = (txid) => {
-    if (state.pollingIntervalId) clearInterval(state.pollingIntervalId);
-    const pollingStatus = document.getElementById('polling-status');
-    const waiting = pollingStatus.innerHTML;
-    let checking = false;
-
-    state.pollingIntervalId = setInterval(async () => {
-        if (checking || document.hidden) return;
-        checking = true;
-        try {
-            const statusUrl = state.urls.paymentStatusUrl
-                ? state.urls.paymentStatusUrl.replace('__TXID__', txid)
-                : `/api/payments/status/${txid}`; // fallback de segurança, caso a URL não tenha sido injetada
-            const result = await fetchAPI(statusUrl);
-            if (!result?.success) throw new Error(state.i18n.pollingError);
-            if (result.status === 'CONCLUIDA') {
-                clearInterval(state.pollingIntervalId);
-                showToast(state.i18n.paymentConfirmed, "success");
-                
-                if (pollingStatus) {
-                    pollingStatus.innerHTML = `
-                        <div class="flex flex-col items-center justify-center p-4 bg-green-50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-800">
-                            <svg class="w-12 h-12 text-green-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                            <span class="text-green-700 dark:text-green-400 font-bold text-lg">${state.i18n.pollingConfirmed}</span>
-                        </div>`;
-                }
-                setTimeout(() => window.location.reload(), 3000);
-            } else if (pollingStatus.textContent === state.i18n.pollingError) {
-                pollingStatus.innerHTML = waiting;
-            }
-        } catch {
-            pollingStatus.textContent = state.i18n.pollingError;
-        } finally {
-            checking = false;
-        }
-    }, 4000); // 4 segundos é ideal para APIs de pagamento
 };
 
 // ==========================================
@@ -870,6 +956,13 @@ const initTabs = () => {
     }
     const tabs = [...dom.tabContainer.querySelectorAll('.tab-button:not(.hidden)')];
     const loaded = new Set();
+    state.invalidatePlans = () => {
+        if (state.paymentActive || state.charging || !loaded.has('payment') ||
+            !document.getElementById('payment-result').hidden) return;
+        state.planVersion++;
+        if (document.getElementById('tab-payment').classList.contains('active')) loadPlans();
+        else loaded.delete('payment');
+    };
     const activate = (tab, updateUrl = true) => {
         const key = tab.dataset.tab;
         for (const button of tabs) {
@@ -879,6 +972,10 @@ const initTabs = () => {
             button.tabIndex = selected ? 0 : -1;
             document.getElementById(button.getAttribute('aria-controls')).classList.toggle('active', selected);
         }
+        if (dom.tabContainer.scrollWidth > dom.tabContainer.clientWidth) {
+            dom.tabContainer.scrollLeft = tab.offsetLeft - dom.tabContainer.offsetLeft -
+                (dom.tabContainer.clientWidth - tab.offsetWidth) / 2;
+        }
         if (updateUrl) history.replaceState(history.state, '', '#' + key);
         if (loaded.has(key)) return;
         loaded.add(key);
@@ -887,10 +984,7 @@ const initTabs = () => {
         if (key === 'requests') fetchRequests();
         if (key === 'payment') {
             loadPayments(state);
-            loadSection(dom.paymentSection, state.urls.getPaymentOptionsUrl, state.i18n, options => {
-                state.requiresProrationForUpgrade = !!options.requires_proration_for_upgrade;
-                setupPaymentSection(options.prices, options.providers, options.can_downgrade, options.available_credit);
-            });
+            loadPlans();
         }
     };
     const fromUrl = () => activate(tabs.find(t => t.dataset.tab === location.hash.slice(1)) || tabs[0], false);
@@ -1006,17 +1100,15 @@ const initPasswordChange = () => {
 };
 
 const initGlobalEventListeners = () => {
-    // Cópia de chave PIX
-    document.getElementById('copy-pix-code')?.addEventListener('click', async () => {
-        const input = document.getElementById('pix-copy-paste');
-        const success = await copyToClipboard(input.value);
-        if (success) {
-            showToast(state.i18n.codeCopied, 'success');
-        } else {
-            showToast(state.i18n.error || 'Erro', 'error');
+    bindPlexPopup({
+        button: document.getElementById('reactivate-plex-login-btn'), urls: state.urls, i18n: state.i18n,
+        onError(message) { document.getElementById('plex-error').textContent = message; },
+        async onSuccess(data) {
+            const result = await fetchAPI(state.urls.finalizeReactivation, 'POST', { account: true, plex_token: data.token });
+            if (!result?.success) throw new Error(state.i18n.authCheckError);
+            finishPayment({ ...state.receipt, invite_link: null, resume_invite: false, ...result });
         }
     });
-
     // Toggle de Privacidade (Leaderboard)
     dom.privacyToggle?.addEventListener('change', async (e) => {
         const isHidden = e.target.checked;
@@ -1041,7 +1133,9 @@ const initGlobalEventListeners = () => {
 let accountRevision = 0;
 async function refreshAccount() {
     const version = ++accountRevision;
+    state.profileRequest?.abort();
     const controller = new AbortController();
+    state.profileRequest = controller;
     const timeout = setTimeout(()=>controller.abort(),15000);
     try {
         const data = await fetchAPI(state.urls.getAccountDetailsUrl,'GET',null,controller.signal);
@@ -1059,16 +1153,37 @@ async function refreshAccount() {
 
 document.addEventListener('DOMContentLoaded', async () => {
     initializeConfigAndDOM();
+    for (const summary of document.querySelectorAll('#main-account-content summary[aria-controls]')) {
+        const detail = summary.parentElement;
+        const sync = () => summary.setAttribute('aria-expanded', String(detail.open));
+        detail.addEventListener('toggle', sync);
+        sync();
+    }
     try {
         let initializing = true, requested = false;
+        let refreshTimer;
+        const afterRedemption = () => {
+            clearTimeout(refreshTimer);
+            refreshTimer = setTimeout(async () => {
+                try {
+                    if (await refreshAccount()) {
+                        state.invalidatePlans?.();
+                        loadReferralCard();
+                    }
+                } catch (error) {
+                    if (error.name !== 'AbortError') showToast(state.i18n.loadError, 'error');
+                }
+            }, 80);
+        };
         document.addEventListener('xp:account',()=>{
             if (initializing) requested = true;
-            else refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
+            else afterRedemption();
         });
         const data = await refreshAccount();
+        state.initialized = true;
         initializing = false;
         if (requested) {
-            refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
+            afterRedemption();
         }
         if (dom.accountContent.style.display !== 'none') {
             if (!data.is_admin) {
@@ -1076,6 +1191,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 initContactForm(data.profile_details);
                 initRequestsTab();
             }
+            dom.container.classList.remove('hidden');
             initTabs();
             initGlobalEventListeners();
             initPasswordChange();

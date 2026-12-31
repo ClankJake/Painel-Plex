@@ -1,0 +1,12 @@
+<dl class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2 tabular-nums">
+    <div class="flex flex-wrap justify-between text-sm"><dt>{{ _('Valor original') }}</dt><dd id="original-price"></dd></div>
+    <div id="coupon-line" class="hidden flex flex-wrap items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
+        <dt>{{ _('Desconto do cupom') }}</dt><dd></dd>
+    </div>
+    <div id="credit-line" class="hidden flex flex-wrap items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
+        <dt>{{ _('Crédito de indicação') }}</dt><dd></dd>
+    </div>
+    <div class="flex flex-wrap gap-2 items-baseline justify-between font-bold">
+        <dt>{{ _('Total a pagar') }}</dt><dd id="payment-total" class="text-xl" aria-live="polite"></dd>
+    </div>
+</dl>

@@ -694,3 +694,53 @@
 #bulk-dialog #bulk-results .btn { white-space: normal; }
 #bulk-dialog #bulk-results .truncate { white-space: nowrap; min-width: 0; }
 body:has(:is(#bulk-dialog, #userSelectionModal):not(.hidden)) { overflow: hidden; }
+
+/* Assinatura e portal. Os nomes e valores podem ser maiores que uma coluna. */
+:is(#accountDetailsContainer, .payment-portal, #providerChoiceModal) {
+    overflow-wrap: anywhere;
+}
+:is(#accountDetailsContainer, .payment-portal, #providerChoiceModal) :is(button, summary, .btn) {
+    min-height: 44px;
+    max-width: 100%;
+}
+:is(#accountDetailsContainer, .payment-portal) :is(button, a, input, summary, select):focus-visible {
+    outline: 3px solid #2563eb;
+    outline-offset: 2px;
+}
+.dark :is(#accountDetailsContainer, .payment-portal) :is(button, a, input, summary, select):focus-visible {
+    outline-color: #93c5fd;
+}
+#accountDetailsContainer :is(#account-tabs, #pix-title, #payment-result, :focus) { scroll-margin-block-start: 6rem; }
+#account-tabs .tab-button { margin-bottom: 0; }
+#account-tabs .tab-button:focus-visible { outline-offset: -3px; }
+#account-tabs .active { @apply text-amber-800 dark:text-yellow-400; }
+#accountDetailsContainer :is(#account-renew, #payment-section button, #saveContactDetails) {
+    white-space: normal;
+}
+#accountDetailsContainer label[for="hide-leaderboard-toggle"] {
+    min-height: 44px;
+}
+#accountDetailsContainer :is(#referral-credit-box > div, #account-summary dl > div) {
+    flex-wrap: wrap;
+}
+#accountDetailsContainer :is(#payment-history-container, #account-summary, #payment-section, #payment-card) {
+    min-width: 0;
+}
+:is(#payment-details, #providerChoiceModal) {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+}
+#pix-display [hidden], #payment-result [hidden], #payment-pending[hidden], #account-summary[hidden] {
+    display: none;
+}
+#pix-qr-code {
+    width: min(100%, 15rem, 70dvh);
+    aspect-ratio: 1;
+    object-fit: contain;
+}
+@media (prefers-reduced-motion: reduce) {
+    #accountDetailsContainer, #accountDetailsContainer *, #pix-display * {
+        animation: none !important;
+        transition: none !important;
+    }
+}

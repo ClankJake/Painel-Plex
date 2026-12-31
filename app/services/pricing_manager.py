@@ -8,7 +8,21 @@ from flask_babel import gettext as _
 
 from ..config import load_or_create_config
 
+from .resumo_da_conta import dias_ate_vencimento
+
 logger = logging.getLogger(__name__)
+
+
+def dinheiro(valor):
+    return Decimal(str(valor)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def preco_valido(valor):
+    try:
+        return math.isfinite(float(valor)) and dinheiro(valor) > 0
+    except (ValueError, TypeError, ArithmeticError):
+        return False
+
 
 class PricingManager:
     """
@@ -93,10 +107,9 @@ class PricingManager:
         if available <= 0:
             return empty
 
-        applied = round(min(available, current_price), 2)
-        final_price = round(max(0.0, current_price - applied), 2)
-
-        return {"available": available, "applied": applied, "final_price": final_price}
+        applied = min(dinheiro(available), dinheiro(current_price))
+        return {"available": available, "applied": float(applied),
+                "final_price": float(dinheiro(current_price) - applied)}
 
     # --- DISPONIBILIZAÇÃO DE PLANOS ---
 
@@ -107,7 +120,7 @@ class PricingManager:
         config = load_or_create_config()
         screen_prices = config.get("SCREEN_PRICES", {})
         renewal_price = config.get("RENEWAL_PRICE")
-        current_screens = user_profile.get('screen_limit', 0)
+        current_screens = int(user_profile.get('screen_limit') or 0)
 
         if is_public_request:
             return self._get_public_plans(current_screens, screen_prices, renewal_price)
@@ -137,13 +150,10 @@ class PricingManager:
             return False
 
         try:
-            expiration = datetime.fromisoformat(expiration_str)
-            if expiration.tzinfo is None:
-                expiration = expiration.replace(tzinfo=timezone.utc)
+            days_left = dias_ate_vencimento(expiration_str)
         except (ValueError, TypeError):
             return False
 
-        days_left = (expiration - datetime.now(timezone.utc)).days
         renewal_window = int(config.get("DAYS_TO_NOTIFY_EXPIRATION", 7))
         # Dentro da janela de renovação, a renovação normal já é o caminho natural.
         return days_left > renewal_window
@@ -240,8 +250,8 @@ class PricingManager:
         # Base de 30 dias: simples, previsível e fácil de explicar ao utilizador.
         # Usar os dias reais de cada mês mudaria o valor em cêntimos e tornaria a
         # conta difícil de justificar no suporte.
-        daily_difference = (new_price - current_price) / 30
-        amount = round(daily_difference * days_remaining, 2)
+        difference = dinheiro(new_price) - dinheiro(current_price)
+        amount = float(dinheiro(difference * days_remaining / 30))
 
         # Abaixo de um mínimo, cobrar não compensa (taxas de PIX/gateway podem
         # ultrapassar o próprio valor). O administrador decide se nesses casos o
@@ -261,14 +271,10 @@ class PricingManager:
         """Obtém o preço base de um plano a partir da configuração."""
         config = load_or_create_config()
         screens_str = str(screens)
-        price_str = config.get("SCREEN_PRICES", {}).get(screens_str) or config.get("RENEWAL_PRICE")
-        
-        if not price_str:
-            return None
-        try:
-            return float(price_str)
-        except (ValueError, TypeError):
-            return None
+        price = config.get("SCREEN_PRICES", {}).get(screens_str)
+        if not preco_valido(price):
+            price = config.get("RENEWAL_PRICE")
+        return float(dinheiro(price)) if preco_valido(price) else None
 
     def _validate_coupon(self, coupon_code, media_user_id):
         """
@@ -358,15 +364,11 @@ class PricingManager:
         except AttributeError:
             # DataManagers mais simples (ex: testes) podem não implementar o método.
             return 0
-        except Exception:
-            return 0
 
     def _tem_cobranca_aberta_com_cupao(self, media_user_id, coupon_code):
         try:
             return bool(self.data_manager.has_user_pending_coupon_charge(media_user_id, coupon_code))
         except AttributeError:
-            return False
-        except Exception:
             return False
 
     def _apply_discount(self, original_price, coupon):
@@ -380,35 +382,17 @@ class PricingManager:
         return float(liquido.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
     def _get_public_plans(self, current_screens, screen_prices, renewal_price):
-        """Filtra os planos para requisições de links públicos (apenas renovação exata ou fallback inteligente)."""
-        price_for_current_plan = screen_prices.get(str(current_screens))
-        
-        # 1. Se tem preço exato para a tela atual, retorna
-        if price_for_current_plan and float(price_for_current_plan) > 0:
-            return {str(current_screens): price_for_current_plan}
-            
-        # 2. Se não tem preço para tela, usa o fallback geral
-        if renewal_price and float(renewal_price) > 0:
-            return {str(current_screens): renewal_price}
-            
-        # 3. Fallback Inteligente: O admin apagou o fallback e o usuário tem telas '0' ou não cadastradas.
-        # Pega o plano mais barato disponível.
-        valid_screen_prices = {int(k): float(v) for k, v in screen_prices.items() if v and float(v) > 0}
-        
-        if valid_screen_prices:
-            # Encontra a chave (número de telas) do menor preço
-            min_screens = min(valid_screen_prices, key=valid_screen_prices.get)
-            min_price = valid_screen_prices[min_screens]
-            logger.info(f"Link público: Nenhum preço exato para {current_screens} telas. Usando o menor preço disponível ({min_screens} telas: R$ {min_price}).")
-            # Devolvemos a chave exata para que a criação da cobrança bata com o dicionário
-            return {str(min_screens): str(min_price)}
-
-        # Se chegar aqui, o admin não configurou nenhum preço no painel.
+        """O link renova o contrato, inclusive quando zero significa ilimitado."""
+        key = str(current_screens)
+        for price in (screen_prices.get(key), renewal_price):
+            if preco_valido(price):
+                return {key: float(dinheiro(price)) if dinheiro(price) != Decimal(str(price)) else price}
         return {}
 
     def _get_private_plans(self, current_screens, screen_prices, renewal_price, user_profile, config):
         """Filtra os planos para utilizadores com sessão iniciada (permite upgrade/downgrade)."""
-        valid_screen_prices = {k: v for k, v in screen_prices.items() if v and float(v) > 0}
+        valid_screen_prices = {k: float(dinheiro(v)) if dinheiro(v) != Decimal(str(v)) else v
+                               for k, v in screen_prices.items() if k.isdecimal() and preco_valido(v)}
         
         expiration_date_str = user_profile.get('expiration_date')
         days_left = 999
@@ -416,8 +400,7 @@ class PricingManager:
         # CORREÇÃO: Utilizar timezone.utc para alinhar com o formato guardado pela aplicação
         if expiration_date_str:
             try:
-                expiration_date = datetime.fromisoformat(expiration_date_str).date()
-                days_left = (expiration_date - datetime.now(timezone.utc).date()).days
+                days_left = dias_ate_vencimento(expiration_date_str)
             except (ValueError, TypeError): 
                 pass
         
@@ -449,8 +432,5 @@ class PricingManager:
             # ponteiros para um sítio errado à frente de uma decisão sobre dinheiro.
             available_prices[screens] = price
         
-        # Fallback: Adiciona o preço padrão se não houver opções multipantalla ativadas
-        if not available_prices and renewal_price and float(renewal_price) > 0:
-            available_prices["0"] = renewal_price
-
+        available_prices.update(self._get_public_plans(current_screens, screen_prices, renewal_price))
         return available_prices

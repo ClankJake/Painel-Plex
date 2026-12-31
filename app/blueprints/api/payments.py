@@ -18,13 +18,15 @@ from ... import extensions
 from ...config import load_or_create_config
 from ..auth import admin_required
 from ...locks import trava_por_chave
-from ...services import pendencias
+from ...services import pendencias, pix
 from ...models import UserProfile, PixPayment, Task
 from ...extensions import limiter
 from ...services.data_manager import get_app_timezone, normalize_coupon_code
 from ...utils.log_sanitizer import mask_token
 from ...utils.identity import normalize_user_id
 from ...services import audit
+from ...services.pricing_manager import dinheiro
+from ...services.resumo_da_conta import dias_ate_vencimento
 
 logger = logging.getLogger(__name__)
 payments_api_bp = Blueprint('payments_api', __name__)
@@ -177,6 +179,8 @@ def _aplicar_pagamento(payment):
     dados = extensions.data_manager
     servidor = extensions.media_server
     uid, txid = payment['media_user_id'], payment['txid']
+    if _bloqueio_manual(uid):
+        raise ValueError("Acesso bloqueado pelo administrador.")
     if payment.get('coupon_code'):
         coupon = dados.get_coupon_by_code(payment['coupon_code'])
         if coupon and coupon.get('owner_id') and (
@@ -310,17 +314,53 @@ def _process_successful_payment(txid):
 # ROTAS DE GERAÇÃO E ESTADO DE COBRANÇAS
 # ==========================================
 
+def _bloqueio_manual(uid):
+    bloqueio = extensions.data_manager.get_blocked_user(uid)
+    return bool(bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'))
+
+
+def _acesso_bloqueado():
+    return jsonify(success=False, code='blocked', message=_("Conta bloqueada. Entre em contato com o administrador.")), 403
+
+
+def _impedimento(perfil, publico):
+    from ...services.xp.store import reactivation_pending
+    uid = perfil['media_user_id']
+    if perfil.get('pending_invite_link') or reactivation_pending(uid, perfil.get('expiration_job_id')):
+        return jsonify(success=False, code='reactivation_pending',
+                       message=_("A reativação ainda está em andamento.")), 409
+    if publico and perfil.get('status') != 'inactive' and perfil.get('expiration_date'):
+        config = load_or_create_config()
+        try:
+            dias = dias_ate_vencimento(perfil['expiration_date'])
+            if -int(config.get("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7)) <= dias <= int(config.get("DAYS_TO_NOTIFY_EXPIRATION", 7)):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return jsonify(success=False, code='outside_window',
+                       message=_("Renovação indisponível por este link. Acesse Minha Conta.")), 403
+
+
+def _token_do_pedido(data):
+    if 'token' in data or 'token' in request.args:
+        return data.get('token', request.args.get('token')) or ''
+    if request.referrer and '/pay/' in request.referrer:
+        return request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
+    return None
+
+
 @payments_api_bp.route('/options')
 @limiter.limit("20 per minute")
 def get_payment_options():
     token = request.args.get('token')
-    is_public_request = bool(token)
+    is_public_request = token is not None
     user_profile = None
-
-    if token:
-        profile_from_token = extensions.data_manager.perfil_por_payment_token(token)
-        if profile_from_token:
-            user_profile = extensions.data_manager._row_to_dict(profile_from_token)
+    if is_public_request:
+        profile_from_token, erro = extensions.data_manager.validar_payment_token(token)
+        if erro:
+            return jsonify(success=False, code=erro,
+                           message=_("Link inválido ou expirado. Solicite um novo link.")), 410 if erro == 'expired_token' else 400
+        user_profile = extensions.data_manager._row_to_dict(profile_from_token)
     elif current_user.is_authenticated:
         user_profile = extensions.data_manager.get_user_profile(normalize_user_id(current_user.id))
 
@@ -329,6 +369,8 @@ def get_payment_options():
         # página da conta tratava como falha de todo o carregamento — o
         # administrador não conseguia abrir a "Minha Conta". Não ter planos não
         # é um erro do pedido: é a resposta certa para quem não compra nada.
+        if not user_profile and not current_user.is_admin():
+            return jsonify(success=False, code='missing_profile', message=_("Perfil não encontrado.")), 404
         if not user_profile:
             return jsonify({"success": True, "prices": {}, "providers": {},
                             "can_downgrade": False,
@@ -339,11 +381,25 @@ def get_payment_options():
         return jsonify({"success": False, "message": _("Usuário não especificado ou token inválido.")}), 400
 
     config = load_or_create_config()
+    if _bloqueio_manual(user_profile['media_user_id']):
+        return _acesso_bloqueado()
+    if anterior := pix.pendente(user_profile['media_user_id']):
+        if pix.permitido(anterior, user_profile, is_public_request):
+            return jsonify(success=True, prices={}, providers={}, pending=pix.resumo(anterior))
+        return jsonify(success=False, code='other_payment',
+                       message=_("Existe outra operação em andamento. Acesse Minha Conta.")), 409
+    if user_profile.get('pending_invite_link'):
+        return jsonify(success=True, prices={}, providers={}, reactivation=_acesso(user_profile))
+    if impedimento := _impedimento(user_profile, is_public_request):
+        return impedimento
     available_prices = extensions.pricing_manager.get_available_plans(user_profile, is_public_request)
     
     if not available_prices:
-        return jsonify({"success": False, "message": _("Nenhum plano de renovação disponível.")}), 404
-        
+        if not config.get('SCREEN_PRICES') and not config.get('RENEWAL_PRICE'):
+            return jsonify(success=False, code='no_prices', message=_("Nenhum preço configurado. Fale com o administrador.")), 404
+        return jsonify(success=False, code='plan_unavailable',
+                       message=_("O plano contratado está indisponível. Acesse Minha Conta ou fale com o administrador.")), 404
+
     enabled_providers = {
         "efi": config.get("EFI_ENABLED"), 
         "mercadopago": config.get("MERCADOPAGO_ENABLED"),
@@ -357,11 +413,11 @@ def get_payment_options():
     amounts = {"available_credit": credit}
     if is_public_request:
         amounts = {"payable_prices": {
-            plan: round(max(0.0, float(price) - credit), 2)
+            plan: float(max(0, dinheiro(price) - dinheiro(credit)))
             for plan, price in available_prices.items()
         }}
     return jsonify({
-        **amounts,
+        **amounts, "quote_revision": pix.versao(user_profile), "gateway_available": any(enabled_providers.values()),
         "success": True, "prices": available_prices, "providers": enabled_providers,
         "can_downgrade": True,
         # Indica que subir de plano agora exige o pro-rata (renovação a preço
@@ -376,13 +432,11 @@ def validate_coupon_route():
     if not isinstance(data, dict):
         return jsonify(success=False, message=_("Dados inválidos.")), 400
 
-    token = data.get('token') or request.args.get('token')
-    if not token and request.referrer and '/pay/' in request.referrer:
-        token = request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
+    token = _token_do_pedido(data)
         
     media_user_id = None
     
-    if token:
+    if token is not None:
         profile = extensions.data_manager.perfil_por_payment_token(token)
         if profile:
             media_user_id = profile.media_user_id
@@ -463,13 +517,11 @@ def create_charge_route():
     if not isinstance(data, dict):
         return jsonify(success=False, message=_("Dados inválidos.")), 400
 
-    token = data.get('token') or request.args.get('token')
-    if not token and request.referrer and '/pay/' in request.referrer:
-        token = request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
+    token = _token_do_pedido(data)
 
     media_user_id, username = None, None
 
-    if token:
+    if token is not None:
         profile_model = extensions.data_manager.perfil_por_payment_token(token)
         if profile_model:
             media_user_id, username = profile_model.media_user_id, profile_model.username
@@ -489,6 +541,10 @@ def create_charge_route():
             trava_por_chave('cupom', codigo, 0) if codigo else nullcontext()
         ):
             extensions.db.session.expire_all()
+            if token is not None:
+                perfil = extensions.data_manager.perfil_por_payment_token(token)
+                if not perfil or perfil.media_user_id != media_user_id:
+                    return jsonify(success=False, message=_("Link inválido ou expirado.")), 400
             return _criar_cobranca_do_usuario(data, media_user_id, username, publico=bool(token))
     except Timeout:
         return jsonify(success=False, message=_("Você já tem uma cobrança em processamento. Tente novamente em instantes.")), 409
@@ -509,26 +565,36 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
     if not profile:
         return jsonify({"success": False, "message": _("Perfil não encontrado.")}), 404
 
+    if _bloqueio_manual(media_user_id):
+        return _acesso_bloqueado()
+    chave = pix.chave_pedido(media_user_id, publico)
+    anterior = PixPayment.query.filter_by(request_key=chave).first() if chave else None
+    anterior = anterior or pix.pendente(media_user_id)
+    if anterior:
+        if (anterior.deleted_at is None and anterior.media_user_id == media_user_id
+                and pix.permitido(anterior, profile, publico)):
+            compativel = (anterior.screens == screens and anterior.coupon_code == coupon_code
+                          and anterior.is_proration == data.get('proration', False)
+                          and (anterior.provider == provider or (not anterior.value and not provider))
+                          and data.get('expected_cents', int(dinheiro(anterior.value) * 100)) == int(dinheiro(anterior.value) * 100))
+            if chave and chave == anterior.request_key and compativel:
+                if not anterior.value:
+                    return jsonify(success=True, free_renewal=True, **_acesso(profile))
+                return jsonify(success=True, **pix.resumo(anterior))
+            if anterior.status != 'CONCLUIDA':
+                return jsonify(success=False, pending=pix.resumo(anterior),
+                               message=_("Confira a cobrança anterior antes de continuar.")), 409
+        return jsonify(success=False, message=_("Verifique a operação anterior em Minha Conta.")), 409
+    if impedimento := _impedimento(profile, publico):
+        return impedimento
+    if 'quote_revision' in data and data['quote_revision'] != pix.versao(profile):
+        return jsonify(success=False, code='subscription_changed',
+                       message=_("A assinatura mudou. Confira os dados atualizados antes de continuar.")), 409
     planos = extensions.pricing_manager.get_available_plans(profile, publico)
     if screens_str not in planos or (publico and data.get('proration')):
         return jsonify(success=False, message=_("Plano indisponível.")), 400
 
     user_email = profile.get('email')
-    if not user_email:
-        try:
-            if plex_user := extensions.media_server.get_user_by_id(media_user_id):
-                user_email = plex_user.get('email')
-        # ⚠️ Um `except:` NU aqui era pior do que parece: sob gevent ele apanha
-        # também o `GreenletExit`, que é como um greenlet é morto — engoli-lo faz
-        # o worker deixar de conseguir encerrar aquele pedido. E apanhava
-        # KeyboardInterrupt e SystemExit, que nunca são nossos para tratar.
-        except Exception as e:
-            # O email é opcional para gerar a cobrança, por isso não se desiste.
-            logger.warning(
-                f"Não foi possível obter o email de '{username}' no servidor de "
-                f"mídia; a cobrança segue sem ele: {e}"
-            )
-
     user_info = {
         "media_user_id": media_user_id, "username": username,
         "name": profile.get('name', username), "email": user_email
@@ -562,10 +628,6 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
                     "requires_proration": True,
                     "message": _("Para aumentar o número de telas agora, use a opção de pagar apenas a diferença. A troca de plano em uma renovação completa fica disponível perto do vencimento.")
                 }), 400
-            logger.info(
-                f"Upgrade a preço cheio permitido para '{username}': o pro-rata não está "
-                f"disponível ({alternativa.get('reason')})."
-            )
 
     price_calculation = extensions.pricing_manager.calculate_price(
         screens_str, coupon_code, media_user_id, apply_referral_credit=not is_proration_request
@@ -580,19 +642,14 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
 
     if is_proration_request and proration_quote:
         final_price = _valor_upgrade(proration_quote, price_calculation)
-        if price_calculation.get('coupon_applied'):
-            logger.info(
-                f"Cupão aplicado ao upgrade pro-rata de '{username}': "
-                f"R$ {proration_quote['amount']:.2f} -> R$ {final_price:.2f}"
-            )
         # Crédito de indicações não se acumula aqui (o valor já é reduzido).
         referral_credit_to_use = 0.0
 
     # O saldo reservado e os preços podem mudar entre abrir o link e confirmar.
     # O valor do navegador nunca define a cobrança: apenas impede uma divergência.
-    final_price = round(final_price, 2)
+    final_price = float(dinheiro(final_price))
     if 'expected_cents' in data:
-        if type(data['expected_cents']) is not int or data['expected_cents'] != round(final_price * 100):
+        if type(data['expected_cents']) is not int or data['expected_cents'] != int(dinheiro(final_price) * 100):
             return jsonify(success=False, price_changed=True,
                            message=_("O total mudou. Atualize os valores e confira o total antes de continuar.")), 409
 
@@ -604,15 +661,9 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
     if is_proration_request and final_price <= 0:
         try:
             with trava_por_chave('acesso', media_user_id):
-                profile_up = extensions.data_manager.get_user_profile(media_user_id)
-                anterior = profile_up.get('screen_limit')
                 extensions.data_manager.aplicar_upgrade_gratuito(media_user_id, screens, coupon_code)
             recuperar_efeito('telas', media_user_id)
 
-            logger.info(
-                f"Upgrade pro-rata sem custo para '{username}': {anterior} -> {screens} telas. "
-                f"Vencimento mantido em {profile_up.get('expiration_date')}."
-            )
             extensions.data_manager.create_notification(
                 message=_("O seu plano foi atualizado para %(screens)d tela(s)!", screens=screens),
                 category='success', link=url_for('main.account_page'), media_user_id=media_user_id
@@ -622,11 +673,12 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
 
             return jsonify({
                 "success": True, "free_upgrade": True,
+                **_acesso(extensions.data_manager.get_user_profile(media_user_id)),
                 "message": _("Plano atualizado para %(screens)d tela(s)! O seu vencimento não foi alterado.", screens=screens)
             })
         except Exception as e:
-            logger.error(f"Erro ao aplicar upgrade pro-rata sem custo: {e}", exc_info=True)
-            return jsonify({"success": False, "message": str(e)}), 500
+            logger.error("Falha no upgrade gratuito (%s).", type(e).__name__)
+            return jsonify(success=False, message=_("Não foi possível confirmar o upgrade agora.")), 500
 
     if final_price <= 0:
         try:
@@ -644,6 +696,8 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
             pagamento_com_credito = {
                 'txid': f"manual_{secrets.token_hex(12)}",
                 'credito': referral_credit_to_use,
+                'request_key': chave,
+                'original_cents': int(dinheiro(price_calculation['original_price']) * 100),
                 'coupon_code': coupon_code,
             }
             new_expiration_date = extensions.media_server.renew_subscription(
@@ -655,6 +709,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
             media_user_id = recibo['media_user_id']
 
             recuperar_efeito('pix_indicacoes', recibo['txid'])
+            recuperar_efeito('pix_token', recibo['txid'])
 
             refreshed_profile = extensions.data_manager.get_user_profile(media_user_id)
             try:
@@ -681,13 +736,12 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
             return jsonify({
                 "success": True, 
                 "free_renewal": True, 
-                "user_status": 'inactive' if refreshed_profile.get('pending_invite_link') else refreshed_profile.get('status', 'active'),
-                "invite_link": refreshed_profile.get('pending_invite_link'),
-                "message": _("Assinatura ativada gratuitamente!")
+                **_acesso(refreshed_profile),
+                "message": _("Renovação gratuita confirmada.")
             })
             
         except Exception as e:
-            logger.error(f"Erro na renovação gratuita: {e}", exc_info=True)
+            logger.error("Falha na renovação gratuita (%s).", type(e).__name__)
             extensions.db.session.rollback()
             return jsonify({"success": False, "message": _("Ocorreu um erro interno ao ativar.")}), 500
 
@@ -699,40 +753,106 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
         'GATES2B': ('GATES2B_ENABLED', extensions.gates2b_manager.create_pix_charge if hasattr(extensions, 'gates2b_manager') else None)
     }
 
-    config_key, charge_func = provider_map.get(provider, (None, None))
+    config_key, charge_func = provider_map.get(provider, (None, None)) if isinstance(provider, str) else (None, None)
 
-    if charge_func and config.get(config_key):
+    if not charge_func or not config.get(config_key):
+        return jsonify(success=False, code='provider_unavailable',
+                       message=_("Escolha um provedor de pagamento disponível."))
+
+    original = proration_quote['amount'] if is_proration_request else price_calculation['original_price']
+    try:
+        operacao = pix.reservar(user_info, final_price, provider, screens, coupon_code,
+                               referral_credit_to_use, is_proration_request, original, chave)
+    except ValueError:
+        return jsonify(success=False, code='reservation_changed',
+                       message=_("A reserva mudou. Confira as opções de pagamento novamente.")), 409
+    user_info['operation_id'] = operacao
+    try:
         result = charge_func(
             user_info, final_price, screens, coupon_code,
             referral_credit_used=referral_credit_to_use, is_proration=is_proration_request,
         )
-    else:
-        result = {"success": False, "message": _("O provedor %(provider)s não está habilitado ou é inválido.", provider=provider)}
+        if result.get('not_sent') or result.get('rejected'):
+            if extensions.data_manager.update_pix_payment_status(operacao, 'FALHOU'):
+                return jsonify(success=False, message=result.get('message') or _("O provedor recusou a cobrança."))
+        if result.get('success'):
+            pix.vincular(operacao, result.get('txid') or result.get('payment_id'),
+                         result.get('pix_copy_paste'), result.get('expires_at'))
+    except Exception as erro:
+        extensions.db.session.rollback()
+        logger.warning("Criação de PIX inconclusiva em %s (%s).", provider, type(erro).__name__)
+    linha = PixPayment.query.filter_by(operation_id=operacao).populate_existing().one()
+    resposta = pix.resumo(linha)
+    if linha.status == 'ATIVA' and not resposta['requires_review']:
+        resposta.update(pix.codigo_pix(linha))
+    if provider == 'MERCADOPAGO':
+        resposta['payment_id'] = linha.txid
+    return jsonify(success=True, **resposta)
 
-    return jsonify(result)
+
+def _acesso(profile):
+    from ...services.xp.screens import effective_limit
+    from ...services.resumo_da_conta import vencimento_local
+    if not profile:
+        return dict(user_status='unknown', invite_link=None)
+    uid = profile['media_user_id']
+    convite = profile.get('pending_invite_link')
+    bloqueio = extensions.data_manager.get_blocked_user(uid)
+    status = 'inactive' if convite or bloqueio else profile.get('status', 'unknown')
+    try:
+        fim = vencimento_local(profile.get('expiration_date')).strftime('%d/%m/%Y')
+    except (TypeError, ValueError):
+        fim = None
+    if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
+        convite = None
+    return dict(user_status=status, invite_link=convite, expiration_date_formatted=fim,
+                effective_screens=effective_limit(uid, profile.get('screen_limit')),
+                access_pending=bool(bloqueio or pendencias.existe('telas', uid)))
+
 
 @payments_api_bp.route('/status/<string:txid>')
 @limiter.limit("60 per minute")
 def get_payment_status_route(txid):
     extensions.db.session.expire_all()
     payment = extensions.data_manager.get_pix_payment(txid)
-    
-    if not payment: return jsonify({"success": False, "status": "NOT_FOUND"}), 404
-    if payment.get('status') == 'CONCLUIDA':
-        profile = extensions.data_manager.get_user_profile(payment['media_user_id'])
-        return jsonify({
-            "success": True,
-            "status": "CONCLUIDA", "financial_confirmed": True, "applied": True,
-            "user_status": ('inactive' if profile and profile.get('pending_invite_link')
-                            else (profile or {}).get('status', 'unknown')),
-            "invite_link": profile.get('pending_invite_link') if profile else None
-        })
+    linha = PixPayment.query.filter_by(operation_id=txid, deleted_at=None).first()
+    if linha and not payment:
+        payment = extensions.data_manager.get_pix_payment(linha.txid)
+    if not linha:
+        linha = extensions.db.session.get(PixPayment, txid)
+    autorizado = linha and pix.titular(linha)
+    if not payment or (linha and linha.operation_id and not autorizado):
+        return jsonify(success=False, status="NOT_FOUND"), 404
+    indisponivel = False
+    if payment['status'] == 'ATIVA':
+        indisponivel = _consultar_gateway(payment) is None
+        extensions.db.session.expire_all()
+        if linha:
+            linha = PixPayment.query.filter_by(operation_id=txid).first() or extensions.db.session.get(PixPayment, txid)
+            payment = extensions.data_manager.get_pix_payment(linha.txid) if linha else None
+            if not payment:
+                return jsonify(success=False, status='NOT_FOUND'), 404
     status = payment['status']
-    if status == 'ATIVA' and _consultar_gateway(payment):
-        status = 'PROCESSANDO'
-    revisao = status in _LEGADOS and pendencias.existe('pix_revisao', txid)
-    return jsonify(success=True, status=status, financial_confirmed=status == 'PROCESSANDO' or revisao,
-                   applied=False if not revisao else None, requires_review=revisao)
+    chave = payment.get('txid', txid)
+    revisao = status in _LEGADOS and pendencias.existe('pix_revisao', chave)
+    confirmado = status in ('PROCESSANDO', 'CONCLUIDA') or revisao
+    revisao = revisao or pendencias.existe('pix_divergencia', chave) or (
+        autorizado and status != 'CONCLUIDA' and _bloqueio_manual(payment['media_user_id']))
+    extra = {}
+    if autorizado and status == 'PROCESSANDO':
+        tarefa = extensions.db.session.get(Task, pendencias.chave('pix', chave))
+        extra['integration_delayed'] = bool(tarefa and (tarefa.progress_current or 0) > 1)
+    if autorizado and status == 'CONCLUIDA':
+        extra = _acesso(extensions.data_manager.get_user_profile(payment['media_user_id']))
+        extra['is_proration'] = payment.get('is_proration', False)
+    if autorizado and status == 'ATIVA' and not revisao:
+        extra.update(expires_at=linha.expires_at, uncertain=not linha.pix_code)
+        if request.headers.get('X-Resume-Pix') == '1' and not indisponivel:
+            extra.update(pix.codigo_pix(linha))
+    return jsonify(success=True, status=status, financial_confirmed=confirmado,
+                   applied=None if revisao else status == 'CONCLUIDA', requires_review=revisao,
+                   unavailable=indisponivel and not (confirmado or revisao), can_retry=(not revisao and status in ('EXPIRADA','CANCELADA','FALHOU')),
+                   **extra)
 
 
 _LEGADOS = ('FALHOU', 'PROCESSANDO', 'EXPIRADA', 'CANCELADA')
@@ -747,6 +867,7 @@ def _confirmar_retorno(payment, provider, valor, moeda='BRL'):
         if moeda != 'BRL' or not recebido.is_finite() or recebido != Decimal(str(payment['value'])):
             raise ValueError
     except (InvalidOperation, ValueError):
+        extensions.data_manager.registrar_divergencia_pix(payment['txid'])
         logger.warning("Valor divergente ou ausente no retorno %s.", mask_token(payment['txid']))
         return False
     if payment['status'] in _LEGADOS:
@@ -780,46 +901,137 @@ def _confirmar_gates(pagamento, dados):
                               dados.get('grossAmount', dados.get('amount')), dados.get('currency', 'BRL'))
 
 
+def _recuperar_codigo(linha, dados):
+    """Alguns bancos fornecem o código apenas na consulta de detalhes."""
+    if linha.provider == 'EFI':
+        codigo = dados.get('pixCopiaECola')
+        if not codigo and (dados.get('loc') or {}).get('id'):
+            codigo = extensions.efi_manager.pix_copia_e_cola(dados['loc']['id'])
+    elif linha.provider == 'MERCADOPAGO':
+        if (dados.get('external_reference') != linha.operation_id or dados.get('currency_id') != 'BRL'
+                or dados.get('payment_method_id') != 'pix'
+                or Decimal(str(dados.get('transaction_amount'))) != Decimal(str(linha.value))):
+            return
+        codigo = ((dados.get('point_of_interaction') or {}).get('transaction_data') or {}).get('qr_code')
+    elif linha.provider == 'GATES2B':
+        if (dados.get('externalReference') != linha.operation_id or dados.get('currency') != 'BRL'
+                or Decimal(str(dados.get('grossAmount'))) != Decimal(str(linha.value))):
+            return
+        info = dados.get('checkoutMeta') or (dados.get('attempt') or {}).get('checkoutMeta') or {}
+        codigo = info.get('qr_text') or (info.get('pix') or {}).get('brCode')
+    else:
+        return
+    if codigo:
+        pix.vincular(linha.operation_id, linha.txid, codigo, pix.validade(dados))
+
+
 def _consultar_gateway(payment):
+    """Somente uma resposta conclusiva libera a reserva. None indica consulta inconclusiva."""
     provider, txid = payment['provider'], payment['txid']
     try:
+        referencia = payment.get('external_reference')
+        provisoria = referencia == txid and provider in ('MERCADOPAGO', 'GATES2B') and (
+            PixPayment.query.filter_by(operation_id=txid, txid=txid).first() is not None)
         if provider in ('GATES2B', 'BPIX'):
+            if provisoria:
+                # Sem id da charge o vínculo depende do retorno assinado da Gates2b.
+                return None
             resposta = extensions.gates2b_manager.detail_pix_charge(txid)
-            return resposta.get('success') and _confirmar_gates(payment, resposta.get('data'))
-        if provider == 'EFI':
+        elif provider == 'EFI':
             resposta = extensions.efi_manager.detail_pix_charge(txid)
-            dados = resposta.get('data') or {}
-            if resposta.get('success') and dados.get('status') == 'CONCLUIDA':
-                pix = dados.get('pix') or []
-                valor = sum(Decimal(str(p['valor'])) for p in pix) if pix else dados.get('valor', {}).get('original')
-                return _confirmar_retorno(payment, provider, valor)
         elif provider == 'MERCADOPAGO':
-            resposta = extensions.mercado_pago_manager.get_payment_details(txid)
-            dados = resposta.get('data') or {}
-            if resposta.get('success') and dados.get('status') == 'approved':
+            remote = extensions.mercado_pago_manager.localizar_pix(txid) if provisoria else txid
+            if not remote:
+                return None
+            resposta = extensions.mercado_pago_manager.get_payment_details(remote)
+        else:
+            return None
+        dados = resposta.get('data') or {}
+        if not resposta.get('success') or not isinstance(dados, dict):
+            return None
+        estado = str(dados.get('international_status') or dados.get('status') or '').strip().upper()
+        if provider == 'MERCADOPAGO':
+            if str(dados.get('id', remote)) != str(remote) or dados.get('payment_method_id', 'pix') != 'pix':
+                return None
+            if dados.get('external_reference') and dados['external_reference'] != referencia:
+                return None
+            if provisoria:
+                if (dados.get('external_reference') != referencia or str(dados.get('id')) != str(remote)
+                        or dados.get('currency_id') != 'BRL' or dados.get('payment_method_id') != 'pix'
+                        or Decimal(str(dados.get('transaction_amount'))) != Decimal(str(payment['value']))):
+                    return None
+                info = (dados.get('point_of_interaction') or {}).get('transaction_data') or {}
+                payment = pix.vincular(referencia, remote, info.get('qr_code'), pix.validade(dados))
+                if not payment:
+                    return None
+                txid = str(remote)
+            if estado == 'APPROVED':
                 return _confirmar_retorno(payment, provider, dados.get('transaction_amount'), dados.get('currency_id'))
-    except Exception:
-        logger.warning("Falha ao consultar pagamento %s no gateway %s.", mask_token(txid), provider)
-    return False
+        elif provider == 'EFI':
+            if dados.get('txid', txid) != txid:
+                return None
+            if estado == 'CONCLUIDA':
+                pagamentos = dados.get('pix') or []
+                valor = sum(Decimal(str(p['valor'])) for p in pagamentos) if pagamentos else dados.get('valor', {}).get('original')
+                return _confirmar_retorno(payment, provider, valor)
+            if estado == 'ATIVA':
+                if dados.get('pix'):
+                    # Existe um recebimento, mas o banco ainda não encerrou a cobrança.
+                    return None
+                # A Efí pode continuar respondendo ATIVA após o fim do calendário.
+                fim = pix.validade(dados)
+                if fim and datetime.fromisoformat(fim) <= datetime.now(timezone.utc):
+                    estado = 'EXPIRADA'
+        elif dados.get('externalReference') and referencia and dados['externalReference'] != referencia:
+            return None
+        elif _confirmar_gates(payment, dados):
+            return True
+
+        if estado in ('CANCELLED', 'CANCELED') and dados.get('status_detail') == 'expired':
+            estado = 'EXPIRADA'
+        terminal = {'EXPIRADA': 'EXPIRADA', 'EXPIRED': 'EXPIRADA', 'CANCELLED': 'CANCELADA',
+                    'CANCELED': 'CANCELADA', 'CANCELADA': 'CANCELADA', 'REJECTED': 'FALHOU',
+                    'FAILED': 'FALHOU', 'REMOVIDA_PELO_USUARIO_RECEBEDOR': 'CANCELADA',
+                    'REMOVIDA_PELO_PSP': 'CANCELADA'}
+        if estado in terminal and payment['status'] == 'ATIVA':
+            extensions.data_manager.update_pix_payment_status(txid, terminal[estado])
+            return False
+        if estado in ('ATIVA', 'PENDING', 'WAITING_PAYMENT', 'OPEN', 'ACTIVE'):
+            linha = extensions.db.session.get(PixPayment, txid)
+            if linha and linha.operation_id and linha.status == 'ATIVA' and not linha.pix_code:
+                _recuperar_codigo(linha, dados)
+            return False
+    except Exception as erro:
+        extensions.db.session.rollback()
+        logger.warning("Falha ao consultar pagamento %s no gateway %s (%s).", mask_token(txid), provider, type(erro).__name__)
+    return None
 
 
 _cursor_conciliacao = ''
+_cursor_legados = ''
 
 
 def conciliar_cobrancas():
-    """Varre lotes sem depender de o cliente manter a página aberta."""
-    global _cursor_conciliacao
-    linhas = PixPayment.query.filter(
-        PixPayment.deleted_at.is_(None), PixPayment.status.in_(('ATIVA', *_LEGADOS)),
-        PixPayment.provider.in_(_GATEWAYS),
+    """Prioriza as ativas. Até oito consultas por lote, incluindo retornos tardios."""
+    global _cursor_conciliacao, _cursor_legados
+    consulta = extensions.db.session.query(PixPayment.txid).filter(
+        PixPayment.deleted_at.is_(None), PixPayment.provider.in_(_GATEWAYS),
         ~extensions.db.session.query(Task.id).filter(
             Task.name.in_(('pix', 'pix_revisao')), Task.payload == PixPayment.txid
         ).exists(),
-        PixPayment.txid > _cursor_conciliacao,
-    ).order_by(PixPayment.txid).limit(8).all()
-    for pagamento in linhas:
-        _consultar_gateway(extensions.data_manager._row_to_dict(pagamento))
-    _cursor_conciliacao = linhas[-1].txid if len(linhas) == 8 else ''
+    ).order_by(PixPayment.txid)
+    ativas = consulta.filter(PixPayment.status == 'ATIVA', PixPayment.txid > _cursor_conciliacao).limit(8).all()
+    vagas = max(2, 8 - len(ativas))
+    antigas = consulta.filter(PixPayment.status.in_(_LEGADOS), PixPayment.txid > _cursor_legados).limit(vagas).all()
+    ativas = ativas[:8 - len(antigas)]
+    # O vínculo com o id definitivo pode mudar a chave primária durante o lote.
+    # Guardar as chaves antes da primeira consulta evita acessar uma linha expirada.
+    for (txid,) in ativas + antigas:
+        pagamento = extensions.data_manager.get_pix_payment(txid)
+        if pagamento:
+            _consultar_gateway(pagamento)
+    _cursor_conciliacao = ativas[-1][0] if ativas and len(ativas) + len(antigas) == 8 else ''
+    _cursor_legados = antigas[-1][0] if len(antigas) == vagas else ''
 
 
 # ==========================================
@@ -868,11 +1080,11 @@ def efi_webhook():
             
             if txid:
                 payment = extensions.data_manager.get_pix_payment(txid)
-                if payment and payment['provider'] == 'EFI' and payment['status'] == 'ATIVA':
+                if payment and payment['provider'] == 'EFI' and payment['status'] in ('ATIVA', 'FALHOU', 'EXPIRADA', 'CANCELADA'):
                     _consultar_gateway(payment)
 
     except Exception as e:
-        logger.error(f"Erro no processamento do Webhook Efí: {e}", exc_info=True)
+        logger.error("Falha no webhook Efí (%s).", type(e).__name__)
         return jsonify(status="error", message="Server Error"), 500
         
     return jsonify(status="received"), 200
@@ -910,7 +1122,13 @@ def mercadopago_webhook():
         if not mp_status_result.get("success"):
             return jsonify(status="received"), 200
 
-        status = mp_status_result.get("data", {}).get("status")
+        detalhes = mp_status_result.get('data') or {}
+        if (str(detalhes.get('id', payment_id)) != str(payment_id)
+                or detalhes.get('payment_method_id', 'pix') != 'pix'
+                or (detalhes.get('external_reference')
+                    and detalhes['external_reference'] != payment.get('external_reference'))):
+            return jsonify(status='received'), 200
+        status = detalhes.get('status')
 
         if status == "approved":
             logger.info(f"Pagamento {mask_token(payment_id)} confirmado via Webhook Mercado Pago. A iniciar renovação.")
@@ -922,11 +1140,15 @@ def mercadopago_webhook():
         # acesso já pago de volta. Não revogamos o acesso automaticamente (pode ser
         # um reembolso parcial ou acordado), mas registamos e avisamos o
         # administrador para que decida.
-        elif status in ("refunded", "charged_back", "cancelled"):
+        elif status == "cancelled" and payment['status'] == 'ATIVA':
+            estado = 'EXPIRADA' if mp_status_result['data'].get('status_detail') == 'expired' else 'CANCELADA'
+            extensions.data_manager.update_pix_payment_status(str(payment_id), estado)
+        elif status in ("refunded", "charged_back") or (
+                status == "cancelled" and payment['status'] in ('PROCESSANDO', 'CONCLUIDA')):
             _handle_mercadopago_reversal(payment_id, status)
 
     except Exception as e:
-        logger.error(f"Erro no Webhook Mercado Pago: {e}", exc_info=True)
+        logger.error("Falha no webhook Mercado Pago (%s).", type(e).__name__)
         return jsonify(status="error", message="Server Error"), 500
     return jsonify(status="received"), 200
 
@@ -948,10 +1170,8 @@ def _handle_mercadopago_reversal(payment_id, status):
 
         if not extensions.data_manager.update_pix_payment_status(payment_id, 'REVERTIDO'):
             return
-        logger.warning(
-            f"⚠️ Pagamento {mask_token(payment_id)} de '{payment.get('username')}' foi {rotulo} "
-            f"(valor: R$ {payment.get('value', 0):.2f}). O acesso NÃO foi revogado automaticamente."
-        )
+        logger.warning("Reversão de pagamento %s (%s). Acesso mantido para revisão.",
+                       mask_token(payment_id), rotulo)
 
         extensions.data_manager.create_notification(
             message=_("Pagamento de %(username)s foi %(estado)s (R$ %(valor).2f). Verifique se o acesso deve ser revogado.",
@@ -990,6 +1210,14 @@ def gates2b_webhook():
         if txid:
             from ...services.gates2b_manager import assinatura_retorno
             pagamento = extensions.data_manager.get_pix_payment(str(txid))
+            corpo = data.get('charge') or data.get('data') or data
+            if not pagamento and isinstance(corpo, dict):
+                ref = corpo.get('externalReference') or data.get('externalReference')
+                assinatura = request.args.get('assinatura', '')
+                if (isinstance(ref, str) and ref and assinatura.isascii()
+                        and hmac.compare_digest(assinatura_retorno(ref), assinatura)
+                        and PixPayment.query.filter_by(provider='GATES2B', operation_id=ref, txid=ref).first()):
+                    pagamento = pix.vincular(ref, txid, vencimento=pix.validade(corpo))
             if not pagamento or pagamento['provider'] not in ('GATES2B', 'BPIX'):
                 return jsonify(status="received"), 200
             referencia = pagamento.get('external_reference')
@@ -1004,7 +1232,7 @@ def gates2b_webhook():
             # Sem identificador não há nada a fazer — registamos para diagnóstico.
             logger.warning(f"Webhook Gates2b sem identificador reconhecível. Campos recebidos: {list(data.keys())}")
     except Exception as e:
-        logger.error(f"Erro no Webhook Gates2b: {e}", exc_info=True)
+        logger.error("Falha no webhook Gates2b (%s).", type(e).__name__)
         return jsonify(status="error", message="Server Error"), 500
     return jsonify(status="received"), 200
 
@@ -1023,17 +1251,21 @@ def get_financial_summary_route():
     # ⚠️ Estreitado de um `except:` nu: sob gevent ele apanhava o GreenletExit.
     except (ValueError, TypeError):
         year, month, renewal_days = datetime.now().year, datetime.now().month, 7
+    def tarefa(tipo):
+        return extensions.db.session.query(Task.id).filter(Task.name == tipo, Task.payload == PixPayment.txid).exists()
+
+    revisao = tarefa('pix_revisao')
+    divergencia = tarefa('pix_divergencia')
     return jsonify({
-        "success": True, 
+        "success": True,
         "summary": extensions.data_manager.get_financial_summary(year, month, renewal_days=renewal_days),
         "pending_review": [
             dict(txid=p.txid, username=p.username, value=p.value, status=p.status, created_at=p.created_at,
-                 confirmed_for_review=bool(revisao))
-            for p, revisao in extensions.db.session.query(PixPayment, Task.id).outerjoin(
-                Task, (Task.payload == PixPayment.txid) & (Task.name == 'pix_revisao')
-            ).filter(
-                PixPayment.status.in_(_LEGADOS), PixPayment.deleted_at.is_(None)
-            ).order_by(Task.id.is_(None), PixPayment.created_at).limit(100)
+                 confirmed_for_review=bool(confirmado), amount_mismatch=bool(divergente))
+            for p, confirmado, divergente in extensions.db.session.query(PixPayment, revisao, divergencia).filter(
+                PixPayment.deleted_at.is_(None),
+                PixPayment.status.in_(('FALHOU', 'PROCESSANDO')) | revisao | divergencia,
+            ).order_by(revisao.desc(), divergencia.desc(), PixPayment.created_at).limit(100)
         ],
         "query_date": {"year": year, "month": month}
     })
@@ -1064,7 +1296,7 @@ def add_manual_payment_route():
         pendencias.registrar('pix_indicacoes', payment['txid'])
         extensions.db.session.commit()
         recuperar_efeito('pix_indicacoes', payment['txid'])
-        logger.info(f"Pagamento manual de R$ {value} adicionado com sucesso para '{user['username']}' pelo Admin.")
+        logger.info("Pagamento manual adicionado pelo administrador.")
         audit.registar('pagamento.adicionar_manual', alvo_tipo='pagamento',
                        alvo_id=payment.get('txid') if isinstance(payment, dict) else None,
                        detalhes={'media_user_id': media_user_id, 'username': user['username'],

@@ -1,0 +1,32 @@
+<section id="pix-display" class="hidden text-center space-y-4" aria-labelledby="pix-title"
+    data-title="{{ _('Pague com PIX') }}" data-status="{{ _('Situação do pagamento') }}"
+    data-pending="{{ _('Aguardando pagamento. A confirmação é automática.') }}"
+    data-checking="{{ _('Verificando a cobrança. Aguarde antes de pagar.') }}"
+    data-received="{{ _('Pagamento recebido. Estamos atualizando sua assinatura. Não pague novamente.') }}"
+    data-delayed="{{ _('Pagamento recebido. A conexão com o servidor está demorando. Vamos tentar liberar o acesso novamente. Não pague outra vez.') }}"
+    data-review="{{ _('Seu pagamento está em análise. Não pague novamente. Se precisar, fale com o suporte.') }}"
+    data-expirada="{{ _('Este PIX expirou sem confirmação de pagamento.') }}"
+    data-cancelada="{{ _('A cobrança foi cancelada sem confirmação de pagamento.') }}"
+    data-falhou="{{ _('O provedor não confirmou o pagamento. Se houve débito, fale com o suporte.') }}"
+    data-unknown="{{ _('Não foi possível confirmar a situação agora. Vamos consultar novamente. Não pague de novo.') }}"
+    data-copied="{{ _('Código PIX copiado.') }}" data-manual="{{ _('Selecione e copie o código manualmente.') }}"
+    data-until="{{ _('Validade até {date}') }}"
+    data-expiry="{{ _('Este código PIX expira em {time}') }}"
+    data-plan="{{ _('Plano padrão') }}" data-single="{{ _('1 tela') }}" data-screens="{{ _('{n} telas') }}">
+    <h2 id="pix-title" tabindex="-1" class="text-xl font-bold"></h2>
+    <p id="pix-plan" class="text-sm"></p>
+    <p id="pix-amount" class="text-2xl font-extrabold tabular-nums"></p>
+    <p id="polling-status" role="status" class="text-sm text-gray-700 dark:text-gray-200"></p>
+    <div id="pix-tools" hidden class="space-y-3">
+        <img id="pix-qr-code" hidden class="w-56 max-w-full mx-auto rounded-xl bg-white border border-gray-200" alt="{{ _('QR Code PIX') }}">
+        <p id="pix-image-error" hidden class="text-sm">{{ _('QR Code indisponível. Use o código abaixo.') }}</p>
+        <p id="pix-countdown" hidden role="timer" class="font-semibold tabular-nums"></p>
+        <label for="pix-copy-paste" class="block text-sm">{{ _('PIX Copia e Cola') }}</label>
+        <input id="pix-copy-paste" readonly class="block w-full min-w-0 p-3 font-mono text-sm rounded-xl bg-gray-100 dark:bg-gray-800">
+        <button type="button" id="copy-pix-code" class="w-full bg-yellow-400 hover:bg-yellow-300 text-gray-950 py-3 font-semibold rounded-xl">{{ _('Copiar código PIX') }}</button>
+        <p id="copy-status" role="status" class="empty:hidden text-sm"></p>
+    </div>
+    <button type="button" id="check-payment" class="text-blue-700 dark:text-blue-300 font-semibold p-3 disabled:opacity-60">{{ _('Já paguei, verificar agora') }}</button>
+    <button type="button" id="pix-retry" hidden class="bg-yellow-400 text-gray-950 font-semibold rounded-xl py-3 px-4">{{ _('Conferir planos novamente') }}</button>
+    {% include 'partials/payment_support.html' %}
+</section>

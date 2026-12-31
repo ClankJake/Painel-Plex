@@ -308,7 +308,7 @@ class DataManager:
             corte = (datetime.now(timezone.utc) - timedelta(minutes=RESERVED_COUPON_MAX_AGE_MINUTES)).isoformat()
             if PixPayment.query.filter(func.upper(PixPayment.coupon_code) == codigo,
                     PixPayment.deleted_at.is_(None), or_(PixPayment.status == 'PROCESSANDO',
-                    (PixPayment.status == 'ATIVA') & (PixPayment.created_at >= corte))).first():
+                    (PixPayment.status == 'ATIVA') & or_(PixPayment.operation_id.isnot(None), PixPayment.created_at >= corte))).first():
                 raise ValueError("Cupom reservado.")
         return cupom
 
@@ -369,24 +369,20 @@ class DataManager:
         pagavam as dez com desconto. Contar aqui as cobranças abertas fecha essa
         janela — o mesmo padrão já usado para o crédito de indicações.
 
-        Só contam as cobranças RECENTES: um PIX abandonado fica 'ATIVA' até à
-        limpeza automática (dias depois) e, sem esta janela, um cupão de uso único
-        ficaria bloqueado todo esse tempo por causa de quem desistiu de pagar.
+        A janela de idade vale apenas para cobranças antigas sem identificador
+        de operação. As demais aguardam confirmação ou baixa do provedor.
         """
         normalizado = normalize_coupon_code(code)
         if not normalizado:
             return 0
-        try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(minutes=int(max_age_minutes))).isoformat()
-            query = db.session.query(func.count(PixPayment.txid)).filter(
-                func.upper(PixPayment.coupon_code) == normalizado,
-                PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
-                PixPayment.deleted_at.is_(None),
-            )
-            return int(query.scalar() or 0)
-        except Exception:
-            return 0
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=int(max_age_minutes))).isoformat()
+        query = db.session.query(func.count(PixPayment.txid)).filter(
+            func.upper(PixPayment.coupon_code) == normalizado,
+            PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
+            or_(PixPayment.operation_id.isnot(None), PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
+            PixPayment.deleted_at.is_(None),
+        )
+        return int(query.scalar() or 0)
 
     def has_user_pending_coupon_charge(self, media_user_id, code,
                                        max_age_minutes=RESERVED_COUPON_MAX_AGE_MINUTES):
@@ -401,18 +397,15 @@ class DataManager:
         normalizado = normalize_coupon_code(code)
         if not normalizado or not media_user_id:
             return False
-        try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(minutes=int(max_age_minutes))).isoformat()
-            existe = db.session.query(PixPayment.txid).filter(
-                PixPayment.media_user_id == media_user_id,
-                func.upper(PixPayment.coupon_code) == normalizado,
-                PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
-                PixPayment.deleted_at.is_(None),
-            ).first()
-            return existe is not None
-        except Exception:
-            return False
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=int(max_age_minutes))).isoformat()
+        existe = db.session.query(PixPayment.txid).filter(
+            PixPayment.media_user_id == media_user_id,
+            func.upper(PixPayment.coupon_code) == normalizado,
+            PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
+            or_(PixPayment.operation_id.isnot(None), PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
+            PixPayment.deleted_at.is_(None),
+        ).first()
+        return existe is not None
 
     # --- MÉTODOS DE GAMIFICAÇÃO ---
     def get_unlocked_achievements(self, media_user_id):
@@ -1030,7 +1023,7 @@ class DataManager:
             PixPayment.referral_credit_used > 0,
             PixPayment.txid.not_in(select(Task.payload).where(
                 Task.name == 'pix_sem_saldo', Task.payload.isnot(None))),
-            or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= corte),
+            or_(PixPayment.operation_id.isnot(None), PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= corte),
             PixPayment.deleted_at.is_(None),
         )
         if exclude_txid:
@@ -1246,7 +1239,8 @@ class DataManager:
                 pendencias.registrar('seerr', uid)
 
     @db_transaction
-    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False, xp_basis=None):
+    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False,
+                                     xp_basis=None, request_key=None, original_cents=None):
         """O débito, o vencimento e o recibo da renovação gratuita têm o mesmo commit."""
         if not math.isfinite(credito) or credito < 0 or credito != round(credito, 2):
             raise ValueError("Crédito inválido.")
@@ -1261,14 +1255,19 @@ class DataManager:
         if reimportar:
             self._agendar_seerr(perfil)
         pendencias.registrar('pix_indicacoes', txid)
-        if coupon_code and not self._registrar_cupom(coupon_code, media_user_id):
-            raise ValueError("Cupom indisponível.")
+        if request_key:
+            token = pendencias.registrar('pix_token', txid)
+            token.result = self._resumo_do_token(perfil.get('payment_token'))
+        if coupon_code:
+            self._validar_vaga_cupom(coupon_code, media_user_id)
+            if not self._registrar_cupom(coupon_code, media_user_id):
+                raise ValueError("Cupom indisponível.")
         db.session.add(PixPayment(
             txid=txid, media_user_id=media_user_id, username=perfil['username'],
             value=0.0, provider='Manual', status='CONCLUIDA', screens=profile_data.get('screen_limit'),
             created_at=datetime.now(timezone.utc).isoformat(), coupon_code=coupon_code,
             description="Renovação com crédito de indicação" if credito else "Renovação Cupom 100%",
-            referral_credit_used=credito,
+            referral_credit_used=credito, request_key=request_key, original_cents=original_cents,
         ))
 
     def _salvar_perfil(self, media_user_id, profile_data, *, xp_change=None):
@@ -1570,26 +1569,22 @@ class DataManager:
         verificação de validade obrigava a lembrar-se dela em cinco sítios — e
         o sítio esquecido não dava erro, dava um token eterno.
         """
-        if not token:
-            return None
+        return self.validar_payment_token(token)[0]
 
+    def validar_payment_token(self, token):
+        if not isinstance(token, str) or not token:
+            return None, 'invalid_token'
         perfil = UserProfile.query.filter_by(payment_token=token).first()
         if not perfil:
-            return None
-
+            return None, 'invalid_token'
         validade = perfil.payment_token_expires_at
         # Sem validade gravada é um perfil anterior a esta mudança: vale, e é
         # renovado no próximo link que lhe for enviado. Invalidar de repente os
         # links que já estão no telemóvel de toda a gente seria uma migração a
         # cortar o acesso a quem quer pagar.
-        if validade and validade < datetime.now(timezone.utc).replace(tzinfo=None):
-            logger.info(
-                f"Token de pagamento expirado para '{perfil.username}': "
-                "é preciso um link novo."
-            )
-            return None
-
-        return perfil
+        if validade and validade <= datetime.now(timezone.utc).replace(tzinfo=None):
+            return None, 'expired_token'
+        return perfil, None
 
     @db_transaction
     def tokens_para_campanha(self, ids, config):
@@ -1682,10 +1677,24 @@ class DataManager:
             db.session.rollback()
             raise
 
+    def _validar_vaga_cupom(self, codigo, uid):
+        # Serializa a última vaga entre contas diferentes, inclusive no SQLite.
+        consulta = Coupon.query.filter(func.upper(Coupon.code) == normalize_coupon_code(codigo),
+                                       Coupon.deleted_at.is_(None), Coupon.is_active.is_(True))
+        if not consulta.update({Coupon.use_count: Coupon.use_count}, synchronize_session=False):
+            raise ValueError("Cupom indisponível.")
+        cupom = consulta.populate_existing().one()
+        if cupom.expires_at and cupom.expires_at <= agora_utc():
+            raise ValueError("Cupom expirado.")
+        if (self.has_user_used_coupon(uid, codigo) or self.has_user_pending_coupon_charge(uid, codigo)
+                or (cupom.max_uses and cupom.use_count + self.get_reserved_coupon_uses(codigo) >= cupom.max_uses)):
+            raise ValueError("Cupom indisponível.")
+
     @db_transaction
     def create_pix_payment(self, txid, media_user_id, username, value, provider, screens, external_reference, coupon_code=None,
-                           *, referral_credit_used=0.0, is_proration=False):
-        if referral_credit_used:
+                           *, referral_credit_used=0.0, is_proration=False, operation_id=None,
+                           request_key=None, original_cents=None):
+        if operation_id or referral_credit_used:
             self._travar_saldo(media_user_id)
         payment = db.session.get(PixPayment, txid, populate_existing=True)
         if payment is not None:
@@ -1696,11 +1705,18 @@ class DataManager:
                     or payment.is_proration != is_proration or payment.referral_credit_used != referral_credit_used):
                 raise ValueError("Os dados da cobrança diferem do registro existente.")
             return self._row_to_dict(payment)
+        if operation_id:
+            from .pix import pendente
+            if pendente(media_user_id):
+                raise ValueError("Cobrança em andamento.")
+            if coupon_code:
+                self._validar_vaga_cupom(coupon_code, media_user_id)
         if referral_credit_used:
             referral_credit_used = self._validar_reserva(media_user_id, referral_credit_used, txid)
         if coupon_code:
             self._cupom_privado(coupon_code, media_user_id)
-        payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration)
+        payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration,
+                             operation_id=operation_id, request_key=request_key, original_cents=original_cents)
         payment.media_user_id = media_user_id
         payment.username = username
         payment.value = value
@@ -1752,6 +1768,19 @@ class DataManager:
         return self._row_to_dict(consulta.first())
 
     @db_transaction
+    def registrar_divergencia_pix(self, txid):
+        # Uma confirmação com valor diferente não autoriza o benefício nem outro PIX.
+        if PixPayment.query.filter(PixPayment.txid == txid, PixPayment.operation_id.isnot(None),
+                PixPayment.status.in_(('ATIVA', 'CANCELADA', 'EXPIRADA', 'FALHOU')),
+                PixPayment.deleted_at.is_(None)).update({PixPayment.status: PixPayment.status},
+                                                      synchronize_session=False):
+            if not pendencias.existe('pix_divergencia', txid):
+                pendencias.registrar('pix_divergencia', txid)
+                self._criar_notificacao(
+                    _("O banco informou um PIX com valor ou moeda divergente. Confira a transação antes de liberar o acesso."),
+                    'warning', '/financial')
+
+    @db_transaction
     def registrar_revisao_pix(self, txid, estado):
         """Guarda uma confirmação legada sem conceder acesso uma segunda vez."""
         if estado not in ('FALHOU', 'PROCESSANDO', 'EXPIRADA', 'CANCELADA'):
@@ -1768,9 +1797,10 @@ class DataManager:
     def confirmar_recebimento_pix(self, txid):
         """Uma única confirmação financeira, recuperável mesmo se o worker cair."""
         mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
-            {PixPayment.status: 'PROCESSANDO'}, synchronize_session=False)
+            {PixPayment.status: 'PROCESSANDO', PixPayment.pix_code: None}, synchronize_session=False)
         if not mudou:
             return False
+        pendencias.concluir('pix_divergencia', txid)
         pagamento = db.session.get(PixPayment, txid, populate_existing=True)
         if pagamento.coupon_code:
             try:
@@ -1821,6 +1851,8 @@ class DataManager:
 
     @db_transaction
     def aplicar_upgrade_gratuito(self, uid, limite, codigo):
+        if codigo:
+            self._validar_vaga_cupom(codigo, uid)
         if codigo and not self._registrar_cupom(codigo, uid):
             raise ValueError("Cupom indisponível.")
         self._salvar_perfil(uid, {'screen_limit': limite})
@@ -1860,21 +1892,23 @@ class DataManager:
         if status == 'REVERTIDO':
             mudou = PixPayment.query.filter(
                 PixPayment.txid == txid, PixPayment.status != 'REVERTIDO'
-            ).update({PixPayment.status: status}, synchronize_session=False)
+            ).update({PixPayment.status: status, PixPayment.pix_code: None}, synchronize_session=False)
             if mudou:
                 pendencias.concluir('pix', txid)
                 pendencias.concluir('pix_sem_saldo', txid)
                 pendencias.concluir('pix_revisao', txid)
+                pendencias.concluir('pix_divergencia', txid)
                 pendencias.concluir('pix_indicacoes', txid)
                 pendencias.concluir('pix_token', txid)
             return bool(mudou)
         if status == 'PROCESSANDO':
             return self.confirmar_recebimento_pix(txid)
-        if status not in ('CONCLUIDA', 'FALHOU'):
+        if status not in ('CONCLUIDA', 'FALHOU', 'EXPIRADA', 'CANCELADA'):
             return False
         novo = 'PROCESSANDO' if status == 'CONCLUIDA' else status
-        mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
-            {PixPayment.status: novo}, synchronize_session=False)
+        mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).filter(
+            ~db.session.query(Task.id).filter_by(name='pix_divergencia', payload=txid).exists()
+        ).update({PixPayment.status: novo, PixPayment.pix_code: None}, synchronize_session=False)
         if mudou and status == 'CONCLUIDA':
             return self._concluir_pix(txid)
         return bool(mudou)
@@ -1895,13 +1929,12 @@ class DataManager:
         db.session.add(payment)
         return self._row_to_dict(payment)
 
-    def get_payments_by_user(self, media_user_id):
-        try:
-            return [self._row_to_dict(p) for p in PixPayment.query
-                    .filter_by(media_user_id=media_user_id, status='CONCLUIDA')
-                    .filter(PixPayment.deleted_at.is_(None))
-                    .order_by(PixPayment.created_at.desc()).all()]
-        except Exception: return []
+    def get_payments_by_user(self, media_user_id, *, offset=0, limit=None):
+        query = (PixPayment.query.filter_by(media_user_id=media_user_id, status='CONCLUIDA', deleted_at=None)
+                 .order_by(PixPayment.created_at.desc(), PixPayment.txid.desc()))
+        if limit is not None:
+            query = query.offset(offset).limit(limit)
+        return [self._row_to_dict(p) for p in query.all()]
 
     @db_transaction
     def delete_pix_payment(self, txid):
@@ -2511,7 +2544,9 @@ class DataManager:
         Implementa proteção contra erros de tipo de JSON.
         """
         if not row: return None
-        d = {c.name: getattr(row, c.name) for c in row.__table__.columns}
+        # O código pagável e as chaves internas não fazem parte de relatórios nem históricos.
+        ocultos = {'pix_code', 'request_key', 'operation_id'} if isinstance(row, PixPayment) else set()
+        d = {c.name: getattr(row, c.name) for c in row.__table__.columns if c.name not in ocultos}
         
         if process_json:
             # 🚀 OTIMIZAÇÃO: Proteção Type-Safe. Previne que json.loads quebre se a DB (ex: Postgres) já devolver um List

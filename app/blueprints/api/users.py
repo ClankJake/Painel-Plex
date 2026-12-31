@@ -13,7 +13,6 @@ from datetime import date, datetime, timezone, timedelta
 from flask import Blueprint, jsonify, request, url_for, current_app, session
 from flask_login import current_user
 from flask_babel import gettext as _, format_date
-from tzlocal import get_localzone
 from pydantic import ValidationError, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from apscheduler.jobstores.base import JobLookupError
@@ -21,7 +20,7 @@ from apscheduler.jobstores.base import JobLookupError
 from ... import extensions
 from ...models import TelegramVinculo
 from ...services.telegram_vinculo import situacao
-from ...services.resumo_da_conta import estado_do_vencimento
+from ...services.resumo_da_conta import estado_do_vencimento, vencimento_local
 from ...config import load_or_create_config
 from ..auth import admin_required, login_required
 from .decorators import user_lookup_by_id, validate_json
@@ -70,12 +69,15 @@ def get_public_user_profile_by_token(token):
     user_thumb = None
     username = profile.username
 
-    if profile.status == 'active':
+    essencial = request.args.get('part') == 'essential'
+    if not essencial and profile.status == 'active':
         try:
             user = extensions.media_server.get_user_by_id(profile.media_user_id)
             user_thumb = (user or {}).get('thumb')
         except Exception as error:
-            logger.warning("Avatar indisponível no pagamento público: %s", error)
+            logger.warning("Avatar indisponível no pagamento público (%s).", type(error).__name__)
+            if request.args.get('part') == 'avatar':
+                return jsonify(success=False, message=_("Avatar temporariamente indisponível.")), 503
 
     expiration_date_formatted = None
     expiration_date_iso = None
@@ -85,11 +87,16 @@ def get_public_user_profile_by_token(token):
             if exp_date.tzinfo is None:
                 exp_date = exp_date.replace(tzinfo=timezone.utc)
             expiration_date_iso = exp_date.isoformat()
-            expiration_date_formatted = exp_date.astimezone(get_localzone()).strftime('%d/%m/%Y')
+            expiration_date_formatted = exp_date.astimezone(get_app_timezone()).strftime('%d/%m/%Y')
         except (ValueError, TypeError):
             logger.warning("Vencimento inválido no perfil de pagamento.")
 
+    from ...services.xp.screens import effective_limit
     public_data = {
+        "deferred_avatar": essencial and profile.status == 'active',
+        "screens": profile.screen_limit or 0,
+        "effective_screens": effective_limit(profile.media_user_id, profile.screen_limit),
+        "expiration_info": _get_expiration_details({'expiration_date': profile.expiration_date}, load_or_create_config()),
         "username": username,
         "thumb": user_thumb,
         "expiration_date_formatted": expiration_date_formatted,
@@ -103,6 +110,10 @@ def finalize_reactivation_route():
     data = request.json
     plex_token = data.get('plex_token')
     payment_token = data.get('payment_token')
+    if 'payment_token' not in data and data.get('account') is True and current_user.is_authenticated:
+        atual = extensions.data_manager.get_user_profile(normalize_user_id(current_user.id))
+        if atual and atual.get('pending_invite_link'):
+            payment_token = extensions.data_manager.garantir_payment_token(current_user.id)
 
     if not plex_token or not payment_token:
         return jsonify({"success": False, "message": _("Dados incompletos.")}), 400
@@ -115,15 +126,20 @@ def finalize_reactivation_route():
         perfil = extensions.data_manager.perfil_por_payment_token(payment_token)
         if not perfil:
             return jsonify(success=False, message=_("Perfil local não encontrado.")), 404
+        bloqueio = extensions.data_manager.get_blocked_user(perfil.media_user_id)
+        if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
+            return jsonify(success=False, message=_("Acesso bloqueado. Fale com o administrador.")), 403
         if perfil.status == 'active' and not perfil.pending_invite_link:
-            return jsonify(success=True, redirect_url=url_for('main.account_page'))
-        return _aceitar_convite(plex_token, payment_token)
+            from .payments import _acesso
+            return jsonify(success=True, redirect_url=url_for('main.account_page'),
+                           **_acesso(extensions.data_manager._row_to_dict(perfil)))
+        return _aceitar_convite(plex_token, payment_token, perfil.media_user_id)
 
 
-def _aceitar_convite(plex_token, payment_token):
-    result = extensions.media_server.invites.accept_invite_via_token(plex_token)
+def _aceitar_convite(plex_token, payment_token, uid):
+    result = extensions.media_server.invites.accept_invite_via_token(plex_token, expected_id=uid)
     if not result.get('success'):
-        return jsonify(result), 400
+        return jsonify(success=False, message=_("Não foi possível confirmar o convite. Verifique a conta Plex e tente novamente.")), 400
 
     plex_user_obj = result.get('user')
     
@@ -134,7 +150,7 @@ def _aceitar_convite(plex_token, payment_token):
 
         # Segurança: Verifica se o ID do Plex que aceitou o convite é o mesmo do perfil local
         if not same_user(profile.media_user_id, plex_user_obj.id):
-             logger.warning(f"Tentativa de reativação com conta incorreta. Token: {profile.media_user_id}, Login: {plex_user_obj.id}")
+             logger.warning("Tentativa de reativação com conta incorreta.")
              return jsonify({
                 "success": False, 
                 "message": _("A conta Plex utilizada ('%(plex_user)s') não corresponde à conta original deste perfil. Saia do Plex e entre com a conta original (%(local_user)s).", plex_user=plex_user_obj.username, local_user=profile.username)
@@ -158,15 +174,17 @@ def _aceitar_convite(plex_token, payment_token):
         extensions.media_server.invalidate_user_cache()
         reimportar_no_seerr(extensions.media_server, perfil_atual)
 
-        logger.info(f"Reativação finalizada com sucesso para o utilizador público: {profile.username}")
-        return jsonify({"success": True, "message": _("Conta reativada com sucesso!"), "redirect_url": url_for('main.account_page')})
+        logger.info("Reativação concluída.")
+        from .payments import _acesso
+        return jsonify(success=True, message=_("Convite confirmado."), redirect_url=url_for('main.account_page'),
+                       **_acesso(perfil_atual))
 
     except IntegrityError:
         extensions.db.session.rollback()
         return jsonify({"success": False, "message": _("Erro de integridade ao sincronizar nome de usuário.")}), 409
     except Exception as e:
         extensions.db.session.rollback()
-        logger.error(f"Erro ao finalizar reativação local: {e}", exc_info=True)
+        logger.error("Erro ao finalizar reativação local (%s).", type(e).__name__)
         return jsonify({"success": False, "message": _("Erro ao atualizar sistema local.")}), 500
 
 # ==========================================
@@ -187,6 +205,39 @@ def get_account_details():
     # administrador abria a "Minha Conta".
     profile = extensions.data_manager.get_user_profile(media_user_id) or {}
 
+    parte = request.args.get('part')
+    if parte == 'benefits':
+        from ...models import Coupon, RewardRedemption, agora_utc
+        from ...services.xp.screens import active_screens
+        from ...models import PixPayment
+        agora = agora_utc()
+        reservados = extensions.db.select(PixPayment.coupon_code).where(
+            PixPayment.coupon_code.isnot(None), PixPayment.media_user_id == media_user_id,
+            PixPayment.status.in_(('ATIVA', 'PROCESSANDO')), PixPayment.deleted_at.is_(None))
+        cupons = Coupon.query.filter(
+            Coupon.owner_id == media_user_id, Coupon.deleted_at.is_(None), Coupon.is_active.is_(True),
+            Coupon.use_count == 0, Coupon.code.not_in(reservados),
+            (Coupon.expires_at.is_(None) | (Coupon.expires_at > agora))).count()
+        telas = RewardRedemption.query.filter(RewardRedemption.user_id == media_user_id,
+                                              *active_screens(agora)).order_by(RewardRedemption.expires_at)
+        return jsonify(success=True, coupons=cupons, screens=[
+            row.expires_at.replace(tzinfo=timezone.utc).astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M')
+            for row in telas])
+    if parte in ('libraries', 'stats', 'avatar'):
+        try:
+            if parte == 'avatar':
+                return jsonify(success=True, thumb=_avatar_atualizado(media_user_id, estrito=True))
+            if parte == 'stats':
+                stats = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
+                if stats.get('success', 'details' in stats):
+                    return jsonify(success=True, watch_stats=stats.get('details', {}))
+            else:
+                dados = extensions.media_server.get_user_libraries(media_user_id) or {}
+                if dados.get('success', 'libraries' in dados):
+                    return jsonify(success=True, libraries=dados.get('libraries', []))
+        except Exception as erro:
+            logger.warning("Seção %s indisponível (%s).", parte, type(erro).__name__)
+        return jsonify(success=False, message=_("Seção temporariamente indisponível.")), 503
     is_blocked_info = extensions.data_manager.get_blocked_user(media_user_id)
 
     expiration_info = _get_expiration_details(profile, config)
@@ -194,29 +245,32 @@ def get_account_details():
     join_date = _("Não disponível")
     if join_date_str := extensions.data_manager.get_user_claim_date(media_user_id):
         try: 
-            local_tz = get_localzone()
+            local_tz = get_app_timezone()
             join_date = format_date(datetime.fromisoformat(join_date_str).astimezone(local_tz), 'd \'de\' MMMM \'de\' yyyy')
         except (ValueError, TypeError): 
             pass
 
     # Falhas nos serviços opcionais não devem impedir o acesso ao perfil e à renovação.
-    try:
-        libraries_data = extensions.media_server.get_user_libraries(media_user_id) or {}
-    except Exception as erro:
-        logger.warning("Bibliotecas indisponíveis na página da conta: %s", erro)
-        libraries_data = {}
-    try:
-        watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
-    except Exception as erro:
-        logger.warning("Estatísticas indisponíveis na página da conta: %s", erro)
-        watch_data = {}
+    # Sem parâmetro, mantém a resposta completa para clientes anteriores.
+    libraries_data, watch_data, thumb = {}, {}, current_user.thumb
+    if parte != 'essential':
+        try:
+            libraries_data = extensions.media_server.get_user_libraries(media_user_id) or {}
+        except Exception as erro:
+            logger.warning("Bibliotecas indisponíveis na página da conta: %s", erro)
+            libraries_data = {}
+        try:
+            watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
+        except Exception as erro:
+            logger.warning("Estatísticas indisponíveis na página da conta: %s", erro)
+            watch_data = {}
 
-    # 🐛 O avatar da sessão é uma FOTOGRAFIA do momento do login: quem colocasse
-    # uma imagem de perfil no servidor depois de entrar continuava a ver o "?"
-    # até voltar a autenticar-se. Esta rota já fala com o servidor, por isso
-    # aproveita-se para trazer o avatar atual — e para o gravar na sessão, que é
-    # de onde o cabeçalho (base.html) o lê em todas as outras páginas.
-    thumb = _avatar_atualizado(media_user_id)
+        # 🐛 O avatar da sessão é uma FOTOGRAFIA do momento do login: quem colocasse
+        # uma imagem de perfil no servidor depois de entrar continuava a ver o "?"
+        # até voltar a autenticar-se. Esta rota já fala com o servidor, por isso
+        # aproveita-se para trazer o avatar atual — e para o gravar na sessão, que é
+        # de onde o cabeçalho (base.html) o lê em todas as outras páginas.
+        thumb = _avatar_atualizado(media_user_id)
 
     trial_end = fim_do_teste(profile)
 
@@ -229,6 +283,8 @@ def get_account_details():
     from ...services.xp.store import reactivation_pending
     screens = profile.get('screen_limit') or 0
     effective = effective_limit(media_user_id, screens)
+    from ...services.pix import pendente
+    pagamento = pendente(media_user_id) if not e_administrador and profile else None
 
     return jsonify({
         "success": True, 
@@ -240,6 +296,11 @@ def get_account_details():
         "screen_limit": _("%(num)d Tela(s)", num=effective) if effective > 0 else _("Ilimitado"),
         "screens": screens,
         "effective_screens": effective,
+        "deferred": parte == 'essential',
+        "pending_payment": bool(pagamento),
+        "invite_pending": bool(profile.get('pending_invite_link')),
+        "trial_ended": estado_do_teste(profile) == 'terminado',
+        "trial_formatted": trial_end.astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M') if trial_end else None,
         "reactivation_pending": reactivation_pending(media_user_id, profile.get('expiration_job_id')),
         "inactive": profile.get('status') == 'inactive',
         "libraries_available": libraries_data.get('success', 'libraries' in libraries_data),
@@ -930,9 +991,8 @@ def notify_user_route(user):
     if not profile.get('expiration_date'):
         return jsonify({"success": False, "message": _("Usuário sem data de vencimento.")})
     
-    local_tz = get_localzone()
-    exp_date = datetime.fromisoformat(profile['expiration_date']).astimezone(local_tz).date()
-    days_left = (exp_date - datetime.now(local_tz).date()).days
+    from ...services.resumo_da_conta import dias_ate_vencimento
+    days_left = dias_ate_vencimento(profile['expiration_date'])
     extensions.media_server.notifier_manager.send_expiration_notification(user, days_left, profile)
     
     logger.info(f"Admin '{current_user.username}' disparou uma notificação manual de vencimento para '{user['username']}'.")
@@ -1303,13 +1363,28 @@ def get_user_payments_history(media_user_id):
     # autenticado conseguia ler o histórico de pagamentos de qualquer outra pessoa.
     if not current_user.is_admin() and str(current_user.id) != str(media_user_id):
         return jsonify({"success": False, "message": _("Acesso não autorizado.")}), 403
-    return jsonify({"success": True, "payments": extensions.data_manager.get_payments_by_user(media_user_id)})
+    page = request.args.get('page', 1, type=int)
+    size = request.args.get('limit', 10, type=int)
+    if not 1 <= size <= 50 or not 1 <= page <= 1000000:
+        return jsonify(success=False, message=_("Página inválida.")), 400
+    paginar = 'page' in request.args or 'limit' in request.args
+    try:
+        rows = extensions.data_manager.get_payments_by_user(
+            media_user_id, offset=(page - 1) * size, limit=size + 1 if paginar else None)
+    except Exception as erro:
+        extensions.db.session.rollback()
+        logger.warning("Histórico de pagamentos indisponível (%s).", type(erro).__name__)
+        return jsonify(success=False, message=_("Histórico de pagamentos temporariamente indisponível.")), 503
+    campos = ('txid', 'created_at', 'screens', 'description', 'value', 'status', 'provider', 'is_proration',
+              'referral_credit_used', 'coupon_code', 'original_cents')
+    pagamentos = [{k: p.get(k) for k in campos} for p in (rows[:size] if paginar else rows)]
+    return jsonify(success=True, payments=pagamentos, pagination=dict(page=page, has_more=paginar and len(rows) > size))
 
 # ==========================================
 # FUNÇÕES AUXILIARES (HELPERS PRIVADOS)
 # ==========================================
 
-def _avatar_atualizado(media_user_id):
+def _avatar_atualizado(media_user_id, *, estrito=False):
     """O avatar que o servidor tem AGORA, e atualiza a sessão se tiver mudado.
 
     Devolve o da sessão quando o servidor não sabe responder — é melhor um
@@ -1319,7 +1394,9 @@ def _avatar_atualizado(media_user_id):
     try:
         utilizador = extensions.media_server.get_user_by_id(media_user_id)
     except Exception as e:
-        logger.debug(f"Não foi possível atualizar o avatar de {media_user_id}: {e}")
+        if estrito:
+            raise
+        logger.debug("Avatar indisponível (%s).", type(e).__name__)
         return atual
 
     novo = (utilizador or {}).get('thumb')
@@ -1340,9 +1417,8 @@ def _get_expiration_details(profile, config):
     expiration_info = {"date": None, "days_left": None, "status": "active"}
     if exp_str := profile.get('expiration_date'):
         try:
-            local_tz = get_localzone()
-            exp_dt_aware = datetime.fromisoformat(exp_str)
-            exp_dt_local = exp_dt_aware.astimezone(local_tz)
+            local_tz = get_app_timezone()
+            exp_dt_local = vencimento_local(exp_str)
             expiration_info["date"] = format_date(exp_dt_local.date(), 'd \'de\' MMMM \'de\' yyyy')
             
             expiration_info["status"], expiration_info["days_left"] = estado_do_vencimento(

@@ -147,6 +147,8 @@ class PlexSubscriptionManager:
         restauro = pendencias.acesso_restaurado(pagamento_pix) if pagamento_pix and is_reactivation else None
         if not restauro:
             restauro = self._repor_acesso_ao_servidor(media_user_id, profile, is_reactivation)
+            if pagamento_com_credito and is_reactivation and not (restauro or {}).get('success'):
+                raise RuntimeError("Não foi possível restaurar o acesso.")
             if pagamento_pix and is_reactivation:
                 if not (restauro or {}).get('success'):
                     raise RuntimeError("Acesso ainda não restaurado.")
@@ -374,6 +376,8 @@ class PlexSubscriptionManager:
             if current_expiration_str:
                 try:
                     expiration_date = datetime.fromisoformat(current_expiration_str)
+                    if not expiration_date.tzinfo and now.tzinfo:
+                        expiration_date = expiration_date.replace(tzinfo=timezone.utc).astimezone(now.tzinfo)
                     # Se a data de expiração não passou, adiciona a partir dessa data (Acumula meses)
                     if expiration_date >= now:
                         base_date = expiration_date

@@ -74,7 +74,7 @@ def test_loja_e_repeticao_pos_timeout(conta, client, setup, config_file):
     assert 'Resgate concluído' in page.inner_text('#xp-store dialog')
     assert page.inner_text('#xp-store dialog code') == Coupon.query.one().code
     capture(page,'#xp-store dialog','comprovante-'+str(width))
-    page.get_by_text('Copiar código').click()
+    page.get_by_role('button', name='Copiar código', exact=True).click()
     page.wait_for_selector('dialog :text("Código copiado.")')
     if width >= 500:
         assert page.evaluate('window.copied') == Coupon.query.one().code

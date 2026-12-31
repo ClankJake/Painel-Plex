@@ -1,3 +1,4 @@
+import { money, cents } from './payments/payment_summary.js';
 import { escapeHTML, fetchAPI, formatarDataHora } from './utils.js';
 
 const muted = 'text-sm text-center py-6 text-gray-500 dark:text-gray-400';
@@ -14,17 +15,44 @@ export function offerRetry(container, i18n, retry, message = i18n.loadError) {
     container.querySelector('button').onclick = retry;
 }
 
-export async function loadSection(container, url, i18n, render) {
+const requests = new WeakMap();
+
+export async function sectionData(container, url, method = 'GET', payload = null) {
+    requests.get(container)?.abort();
+    const controller = new AbortController();
+    requests.set(container, controller);
+    const timer = setTimeout(() => controller.abort(), 15000);
     container.setAttribute('aria-busy', 'true');
-    container.innerHTML = `<p role="status" class="${muted}">${escapeHTML(i18n.wait)}</p>`;
     try {
-        const result = await fetchAPI(url);
-        if (!result?.success) throw new Error(result?.message || i18n.loadError);
+        return await fetchAPI(url, method, payload, controller.signal);
+    } finally {
+        clearTimeout(timer);
+        if (requests.get(container) === controller) {
+            requests.delete(container);
+            container.setAttribute('aria-busy', 'false');
+        }
+    }
+}
+
+export function skeleton(text) {
+    return `<div role="status" class="w-full py-2 motion-safe:animate-pulse"><span class="sr-only">${escapeHTML(text)}</span>
+        <div class="h-3 rounded-full bg-gray-200 dark:bg-gray-700"></div>
+        <div class="h-3 rounded-full bg-gray-200 dark:bg-gray-700 w-2/3 mt-2"></div></div>`;
+}
+
+export async function loadSection(container, url, i18n, render) {
+    const generation = container.generation = (container.generation || 0) + 1;
+    container.innerHTML = skeleton(i18n.wait);
+    try {
+        const result = await sectionData(container, url);
+        if (generation !== container.generation) return;
+        if (!result?.success) throw new Error(i18n.loadError);
+        container.replaceChildren();
         render(result);
     } catch (error) {
-        offerRetry(container, i18n, () => loadSection(container, url, i18n, render), error.message);
-    } finally {
-        container.setAttribute('aria-busy', 'false');
+        if (generation !== container.generation) return;
+        const message = error.status && error.status < 500 ? error.message : i18n.loadError;
+        offerRetry(container, i18n, () => loadSection(container, url, i18n, render), message);
     }
 }
 
@@ -65,24 +93,64 @@ export function loadDevices({ urls, i18n }) {
 }
 
 export function loadPayments({ urls, i18n }) {
-    const container = document.getElementById('payment-history-container');
-    const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-    loadSection(container, urls.getPaymentHistoryUrl, i18n, ({ payments }) => {
-        container.innerHTML = payments.map(p => {
-            const description = p.description || [p.provider, p.screens > 0 ? `${p.screens} ${p.screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : ''].filter(Boolean).join(' · ');
-            return `<article class="${row}">
-                <div class="flex-1 min-w-0 space-y-1">
-                    <h4 class="${heading}">${escapeHTML(description)}</h4>
-                    <p class="${small}">${escapeHTML(formatarDataHora(p.created_at))}</p>
-                    ${p.coupon_code ? `<span class="text-xs font-medium break-all text-indigo-600 dark:text-indigo-300">🏷 ${escapeHTML(p.coupon_code)}</span>` : ''}
-                </div>
-                <div class="text-right">
-                    <p class="${heading} tabular-nums">${currency.format(p.value)}</p>
-                    <span class="text-xs text-emerald-700 dark:text-emerald-300">${p.status === 'CONCLUIDA' ? i18n.completed : escapeHTML(p.status)}</span>
-                </div>
-            </article>`;
-        }).join('') || `<p class="${muted}">${i18n.noPaymentsFound}</p>`;
-    });
+    const root = document.getElementById('payment-history-container');
+    const labels = root.dataset;
+    const dialog = document.getElementById('payment-details');
+    const generation = root.historyVersion = (root.historyVersion || 0) + 1;
+    root.replaceChildren();
+
+    function transaction(p) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = row + ' text-left w-full';
+        const kind = p.is_proration ? labels.upgrade : p.value === 0 ? labels.free : labels.renewal;
+        const description = p.description || [p.provider, p.screens > 0 ? p.screens + ' ' +
+            (p.screens === 1 ? i18n.screenSingular : i18n.screenPlural) : ''].filter(Boolean).join(' · ');
+        const date = formatarDataHora(p.created_at);
+        button.innerHTML = `<span class="flex-1 min-w-0">
+            <strong class="block ${heading}">${escapeHTML(kind)}</strong>
+            <span class="block ${small}">${escapeHTML(description)}</span>
+            <span class="${small}">${escapeHTML(date)}</span>
+        </span><span class="text-right">
+            <strong class="block tabular-nums">${money(cents(p.value))}</strong>
+            <span class="text-sm text-blue-700 dark:text-blue-300">${escapeHTML(labels.details)}</span>
+        </span>`;
+        button.onclick = () => {
+            const credit = cents(p.referral_credit_used || 0);
+            const discount = p.original_cents - credit - cents(p.value);
+            const lines = [kind, description, date, p.coupon_code,
+                Number.isInteger(p.original_cents) && labels.original + ' · ' + money(p.original_cents),
+                p.coupon_code && discount > 0 && labels.discount + ' · ' + money(discount),
+                credit > 0 && labels.credit + ' · ' + money(credit),
+                i18n.completed + ' · ' + money(cents(p.value))];
+            document.getElementById('transaction-info').replaceChildren(...lines.filter(Boolean).map(text => {
+                const line = document.createElement('p');
+                line.textContent = text;
+                return line;
+            }));
+            dialog.showModal();
+        };
+        return button;
+    }
+
+    function load(page, target) {
+        const url = new URL(urls.getPaymentHistoryUrl, location.href);
+        url.searchParams.set('page', page);
+        loadSection(target, url.href, i18n, ({ payments, pagination }) => {
+            if (root.historyVersion !== generation) return;
+            target.replaceChildren(...payments.map(transaction));
+            if (page === 1 && !payments.length) target.innerHTML = `<p class="${muted}">${escapeHTML(i18n.noPaymentsFound)}</p>`;
+            if (!pagination?.has_more) return;
+            const next = document.createElement('div');
+            const more = document.createElement('button');
+            more.className = 'btn bg-gray-100 dark:bg-gray-700 mt-3 w-full';
+            more.textContent = labels.more;
+            more.onclick = () => load(page + 1, next);
+            next.append(more);
+            root.append(next);
+        });
+    }
+    load(1, root);
 }
 
 function historyTable(items, i18n) {
@@ -156,9 +224,9 @@ export function initWatchHistory({ urls, i18n }) {
         const query = search.value.trim();
         controls.replaceChildren();
         container.setAttribute('aria-busy', 'true');
-        container.innerHTML = `<p class="${muted}">${i18n.loadingHistory}</p>`;
+        container.innerHTML = skeleton(i18n.loadingHistory);
         try {
-            const data = await fetchAPI(`${urls.getWatchHistoryUrl}?${new URLSearchParams({ page, search: query })}`);
+            const data = await sectionData(container, `${urls.getWatchHistoryUrl}?${new URLSearchParams({ page, search: query })}`);
             if (request !== version) return;
             if (!data?.success || !Array.isArray(data.history)) throw new Error(data?.message || i18n.loadError);
             const current = Number(data.pagination?.current_page) || page;
@@ -176,7 +244,7 @@ export function initWatchHistory({ urls, i18n }) {
             controls.firstElementChild.onclick = () => load(current - 1);
             controls.lastElementChild.onclick = () => load(current + 1);
         } catch (error) {
-            if (request === version) offerRetry(container, i18n, () => load(page), error.message);
+            if (request === version) offerRetry(container, i18n, () => load(page), i18n.loadError);
         } finally {
             if (request === version) container.setAttribute('aria-busy', 'false');
         }

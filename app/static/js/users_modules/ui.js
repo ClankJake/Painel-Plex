@@ -339,15 +339,28 @@ const tabs = {
     inactive: ({ user }) => user.status === 'inactive'
 };
 
-// A validade considera a hora exata. "Hoje" e "amanhã" seguem o calendário
-// local, inclusive em dias com mudança de horário de verão.
-const day = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+// O instante expira à hora exata. Para hoje e amanhã vale o calendário do painel.
+const panelZone = document.getElementById('usersHeader')?.dataset.timeZone;
+let calendar;
+try {
+    if (panelZone) calendar = new Intl.DateTimeFormat('en-US', { timeZone: panelZone });
+} catch {
+    // Navegadores antigos podem desconhecer uma zona IANA instalada no servidor.
+    calendar = null;
+}
+function day(date) {
+    if (!calendar) return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+    const [month, day, year] = calendar.format(date).split('/').map(Number);
+    return Date.UTC(year, month - 1, day);
+}
 
-function userEntry(user, now) {
+function userEntry(user, now, today) {
     const trial = !user.expiration_date && Boolean(user.trial_end_date);
-    const time = Date.parse(user.expiration_date || user.trial_end_date);
+    const iso = user.expiration_date || user.trial_end_date;
+    const naive = iso && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:[0-9.]+)?$/.test(iso);
+    const time = Date.parse(naive ? iso + 'Z' : iso);
     const date = Number.isFinite(time) ? new Date(time) : null;
-    const days = date ? (day(date) - day(now)) / 86400000 : null;
+    const days = date ? (day(date) - today) / 86400000 : null;
     return { user, trial, date, days, expired: date && date <= now };
 }
 
@@ -375,13 +388,14 @@ export function renderUserGrid(page = 1) {
     const { searchTerm, filter, expiry, screens, telegram } = state.viewState;
     const term = normalizeForSearch(searchTerm.trim());
     const now = new Date();
+    const today = day(now);
     const matches = state.allUsersCache
         .filter(user => screens === 'all' || String(user.screen_limit ?? 0) === screens)
         .filter(user => !state.telegramEnabled || telegram === 'all' ||
             (user.telegram_estado === 'vinculado') === (telegram === 'linked'))
         .filter(user => !term || [user.username, user.name, user.email, user.id]
             .some(value => normalizeForSearch(value).includes(term)))
-        .map(user => userEntry(user, now))
+        .map(user => userEntry(user, now, today))
         .filter(entry => matchesExpiry(entry, expiry));
 
     for (const [key, match] of Object.entries(tabs)) {
@@ -473,7 +487,7 @@ function expirationInfo({ trial, date, days, expired }) {
         trial ? 'text-purple-700 dark:text-purple-300' :
         days === 0 ? 'text-orange-800 dark:text-orange-300' :
         days <= 7 ? 'text-amber-800 dark:text-amber-300' : '';
-    return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatDateTime(date)}</time>`;
+    return `<span class="font-semibold ${tone}">${label}</span> · <time datetime="${date.toISOString()}">${formatarDataHora(date, { timeZone: calendar ? panelZone : undefined })}</time>`;
 }
 
 export function quantidadeTelas(n) {

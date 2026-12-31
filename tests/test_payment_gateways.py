@@ -391,7 +391,7 @@ def test_cobranca_pix_reserva_o_credito_antes_de_entregar_o_qr(
         }}
     elif provedor == "EFI":
         monkeypatch.setattr(extensions.efi_manager, "efi", sdk)
-        sdk.pix_create_immediate_charge.return_value = {"txid": "1234", "loc": {"id": 1}}
+        sdk.pix_create_charge.side_effect = lambda params, body: {"txid": params["txid"], "loc": {"id": 1}}
         sdk.pix_generate_qrcode.return_value = {"qrcode": "pix", "imagemQrcode": "abc"}
     else:
         monkeypatch.setitem(extensions.gates2b_manager.config, "APP_BASE_URL", "https://painel.exemplo.test")
@@ -407,14 +407,19 @@ def test_cobranca_pix_reserva_o_credito_antes_de_entregar_o_qr(
     }, environ_base={"REMOTE_ADDR": ip})
     assert resposta.status_code == 200
     assert resposta.get_json()["success"]
-    pagamento = data_manager.get_pix_payment("1234")
+    txid = resposta.get_json()["txid"]
+    if provedor == 'EFI':
+        assert len(txid) == 32 and sdk.pix_create_charge.call_args.kwargs['params'] == {'txid': txid}
+    else:
+        assert txid == '1234'
+    pagamento = data_manager.get_pix_payment(txid)
     assert pagamento["value"] == 12
     assert pagamento["referral_credit_used"] == 8
     assert data_manager.get_available_referral_credit("71") == 0
     assert data_manager.get_user_profile("71")["referral_credit"] == 8
-    data_manager.update_pix_payment_status("1234", "PROCESSANDO")
-    assert data_manager.concluir_pagamento_pix("1234") is True
-    assert data_manager.concluir_pagamento_pix("1234") is False
+    data_manager.update_pix_payment_status(txid, "PROCESSANDO")
+    assert data_manager.concluir_pagamento_pix(txid) is True
+    assert data_manager.concluir_pagamento_pix(txid) is False
     assert data_manager.get_user_profile("71")["referral_credit"] == 0
 
 

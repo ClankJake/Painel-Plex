@@ -1,14 +1,13 @@
 """Dados da assinatura exibidos nos canais de autoatendimento."""
 from datetime import datetime, timezone
 
-from tzlocal import get_localzone
-
 from .. import extensions
 from .xp.screens import effective_limit
 from ..utils.periodo_de_teste import estado_do_teste, fim_do_teste
 
 
 def dados_da_conta(perfil):
+    from .data_manager import get_app_timezone
     situacao = 'Ativa' if perfil.status == 'active' else 'Inativa'
     teste_atual = estado_do_teste(perfil)
     if teste_atual:
@@ -17,25 +16,60 @@ def dados_da_conta(perfil):
         situacao = 'Bloqueada'
     vencimento = None
     if teste_atual:
-        vencimento = fim_do_teste(perfil).astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M')
+        vencimento = fim_do_teste(perfil).astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M')
     elif perfil.expiration_date:
         try:
-            fim = datetime.fromisoformat(perfil.expiration_date)
-            if not fim.tzinfo:
-                fim = fim.replace(tzinfo=timezone.utc)
-            vencimento = fim.astimezone(get_localzone()).strftime('%d/%m/%Y')
+            vencimento = vencimento_local(perfil.expiration_date).strftime('%d/%m/%Y')
         except ValueError:
             vencimento = None
     return dict(nome=perfil.username, situacao=situacao, vencimento=vencimento or 'Não definido',
                 telas=effective_limit(perfil.media_user_id, perfil.screen_limit) or 'Sem limite')
 
 
+def vencimento_local(valor):
+    from .data_manager import get_app_timezone
+    fim = datetime.fromisoformat(valor)
+    if fim.tzinfo is None:
+        fim = fim.replace(tzinfo=timezone.utc)
+    return fim.astimezone(get_app_timezone())
+
+
+def dias_ate_vencimento(valor, agora=None):
+    from .data_manager import get_app_timezone
+    fuso = get_app_timezone()
+    hoje = (agora or datetime.now(fuso)).astimezone(fuso).date()
+    return (vencimento_local(valor).date() - hoje).days
+
+
 def estado_do_vencimento(fim, agora, config):
     """Mesma janela de aviso na página da conta e no Telegram."""
-    if fim < agora:
+    if fim <= agora:
         return 'expired', None
     dias = (fim.date() - agora.date()).days
-    return ('expiring' if dias < int(config.get('DAYS_TO_NOTIFY_EXPIRATION', 7)) else 'active'), dias
+    return ('expiring' if dias <= int(config.get('DAYS_TO_NOTIFY_EXPIRATION', 7)) else 'active'), dias
+
+
+def dias_para_aviso(valor, antecedencia, agora=None):
+    """A antecedência inclui o primeiro dia configurado e o dia do vencimento."""
+    if not valor or not antecedencia or antecedencia <= 0:
+        return None
+    try:
+        agora = agora or datetime.now(timezone.utc)
+        fim = vencimento_local(valor)
+        if fim <= agora:
+            return None
+        dias = (fim.date() - agora.astimezone(fim.tzinfo).date()).days
+        return dias if 0 <= dias <= antecedencia else None
+    except (ValueError, TypeError):
+        return None
+
+
+def assinantes_para_aviso(dados, antecedencia):
+    if not antecedencia or antecedencia <= 0:
+        return []
+    agora = datetime.now(timezone.utc)
+    return [uid for uid, perfil in dados.get_all_user_expirations().items()
+            if dias_para_aviso(perfil.get('expiration_date'), antecedencia, agora) is not None]
 
 
 def _tempo_restante(segundos):

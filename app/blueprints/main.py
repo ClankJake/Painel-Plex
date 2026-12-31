@@ -8,8 +8,9 @@ from pathlib import Path
 from flask import Blueprint, current_app, render_template, redirect, url_for, flash, request, session
 from flask_login import login_required, current_user
 from flask_babel import get_locale, gettext as _
-from tzlocal import get_localzone
+from ..services.data_manager import get_app_timezone
 
+from ..services.resumo_da_conta import dias_ate_vencimento
 from ..services.referral_manager import normalizar_codigo
 from ..models import TelegramVinculo, UserProfile, agora_utc
 from .auth import admin_required  # Otimizado: Importação direta do módulo irmão auth.py
@@ -48,7 +49,7 @@ def users_page():
     cada pedido porque pode ser alterada nas Definições sem reiniciar a app.
     """
     app_base_url = (load_or_create_config().get("APP_BASE_URL") or "").strip()
-    return render_template('users.html', app_base_url=app_base_url)
+    return render_template('users.html', app_base_url=app_base_url, panel_timezone=str(get_app_timezone()))
 
 def get_pending_referrer_name():
     """
@@ -319,21 +320,13 @@ def payment_page(token):
         if fim:
             # ⚠️ No fuso do PAINEL e com a HORA: um teste mede-se em horas, e
             # "termina em 20/09/2026" não diz a quem lê quando fica sem acesso.
-            fim_do_periodo_de_teste = fim.astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M')
+            fim_do_periodo_de_teste = fim.astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M')
 
-    logger.info(f"Página de pagamento pública acedida para o perfil '{username}' (Status: {profile.status}).")
-
-    if not is_reactivation and profile.expiration_date:
+    from ..services.pix import pendente
+    if not is_reactivation and profile.expiration_date and not profile.pending_invite_link and not pendente(profile.media_user_id):
         try:
             # Lida de forma segura com datas Naive (Sem TZ) vs Aware (Com TZ) guardadas na base de dados
-            exp_dt = datetime.fromisoformat(profile.expiration_date)
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-                
-            exp_date = exp_dt.astimezone(timezone.utc).date()
-            today = datetime.now(timezone.utc).date()
-            
-            days_left = (exp_date - today).days
+            days_left = dias_ate_vencimento(profile.expiration_date)
             renewal_window = int(config.get("DAYS_TO_NOTIFY_EXPIRATION", 7))
             grace_period = int(config.get("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7))
 
@@ -384,8 +377,8 @@ def payment_page(token):
                 else:
                     return redirect(url_for('auth.login', next=url_for('main.account_page')))
                     
-        except (ValueError, TypeError) as e:
-             logger.error(f"Erro ao processar cálculos de datas de expiração no portal de pagamentos para '{username}': {e}")
+        except (ValueError, TypeError):
+            logger.warning("Não foi possível interpretar o vencimento da assinatura.")
 
     return render_template('payment_public.html', token=token, username=username,
                            is_reactivation=is_reactivation, teste=teste,

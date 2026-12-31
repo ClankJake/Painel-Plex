@@ -4,7 +4,7 @@ import logging
 import hmac
 import hashlib
 import mercadopago
-import uuid
+from .pix import validade
 from flask import url_for
 from datetime import datetime, timedelta, timezone
 from flask_babel import gettext as _
@@ -121,7 +121,7 @@ class MercadoPagoManager:
         segurança e taxa de aprovação, utilizando o SDK oficial.
         """
         if not self.sdk:
-            return {"success": False, "message": "Credenciais do Mercado Pago não configuradas."}
+            return {"success": False, "not_sent": True, "message": "Credenciais do Mercado Pago não configuradas."}
 
         # 💰 Valor mínimo: o Mercado Pago recusa transações abaixo do mínimo
         # (bastante baixo para PIX, mas relevante com upgrades pro-rata, onde a
@@ -131,11 +131,11 @@ class MercadoPagoManager:
         if minimo > 0 and float(price) < minimo:
             logger.warning(f"Cobrança Mercado Pago recusada localmente: R$ {float(price):.2f} < mínimo de R$ {minimo:.2f}.")
             return {
-                "success": False,
-                "message": f"O valor mínimo aceite pelo Mercado Pago é de R$ {minimo:.2f}."
+                "success": False, "not_sent": True,
+                "message": f"O valor mínimo aceito pelo Mercado Pago é de R$ {minimo:.2f}."
             }
 
-        external_reference = str(uuid.uuid4())
+        external_reference = user_info['operation_id']
         
         item_title = f"Renovação Plex - {screens} Tela(s)" if screens > 0 else "Renovação Plex - Plano Padrão"
         item_description = f"Assinatura de acesso ao servidor Plex para o utilizador {user_info.get('username')}."
@@ -184,44 +184,19 @@ class MercadoPagoManager:
             'x-idempotency-key': external_reference
         }
 
-        try:
-            logger.info(f"A criar cobrança PIX no Mercado Pago para o utilizador '{user_info['username']}' com a referência externa: {external_reference}.")
-            payment_response = self.sdk.payment().create(payment_data, request_options)
-            payment = payment_response.get("response")
-            
-            if payment_response.get("status") == 201 and payment:
-                txid = str(payment['id'])
-                self.data_manager.create_pix_payment(
-                    txid=txid,
-                    media_user_id=user_info['media_user_id'],
-                    username=user_info['username'],
-                    value=price,
-                    provider='MERCADOPAGO',
-                    screens=screens,
-                    external_reference=external_reference,
-                    coupon_code=coupon_code,
-                    referral_credit_used=referral_credit_used,
-                    is_proration=is_proration,
-                )
-                
-                return {
-                    "success": True,
-                    "payment_id": txid,
-                    "pix_copy_paste": payment['point_of_interaction']['transaction_data']['qr_code'],
-                    "qr_code_image": f"data:image/png;base64,{payment['point_of_interaction']['transaction_data']['qr_code_base64']}"
-                }
-            else:
-                # 🐛 O Mercado Pago devolve o motivo real em 'cause' (ex: conta sem PIX
-                # ativo, CPF inválido, valor abaixo do mínimo). Antes ficava tudo
-                # reduzido a uma mensagem genérica, o que tornava o diagnóstico quase
-                # impossível a partir dos logs.
-                error_message = _extract_mp_error(payment) or 'Falha ao criar cobrança PIX no Mercado Pago.'
-                logger.error(f"Falha ao criar cobrança PIX no Mercado Pago: {payment_response}")
-                return {"success": False, "message": error_message}
-        except Exception as e:
-            logger.error(f"Erro ao criar cobrança PIX no Mercado Pago: {e}", exc_info=True)
-            return {"success": False, "message": f"Erro ao comunicar com o Mercado Pago: {e}"}
+        result = self.sdk.payment().create(payment_data, request_options)
+        payment = result.get("response") or {}
+        if result.get('status') not in (200, 201) or not payment.get('id'):
+            return dict(success=False, rejected=result.get('status') in (400, 401, 403, 422))
+        data = (payment.get('point_of_interaction') or {}).get('transaction_data') or {}
+        return dict(success=True, payment_id=str(payment['id']), pix_copy_paste=data.get('qr_code'),
+                    expires_at=validade(payment))
 
+    def localizar_pix(self, referencia):
+        result = self.sdk.payment().search({'external_reference': referencia})
+        rows = (result.get('response') or {}).get('results') or []
+        if result.get('status') == 200 and len(rows) == 1 and rows[0].get('external_reference') == referencia:
+            return rows[0].get('id')
 
     def validate_webhook_signature(self, x_signature, x_request_id, data_id):
         """
@@ -279,13 +254,12 @@ class MercadoPagoManager:
             return {"success": False, "message": "O serviço de pagamento não está configurado corretamente."}
         
         try:
-            logger.info(f"A consultar estado do pagamento no Mercado Pago (ID: {payment_id}).")
             payment_info = self.sdk.payment().get(payment_id)
             if payment_info.get("status") == 200:
                 return {"success": True, "data": payment_info.get("response")}
             else:
-                logger.error(f"Erro ao consultar pagamento no Mercado Pago: {payment_info}")
+                logger.warning("Consulta ao Mercado Pago indisponível.")
                 return {"success": False, "message": "Falha ao consultar pagamento."}
         except Exception as e:
-            logger.error(f"Erro ao consultar pagamento no Mercado Pago (ID: {payment_id}): {e}", exc_info=True)
+            logger.warning("Falha na consulta ao Mercado Pago (%s).", type(e).__name__)
             return {"success": False, "message": "Ocorreu um erro ao consultar o estado do pagamento."}

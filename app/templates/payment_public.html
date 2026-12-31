@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
     {% include 'partials/public_theme.html' %}
 </head>
-<body class="text-gray-900 dark:text-gray-100">
+<body class="payment-portal text-gray-900 dark:text-gray-100">
 <main class="grid place-items-center px-4 py-6 sm:py-10">
     <div class="w-full min-w-0 max-w-md">
         {% set public_section = _('Portal de Assinatura') %}
@@ -23,6 +23,8 @@
             <div id="errorContainer" class="hidden text-center space-y-4">
                 <h2 class="text-xl font-bold">{{ _('Pagamento indisponível') }}</h2>
                 <p id="errorMessage" role="alert" class="text-sm text-red-700 dark:text-red-300"></p>
+                <a class="block py-3 text-blue-700 dark:text-blue-300 font-semibold" href="{{ url_for('main.account_page') }}">{{ _('Ir para Minha Conta') }}</a>
+                {% include 'partials/payment_support.html' %}
                 <button type="button" id="retry-load" class="bg-gray-100 dark:bg-gray-800 px-4 py-3 rounded-xl font-semibold">{{ _('Tentar novamente') }}</button>
             </div>
             <div id="paymentContainer" class="hidden" data-is-reactivation="{{ 'true' if is_reactivation else 'false' }}">
@@ -33,7 +35,7 @@
                     </li>
                     {% endfor %}
                 </ol>
-                <section id="user-info-header" class="mb-5 pb-5 border-b border-gray-200 dark:border-gray-700">
+                <section id="user-info-header" class="mb-5 p-4 rounded-2xl bg-gray-50 dark:bg-gray-800">
                     <div class="flex gap-3 items-center">
                         <div aria-hidden="true" class="relative shrink-0 w-14 h-14 bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200 text-xl rounded-full font-bold grid place-items-center overflow-hidden">
                             <span id="avatar-initial">{{ username[:1]|upper }}</span>
@@ -41,6 +43,7 @@
                         </div>
                         <div class="min-w-0">
                             <h2 class="font-bold text-xl mb-1" id="user-username">{{ username }}</h2>
+                            <button type="button" hidden id="retry-avatar" class="text-sm py-3 text-blue-700 dark:text-blue-300">{{ _('Tentar carregar foto') }}</button>
                             <span id="access-badge" class="inline-flex px-2 py-1 rounded-md text-xs font-semibold
                                 {% if is_reactivation or teste == 'terminado' %}bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200
                                 {% elif teste %}bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200
@@ -52,7 +55,8 @@
                             </span>
                         </div>
                     </div>
-                    <div class="mt-3 text-sm text-gray-600 dark:text-gray-300">
+                    <div class="mt-3 text-sm text-gray-600 dark:text-gray-300 space-y-1">
+                        <p id="contract" class="empty:hidden font-semibold"></p>
                         {% if is_reactivation %}
                             {{ _('Seu período de teste terminou. Escolha um plano para continuar assistindo.') if teste else _('Sua assinatura terminou. Confirme o pagamento para reativar o acesso.') }}
                         {% elif teste == 'a_decorrer' %}
@@ -66,10 +70,13 @@
                 </section>
                 <section id="payment-section" class="space-y-5">
                     <fieldset class="min-w-0">
-                        <legend class="font-semibold mb-2">{{ _('Plano de assinatura') }}</legend>
+                        <legend class="font-semibold mb-2">{{ _('Reativação da assinatura') if is_reactivation else _('Plano de assinatura') }}</legend>
                         <div id="plan-options" class="space-y-2"></div>
                     </fieldset>
-                    <form id="coupon-form">
+                    <details data-expand id="coupon-disclosure" class="text-sm">
+                        <summary class="font-semibold" aria-expanded="false" aria-controls="coupon-body">{{ _('Tenho um cupom de desconto') }}</summary>
+                        <div class="disclosure-body" id="coupon-body">
+                    <form id="coupon-form" class="p-1 pt-2">
                         <label for="couponCodeInput" class="block text-sm font-medium mb-2">{{ _('Cupom de desconto (opcional)') }}</label>
                         <div class="flex gap-2">
                             <input type="text" id="couponCodeInput" autocomplete="off" spellcheck="false" placeholder="{{ _('Digite o código') }}"
@@ -77,43 +84,25 @@
                             <button type="submit" id="applyCouponBtn" disabled class="py-3 px-4 rounded-xl font-semibold text-sm bg-gray-800 text-white dark:bg-gray-700 hover:bg-gray-600">{{ _('Aplicar') }}</button>
                         </div>
                         <p id="coupon-status" role="status" class="text-sm mt-2 empty:hidden"></p>
+                        <button type="button" id="remove-coupon" hidden class="py-3 text-blue-700 dark:text-blue-300 font-semibold">{{ _('Remover cupom') }}</button>
                     </form>
-                    <dl class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2 tabular-nums">
-                        <div id="coupon-line" class="hidden flex items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
-                            <dt>{{ _('Desconto do cupom') }}</dt><dd></dd>
                         </div>
-                        <div id="credit-line" class="hidden flex items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
-                            <dt>{{ _('Crédito de indicação') }}</dt><dd></dd>
-                        </div>
-                        <div class="flex flex-wrap gap-2 items-baseline justify-between font-bold">
-                            <dt>{{ _('Total a pagar') }}</dt><dd id="payment-total" class="text-xl" aria-live="polite"></dd>
-                        </div>
-                    </dl>
+                    </details>
+                    {% include 'partials/payment_summary.html' %}
                     <button id="initiatePixButton" type="button" class="w-full bg-emerald-700 hover:bg-emerald-800 rounded-xl py-3 px-3 text-white font-bold">
                         <span id="btn-text-content"></span>
                     </button>
                     <p id="charge-error" role="alert" class="empty:hidden text-sm text-red-700 dark:text-red-300"></p>
                     <button id="refresh-prices" type="button" hidden class="w-full p-2 text-blue-700 dark:text-blue-300 font-semibold">{{ _('Atualizar valores') }}</button>
                 </section>
-                <section id="pix-display" class="hidden text-center space-y-4">
-                    <h2 id="pix-title" tabindex="-1" class="text-xl font-bold">{{ _('Pague com PIX') }}</h2>
-                    <p id="pix-amount" class="text-2xl font-extrabold tabular-nums"></p>
-                    <div id="pix-tools" class="space-y-4">
-                        <img id="pix-qr-code" hidden class="w-52 max-w-full mx-auto rounded-xl p-3 bg-white border border-gray-200" alt="{{ _('QR Code PIX') }}">
-                        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _('No app do seu banco, use o QR Code ou escolha PIX Copia e Cola.') }}</p>
-                        <input type="text" id="pix-copy-paste" aria-label="{{ _('PIX Copia e Cola') }}" readonly class="w-full p-3 font-mono text-sm rounded-xl bg-gray-100 dark:bg-gray-800">
-                        <button type="button" id="copy-pix-code" class="w-full bg-yellow-400 hover:bg-yellow-300 text-gray-950 py-3 font-semibold rounded-xl">{{ _('Copiar código PIX') }}</button>
-                        <p id="copy-status" role="status" class="empty:hidden text-sm"></p>
-                    </div>
-                    <div class="pt-4 border-t border-gray-200 dark:border-gray-700 text-sm">
-                        <p id="polling-status" role="status" class="text-gray-600 dark:text-gray-300"></p>
-                        <button type="button" id="check-payment" class="text-blue-700 dark:text-blue-300 font-semibold mt-1 p-2">{{ _('Conferir pagamento') }}</button>
-                    </div>
-                </section>
+                {% include 'partials/payment_pending.html' %}
+                {% include 'partials/pix.html' %}
                 <section id="success-display" class="hidden text-center space-y-4">
                     <svg class="w-14 h-14 text-emerald-600 mx-auto" stroke="currentColor" stroke-width="1.8" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
                     <h2 id="success-title" tabindex="-1" class="text-2xl font-bold"></h2>
                     <p id="success-message" class="text-gray-600 dark:text-gray-300"></p>
+                    {% include 'partials/payment_progress.html' %}
+                    {% include 'partials/payment_support.html' %}
                     <div id="reactivation-action-area" class="hidden">
                         {% if media_server.capabilities.convites_nativos %}
                         <button type="button" id="reactivate-plex-login-btn" class="w-full py-3 px-4 bg-yellow-400 hover:bg-yellow-300 text-gray-950 rounded-xl font-bold"><span>{{ _('Entrar no Plex') }}</span></button>
@@ -134,11 +123,7 @@
         </div>
     </div>
 </main>
-<dialog id="providerChoiceModal" aria-labelledby="provider-heading" class="p-5 w-[calc(100%-2rem)] max-w-sm m-auto rounded-2xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white backdrop:bg-gray-950/60">
-    <h2 id="provider-heading" class="font-bold text-xl">{{ _('Escolha o provedor do PIX') }}</h2>
-    <div id="provider-options" class="space-y-2 my-4"></div>
-    <form method="dialog"><button id="cancel-provider" class="w-full rounded-xl p-3 font-semibold bg-gray-100 dark:bg-gray-700">{{ _('Cancelar') }}</button></form>
-</dialog>
+{% include 'partials/payment_provider.html' %}
     <script id="payment-public-script"
         type="module"
         src="{{ url_for('static', filename='js/payment_public.js') }}"
@@ -149,7 +134,7 @@
         data-urls-redirect-to-auth="{{ url_for('auth.redirect_to_auth') }}"
         data-urls-finalize-reactivation="{{ url_for('users_api.finalize_reactivation_route') }}"
 
-        data-get-public-profile-url="{{ url_for('users_api.get_public_user_profile_by_token', token=token) }}"
+        data-get-public-profile-url="{{ url_for('users_api.get_public_user_profile_by_token', token=token, part='essential') }}"
         data-get-payment-options-url="{{ url_for('payments_api.get_payment_options') }}"
         data-create-charge-url="{{ url_for('payments_api.create_charge_route') }}"
         data-get-payment-status-base-url="{{ url_for('payments_api.get_payment_status_route', txid='__TXID__') }}"
@@ -167,7 +152,7 @@
         data-i18n-load-error="{{ _('Não foi possível consultar os dados. Confira sua conexão e tente novamente.') }}"
         data-i18n-charge-error="{{ _('Não foi possível confirmar a geração do PIX. Verifique a cobrança antes de tentar de novo.') }}"
         data-i18n-pending-access="{{ _('Pagamento confirmado. Seu acesso ainda está pendente.') }}"
-        data-i18n-no-provider="{{ _('Nenhum provedor de pagamento ou plano está habilitado pelo administrador.') }}"
+        data-i18n-no-provider="{{ _('O pagamento por PIX está indisponível no momento.') }}"
         data-i18n-generate-pix-for-price="{{ _('Renovar por R$ {price}') }}"
         data-i18n-reactivate-for-price="{{ _('Reativar por R$ {price}') }}"
         data-i18n-activate-free-subscription="{{ _('Ativar Assinatura Gratuita') }}"
@@ -178,9 +163,17 @@
         data-i18n-polling-error="{{ _('Não foi possível confirmar o PIX agora. Vamos tentar novamente.') }}"
         data-i18n-code-copied="{{ _('Código PIX copiado!') }}"
         data-i18n-screen-singular="{{ _('Tela') }}"
+        data-i18n-current-plan="{{ _('Plano de {n} telas') }}"
+        data-i18n-one-screen="{{ _('Plano de uma tela') }}"
+        data-i18n-tomorrow="{{ _('Vence amanhã') }}"
+        data-i18n-unlimited="{{ _('Plano ilimitado') }}"
+        data-i18n-remaining="{{ _('Restam {n} dias') }}"
+        data-i18n-today="{{ _('Vence hoje') }}"
         data-i18n-screen-plural="{{ _('Telas') }}"
         data-i18n-expires-on="{{ _('Vence em:') }}"
         data-i18n-expired-on="{{ _('Vencido em:') }}"
+        data-i18n-free-confirmed="{{ _('Renovação gratuita confirmada') }}"
+        data-i18n-invite-pending="{{ _('Confirme seu convite') }}"
         data-i18n-reactivation-success-title="{{ _('Conta Reativada com Sucesso!') }}"
         data-i18n-reactivation-success-message="{{ _('Seu pagamento foi confirmado. Você já pode acessar o seu painel.') }}"
         data-i18n-renewal-success-title="{{ _('Renovação Confirmada!') }}"

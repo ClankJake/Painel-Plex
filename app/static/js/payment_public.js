@@ -1,4 +1,8 @@
-import { copyToClipboard, lerConfiguracaoDoScript } from './utils.js';
+import { openPix, pendingCard } from './payments/payment_card.js';
+import { cents, money, paymentSummary } from './payments/payment_summary.js';
+import { chooseProvider, operationKey } from './payments/payment_provider.js';
+import { accessProgress } from './payments/payment_access.js';
+import { lerConfiguracaoDoScript } from './utils.js';
 import { bindPlexPopup } from './plex_popup.js';
 
 const { urls, i18n } = lerConfiguracaoDoScript('payment-public-script');
@@ -6,16 +10,11 @@ const byId = id => document.getElementById(id);
 const container = byId('paymentContainer');
 const reactivation = container.dataset.isReactivation === 'true';
 const token = urls.token;
-const formatMoney = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const money = cents => formatMoney.format(cents / 100);
-const cents = value => Math.round(Number(value) * 100);
-const providerNames = { EFI: i18n.payWithEfi, MERCADOPAGO: i18n.payWithMp, GATES2B: i18n.payWithGates2b };
 const pix = byId('initiatePixButton');
 const input = byId('couponCodeInput');
 const apply = byId('applyCouponBtn');
 const couponStatus = byId('coupon-status');
-const dialog = byId('providerChoiceModal');
-let providers;
+let providers, quoteRevision;
 let plan;
 let coupon;
 let version = 0;
@@ -31,18 +30,22 @@ async function request(url, body, fallback = i18n.loadError) {
     try {
         response = await fetch(url, {
             method: body ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json',
+                ...(url === urls.createChargeUrl ? { 'Idempotency-Key': operationKey() } : {}) },
             body: body ? JSON.stringify(body) : undefined
         });
         result = await response.json();
     } catch {
-        throw new Error(fallback);
+        throw Object.assign(new Error(fallback), { uncertain: true });
     } finally {
         clearTimeout(timer);
     }
     if (!response.ok || !result?.success) {
-        const error = new Error(result?.message || fallback);
-        error.priceChanged = result?.price_changed === true;
+        const error = new Error(response.status >= 500 ? fallback : result?.message || fallback);
+        error.priceChanged = response.status === 409 && result?.price_changed === true;
+        error.pending = result?.pending;
+        error.refresh = ['subscription_changed', 'reservation_changed'].includes(result?.code);
+        error.uncertain = response.status >= 500;
         throw error;
     }
     return result;
@@ -60,6 +63,22 @@ function step(index) {
     byId('user-info-header').classList.toggle('hidden', index === 2);
 }
 
+let loadVersion = 0;
+async function loadAvatar(profile, id) {
+    const retry = byId('retry-avatar');
+    retry.hidden = true;
+    const url = new URL(urls.getPublicProfileUrl, location.href);
+    url.searchParams.set('part', 'avatar');
+    try {
+        const result = await request(url);
+        if (id === loadVersion) showAccount({ ...profile, thumb: result.profile.thumb });
+    } catch {
+        if (id !== loadVersion) return;
+        retry.hidden = false;
+        retry.onclick = () => loadAvatar(profile, id);
+    }
+}
+
 function showAccount(profile) {
     const name = profile.username || urls.username;
     byId('user-username').textContent = name;
@@ -70,6 +89,11 @@ function showAccount(profile) {
         avatar.onerror = () => { avatar.hidden = true; };
         avatar.src = profile.thumb;
     }
+    const days = profile.expiration_info?.days_left;
+    const contract = profile.screens == null ? '' : profile.screens === 1 ? i18n.oneScreen : profile.screens
+        ? i18n.currentPlan.replace('{n}', profile.screens) : i18n.unlimited;
+    byId('contract').textContent = [contract, days === 0 ? i18n.today : days === 1 ? i18n.tomorrow :
+        days > 0 ? i18n.remaining.replace('{n}', days) : ''].filter(Boolean).join(' · ');
     const date = byId('user-expiration');
     if (date && profile.expiration_date_iso && profile.expiration_date_formatted) {
         const expired = Date.parse(profile.expiration_date_iso) <= Date.now();
@@ -87,17 +111,17 @@ const total = () => coupon?.amount ?? plan.amount;
 function updateSummary() {
     const amount = total();
     const credit = coupon?.credit ?? plan.price - plan.amount;
-    const discount = Math.max(0, plan.price - credit - amount);
-    for (const [id, value] of [['coupon-line', discount], ['credit-line', credit]]) {
-        const line = byId(id);
-        line.classList.toggle('hidden', value <= 0);
-        line.querySelector('dd').textContent = '− ' + money(value);
-    }
-    byId('payment-total').textContent = money(amount);
+    paymentSummary(plan.price, amount, credit);
     const label = reactivation ? i18n.reactivateForPrice : i18n.generatePixForPrice;
     byId('btn-text-content').textContent = charging ? i18n.wait : amount === 0 ? i18n.activateFreeSubscription
         : label.replace('{price}', (amount / 100).toFixed(2).replace('.', ','));
     pix.disabled = charging || validating || !byId('refresh-prices').hidden;
+    if (amount > 0 && !Object.values(providers).some(Boolean)) {
+        pix.disabled = true;
+        byId('btn-text-content').textContent = i18n.noProvider;
+    }
+    byId('remove-coupon').hidden = !coupon;
+    byId('remove-coupon').disabled = charging;
     input.disabled = charging;
     apply.disabled = charging || validating || !input.value.trim() || Boolean(coupon);
     byId('plan-options').querySelectorAll('input').forEach(radio => { radio.disabled = charging; });
@@ -117,8 +141,9 @@ function setupOptions(options) {
     const plans = Object.entries(options.prices || {}).map(([screens, price]) => ({
         screens, price: cents(price), amount: cents(options.payable_prices?.[screens] ?? price)
     })).filter(p => /^\d+$/.test(p.screens) && p.price > 0 && Number.isSafeInteger(p.amount) && p.amount >= 0);
-    providers = Object.keys(providerNames).filter(key => options.providers?.[key.toLowerCase()]);
-    if (!plans.length || !providers.length) throw new Error(i18n.noProvider);
+    providers = options.providers || {};
+    quoteRevision = options.quote_revision;
+    if (!plans.length) throw new Error(i18n.noProvider);
     const list = byId('plan-options');
     list.replaceChildren();
     plans.forEach((option, index) => {
@@ -147,22 +172,24 @@ function setupOptions(options) {
     plan = plans[0];
     input.value = '';
     clearCoupon();
-    byId('provider-options').replaceChildren(...providers.map(provider => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.provider = provider;
-        button.textContent = providerNames[provider];
-        button.className = 'w-full rounded-xl px-4 py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold';
-        button.onclick = () => { dialog.close(); generate(provider); };
-        return button;
-    }));
 }
 
+const disclosure = byId('coupon-disclosure');
+disclosure.ontoggle = () => {
+    if (coupon || couponStatus.textContent) disclosure.open = true;
+    disclosure.querySelector('summary').setAttribute('aria-expanded', String(disclosure.open));
+};
+byId('remove-coupon').onclick = () => {
+    input.value = '';
+    clearCoupon();
+    input.focus();
+};
 input.addEventListener('input', clearCoupon);
 byId('coupon-form').addEventListener('submit', async event => {
     event.preventDefault();
     const code = input.value.trim().toUpperCase();
     if (!code || apply.disabled) return;
+    disclosure.open = true;
     const id = ++version;
     validating = true;
     couponStatus.className = 'text-sm mt-2 text-gray-600 dark:text-gray-300';
@@ -189,9 +216,14 @@ byId('coupon-form').addEventListener('submit', async event => {
 });
 
 pix.onclick = () => {
-    if (total() > 0 && providers.length > 1) dialog.showModal();
-    else generate(total() > 0 ? providers[0] : undefined);
+    if (total() === 0) generate();
+    else chooseProvider(providers, i18n, generate);
 };
+
+function showPix(result) {
+    step(1);
+    openPix(result, urls.getPaymentStatusBaseUrl, finish, load);
+}
 
 async function generate(provider) {
     if (charging || validating) return;
@@ -200,101 +232,36 @@ async function generate(provider) {
     updateSummary();
     try {
         const result = await request(urls.createChargeUrl, {
-            token, screens: plan.screens, provider, coupon_code: coupon?.code || null, expected_cents: total()
+            token, screens: plan.screens, provider, quote_revision: quoteRevision, coupon_code: coupon?.code || null, expected_cents: total()
         }, i18n.chargeError);
         if (result.free_renewal) return finish(result);
-        const txid = result.payment_id || result.txid;
-        if (!txid || !result.pix_copy_paste) throw new Error(i18n.chargeError);
-        byId('pix-amount').textContent = money(total());
-        byId('pix-copy-paste').value = result.pix_copy_paste;
-        const qr = byId('pix-qr-code');
-        if (result.qr_code_image) {
-            qr.onload = () => { qr.hidden = false; };
-            qr.src = result.qr_code_image;
-        }
-        step(1);
-        byId('pix-title').focus();
-        monitorPayment(txid);
+        if (!result.txid && !result.payment_id) throw new Error(i18n.chargeError);
+        showPix({ value: total() / 100, screens: plan.screens, ...result });
     } catch (error) {
         charging = false;
-        byId('refresh-prices').hidden = !error.priceChanged;
-        updateSummary();
-        byId('charge-error').textContent = error.message;
-    }
-}
-
-byId('copy-pix-code').onclick = async () => {
-    const field = byId('pix-copy-paste');
-    const ok = await copyToClipboard(field.value);
-    byId('copy-status').textContent = ok ? i18n.codeCopied : i18n.copyFailed;
-    if (!ok) {
-        field.focus();
-        field.select();
-    }
-};
-
-function monitorPayment(txid) {
-    const url = urls.getPaymentStatusBaseUrl.replace('__TXID__', encodeURIComponent(txid));
-    const button = byId('check-payment');
-    const status = byId('polling-status');
-    status.textContent = i18n.pending;
-    let timer;
-    let checking = false;
-    let finished = false;
-    let failures = 0;
-    function stop() {
-        finished = true;
-        clearTimeout(timer);
-        document.removeEventListener('visibilitychange', visibility);
-        button.hidden = true;
-    }
-    function visibility() {
-        clearTimeout(timer);
-        if (!document.hidden) check();
-    }
-    async function check() {
-        if (checking || finished || document.hidden) return;
-        clearTimeout(timer);
-        checking = button.disabled = true;
-        status.textContent = i18n.wait;
-        try {
-            const result = await request(url);
-            failures = 0;
-            if (['PROCESSANDO', 'FALHOU', 'EXPIRADA', 'CANCELADA'].includes(result.status)) {
-                byId('pix-tools').hidden = true;
-                byId('pix-title').textContent = i18n.paymentStatus;
-            }
-            if (result.status === 'CONCLUIDA') {
-                stop();
-                finish(result);
-            } else if (['FALHOU', 'EXPIRADA', 'CANCELADA'].includes(result.status)) {
-                stop();
-                status.textContent = i18n.paymentReview;
-            } else {
-                status.textContent = result.status === 'PROCESSANDO' ? i18n.processing : i18n.pending;
-            }
-        } catch {
-            failures++;
-            status.textContent = failures >= 3 ? i18n.unconfirmed : i18n.pollingError;
-        } finally {
-            checking = button.disabled = false;
-            if (!finished && !document.hidden) timer = setTimeout(check, Math.min(30000, 5000 * (failures + 1)));
+        if (error.pending) {
+            byId('payment-section').classList.add('hidden');
+            return pendingCard(error.pending, showPix);
         }
+        byId('refresh-prices').hidden = !error.priceChanged && !error.uncertain && !error.refresh;
+        updateSummary();
+        byId('charge-error').textContent = error.uncertain ? i18n.unconfirmed : error.message;
     }
-    button.onclick = check;
-    document.addEventListener('visibilitychange', visibility);
-    timer = setTimeout(check, 5000);
 }
 
-function finish({ user_status, invite_link }) {
-    const pending = user_status === 'inactive' || (reactivation && user_status !== 'active');
+let receipt;
+function finish(data) {
+    receipt = data;
+    const { invite_link } = data;
+    const { pending, invite } = accessProgress(data, finish);
     const plex = byId('reactivate-plex-login-btn');
-    byId('reactivation-action-area').classList.toggle('hidden', !pending);
-    byId('default-login-btn-container').classList.toggle('hidden', pending);
-    byId('success-title').textContent = pending ? i18n.reactivationCheckEmailTitle :
-        reactivation ? i18n.reactivationSuccessTitle : i18n.renewalSuccessTitle;
-    byId('success-message').textContent = pending ? (plex ? i18n.reactivationCheckEmailMessage : i18n.pendingAccess) :
-        reactivation ? i18n.reactivationSuccessMessage : i18n.renewalSuccessMessage;
+    byId('reactivation-action-area').classList.toggle('hidden', !pending || Boolean(plex && !invite));
+    byId('default-login-btn-container').classList.toggle('hidden', Boolean(pending && plex && invite));
+    byId('success-title').textContent = data.resume_invite ? i18n.invitePending : data.free_renewal ? i18n.freeConfirmed :
+        pending ? i18n.reactivationCheckEmailTitle : reactivation ? i18n.reactivationSuccessTitle : i18n.renewalSuccessTitle;
+    byId('success-message').textContent = pending ? (plex && invite ? i18n.reactivationCheckEmailMessage : i18n.pendingAccess) :
+        reactivation && !data.free_renewal ? i18n.reactivationSuccessMessage : i18n.renewalSuccessMessage;
+    byId('reactivation-invite-link-area')?.classList.add('hidden');
     if (pending && plex && /^https:\/\/([a-z0-9-]+\.)*plex\.tv\//i.test(invite_link) && !invite_link.includes('app.plex.tv/desktop')) {
         byId('reactivation-invite-link-btn').href = invite_link;
         byId('reactivation-invite-link-area').classList.remove('hidden');
@@ -308,12 +275,14 @@ bindPlexPopup({
     onError(message) { byId('plex-error').textContent = message; },
     async onSuccess(data) {
         if (!data.token) throw new Error(i18n.authCheckError);
-        await request(urls.finalizeReactivation, { plex_token: data.token, payment_token: token }, i18n.authCheckError);
-        finish({ user_status: 'active' });
+        const updated = await request(urls.finalizeReactivation, { plex_token: data.token, payment_token: token }, i18n.authCheckError);
+        finish({ ...receipt, user_status: 'unknown', invite_link: null, resume_invite: false, ...updated });
     }
 });
 
 async function load() {
+    const id = ++loadVersion;
+    container.classList.add('hidden');
     byId('loadingIndicator').classList.remove('hidden');
     byId('errorContainer').classList.add('hidden');
     try {
@@ -321,16 +290,25 @@ async function load() {
             request(urls.getPublicProfileUrl),
             request(urls.getPaymentOptionsUrl + '?' + new URLSearchParams({ token }))
         ]);
+        if (id !== loadVersion) return;
         byId('refresh-prices').hidden = true;
+        if (profile.profile.deferred_avatar) loadAvatar(profile.profile, id);
         showAccount(profile.profile);
-        setupOptions(options);
+        charging = false;
         step(0);
         container.classList.remove('hidden');
+        if (options.reactivation) return finish({ ...options.reactivation, resume_invite: true });
+        if (options.pending) {
+            byId('payment-section').classList.add('hidden');
+            pendingCard(options.pending, showPix);
+        } else setupOptions(options);
     } catch (error) {
+        if (id !== loadVersion) return;
+        container.classList.add('hidden');
         byId('errorMessage').textContent = error.message;
         byId('errorContainer').classList.remove('hidden');
     } finally {
-        byId('loadingIndicator').classList.add('hidden');
+        if (id === loadVersion) byId('loadingIndicator').classList.add('hidden');
     }
 }
 

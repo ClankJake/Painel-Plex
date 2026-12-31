@@ -82,11 +82,11 @@
 {% block content %}
 <header class="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
     <div>
-        <h2 class="text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-3">
+        <h2 class="text-2xl sm:text-3xl tracking-tight font-bold text-gray-900 dark:text-white flex items-center gap-3">
             <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.121 17.804A13.937 13.937 0 0112 16c2.5 0 4.847.655 6.879 1.804M15 10a3 3 0 11-6 0 3 3 0 016 0zm6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
             {{ _('Minha Conta') }}
         </h2>
-        <p class="text-gray-500 dark:text-gray-400 mt-2">{{ _('Gerencie os seus acessos, pagamentos e preferências.') }}</p>
+        <p class="text-gray-500 dark:text-gray-400 mt-2">{{ _('Consulte sua assinatura, seus pagamentos e suas preferências.') }}</p>
     </div>
 </header>
 
@@ -120,7 +120,7 @@
                 <div class="flex-1 min-w-0">
                     <h3 class="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2 flex-wrap">
                         <span id="user-username" class="break-all"></span>
-                        <span id="user-level-badge" class="hidden text-lg align-middle cursor-default" title=""></span>
+                        <span id="user-level-badge" class="hidden px-2 py-1 text-xs font-semibold rounded-md bg-yellow-100 text-yellow-900 dark:bg-yellow-900/40 dark:text-yellow-200" title=""></span>
                         <!-- O dono do servidor não tem plano nem vencimento: dizê-lo
                              é melhor do que deixar campos vazios à espera de explicação. -->
                         <span id="user-admin-badge" class="hidden items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300 border border-yellow-200 dark:border-yellow-800/60">
@@ -129,22 +129,24 @@
                         </span>
                     </h3>
                     <p class="text-sm text-gray-500 dark:text-gray-400 break-all" id="user-email"></p>
+                    <div id="account-avatar-state"></div>
+                    <div id="account-stats-state"></div>
                     <p id="user-admin-note" class="hidden text-sm mt-1 text-gray-500 dark:text-gray-400">{{ _('Dono do servidor, sem assinatura ou limite de telas.') }}</p>
                 </div>
                 {% if not current_user.is_admin() %}
                 <div class="w-full sm:w-auto flex flex-wrap items-center justify-between gap-3">
                     <span id="account-status" class="text-xs font-semibold px-3 py-1.5 rounded-full"></span>
                     <button id="account-renew" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-yellow-400 text-gray-950 hover:bg-yellow-300">
-                        {{ _('Ver planos') }}
+                        <span id="renew-label">{{ _('Gerenciar plano') }}</span>
                         <svg aria-hidden="true" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
                     </button>
                 </div>
                 {% endif %}
             </div>
             {% if not current_user.is_admin() %}
-            <dl id="user-dates" class="grid grid-cols-2 md:grid-cols-3 text-sm px-4 sm:px-6 pb-5 gap-3">
-                {% for id, label in [('expiration', _('Vencimento')), ('screen-limit', _('Telas simultâneas')), ('join-date', _('Membro desde'))] %}
-                <div id="user-{{ id }}-container" class="{{ 'col-span-2 md:col-span-1' if id == 'expiration' }} rounded-xl bg-gray-50 dark:bg-gray-900/50 p-3">
+            <dl id="user-dates" class="grid grid-cols-2 lg:grid-cols-4 text-sm px-4 sm:px-6 pb-5 gap-3">
+                {% for id, label in [('expiration', _('Vencimento')), ('plan', _('Plano contratado')), ('screen-limit', _('Telas simultâneas')), ('join-date', _('Membro desde'))] %}
+                <div id="user-{{ id }}-container" class="{{ 'col-span-2 lg:col-span-1' if id in ('expiration','join-date') }} rounded-xl bg-gray-50 dark:bg-gray-900/50 p-3">
                     <dt class="text-xs text-gray-500 dark:text-gray-400">{{ label }}</dt>
                     <dd id="user-{{ id }}" class="mt-1 font-semibold text-gray-900 dark:text-white"></dd>
                     {% if id in ('expiration','screen-limit') %}
@@ -153,9 +155,15 @@
                 </div>
                 {% endfor %}
             </dl>
+            <div id="benefits" class="px-4 sm:px-6 pb-4 text-sm empty:hidden"
+                 data-coupons="{{ _('Cupons disponíveis na Loja XP: {n}') }}"
+                 data-until="{{ _('Tela extra até {date}') }}"
+                 data-link="{{ _('Ver Loja XP') }}"></div>
             {% endif %}
 
-            <!-- Secção de Privacidade Embutida no Cartão -->
+            <details data-expand open class="border-t border-gray-200 dark:border-gray-700">
+                <summary class="px-4 sm:px-6 font-semibold text-sm" aria-controls="privacy-panel">{{ _('Privacidade') }}</summary>
+                <div class="disclosure-body" id="privacy-panel">
             <div class="bg-gray-50 dark:bg-gray-800/80 rounded-b-2xl px-4 sm:px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between gap-3">
                 <div>
                     <h4 class="font-semibold text-gray-800 dark:text-gray-200 text-sm flex items-center gap-2">
@@ -166,22 +174,25 @@
                 </div>
                 <label for="hide-leaderboard-toggle" class="relative inline-flex items-center cursor-pointer shrink-0">
                     <input type="checkbox" id="hide-leaderboard-toggle" role="switch" aria-label="{{ _('Modo Fantasma (Rankings)') }}" class="sr-only peer">
-                    <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
+                    <div class="relative w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600"></div>
                 </label>
             </div>
+                </div>
+            </details>
         </section>
 
         {% macro account_tab(key, name, path, hidden=false) -%}
             <button type="button" role="tab" id="account-{{ key }}-tab" aria-controls="tab-{{ key }}"
                     title="{{ name }}" aria-label="{{ name }}" data-tab="{{ key }}"
-                    class="tab-button {{ 'hidden' if hidden }} flex-1 md:flex-none !px-2 lg:!px-4 !py-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500">
-                <span class="flex items-center justify-center gap-2">
+                    class="tab-button {{ 'hidden' if hidden }} grow shrink-0 md:grow-0 !px-2 lg:!px-4 !py-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500">
+                <span class="flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 text-xs md:text-sm">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ path }}"/></svg>
+                    <span class="md:hidden">{{ {'overview': _('Resumo'), 'payment': _('Planos'), 'requests': _('Pedidos'), 'security': _('Aparelhos'), 'history': _('Histórico')}[key] }}</span>
                     <span class="hidden md:inline">{{ name }}</span>
                 </span>
             </button>
         {%- endmacro %}
-        <nav id="account-tabs" role="tablist" class="scroll-mt-24 flex mb-5 border-b border-gray-200 dark:border-gray-700" aria-label="{{ _('Minha Conta') }}">
+        <nav id="account-tabs" role="tablist" class="scroll-mt-24 flex overflow-x-auto mb-5 border-b border-gray-200 dark:border-gray-700" aria-label="{{ _('Minha Conta') }}">
             {% if not current_user.is_admin() %}
             {{ account_tab('overview', _('Visão Geral'), 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z') }}
             {{ account_tab('payment', _('Pagamentos'), 'M5 5h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V7q0-2 2-2 M3 10h18 M7 15h3') }}
@@ -199,6 +210,7 @@
             <!-- ========================================== -->
             <div id="tab-overview" role="tabpanel" aria-labelledby="account-overview-tab" tabindex="0" class="tab-content {% if not current_user.is_admin() %}active{% endif %} space-y-6">
 
+                <div id="referral-state" class="empty:hidden"></div>
                 <section id="referral-card" aria-labelledby="referral-title" class="hidden bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-emerald-200 dark:border-emerald-800 overflow-hidden">
                     <header class="bg-emerald-800 px-5 py-4 text-white">
                         <h3 id="referral-title" class="font-bold text-xl">{{ _('Indique e Ganhe') }}</h3>
@@ -245,19 +257,22 @@
                 </section>
 
 {% if xp_enabled|default(config.get('XP_ENABLED', True)) %}{% include 'partials/xp.html' %}{% endif %}
-                <div class="bg-white dark:bg-gray-800/50 p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-                    <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
+                <details data-expand open class="xp-box">
+                    <summary class="xp-heading" aria-controls="libraries-panel">
                         <svg class="w-5 h-5 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 002-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
                         {{ _('Acesso às Bibliotecas') }}
-                    </h3>
+                    </summary>
+                    <div id="libraries-panel" class="disclosure-body"><div class="pt-4 px-1 pb-1">
                     <div id="library-list" class="flex flex-wrap gap-2"></div>
-                </div>
+                    </div></div>
+                </details>
 
-                <div class="bg-white dark:bg-gray-800/50 p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-                    <h3 class="text-lg font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center gap-2">
+                <details data-expand open class="xp-box">
+                    <summary class="xp-heading" aria-controls="contacts-panel">
                         <svg class="w-5 h-5 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
-                        {{ _('Detalhes para Notificações') }}
-                    </h3>
+                        {{ _('Dados pessoais e notificações') }}
+                    </summary>
+                    <div id="contacts-panel" class="disclosure-body"><div class="pt-4 px-1 pb-1">
                     
                     <!-- Formulário com a correção do Jinja IF para esconder automaticamente via Backend -->
                     <div id="contact-details-form" class="space-y-4 max-w-xl">
@@ -290,7 +305,8 @@
                             <p id="contact-result" class="text-sm mt-2" role="status"></p>
                         </div>
                     </div>
-                </div>
+                    </div></div>
+                </details>
             </div>
 
             <!-- ========================================== -->
@@ -301,10 +317,11 @@
                 <div id="payment-card" class="bg-white dark:bg-gray-800/50 p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
                     <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center justify-center gap-2">
                         <svg class="w-6 h-6 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"></path></svg>
-                        {{ _('Renovar Assinatura (PIX)') }}
+                        {{ _('Planos e renovação') }}
                     </h3>
                     <!-- mx-auto força o container de pagamentos ao centro -->
                     <div class="max-w-lg mx-auto">
+                        <p id="payment-notice" role="alert" class="mb-3 text-amber-800 dark:text-amber-200 empty:hidden"></p>
                         <div id="payment-section" class="space-y-4">
                             <p class="text-gray-500 dark:text-gray-400 flex items-center justify-center gap-2">
                                 <svg class="animate-spin h-4 w-4 text-yellow-500" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -312,24 +329,21 @@
                             </p>
                         </div>
                         
-                        <div id="pix-display" class="hidden text-center space-y-6 mt-8 animate-fade-in">
-                            <div class="inline-block max-w-full p-3 bg-white rounded-xl shadow-md border border-gray-200">
-                                <img id="pix-qr-code" src="" class="w-56 max-w-full aspect-square object-contain" alt="QR Code PIX">
-                            </div>
-                            <p class="font-medium text-gray-700 dark:text-gray-300">{{ _('Escaneie o QR Code com o aplicativo do seu banco ou copie o código abaixo:') }}</p>
-                            
-                            <div class="flex items-center relative">
-                                <input type="text" id="pix-copy-paste" aria-label="{{ _('PIX Copia e Cola') }}" readonly class="w-full pl-4 pr-24 py-3 text-sm font-mono text-gray-600 bg-gray-100 rounded-xl border border-gray-200 dark:bg-gray-900/50 dark:border-gray-700 dark:text-gray-400 focus:outline-none focus:ring-2 focus:ring-yellow-500/50">
-                                <button id="copy-pix-code" class="absolute right-1.5 px-4 py-1.5 rounded-lg bg-gray-800 text-white text-sm font-bold hover:bg-gray-700 transition-colors dark:bg-gray-200 dark:text-gray-900 dark:hover:bg-white">{{ _('COPIAR') }}</button>
-                            </div>
-                            
-                            <div id="polling-status" role="status" class="mt-4">
-                                <div class="flex items-center justify-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-                                    <svg class="animate-spin h-4 w-4 text-blue-500" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-                                    {{ _('Aguardando a confirmação do PIX…') }}
-                                </div>
-                            </div>
-                        </div>
+                        <div id="account-summary" hidden>{% include 'partials/payment_summary.html' %}</div>
+                        {% include 'partials/payment_pending.html' %}
+                        {% include 'partials/pix.html' %}
+                        <section id="payment-result" hidden role="status" tabindex="-1" class="space-y-3 text-center">
+                            <h3 class="text-xl font-bold" id="result-title"></h3>
+                            {% include 'partials/payment_progress.html' %}
+                            {% if media_server.capabilities.convites_nativos %}
+                            <button id="reactivate-plex-login-btn" type="button" hidden class="btn bg-yellow-400 text-gray-950"><span>{{ _('Confirmar conta Plex') }}</span></button>
+                            <button type="button" id="cancel-plex" hidden class="p-3">{{ _('Cancelar') }}</button>
+                            <p id="plex-error" role="alert" class="text-sm text-red-700 dark:text-red-300 empty:hidden"></p>
+                            {% endif %}
+                            {% include 'partials/payment_support.html' %}
+                            <a id="account-invite" hidden class="text-blue-700 dark:text-blue-300 font-semibold" target="_blank" rel="noreferrer">{{ _('Aceitar convite Plex') }}</a>
+                            <button id="back-to-plans" type="button" class="btn bg-gray-100 dark:bg-gray-700">{{ _('Voltar aos planos') }}</button>
+                        </section>
                     </div>
                 </div>
 
@@ -338,7 +352,15 @@
                         <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
                         {{ _('Histórico de Transações') }}
                     </h3>
-                    <div id="payment-history-container" class="max-h-96 overflow-y-auto pr-2">
+                    <dialog id="payment-details" aria-labelledby="transaction-title" class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl p-5 bg-white dark:bg-gray-800 dark:text-white backdrop:bg-gray-950/60">
+                        <h3 id="transaction-title" class="text-lg font-bold">{{ _('Detalhes da transação') }}</h3>
+                        <div id="transaction-info" class="space-y-2 py-4 text-sm"></div>
+                        <form method="dialog"><button class="btn w-full bg-gray-100 dark:bg-gray-700" autofocus>{{ _('Fechar') }}</button></form>
+                    </dialog>
+                    <div id="payment-history-container" data-more="{{ _('Ver mais') }}" data-details="{{ _('Detalhes') }}"
+                         data-upgrade="{{ _('Upgrade proporcional') }}" data-renewal="{{ _('Renovação') }}"
+                         data-free="{{ _('Renovação gratuita') }}" data-discount="{{ _('Desconto do cupom') }}"
+                         data-credit="{{ _('Crédito de indicação') }}" data-original="{{ _('Valor original') }}">
                         <!-- Injetado por JS -->
                     </div>
                 </div>
@@ -478,8 +500,7 @@
     </div>
 </div>
 
-<!-- Div vazia para garantir o funcionamento do Modal Injector do util.js caso seja necessário -->
-<div id="providerChoiceModal" class="hidden fixed inset-0 z-50 bg-gray-900/75 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"></div>
+{% include 'partials/payment_provider.html' %}
 {% endblock %}
 
 {% block scripts %}
@@ -490,7 +511,7 @@
            duas respostas diferentes para "de que país é este número" no mesmo
            painel foi exatamente o que pôs o DDI duas vezes à vista aqui. #}
         data-config-default-country-code="{{ config.WHATSAPP_DEFAULT_COUNTRY_CODE or '55' }}"
-        data-get-account-details-url="{{ url_for('users_api.get_account_details') }}"
+        data-get-account-details-url="{{ url_for('users_api.get_account_details', part='essential') }}"
         data-get-account-requests-url="{{ url_for('users_api.get_account_requests') }}"
         data-update-account-profile-url="{{ url_for('users_api.update_account_profile') }}"
         data-get-account-devices-url="{{ url_for('users_api.get_account_devices') }}"
@@ -503,6 +524,15 @@
         data-i18n-password-required="{{ _('Preencha todos os campos.') }}"
         data-i18n-show-password="{{ _('Mostrar a senha') }}"
         data-i18n-hide-password="{{ _('Esconder a senha') }}"
+        {% include 'partials/plex_messages.html' %}
+        data-urls-check-plex-pin="{{ url_for('auth.check_plex_pin_for_token', client_id='__CLIENT_ID__', pin_id=999999) }}"
+        data-urls-redirect-to-auth="{{ url_for('auth.redirect_to_auth') }}"
+        data-urls-finalize-reactivation="{{ url_for('users_api.finalize_reactivation_route') }}"
+        data-i18n-waiting-auth="{{ _('Aguardando confirmação…') }}"
+        data-i18n-activating="{{ _('Confirmando…') }}"
+        data-i18n-auth-denied="{{ _('A autenticação foi cancelada ou falhou.') }}"
+        data-i18n-auth-check-error="{{ _('Não foi possível confirmar sua conta Plex.') }}"
+        data-i18n-invite-pending="{{ _('Convite pendente') }}"
         data-get-payment-options-url="{{ url_for('payments_api.get_payment_options') }}"
         data-create-charge-url="{{ url_for('payments_api.create_charge_route') }}"
         data-get-payment-history-url="{{ url_for('users_api.get_user_payments_history', media_user_id=current_user.id) }}"
@@ -511,9 +541,9 @@
         data-login-url="{{ url_for('auth.login') }}"
         data-i18n-unavailable="{{ _('Não informado') }}"
         data-i18n-no-expiration="{{ _('Sem vencimento definido') }}"
-        data-i18n-reactivating="{{ _('Reativação pendente') }}"
+        data-i18n-reactivating="{{ _('Processando reativação') }}"
         data-i18n-reactivation-note="{{ _('Aguarde a confirmação do acesso em Meus resgates.') }}"
-        data-i18n-base-screens="{{ _('Plano de {screens} tela(s)') }}"
+        data-i18n-extra-screen="{{ _('1 temporária') }}"
         data-i18n-days-left="{{ _('{days} dias restantes') }}"
         data-i18n-active="{{ _('Acesso ativo') }}"
         data-i18n-inactive="{{ _('Acesso inativo') }}"
@@ -521,6 +551,15 @@
         data-i18n-trial-until="{{ _('Fim do teste') }}"
         data-i18n-expires-soon="{{ _('Vence em breve') }}"
         data-i18n-expires-tomorrow="{{ _('Seu acesso vence amanhã.') }}"
+        data-i18n-manage-plan="{{ _('Gerenciar plano') }}"
+        data-i18n-renew-now="{{ _('Renovar agora') }}"
+        data-i18n-renew-today="{{ _('Renovar hoje') }}"
+        data-i18n-reactivate="{{ _('Reativar assinatura') }}"
+        data-i18n-subscribe="{{ _('Assinar plano') }}"
+        data-i18n-activate="{{ _('Ativar assinatura') }}"
+        data-i18n-track="{{ _('Acompanhar pagamento') }}"
+        data-i18n-unlimited="{{ _('Ilimitado') }}"
+        data-i18n-extra-screens="{{ _('{n} temporárias') }}"
         data-i18n-account-retry="{{ _('Tentar novamente') }}"
         data-i18n-load-error="{{ _('Não foi possível carregar esta seção.') }}"
         data-i18n-no-matches="{{ _('Nenhum resultado para esta busca.') }}"
@@ -532,6 +571,11 @@
         data-i18n-current-plan="{{ _('Plano atual') }}"
         data-i18n-completed="{{ _('Concluído') }}"
         data-i18n-error="{{ _('Erro') }}"
+        data-i18n-default-plan="{{ _('Plano padrão') }}"
+        data-i18n-coupon-label="{{ _('Cupom de desconto') }}"
+        data-i18n-coupon-hint="{{ _('Digite o código') }}"
+        data-i18n-apply-coupon="{{ _('Aplicar') }}"
+        data-i18n-remove-coupon="{{ _('Remover') }}"
         data-i18n-no-provider="{{ _('Nenhum método de pagamento disponível no momento.') }}"
         data-i18n-generate-pix="{{ _('Gerar PIX') }}"
         data-i18n-generate-pix-for-price="{{ _('Gerar PIX por R$ {price}') }}"
@@ -542,6 +586,8 @@
         data-i18n-pay-with-gates2b="{{ _('Pagar via Gates2b') }}"
         data-i18n-cancel="{{ _('Cancelar') }}"
         data-i18n-wait="{{ _('Aguarde...') }}"
+        data-i18n-price-changed="{{ _('O total mudou. Confira os novos valores e aplique o cupom novamente antes de confirmar.') }}"
+        data-i18n-check-charge="{{ _('A confirmação demorou. Verifique se há uma cobrança em andamento antes de continuar.') }}"
         data-i18n-payment-confirmed="{{ _('Pagamento confirmado com sucesso!') }}"
         data-i18n-polling-confirmed="{{ _('Sucesso! A atualizar perfil...') }}"
         data-i18n-polling-error="{{ _('Não foi possível consultar o PIX. Tentando novamente…') }}"

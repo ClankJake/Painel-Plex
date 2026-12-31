@@ -733,25 +733,8 @@ class JellyfinManager:
 
     def get_users_within_notification_window(self):
         from app.config import load_or_create_config
-        config = load_or_create_config()
-        dias = config.get("DAYS_TO_NOTIFY_EXPIRATION", 0)
-        if not dias > 0:
-            return []
-
-        hoje = datetime.now(timezone.utc).date()
-        a_avisar = []
-        for user_id, dados in self.data_manager.get_all_user_expirations().items():
-            try:
-                if not dados.get('expiration_date'):
-                    continue
-                vencimento = datetime.fromisoformat(dados['expiration_date'])
-                if vencimento.tzinfo is None:
-                    vencimento = vencimento.replace(tzinfo=timezone.utc)
-                if 0 <= (vencimento.date() - hoje).days < dias:
-                    a_avisar.append(user_id)
-            except (ValueError, TypeError):
-                continue
-        return a_avisar
+        from ...resumo_da_conta import assinantes_para_aviso
+        return assinantes_para_aviso(self.data_manager, load_or_create_config().get("DAYS_TO_NOTIFY_EXPIRATION", 0))
 
     def send_expiration_notification_if_needed(self, user_info):
         user_id = normalize_user_id(user_info['id'])
@@ -773,21 +756,11 @@ class JellyfinManager:
             except (ValueError, TypeError):
                 pass
 
-        vencimento_txt = perfil.get('expiration_date')
-        if not vencimento_txt:
-            return
-
-        try:
-            vencimento = datetime.fromisoformat(vencimento_txt)
-            if vencimento.tzinfo is None:
-                vencimento = vencimento.replace(tzinfo=timezone.utc)
-            faltam = (vencimento.date() - datetime.now(timezone.utc).date()).days
-            if faltam < 0 or faltam >= dias_a_avisar:
-                return
+        from ...resumo_da_conta import dias_para_aviso
+        faltam = dias_para_aviso(perfil.get('expiration_date'), dias_a_avisar)
+        if faltam is not None:
             self.notifier_manager.send_expiration_notification(user_info, faltam, perfil)
             self.data_manager.update_user_notification_timestamp(user_id)
-        except (ValueError, TypeError) as e:
-            logger.error(f"Erro ao processar data de expiração para '{user_info.get('username')}': {e}")
 
     def get_users_to_remove(self):
         from app.config import load_or_create_config

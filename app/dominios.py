@@ -20,7 +20,7 @@ escrita, e tem de continuar a correr igual quando esta lista mudar.
 ESTADOS_DO_PERFIL = ('active', 'inactive')
 
 # O ciclo de vida de uma cobrança PIX.
-ESTADOS_DE_PAGAMENTO = ('ATIVA', 'PROCESSANDO', 'CONCLUIDA', 'FALHOU', 'REVERTIDO')
+ESTADOS_DE_PAGAMENTO = ('ATIVA', 'PROCESSANDO', 'CONCLUIDA', 'FALHOU', 'REVERTIDO', 'EXPIRADA', 'CANCELADA')
 
 # O tipo de desconto de um cupão. Já era validado no schema Pydantic da rota de
 # criação; faltava na coluna, que é por onde passam as migrações, os restauros

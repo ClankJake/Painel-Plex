@@ -3,13 +3,10 @@
 import logging
 import base64
 import time
-import os
-import pytz
 from urllib.parse import urlparse, parse_qsl, urlencode
 from flask import current_app, url_for
 from flask_babel import gettext as _
 from datetime import datetime, timezone, timedelta
-from tzlocal import get_localzone_name
 
 from .connection import PlexConnectionManager
 from .user_manager import PlexUserManager
@@ -20,6 +17,7 @@ from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
 from ..listagem import validar_lista
 from ..administracao import salvar_limite
+from ...data_manager import get_app_timezone
 from ..base import MediaServerCapabilities
 from ..reativacao import confirmar_retorno
 
@@ -32,19 +30,6 @@ from ....utils.image_proxy import proxied_image_url
 
 logger = logging.getLogger(__name__)
 
-# --- HELPER DE FUSO HORÁRIO ---
-def _get_local_tz():
-    """Obtém o fuso horário real do sistema respeitando o Docker (ex: America/Sao_Paulo)."""
-    tz_env = os.environ.get('TZ')
-    if tz_env:
-        try:
-            return pytz.timezone(tz_env)
-        except pytz.UnknownTimeZoneError:
-            pass
-    try: 
-        return pytz.timezone(get_localzone_name())
-    except Exception: 
-        return pytz.UTC
 
 class PlexManager:
     """
@@ -637,35 +622,8 @@ class PlexManager:
     # --- NOTIFICAÇÕES E EXPIRAÇÕES ---
     def get_users_within_notification_window(self):
         from app.config import load_or_create_config
-        config = load_or_create_config()
-        days_to_notify = config.get("DAYS_TO_NOTIFY_EXPIRATION", 0)
-        
-        if not days_to_notify > 0: 
-            return []
-        
-        user_expirations = self.data_manager.get_all_user_expirations()
-        
-        local_tz = _get_local_tz()
-        today_local = datetime.now(local_tz).date()
-        users_to_check = []
-        
-        for plex_id, data in user_expirations.items():
-            try:
-                if data.get('expiration_date'):
-                    exp_date_utc = datetime.fromisoformat(data['expiration_date'])
-                    if exp_date_utc.tzinfo is None:
-                        exp_date_utc = exp_date_utc.replace(tzinfo=timezone.utc)
-                    
-                    exp_date_local = exp_date_utc.astimezone(local_tz).date()
-                    
-                    days_left = (exp_date_local - today_local).days
-
-                    if 0 <= days_left < days_to_notify:
-                        users_to_check.append(plex_id)
-            except (ValueError, TypeError): 
-                continue
-                
-        return users_to_check
+        from ...resumo_da_conta import assinantes_para_aviso
+        return assinantes_para_aviso(self.data_manager, load_or_create_config().get("DAYS_TO_NOTIFY_EXPIRATION", 0))
 
     def send_expiration_notification_if_needed(self, user_info):
         media_user_id = user_info['id']
@@ -690,30 +648,12 @@ class PlexManager:
             except (ValueError, TypeError):
                 pass
 
-        expiration_date_str = profile.get('expiration_date')
-        if expiration_date_str:
-            try:
-                local_tz = _get_local_tz()
-                today_local = datetime.now(local_tz).date()
+        from ...resumo_da_conta import dias_para_aviso
+        faltam = dias_para_aviso(profile.get('expiration_date'), days_to_notify)
+        if faltam is not None:
+            self.notifier_manager.send_expiration_notification(user_info, faltam, profile)
+            self.data_manager.update_user_notification_timestamp(media_user_id)
 
-                exp_date_utc = datetime.fromisoformat(expiration_date_str)
-                if exp_date_utc.tzinfo is None:
-                    exp_date_utc = exp_date_utc.replace(tzinfo=timezone.utc)
-
-                days_left = (exp_date_utc.astimezone(local_tz).date() - today_local).days
-
-                if days_left >= days_to_notify:
-                    return
-
-                if days_left < 0:
-                    logger.debug(f"Utilizador {user_info.get('username')} expirou há {abs(days_left)} dia(s). Notificação preventiva ignorada.")
-                    return
-
-                self.notifier_manager.send_expiration_notification(user_info, days_left, profile)
-                self.data_manager.update_user_notification_timestamp(media_user_id)
-            except (ValueError, TypeError) as e:
-                logger.error(f"Erro ao processar data de expiração para '{user_info['username']}': {e}")
-        
     def get_users_to_remove(self):
         from app.config import load_or_create_config
         config = load_or_create_config()
@@ -726,7 +666,7 @@ class PlexManager:
         if not blocked_users_data: 
             return []
 
-        local_tz = _get_local_tz()
+        local_tz = get_app_timezone()
         today_local = datetime.now(local_tz).date()
         users_to_remove = []
         
