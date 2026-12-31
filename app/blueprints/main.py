@@ -49,7 +49,7 @@ def users_page():
     cada pedido porque pode ser alterada nas Definições sem reiniciar a app.
     """
     app_base_url = (load_or_create_config().get("APP_BASE_URL") or "").strip()
-    return render_template('users.html', app_base_url=app_base_url)
+    return render_template('users.html', app_base_url=app_base_url, panel_timezone=str(get_app_timezone()))
 
 def get_pending_referrer_name():
     """

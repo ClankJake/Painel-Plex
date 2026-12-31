@@ -4,7 +4,7 @@
 
 {% block content %}
 <!-- Cabeçalho da página -->
-<header id="usersHeader" class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-8 gap-4 animate-fade-in-up">
+<header id="usersHeader" data-time-zone="{{ panel_timezone|default('') }}" class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-8 gap-4 animate-fade-in-up">
     <div>
         <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white flex items-center gap-3 tracking-tight">
             <svg class="w-9 h-9 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>

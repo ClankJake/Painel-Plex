@@ -374,15 +374,15 @@ function idiomaDaInterface() {
  *   • nunca levanta: uma data estragada não pode derrubar a linha da tabela
  *     onde ela aparece.
  */
-export function formatarDataHora(valor, { ausente = '' } = {}) {
+export function formatarDataHora(valor, { ausente = '', timeZone } = {}) {
     if (valor === null || valor === undefined || valor === '') return ausente;
 
     const data = valor instanceof Date ? valor : new Date(valor);
     if (Number.isNaN(data.getTime())) return ausente;
 
     const idioma = idiomaDaInterface();
-    const dia = data.toLocaleDateString(idioma, { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const hora = data.toLocaleTimeString(idioma, { hour: '2-digit', minute: '2-digit' });
+    const dia = data.toLocaleDateString(idioma, { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' });
+    const hora = data.toLocaleTimeString(idioma, { timeZone, hour: '2-digit', minute: '2-digit' });
     return `${dia} ${hora}`;
 }
 
