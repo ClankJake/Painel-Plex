@@ -7,4 +7,7 @@
     <p id="access-ready">{{ _('✓ Acesso liberado') }}</p>
     <p id="access-end" data-date="{{ _('Vencimento em {date}') }}"></p>
     <p id="access-screens" data-screens="{{ _('Telas simultâneas: {n}') }}" data-unlimited="{{ _('Telas ilimitadas') }}"></p>
+    <button type="button" id="check-access" hidden class="font-semibold text-blue-700 dark:text-blue-300"
+            data-error="{{ _('Não foi possível verificar o acesso agora. Tente novamente em instantes.') }}">{{ _('Verificar liberação do acesso') }}</button>
+    <p id="access-error" role="status" class="empty:hidden"></p>
 </div>

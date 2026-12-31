@@ -39,7 +39,7 @@ async function request(url, body, fallback = i18n.loadError) {
         clearTimeout(timer);
     }
     if (!response.ok || !result?.success) {
-        const error = new Error(result?.message || fallback);
+        const error = new Error(response.status >= 500 ? fallback : result?.message || fallback);
         error.priceChanged = response.status === 409 && result?.price_changed === true;
         error.pending = result?.pending;
         error.refresh = ['subscription_changed', 'reservation_changed'].includes(result?.code);
@@ -251,7 +251,7 @@ let receipt;
 function finish(data) {
     receipt = data;
     const { invite_link } = data;
-    const { pending, invite } = accessProgress(data);
+    const { pending, invite } = accessProgress(data, finish);
     const plex = byId('reactivate-plex-login-btn');
     byId('reactivation-action-area').classList.toggle('hidden', !pending || Boolean(plex && !invite));
     byId('default-login-btn-container').classList.toggle('hidden', Boolean(pending && plex && invite));
@@ -259,6 +259,7 @@ function finish(data) {
         pending ? i18n.reactivationCheckEmailTitle : reactivation ? i18n.reactivationSuccessTitle : i18n.renewalSuccessTitle;
     byId('success-message').textContent = pending ? (plex && invite ? i18n.reactivationCheckEmailMessage : i18n.pendingAccess) :
         reactivation && !data.free_renewal ? i18n.reactivationSuccessMessage : i18n.renewalSuccessMessage;
+    byId('reactivation-invite-link-area')?.classList.add('hidden');
     if (pending && plex && /^https:\/\/([a-z0-9-]+\.)*plex\.tv\//i.test(invite_link) && !invite_link.includes('app.plex.tv/desktop')) {
         byId('reactivation-invite-link-btn').href = invite_link;
         byId('reactivation-invite-link-area').classList.remove('hidden');
@@ -273,7 +274,7 @@ bindPlexPopup({
     async onSuccess(data) {
         if (!data.token) throw new Error(i18n.authCheckError);
         const updated = await request(urls.finalizeReactivation, { plex_token: data.token, payment_token: token }, i18n.authCheckError);
-        finish({ ...receipt, user_status: 'active', invite_link: null, resume_invite: false, ...updated });
+        finish({ ...receipt, user_status: 'unknown', invite_link: null, resume_invite: false, ...updated });
     }
 });
 

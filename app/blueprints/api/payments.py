@@ -839,6 +839,9 @@ def get_payment_status_route(txid):
     revisao = revisao or pendencias.existe('pix_divergencia', chave) or (
         autorizado and status != 'CONCLUIDA' and _bloqueio_manual(payment['media_user_id']))
     extra = {}
+    if autorizado and status == 'PROCESSANDO':
+        tarefa = extensions.db.session.get(Task, pendencias.chave('pix', chave))
+        extra['integration_delayed'] = bool(tarefa and (tarefa.progress_current or 0) > 1)
     if autorizado and status == 'CONCLUIDA':
         extra = _acesso(extensions.data_manager.get_user_profile(payment['media_user_id']))
         extra['is_proration'] = payment.get('is_proration', False)

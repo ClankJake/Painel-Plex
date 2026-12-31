@@ -5,7 +5,9 @@ export function monitorPayment(url, initial, render, countdown) {
     let received = false, review = false, deadline = NaN, expired = false;
     let code = initial.pix_copy_paste;
     let image = initial.qr_code_image;
-    let last;
+    let last, processing = false;
+    // Margem para outras abas e para consultas manuais no limite de 60/min.
+    const times = [];
     const valid = () => !stopped && !document.hidden;
 
     function stop() {
@@ -51,6 +53,7 @@ export function monitorPayment(url, initial, render, countdown) {
     function show(data, busy = false) {
         const state = paymentState(data, received);
         if (state === 'review') review = true;
+        if (data.status === 'PROCESSANDO') processing = true;
         if (state === 'received' || data.financial_confirmed) received = true;
         if (state === 'done') {
             stop();
@@ -68,7 +71,7 @@ export function monitorPayment(url, initial, render, countdown) {
         image ||= data.qr_code_image;
         const terminal = ['EXPIRADA', 'CANCELADA', 'FALHOU'].includes(state);
         last = review ? 'review' : state;
-        if (last === 'pending' && (expired || !code)) last = 'checking';
+        if (last === 'pending' && (expired || !code || processing)) last = 'checking';
         clearTimeout(tick);
         countdown(null);
         if (terminal && !review && data.can_retry === true) stop();
@@ -78,6 +81,14 @@ export function monitorPayment(url, initial, render, countdown) {
     async function check() {
         if (controller || !valid()) return;
         clearTimeout(poll);
+        const now = performance.now();
+        while (times.length && now - times[0] >= 60000) times.shift();
+        if (times.length >= 45) {
+            render(null, {}, true);
+            poll = setTimeout(check, 60000 - (now - times[0]));
+            return;
+        }
+        times.push(now);
         const active = controller = new AbortController();
         const timeout = setTimeout(() => active.abort(), 15000);
         render(null, {}, true);
@@ -88,13 +99,18 @@ export function monitorPayment(url, initial, render, countdown) {
             });
             const data = await response.json();
             if (controller !== active) return;
-            if (!response.ok || !data.success || data.unavailable) throw new Error();
+            if (!response.ok || !data.success || (data.unavailable && !data.financial_confirmed && !data.requires_review)) {
+                throw new Error();
+            }
             failures = paymentState(data) === 'unknown' || data.uncertain ? failures + 1 : 0;
             show(data);
         } catch {
             if (controller !== active) return;
             failures++;
-            render(review ? 'review' : received ? 'received' : 'unknown', {}, false);
+            clearTimeout(tick);
+            countdown(null);
+            last = review ? 'review' : received ? 'received' : 'unknown';
+            render(last, {}, false);
         } finally {
             clearTimeout(timeout);
             if (controller === active) {

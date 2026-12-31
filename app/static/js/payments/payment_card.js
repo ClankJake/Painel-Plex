@@ -1,4 +1,4 @@
-import { copyToClipboard } from '../utils.js';
+import { copyToClipboard, formatarDataHora } from '../utils.js';
 import { monitorPayment } from './payment_monitor.js';
 import { paymentState } from './payment_status.js';
 import { cents, money } from './payment_summary.js';
@@ -8,7 +8,9 @@ let monitor;
 
 function planText(data) {
     const labels = el('pix-display').dataset;
-    return data.screens == null ? '' : Number(data.screens) ? labels.screens.replace('{n}', data.screens) : labels.plan;
+    if (data.screens == null) return '';
+    if (Number(data.screens) === 1) return labels.single;
+    return Number(data.screens) ? labels.screens.replace('{n}', data.screens) : labels.plan;
 }
 
 export function pendingCard(data, open) {
@@ -18,8 +20,9 @@ export function pendingCard(data, open) {
     panel.hidden = false;
     el('pending-plan').textContent = [planText(data), money(cents(data.value))].join(' · ');
     const date = Date.parse(data.expires_at);
-    el('pending-state').textContent = el('pix-display').dataset.pending +
-        (Number.isFinite(date) ? ' · ' + new Date(date).toLocaleString('pt-BR') : '');
+    const labels = el('pix-display').dataset;
+    el('pending-state').textContent = labels.pending + (Number.isFinite(date)
+        ? ' · ' + labels.until.replace('{date}', formatarDataHora(date)) : '');
     el('continue-payment').onclick = el('verify-payment').onclick = () => open(data);
 }
 
@@ -67,9 +70,10 @@ export function openPix(data, baseUrl, finish, retry) {
         tools.hidden = state !== 'pending';
         again.hidden = !(result.can_retry === true && ['EXPIRADA', 'CANCELADA', 'FALHOU'].includes(state));
         button.hidden = !again.hidden || state === 'done';
-        if (state === 'done') return finish(result);
+        if (state === 'done') return finish({ ...result, statusUrl: url });
         el('pix-title').textContent = tools.hidden ? labels.status : labels.title;
-        el('polling-status').textContent = labels[state.toLowerCase()];
+        el('polling-status').textContent = state === 'received' && result.integration_delayed
+            ? labels.delayed : labels[state.toLowerCase()];
         if (tools.hidden || field.value === result.pix_copy_paste) return;
         field.value = result.pix_copy_paste;
         el('pix-image-error').hidden = Boolean(result.qr_code_image);

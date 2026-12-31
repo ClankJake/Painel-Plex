@@ -684,7 +684,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         waiting = input.disabled = pix.disabled = apply.disabled = true;
         pix.textContent = i18n.checkingPrice;
         try {
-            const result = await fetchAPI(urls.upgradeQuoteUrl, 'POST', { screens });
+            const result = await sectionData(status, urls.upgradeQuoteUrl, 'POST', { screens });
             if (request !== version || generation !== state.planVersion) return;
             if (!result?.success) throw new Error(result?.message || i18n.loadError);
             if (result.eligible) {
@@ -696,7 +696,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
             if (request !== version || generation !== state.planVersion) return;
             if (state.requiresProrationForUpgrade) {
                 pix.textContent = i18n.generatePix;
-                offerRetry(status, i18n, () => choose(radio), error.message);
+                offerRetry(status, i18n, () => choose(radio), error.status ? error.message : i18n.loadError);
                 return;
             }
             status.textContent = i18n.fullPlanOnly;
@@ -717,7 +717,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         apply.textContent = '…';
         coupon = null;
         try {
-            const result = await fetchAPI(urls.validateCouponUrl, 'POST', {
+            const result = await sectionData(status, urls.validateCouponUrl, 'POST', {
                 code, screens: plan.value, proration: prorata(), include_credit: true
             });
             if (request !== version || generation !== state.planVersion) return;
@@ -725,7 +725,10 @@ const bindPaymentEvents = (providers, credit = 0) => {
             coupon = { code, price: Number(result.discounted_price), credit: Number(result.referral_credit_applied || 0) };
             status.innerHTML = `<span class="text-green-700 dark:text-green-400">${escapeHTML(result.message)}</span>`;
         } catch (error) {
-            if (request === version) status.innerHTML = `<span class="text-red-600 dark:text-red-400">${escapeHTML(error.message)}</span>`;
+            if (request === version && generation === state.planVersion) {
+                const message = error.status && error.status < 500 ? error.message : i18n.loadError;
+                status.innerHTML = `<span class="text-red-600 dark:text-red-400">${escapeHTML(message)}</span>`;
+            }
         } finally {
             if (request === version && generation === state.planVersion) renderPrice();
         }
@@ -761,7 +764,7 @@ function finishPayment(result) {
     document.getElementById('result-title').textContent = result.resume_invite
         ? state.i18n.invitePending : result.message || state.i18n.paymentConfirmed;
     state.receipt = result;
-    const { pending } = accessProgress(result);
+    const { pending } = accessProgress(result, finishPayment);
     const plex = document.getElementById('reactivate-plex-login-btn');
     if (plex) plex.hidden = !result.invite_link;
     document.getElementById('back-to-plans').hidden = pending;
@@ -772,6 +775,7 @@ function finishPayment(result) {
     panel.focus();
     if (result.resume_invite) return;
     refreshAccount().catch(() => showToast(state.i18n.loadError, 'error'));
+    loadReferralCard();
     loadPayments(state);
 }
 
@@ -1178,6 +1182,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 initContactForm(data.profile_details);
                 initRequestsTab();
             }
+            dom.container.classList.remove('hidden');
             initTabs();
             initGlobalEventListeners();
             initPasswordChange();

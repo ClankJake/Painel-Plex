@@ -1,3 +1,5 @@
+import { paymentState } from './payment_status.js';
+
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 export const money = cents => currency.format(cents / 100);
 export const cents = value => Math.round(Number(value) * 100);
@@ -33,7 +35,7 @@ export function chooseProvider(providers, i18n, generate) {
 export const operationKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
     value => value.toString(16).padStart(2, '0')).join('');
 
-export function accessProgress(data) {
+export function accessProgress(data, refresh) {
     const el = id => document.getElementById('access-' + id);
     const invite = Boolean(data.invite_link || (data.user_status === 'inactive' && data.invite_link === undefined));
     const pending = data.user_status !== 'active' || invite || data.access_pending === true;
@@ -51,5 +53,29 @@ export function accessProgress(data) {
     screens.hidden = data.effective_screens == null;
     if (!screens.hidden) screens.textContent = data.effective_screens
         ? screens.dataset.screens.replace('{n}', data.effective_screens) : screens.dataset.unlimited;
+    const check = document.getElementById('check-access');
+    const error = el('error');
+    check.hidden = !pending || !data.statusUrl;
+    check.disabled = false;
+    error.textContent = '';
+    const handler = async () => {
+        if (check.disabled) return;
+        check.disabled = true;
+        error.textContent = '';
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const response = await fetch(data.statusUrl, { cache: 'no-store', signal: controller.signal });
+            const status = await response.json();
+            if (!response.ok || !status.success || paymentState(status) !== 'done') throw new Error();
+            if (check.onclick === handler) refresh({ ...data, ...status });
+        } catch {
+            if (check.onclick === handler) error.textContent = check.dataset.error;
+        } finally {
+            clearTimeout(timeout);
+            if (check.onclick === handler) check.disabled = false;
+        }
+    };
+    check.onclick = handler;
     return { pending, invite };
 }

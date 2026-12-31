@@ -710,6 +710,7 @@ body:has(:is(#bulk-dialog, #userSelectionModal):not(.hidden)) { overflow: hidden
 .dark :is(#accountDetailsContainer, .payment-portal) :is(button, a, input, summary, select):focus-visible {
     outline-color: #93c5fd;
 }
+#accountDetailsContainer :is(#account-tabs, #pix-title, #payment-result, :focus) { scroll-margin-block-start: 6rem; }
 #account-tabs .tab-button { margin-bottom: 0; }
 #account-tabs .tab-button:focus-visible { outline-offset: -3px; }
 #account-tabs .active { @apply text-amber-800 dark:text-yellow-400; }
