@@ -351,3 +351,19 @@ def test_consultas_concorrentes_apos_pagamento(app, client, pedido, monkeypatch,
     assert data_manager.concluir_pagamento_pix(txid)
     assert not data_manager.concluir_pagamento_pix(txid)
     assert data_manager.get_user_profile('77')['referral_credit'] == 0
+
+
+def test_conta_plex_incorreta_nao_aceita_convite(pedido, client, data_manager, monkeypatch):
+    from app.services.media_server.plex import invite_manager
+    data_manager.set_user_profile('77', dict(status='inactive', pending_invite_link='https://plex.tv/convite'))
+    aceitar = Mock()
+    gestor = Mock()
+    gestor.accept_invite_via_token = invite_manager.PlexInviteManager.accept_invite_via_token.__get__(gestor)
+    gestor._accept_invite_v2 = aceitar
+    monkeypatch.setattr(extensions.media_server, 'invites', gestor)
+    monkeypatch.setattr(invite_manager, 'MyPlexAccount', Mock(return_value=Mock(id=99)))
+    resposta = client.post('/api/users/public/finalize-reactivation',
+        json=dict(payment_token=pedido['token'], plex_token='simulado'))
+    assert resposta.status_code == 400
+    aceitar.assert_not_called()
+    assert data_manager.get_user_profile('77')['status'] == 'inactive'

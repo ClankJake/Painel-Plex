@@ -1,6 +1,8 @@
 import { bindPlexPopup } from './plex_popup.js';
 import { openPix, pendingCard } from './payments/payment_card.js';
-import { cents, paymentSummary, chooseProvider, operationKey, accessProgress } from './payments/payment_summary.js';
+import { cents, paymentSummary } from './payments/payment_summary.js';
+import { chooseProvider, operationKey } from './payments/payment_provider.js';
+import { accessProgress } from './payments/payment_access.js';
 import { iniciarTelegram } from './telegram.js';
 import { initWatchHistory, loadDevices, loadPayments, loadSection, sectionData, offerRetry } from './account_lists.js';
 import { fetchAPI, showToast, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
@@ -100,7 +102,7 @@ const renderStatusBanner = (data, expiration) => {
             ? i18n.expiresTodayMessage.replace('{date}', `<strong>${escapeHTML(expiration.date)}</strong>`)
             : expiration.days_left === 1 ? i18n.expiresTomorrow
             : i18n.expiringAccessMessage.replace('{days}', `<strong>${escapeHTML(expiration.days_left)}</strong>`).replace('{date}', `<strong>${escapeHTML(expiration.date)}</strong>`);
-        bannerHtml = `<div class="bg-yellow-100 dark:bg-yellow-500/20 border-l-4 border-yellow-500 text-yellow-700 dark:text-yellow-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiringAccess}</h3><p>${expiringMessage}</p></div>`;
+        bannerHtml = `<div class="bg-yellow-100 dark:bg-yellow-500/20 border-l-4 border-yellow-500 text-yellow-900 dark:text-yellow-300 p-4 rounded-lg shadow-md"><h3 class="font-bold">${i18n.expiringAccess}</h3><p>${expiringMessage}</p></div>`;
     }
 
     dom.statusBanner.innerHTML = bannerHtml;
@@ -316,12 +318,12 @@ function renderStats(data) {
     const levelInfo = data.watch_stats && data.watch_stats.level_info;
     const levelBadge = document.getElementById('user-level-badge');
 
-    if (levelInfo) {
-        if (levelBadge) {
-            levelBadge.textContent = levelInfo.level_icon;
-            levelBadge.title = `${state.i18n.level || 'Nível'} ${levelInfo.level_number}: ${levelInfo.level_name}`;
-            levelBadge.classList.remove('hidden');
-        }
+    if (levelBadge) {
+        const level = levelInfo?.level_number;
+        levelBadge.classList.toggle('hidden', level == null);
+        if (level == null) return;
+        levelBadge.textContent = [levelInfo.level_icon, state.i18n.level, level].filter(Boolean).join(' ');
+        levelBadge.title = levelInfo.level_name || '';
     }
 };
 
@@ -581,7 +583,7 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     let optionsHtml = '<div class="space-y-3">';
     Object.keys(prices).sort((a,b) => parseInt(a) - parseInt(b)).forEach(screens => {
         const priceStr = parseFloat(prices[screens]).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-        const planText = screens === "0" ? "Plano Padrão" : `${screens} ${parseInt(screens) > 1 ? state.i18n.screenPlural : state.i18n.screenSingular}`;
+        const planText = screens === "0" ? state.i18n.defaultPlan : `${screens} ${parseInt(screens) > 1 ? state.i18n.screenPlural : state.i18n.screenSingular}`;
 
         optionsHtml += `
             <label class="flex items-center flex-wrap gap-2 justify-between p-3 sm:p-4 rounded-xl border-2 border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30 has-[:checked]:border-yellow-500 has-[:checked]:bg-yellow-50/30 dark:has-[:checked]:bg-yellow-900/10 has-[:checked]:ring-1 has-[:checked]:ring-yellow-500 cursor-pointer transition-all hover:border-yellow-400">
@@ -605,14 +607,14 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     dom.paymentSection.innerHTML = `
         ${optionsHtml}
         <div class="mt-6 pt-6 border-t border-gray-100 dark:border-gray-700">
-            <label for="couponCodeInput" class="text-sm font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Código de Desconto</label>
+            <label for="couponCodeInput" class="text-sm font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">${escapeHTML(state.i18n.couponLabel)}</label>
             <div class="flex gap-2 mt-2">
-                <input type="text" id="couponCodeInput" class="min-w-0 w-full p-3 text-sm font-mono uppercase tracking-wider rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="INSERIR CUPOM">
-                <button id="applyCouponBtn" class="btn bg-gray-800 hover:bg-gray-700 dark:bg-gray-600 dark:hover:bg-gray-500 text-white px-6 font-semibold" disabled>Aplicar</button>
+                <input type="text" id="couponCodeInput" class="min-w-0 w-full p-3 text-sm font-mono uppercase tracking-wider rounded-lg border bg-white border-gray-300 text-gray-900 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="${escapeHTML(state.i18n.couponHint)}">
+                <button id="applyCouponBtn" class="btn bg-gray-800 hover:bg-gray-700 dark:bg-gray-600 dark:hover:bg-gray-500 text-white px-6 font-semibold" disabled>${escapeHTML(state.i18n.applyCoupon)}</button>
             </div>
             <div id="coupon-status" role="status" class="text-xs font-medium mt-2 min-h-[20px]"></div>
         </div>
-        <button id="initiatePixButton" class="w-full mt-6 btn bg-green-600 hover:bg-green-500 text-white text-lg py-3 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:shadow-none transition-all" disabled>${state.i18n.generatePix}</button>
+        <button id="initiatePixButton" class="w-full mt-6 btn bg-emerald-700 hover:bg-emerald-800 text-white text-lg py-3 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:shadow-none transition-all" disabled>${state.i18n.generatePix}</button>
     `;
 
     const summary = document.getElementById('account-summary');
@@ -655,7 +657,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         if (unavailable) pix.textContent = i18n.noProvider;
         pix.disabled = unavailable || !Number.isFinite(amount);
         apply.disabled = !input.value.trim() || Boolean(prorata() && quote.is_free);
-        apply.textContent = label;
+        apply.textContent = coupon ? i18n.removeCoupon : label;
     }
 
     function invalidateCoupon() {
@@ -712,6 +714,12 @@ const bindPaymentEvents = (providers, credit = 0) => {
     apply.addEventListener('click', async () => {
         const code = input.value.trim().toUpperCase();
         if (!code || !plan || waiting) return;
+        if (coupon) {
+            input.value = '';
+            invalidateCoupon();
+            input.focus();
+            return;
+        }
         const request = ++version;
         apply.disabled = pix.disabled = true;
         apply.textContent = '…';
@@ -949,7 +957,8 @@ const initTabs = () => {
     const tabs = [...dom.tabContainer.querySelectorAll('.tab-button:not(.hidden)')];
     const loaded = new Set();
     state.invalidatePlans = () => {
-        if (state.paymentActive || state.charging || !loaded.has('payment')) return;
+        if (state.paymentActive || state.charging || !loaded.has('payment') ||
+            !document.getElementById('payment-result').hidden) return;
         state.planVersion++;
         if (document.getElementById('tab-payment').classList.contains('active')) loadPlans();
         else loaded.delete('payment');

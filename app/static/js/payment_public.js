@@ -1,5 +1,7 @@
 import { openPix, pendingCard } from './payments/payment_card.js';
-import { cents, money, paymentSummary, chooseProvider, operationKey, accessProgress } from './payments/payment_summary.js';
+import { cents, money, paymentSummary } from './payments/payment_summary.js';
+import { chooseProvider, operationKey } from './payments/payment_provider.js';
+import { accessProgress } from './payments/payment_access.js';
 import { lerConfiguracaoDoScript } from './utils.js';
 import { bindPlexPopup } from './plex_popup.js';
 
