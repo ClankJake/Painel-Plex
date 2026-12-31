@@ -127,14 +127,14 @@ export function showToast(message, type = 'success') {
 const dialogos = [];
 let origemDialogo;
 
-function ativarDialogo(modal) {
+function ativarDialogo(modal, origem) {
     const anterior = dialogos.at(-1);
     if (anterior === modal) {
         modal.focus({ preventScroll: true });
         return;
     }
     const foco = document.activeElement;
-    if (!anterior) origemDialogo = foco;
+    if (!anterior) origemDialogo = origem ?? foco;
     else anterior.inert = true;
     const indice = dialogos.indexOf(modal);
     if (indice >= 0) dialogos.splice(indice, 1);
@@ -191,9 +191,10 @@ function navegarDialogo(event, modal) {
  * @param {string} title O título do modal.
  * @param {string} body O conteúdo HTML do corpo do modal.
  * @param {string} footer O conteúdo HTML do rodapé do modal (geralmente botões).
+ * @param {HTMLElement} [origem] Controle para restaurar o foco após uma abertura assíncrona.
  * @returns {HTMLElement|undefined} O elemento do modal criado.
  */
-export function createModal(id, title, body, footer) {
+export function createModal(id, title, body, footer, origem = null) {
     const modal = document.getElementById(id);
     if (!modal) {
         console.error(`Elemento do modal com id '${id}' não encontrado.`);
@@ -211,7 +212,7 @@ export function createModal(id, title, body, footer) {
         </div>
     `;
     modal.classList.remove('hidden');
-    if (modal.hasAttribute('data-dialog')) ativarDialogo(modal);
+    if (modal.hasAttribute('data-dialog')) ativarDialogo(modal, origem);
 
     // 🐛 CORREÇÃO: o listener do fundo era adicionado a CADA abertura do modal.
     // Como o elemento é reutilizado (só o conteúdo é substituído), abrir o mesmo
