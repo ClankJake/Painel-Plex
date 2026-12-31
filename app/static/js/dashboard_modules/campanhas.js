@@ -53,9 +53,9 @@ export function focarDialogo(modal, fechar) {
     (modal.querySelector('input') || modal.querySelector('.modal-body'))?.focus();
 }
 
-function dialogo(titulo, renderizar, acoes = []) {
+function dialogo(titulo, renderizar, acoes = [], origem) {
     versaoModal++;
-    const modal = createModal('bulk-dialog', escapeHtml(titulo), '', '');
+    const modal = createModal('bulk-dialog', escapeHtml(titulo), '', '', origem);
     modal.querySelector('.modal-content').classList.add('sm:!max-w-3xl');
     modal.querySelector('h3').id = 'bulk-dialog-title';
     const corpo = modal.querySelector('.modal-body');
@@ -217,6 +217,8 @@ async function revisar(dados) {
         const confirmar = dados.test ? t.testConfirm : previa.review ? t.reduced : acao;
         const acoes = previa.totals.eligible ? [[confirmar, () => enviar(dados, previa, edicao)]] : [];
         const titulo = dados.test ? t.test : dados.resume ? t.resume : dados.parent_id ? t.retry : t.preview;
+        // O botão perde o foco ao ser desabilitado durante a consulta da prévia.
+        const origem = dados.test ? el('bulk-test') : dados.parent_id ? undefined : dom.sendBulkNotificationBtn;
         const modal = dialogo(titulo, corpo => {
             if (dados.test) {
                 corpo.append(elemento('p', t.testNote, 'font-bold'));
@@ -234,7 +236,7 @@ async function revisar(dados) {
                 'text-amber-800 dark:text-amber-300'));
             if (!previa.totals.eligible && !Object.keys(previa.totals.channels).length) corpo.append(elemento('p', t.noContacts, 'font-bold text-rose-600 dark:text-rose-300'));
             totais(corpo, previa);
-        }, acoes);
+        }, acoes, origem);
         if (dados.test && dados.channels.some(c => ['discord', 'webhook'].includes(c))) {
             const confirmar = modal.querySelector('.modal-body + div button:last-child');
             confirmar.disabled = true;
