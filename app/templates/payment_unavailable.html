@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
     {% include 'partials/public_theme.html' %}
 </head>
-<body class="text-gray-800 dark:text-gray-300">
+<body class="payment-portal text-gray-800 dark:text-gray-300">
     <main class="grid place-items-center p-4">
         <div class="w-full min-w-0 max-w-md">
         {% set public_section = _('Portal de Assinatura') %}
@@ -38,6 +38,7 @@
             <a href="{{ url_for('auth.login', next=url_for('main.account_page')) }}" class="inline-block mt-5 font-semibold text-blue-700 dark:text-blue-300 hover:underline">{{ _('Acessar minha conta') }}</a>
             {% endif %}
 
+            {% include 'partials/payment_support.html' %}
             <p class="mt-6 text-xs text-gray-400 dark:text-gray-500">&copy; {{ app_title }}</p>
         </section>
         </div>

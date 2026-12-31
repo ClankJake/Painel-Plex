@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='dist/output.css') }}">
     {% include 'partials/public_theme.html' %}
 </head>
-<body class="text-gray-900 dark:text-gray-100">
+<body class="payment-portal text-gray-900 dark:text-gray-100">
 <main class="grid place-items-center px-4 py-6 sm:py-10">
     <div class="w-full min-w-0 max-w-md">
         {% set public_section = _('Portal de Assinatura') %}
@@ -23,6 +23,8 @@
             <div id="errorContainer" class="hidden text-center space-y-4">
                 <h2 class="text-xl font-bold">{{ _('Pagamento indisponível') }}</h2>
                 <p id="errorMessage" role="alert" class="text-sm text-red-700 dark:text-red-300"></p>
+                <a class="block py-3 text-blue-700 dark:text-blue-300 font-semibold" href="{{ url_for('main.account_page') }}">{{ _('Ir para Minha Conta') }}</a>
+                {% include 'partials/payment_support.html' %}
                 <button type="button" id="retry-load" class="bg-gray-100 dark:bg-gray-800 px-4 py-3 rounded-xl font-semibold">{{ _('Tentar novamente') }}</button>
             </div>
             <div id="paymentContainer" class="hidden" data-is-reactivation="{{ 'true' if is_reactivation else 'false' }}">
@@ -33,7 +35,7 @@
                     </li>
                     {% endfor %}
                 </ol>
-                <section id="user-info-header" class="mb-5 pb-5 border-b border-gray-200 dark:border-gray-700">
+                <section id="user-info-header" class="mb-5 p-4 rounded-2xl bg-gray-50 dark:bg-gray-800">
                     <div class="flex gap-3 items-center">
                         <div aria-hidden="true" class="relative shrink-0 w-14 h-14 bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200 text-xl rounded-full font-bold grid place-items-center overflow-hidden">
                             <span id="avatar-initial">{{ username[:1]|upper }}</span>
@@ -53,7 +55,8 @@
                             </span>
                         </div>
                     </div>
-                    <div class="mt-3 text-sm text-gray-600 dark:text-gray-300">
+                    <div class="mt-3 text-sm text-gray-600 dark:text-gray-300 space-y-1">
+                        <p id="contract" class="empty:hidden font-semibold"></p>
                         {% if is_reactivation %}
                             {{ _('Seu período de teste terminou. Escolha um plano para continuar assistindo.') if teste else _('Sua assinatura terminou. Confirme o pagamento para reativar o acesso.') }}
                         {% elif teste == 'a_decorrer' %}
@@ -67,10 +70,13 @@
                 </section>
                 <section id="payment-section" class="space-y-5">
                     <fieldset class="min-w-0">
-                        <legend class="font-semibold mb-2">{{ _('Plano de assinatura') }}</legend>
+                        <legend class="font-semibold mb-2">{{ _('Reativação da assinatura') if is_reactivation else _('Plano de assinatura') }}</legend>
                         <div id="plan-options" class="space-y-2"></div>
                     </fieldset>
-                    <form id="coupon-form">
+                    <details data-expand id="coupon-disclosure" class="text-sm">
+                        <summary class="font-semibold" aria-expanded="false" aria-controls="coupon-body">{{ _('Tenho um cupom de desconto') }}</summary>
+                        <div class="disclosure-body" id="coupon-body">
+                    <form id="coupon-form" class="p-1 pt-2">
                         <label for="couponCodeInput" class="block text-sm font-medium mb-2">{{ _('Cupom de desconto (opcional)') }}</label>
                         <div class="flex gap-2">
                             <input type="text" id="couponCodeInput" autocomplete="off" spellcheck="false" placeholder="{{ _('Digite o código') }}"
@@ -78,7 +84,10 @@
                             <button type="submit" id="applyCouponBtn" disabled class="py-3 px-4 rounded-xl font-semibold text-sm bg-gray-800 text-white dark:bg-gray-700 hover:bg-gray-600">{{ _('Aplicar') }}</button>
                         </div>
                         <p id="coupon-status" role="status" class="text-sm mt-2 empty:hidden"></p>
+                        <button type="button" id="remove-coupon" hidden class="py-3 text-blue-700 dark:text-blue-300 font-semibold">{{ _('Remover cupom') }}</button>
                     </form>
+                        </div>
+                    </details>
                     {% include 'partials/payment_summary.html' %}
                     <button id="initiatePixButton" type="button" class="w-full bg-emerald-700 hover:bg-emerald-800 rounded-xl py-3 px-3 text-white font-bold">
                         <span id="btn-text-content"></span>
@@ -154,6 +163,10 @@
         data-i18n-polling-error="{{ _('Não foi possível confirmar o PIX agora. Vamos tentar novamente.') }}"
         data-i18n-code-copied="{{ _('Código PIX copiado!') }}"
         data-i18n-screen-singular="{{ _('Tela') }}"
+        data-i18n-current-plan="{{ _('Plano atual de {n} tela(s)') }}"
+        data-i18n-unlimited="{{ _('Plano ilimitado') }}"
+        data-i18n-remaining="{{ _('Restam {n} dia(s)') }}"
+        data-i18n-today="{{ _('Vence hoje') }}"
         data-i18n-screen-plural="{{ _('Telas') }}"
         data-i18n-expires-on="{{ _('Vence em:') }}"
         data-i18n-expired-on="{{ _('Vencido em:') }}"

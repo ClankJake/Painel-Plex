@@ -173,6 +173,7 @@ def test_cupom_total_e_confirmacao_pix(portal):
     p.wait_for_selector("#paymentContainer")
     assert "35,00" in p.inner_text("#payment-total")
     assert "vencida" in p.inner_text("#access-badge")
+    p.click("#coupon-disclosure summary")
     p.fill("#couponCodeInput", "ana&bia")
     p.press("#couponCodeInput", "Enter")
     p.wait_for_selector("#coupon-line")
@@ -201,6 +202,7 @@ def test_cupom_atrasado_nao_troca_o_total(portal):
     abrir()
     pendentes = []
     p.route("**/validate-coupon", lambda r: pendentes.append(r))
+    p.click("#coupon-disclosure summary")
     p.fill("#couponCodeInput", "anterior")
     with p.expect_request("**/validate-coupon"):
         p.click("#applyCouponBtn")

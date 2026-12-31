@@ -86,6 +86,11 @@ function showAccount(profile) {
         avatar.onerror = () => { avatar.hidden = true; };
         avatar.src = profile.thumb;
     }
+    const days = profile.expiration_info?.days_left;
+    const contract = profile.screens == null ? '' : profile.screens
+        ? i18n.currentPlan.replace('{n}', profile.screens) : i18n.unlimited;
+    byId('contract').textContent = [contract, days === 0 ? i18n.today :
+        days > 0 ? i18n.remaining.replace('{n}', days) : ''].filter(Boolean).join(' · ');
     const date = byId('user-expiration');
     if (date && profile.expiration_date_iso && profile.expiration_date_formatted) {
         const expired = Date.parse(profile.expiration_date_iso) <= Date.now();
@@ -112,6 +117,8 @@ function updateSummary() {
         pix.disabled = true;
         byId('btn-text-content').textContent = i18n.noProvider;
     }
+    byId('remove-coupon').hidden = !coupon;
+    byId('remove-coupon').disabled = charging;
     input.disabled = charging;
     apply.disabled = charging || validating || !input.value.trim() || Boolean(coupon);
     byId('plan-options').querySelectorAll('input').forEach(radio => { radio.disabled = charging; });
@@ -163,11 +170,22 @@ function setupOptions(options) {
     clearCoupon();
 }
 
+const disclosure = byId('coupon-disclosure');
+disclosure.ontoggle = () => {
+    if (coupon || couponStatus.textContent) disclosure.open = true;
+    disclosure.querySelector('summary').setAttribute('aria-expanded', String(disclosure.open));
+};
+byId('remove-coupon').onclick = () => {
+    input.value = '';
+    clearCoupon();
+    input.focus();
+};
 input.addEventListener('input', clearCoupon);
 byId('coupon-form').addEventListener('submit', async event => {
     event.preventDefault();
     const code = input.value.trim().toUpperCase();
     if (!code || apply.disabled) return;
+    disclosure.open = true;
     const id = ++version;
     validating = true;
     couponStatus.className = 'text-sm mt-2 text-gray-600 dark:text-gray-300';
