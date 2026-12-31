@@ -232,7 +232,7 @@ def test_esgotamento_de_tentativas_e_reenvio_incompativel(lote, monkeypatch):
 
 
 def test_teste_exclusivo_administrativo(lote):
-    dados = dict(message='Olá {name} {payment_link}', test=True)
+    dados = dict(message='Olá {name} {payment_link}', test=True, channels=['telegram'])
     lote.config(TELEGRAM_CHAT_ID='-100123')
     assert lote.client.post(API+'/preview', json=dados).status_code == 400
     lote.config(TELEGRAM_CHAT_ID='8899')
@@ -281,6 +281,7 @@ def test_visitante_sem_acesso_ao_diario_ou_teste(lote):
     from tests.test_users_api_authorization import _autenticar
     url = API+'/campanha/deliveries'
     _autenticar(lote.client, 2, 'user')
+    assert lote.client.get(API+'/test/channels').status_code == 403
     assert lote.client.get(url).status_code == lote.client.post(API+'/test', json={}).status_code == 403
 
 
@@ -443,3 +444,66 @@ def test_cancelamento_em_espera_conserva_aceites(lote, monkeypatch):
     assert status['totals']['partial'] == 1 and status['resume_count'] == 1
     assert status['totals']['failed'] == 0 and not status['totals'].get('waiting')
     assert lote.client.get(url+'/deliveries').json['counts'] == {'accepted':1,'cancelled':2}
+
+
+@pytest.mark.parametrize('canais', [['discord'], ['webhook'], ['whatsapp'], ['whatsapp', 'discord', 'webhook']])
+def test_teste_sem_telegram_ou_diretorio(lote, monkeypatch, canais):
+    from app import extensions as ext
+    from app.models import Task
+    lote.config(TELEGRAM_ENABLED=False, TELEGRAM_CHAT_ID='', WHATSAPP_ENABLED=True,
+                WHATSAPP_API_URL='https://wa.test', WHATSAPP_PROVIDER='waha',
+                DISCORD_ENABLED=True, DISCORD_WEBHOOK_URL='https://discord.test/secreto',
+                WEBHOOK_ENABLED=True, WEBHOOK_URL='https://hook.test/secreto',
+                WEBHOOK_BULK_MESSAGE_TEMPLATE='{"text":"{message}"}', BULK_WEBHOOK_INDIVIDUAL=False)
+    monkeypatch.setattr(ext.media_server, 'get_all_users', Mock(side_effect=AssertionError()))
+    monkeypatch.setattr(ext.data_manager, 'tokens_para_campanha', Mock(side_effect=AssertionError()))
+    respostas = [Mock(status_code=400 if len(canais)>1 and c == 'discord' else 200,
+                       json=lambda: {'id':'123'}) for c in canais]
+    post = Mock(side_effect=respostas)
+    monkeypatch.setattr(requests.Session, 'post', post)
+    dados = dict(message='Aviso @everyone @here <@123>', test=True, channels=canais)
+    if 'whatsapp' in canais:
+        dados['phone'] = '+55 (11) 99999-9999'
+    if canais == ['whatsapp']:
+        dados['message'] += ' {payment_link}'
+    previa = lote.client.post(API+'/preview', json=dados).json
+    assert 'secreto' not in str(previa) and '5511999999999' not in str(previa)
+    pedido = dict(confirmar(lote, dados), confirm=True)
+    if 'discord' in canais or 'webhook' in canais:
+        assert lote.client.post(API+'/test', json=pedido).status_code == 400
+        pedido['confirm_shared'] = True
+    resposta = lote.client.post(API+'/test', json=pedido)
+    assert resposta.status_code == 202, resposta.json
+    assert lote.client.post(API+'/test', json=pedido).status_code == 200
+    campanha = lote.client.get(API+'/'+resposta.json['task_id']).json
+    assert campanha['status'] == ('partial' if len(canais)>1 else 'completed')
+    assert campanha['audience'] == 'test' and campanha['totals']['selected'] == 1
+    assert post.call_count == len(canais)
+    for c, chamada in zip(canais, post.call_args_list):
+        corpo = chamada.kwargs['json']
+        assert '[TESTE]' in str(corpo)
+        if c == 'whatsapp':
+            assert '5511999999999' in str(corpo) and '9999' not in Task.query.one().payload
+        if c == 'discord':
+            assert corpo['allowed_mentions'] == {'parse': [], 'users': []}
+            assert all(v not in str(corpo) for v in ('@everyone','@here','<@'))
+    ext.media_server.get_all_users.assert_not_called()
+    ext.data_manager.tokens_para_campanha.assert_not_called()
+    lote.bot.send_message.assert_not_called()
+
+
+def test_teste_recusa_canais_e_destinos_nao_autorizados(lote):
+    lote.config(TELEGRAM_CHAT_ID='')
+    assert all(lote.client.get(API+'/test/channels').json['channels'].values())
+    dados = dict(test=True, message='Olá')
+    for campos in [{}, dict(channels=[]), dict(channels=['telegram'])]:
+        assert lote.client.post(API+'/preview', json=dict(dados, **campos)).status_code == 400
+    lote.config(TELEGRAM_CHAT_ID='23456')
+    dados['channels'] = ['telegram']
+    for extras in [dict(user_ids=['2']), dict(target_audience='all'), dict(device_id=1), dict(phone='11999999999'),
+                   dict(url='https://teste.invalid'), dict(parent_id='outra'), dict(sealed_phone='abc')]:
+        assert lote.client.post(API+'/preview', json=dict(dados, **extras)).status_code == 400
+    pedido = confirmar(lote, dados)
+    del pedido['test']
+    assert lote.client.post(API, json=dict(pedido, target_audience='all')).status_code == 409
+    lote.bot.send_message.assert_not_called()

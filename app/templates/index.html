@@ -155,33 +155,53 @@
         <!-- Card de Avisos em Massa -->
         {% set canais = dict(whatsapp='WhatsApp', telegram='Telegram', discord='Discord', webhook='Webhook', push='Web Push') %}
         <div id="bulk-card" class="min-w-0 bg-gray-50/50 dark:bg-gray-800/30 p-5 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50 flex flex-col">
-            <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 mb-5 flex items-center gap-2">
-                <svg class="w-6 h-6 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"></path></svg>
-                {{ _('Avisos em Massa') }}
-            </h3>
-            
-            <div id="bulk-notification-form" class="space-y-6 flex-grow">
+            <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                <h3 class="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                    <svg class="w-6 h-6 text-indigo-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z"></path></svg>
+                    {{ _('Avisos em Massa') }}
+                </h3>
+                <button id="bulk-open-history" type="button" class="btn gap-2 !px-3 !py-2 text-sm text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/40">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4 0v4l3 2"/></svg>
+                    {{ _('Histórico de envios') }}
+                </button>
+            </div>
+            <div id="bulk-notification-form" class="space-y-4 flex-grow">
                 <div>
                     <label for="bulk_message" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">{{ _('Mensagem a ser enviada') }}</label>
                     <textarea id="bulk_message" maxlength="8000" rows="4" class="block w-full p-3 text-sm rounded-xl border border-gray-300 bg-white text-gray-900 focus:ring-2 focus:ring-yellow-500 focus:border-yellow-500 dark:bg-gray-900 dark:border-gray-600 dark:text-white transition-shadow resize-none shadow-inner" placeholder="{{ _('Ex: Olá {name}, o servidor entrará em manutenção em 1 hora.') }}"></textarea>
-                    <output for="bulk_message" id="bulk-length" class="block mt-2 text-right text-xs text-gray-600 dark:text-gray-300">0 / 8000</output>
-                    <details class="-mt-4 w-fit text-sm text-indigo-700 dark:text-indigo-300">
-                        <summary class="cursor-pointer font-semibold">{{ _('Inserir variável') }}</summary>
-                        <div id="bulk-variables" class="mt-2 flex flex-wrap gap-2"></div>
-                    </details>
-                </div>
-                <fieldset class="text-sm text-gray-700 dark:text-gray-300">
-                    <legend class="font-semibold mb-2">{{ _('Canais de envio') }}</legend>
-                    <div id="bulk-channels" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {% for id, label in canais.items() %}
-                        <label class="flex gap-3 items-center border border-gray-200 dark:border-gray-700 p-3 rounded-xl has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 dark:has-[:checked]:bg-indigo-900/20 has-[:disabled]:bg-gray-100 dark:has-[:disabled]:bg-gray-900/50">
-                            <input type="checkbox" disabled class="accent-indigo-600 w-4 h-4 shrink-0" value="{{ id }}">
-                            <span><strong>{{ label }}</strong><small class="block text-gray-600 dark:text-gray-400">{{ _('Carregando…') }}</small></span>
-                        </label>
-                    {% endfor %}
+                    <div class="flex items-center justify-between gap-2 mt-1">
+                        <button id="bulk-placeholders" type="button" disabled class="btn gap-1 text-sm !p-1.5 text-indigo-700 dark:text-indigo-300 disabled:opacity-50">
+                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+                            {{ _('Placeholders') }}
+                        </button>
+                        <output for="bulk_message" id="bulk-length" class="text-xs tabular-nums text-gray-600 dark:text-gray-300">0 / 8000</output>
                     </div>
-                    <button class="hidden mt-2 font-semibold underline" type="button" id="bulk-reload">{{ _('Tentar novamente') }}</button>
-                </fieldset>
+                </div>
+                <div class="rounded-xl border border-gray-200 dark:border-gray-700 text-sm text-gray-700 dark:text-gray-300">
+                    <button id="bulk-toggle" type="button" class="w-full text-left p-3 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800" aria-expanded="false" aria-controls="bulk-options">
+                        <span class="flex flex-wrap gap-2 items-center font-semibold">
+                            {{ _('Canais de envio') }}
+                            <span id="bulk-channel-count" class="ml-auto text-xs text-indigo-700 dark:text-indigo-300"></span>
+                            <svg class="disclosure-arrow w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                        </span>
+                        <span id="bulk-summary" class="block text-xs mt-1">{{ _('Carregando…') }}</span>
+                    </button>
+                    <div id="bulk-options" class="disclosure-panel" inert>
+                        <div class="disclosure-body">
+                            <div class="px-3 pb-3">
+                                <div id="bulk-channels" class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    {% for id, label in canais.items() %}
+                                        <label class="flex gap-3 items-center border border-gray-200 dark:border-gray-700 p-3 rounded-xl has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 dark:has-[:checked]:bg-indigo-900/20 has-[:disabled]:bg-gray-100 dark:has-[:disabled]:bg-gray-900/50">
+                                            <input type="checkbox" disabled class="accent-indigo-600 w-4 h-4 shrink-0" value="{{ id }}">
+                                            <span><strong>{{ label }}</strong><small class="block text-gray-600 dark:text-gray-400">{{ _('Carregando…') }}</small></span>
+                                        </label>
+                                    {% endfor %}
+                                </div>
+                                <button class="mt-2 py-1 font-semibold text-indigo-700 dark:text-indigo-300 hover:underline" type="button" id="bulk-reload">{{ _('Atualizar canais') }}</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 <div>
                     <label class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-3">{{ _('Público-Alvo') }}</label>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="target-options">
@@ -215,7 +235,8 @@
                 </div>
 
                 <!-- Progresso do Envio -->
-                <div id="bulk-progress-container" class="w-full mt-4 hidden space-y-2">
+                <div id="bulk-progress-container" class="disclosure-panel hidden !mt-0" inert>
+                    <div class="disclosure-body"><div class="space-y-2 pt-4 pb-1">
                     <div class="flex justify-between mb-2">
                         <span role="status" id="bulk-progress-text" class="text-xs font-bold text-blue-600 dark:text-blue-400">{{ _('Preparando envio...') }}</span>
                         <span id="bulk-progress-percent" class="text-xs font-bold text-gray-700 dark:text-gray-300">0%</span>
@@ -226,7 +247,13 @@
                     <p id="bulk-counts" class="text-xs text-gray-700 dark:text-gray-200"></p>
                     <p id="bulk-wait" class="text-sm text-amber-800 dark:text-amber-300"></p>
                     <p id="bulk-connection" role="status" class="text-xs text-amber-800 dark:text-amber-300"></p>
-                    <button type="button" id="bulk-stop" class="btn !py-2 text-sm bg-rose-600 text-white">{{ _('Cancelar envio') }}</button>
+                    <button type="button" id="bulk-stop" hidden disabled class="btn !py-2 text-sm bg-rose-600 text-white">{{ _('Cancelar envio') }}</button>
+                    <ul id="bulk-test-results" class="text-sm text-gray-700 dark:text-gray-200"></ul>
+                    <div id="bulk-actions" class="flex flex-wrap gap-2" hidden>
+                        <button type="button" id="bulk-details" class="btn !py-2 text-sm bg-indigo-50 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">{{ _('Ver detalhes') }}</button>
+                        <button type="button" id="bulk-dismiss" class="btn !py-2 text-sm bg-gray-200 dark:bg-gray-700 dark:text-gray-100">{{ _('Dispensar') }}</button>
+                    </div>
+                    </div></div>
                 </div>
             </div>
             
@@ -235,7 +262,7 @@
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
                     <span id="send-bulk-btn-text">{{ _('Revisar envio') }}</span>
                 </button>
-                <button type="button" id="bulk-test" disabled class="btn mt-2 w-full text-sm bg-indigo-50 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 disabled:opacity-50">{{ _('Enviar mensagem de teste') }}</button>
+                <button type="button" id="bulk-test" class="btn mt-2 w-full text-sm bg-indigo-50 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200 disabled:opacity-50">{{ _('Enviar mensagem de teste') }}</button>
             </div>
         </div>
 
@@ -274,8 +301,6 @@
             </nav>
         </section>
     </div>
-
-    {% include 'partials/campanhas.html' %}
 
     <section id="healthSection" aria-labelledby="healthHeading" class="bg-gray-50/50 dark:bg-gray-800/30 p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200 dark:border-gray-700/50">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -323,6 +348,8 @@
     </div>
 </div>
 
+{# O transform da animação do dashboard prenderia a janela fixa à altura do painel. #}
+{% include 'partials/campanhas.html' %}
 
 <!-- [INÍCIO] Modal de Seleção de Utilizador (Uniformizado) -->
 <div id="userSelectionModal" class="hidden fixed inset-0 z-50 bg-gray-900/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 overflow-y-auto" aria-labelledby="bulk-selection-title" role="dialog" aria-modal="true">

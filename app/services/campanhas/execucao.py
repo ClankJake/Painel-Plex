@@ -103,9 +103,12 @@ def destinos_de(tid):
 
 def preparar(dados, atualizar=False):
     if 'test' in dados:
-        if dados['test'] is not True or set(dados) - {'test', 'message', 'confirmation', 'idempotency_key', 'confirm'}:
+        if dados['test'] is not True or set(dados) - {
+                'test', 'message', 'channels', 'phone', 'device_id', 'confirmation', 'idempotency_key', 'confirm', 'confirm_shared'}:
             raise Invalida(_('O teste usa exclusivamente o destino administrativo configurado.'))
-        return Plano(dict(message=dados.get('message'), test=True, target_audience='all', channels=['telegram']))
+        return Plano(dict(dados, target_audience='test'))
+    if {'confirm', 'confirm_shared', 'phone', 'device_id', 'sealed_phone'} & dados.keys():
+        raise Invalida(_('Use a ação de teste.'))
     if 'parent_id' not in dados:
         if 'resume' in dados:
             raise Invalida(_('Informe a campanha original.'))
@@ -160,6 +163,9 @@ def criar(dados, admin, chave):
     plano.verificar(dados)
     if plano.teste and dados.get('confirm') is not True:
         raise Invalida(_('Confirme o envio de teste.'))
+    if (plano.teste and {'discord', 'webhook'}.intersection(plano.dados['channels'])
+            and dados.get('confirm_shared') is not True):
+        raise Invalida(_('Confirme o envio de teste aos destinos compartilhados.'))
     if dados.get('confirmation') != plano.confirmacao:
         raise Alterada(_('Confira a nova prévia e confirme o público novamente.'))
     pai = plano.dados.get('parent_id')
@@ -390,14 +396,21 @@ def classificar(resultados, previstos):
 
 def vinculo(plano, uid, canal):
     """Condição da própria reserva. Não abre uma leitura por destinatário."""
-    if plano.teste:
-        return None
     if canal == 'push':
         aparelhos = [(a['id'], a['endpoint'], a['auth'], a['p256dh']) for a in plano.aparelhos[uid]]
         sub = PushSubscription
-        return db.select(db.func.count()).select_from(sub).where(
-            sub.media_user_id == uid,
+        pertence = db.select(db.func.count()).select_from(sub).where(
+            sub.media_user_id == (None if plano.teste else uid),
             tuple_(sub.id, sub.endpoint, sub.auth, sub.p256dh).in_(aparelhos)).scalar_subquery() == len(aparelhos)
+        if plano.teste:
+            return pertence
+        # Não permita uma troca de servidor entre o planejamento e a reserva.
+        conflito = db.select(UserProfile.media_user_id).where(
+            UserProfile.media_user_id == uid, UserProfile.media_server_type.isnot(None),
+            UserProfile.media_server_type != '', UserProfile.media_server_type != plano.servidor[0]).exists()
+        return db.and_(pertence, ~conflito)
+    if plano.teste:
+        return None
     rota = plano.rotas.get(canal)
     campo = rota.campo if rota else {'whatsapp': 'phone_number', 'telegram': 'telegram_id',
                                       'discord': 'discord_user_id'}.get(canal)
@@ -469,6 +482,11 @@ def executar(tid, dono, plano):
 
     def atualizar_aparelhos():
         aceitos = transporte.aparelhos_aceitos
+        if plano.teste and aceitos:
+            # IN com (id, NULL) nunca compara como verdadeiro em SQL.
+            PushSubscription.query.filter_by(id=aceitos[0][0], media_user_id=None).update(
+                dict(last_success_at=agora_utc()), synchronize_session=False)
+            aceitos.clear()
         for i in range(0, len(aceitos), 100):
             PushSubscription.query.filter(tuple_(PushSubscription.id, PushSubscription.media_user_id).in_(
                 aceitos[i:i+100])).update(dict(last_success_at=agora_utc()), synchronize_session=False)
@@ -581,6 +599,12 @@ def executar(tid, dono, plano):
             valores = plano.valores(uid, link=transporte.links.get(uid)) if plano.usados(uid) else {}
             for canal in prontos:
                 try:
+                    if plano.teste:
+                        # Outra entrega pode ter levado tempo. Confira novamente
+                        # a configuração e a titularidade antes de cada reserva.
+                        revisao = Plano(plano.dados)
+                        if revisao.assinatura != plano.assinatura:
+                            raise Alterada()
                     pedido = transporte.montar(uid, canal, valores)
                 except Exception:
                     if anterior:
@@ -664,6 +688,8 @@ def consumir(tid):
         alvos = destinos_de(tid)
         totais = campanha.totals
         db.session.commit()
+        if (dados.get('test') is True) != (campanha.audience == 'test'):
+            raise Alterada()
         plano = Plano(dados, reserva, atualizar=True, originais=originais)
         if pai:
             plano.vincular(pai, retomar)

@@ -684,3 +684,13 @@
     .user-filters :is(#telegramFilter, #sortSelect) { grid-column: 1 / -1; }
     .user-filters select { padding-inline: .5rem; }
 }
+
+/* O display de .btn prevalece sobre o atributo hidden do navegador. */
+#bulk-card [hidden] { display: none; }
+#bulk-toggle[aria-expanded=true] .disclosure-arrow { transform: rotate(180deg); }
+/* Listas longas devem rolar no corpo, sem comprimir o título e as ações. */
+#bulk-dialog .modal-content > div { overflow: hidden; }
+#bulk-dialog .modal-content > div > h3 { flex-shrink: 0; max-height: none; overflow: visible; }
+#bulk-dialog #bulk-results .btn { white-space: normal; }
+#bulk-dialog #bulk-results .truncate { white-space: nowrap; min-width: 0; }
+body:has(:is(#bulk-dialog, #userSelectionModal):not(.hidden)) { overflow: hidden; }

@@ -1,12 +1,34 @@
 # Envio em massa
 
-No dashboard, escolha os canais e o público. Use **Inserir variável** para personalizar o texto e **Revisar envio** antes de confirmar. Na seleção de pessoas, marcar ou desmarcar todos afeta apenas o resultado da pesquisa. Cada pessoa aparece uma vez por canal, mesmo com vários aparelhos Push.
+No dashboard, escreva o aviso e abra **Canais de envio** para conferir as opções. **Atualizar canais** preserva o rascunho e as seleções ainda válidas. Um canal que acabou de ficar disponível precisa ser marcado manualmente. Escolha o público e use **Revisar envio** antes de confirmar.
+
+**Placeholders** permite pesquisar pelo nome, descrição, categoria ou exemplo. **Inserir** substitui só a seleção ou insere no cursor, respeitando o limite de 8.000 caracteres. **Copiar** mantém o seletor aberto. Os exemplos e as restrições vêm de `privacidade.py`. Os dois nomes de cada par são equivalentes, tanto para `{plan_name}` e `{planname}` quanto para `{payment_link}` e `{paymentlink}`.
+
+Na seleção de pessoas, marcar ou desmarcar todos afeta apenas o resultado da pesquisa. Cada pessoa aparece uma vez por canal, mesmo com vários aparelhos Push.
 
 ## Antes de enviar
 
 Leia os exemplos fictícios, os avisos e as estimativas por canal. A prévia pode consultar o diretório de mídia. Ela não aciona os provedores de envio, renova tokens ou gera cobranças. O tempo estimado soma o intervalo configurado entre pessoas e uma margem de 0,2 s por mensagem, incluindo as partes estimadas do Telegram. Latência, fila e pausas dos provedores podem alterar esse tempo.
 
-**Enviar mensagem de teste** exige confirmação própria. O teste usa somente o ID numérico positivo do **Chat ID de Administração** do Telegram. Confira o titular desse destino nas configurações antes de usá-lo. Grupos, nomes de usuário e destinos enviados pelo navegador são recusados. Os dados de personalização são fictícios e o link de exemplo usa `example.org`. O teste conserva o rascunho e tem um limite adicional de três solicitações por minuto.
+### Teste administrativo
+
+**Enviar mensagem de teste** abre uma seleção independente, mesmo se o diretório de mídia estiver indisponível. Escolha um ou mais canais, confira a prévia e os destinos mascarados e confirme. Nenhum canal começa marcado. O painel preserva a mensagem original e ignora o público da campanha. Os marcadores usam dados fictícios, inclusive o link em `example.org`. O teste não renova tokens nem cria cobranças. Há um limite adicional de três solicitações por minuto.
+
+| Canal | Destino do teste |
+| --- | --- |
+| WhatsApp | Um telefone informado no modal e validado como no boletim semanal. A fila guarda o número cifrado até encerrar a tarefa. |
+| Telegram | Apenas o Chat ID de Administração privado, numérico e positivo. Outros canais funcionam sem Telegram. |
+| Discord | Webhook compartilhado configurado. O painel neutraliza menções e desativa o processamento de menções. |
+| Webhook | Destino compartilhado configurado, com um único campo de texto `text`, `content` ou `message`. O modo individual não possui um contato administrativo autorizado para teste. |
+| Web Push | Um dispositivo escolhido entre as inscrições do administrador, identificadas por número. Se não houver opção, ative as notificações desse navegador com a sessão administrativa. |
+
+Discord e Webhook exigem confirmação adicional. O POST de teste chega ao serviço configurado. Confirme somente se a integração de destino for exclusiva para mensagens e não acionar cobranças ou mudanças em contas. O sistema não consegue controlar o processamento externo. Os resultados por canal distinguem aceitação, falha, incerteza e ausência de tentativa. Um teste não permite reenvio ou continuação pelo histórico.
+
+### Diagnóstico de Web Push
+
+O catálogo confere o estado de `PUSH_ENABLED` e o par VAPID da configuração atual, inclusive após uma gravação em outro processo. Se faltarem chaves, verifique o salvamento das configurações e o arranque. Preserve a chave privada nas restaurações. A consulta não gera chaves. O assunto usa `PUSH_VAPID_SUBJECT` ou a origem pública válida e o padrão do painel. Modelos vazios usam os padrões de título e corpo. O corpo precisa incluir `{message}`.
+
+O canal pode estar operacional sem nenhuma inscrição. As contagens separam usuários e aparelhos válidos no diretório atual. Um perfil complementar ausente não exclui uma inscrição. Perfis vinculados a outro tipo de servidor e aparelhos administrativos ficam fora do público comum. O ID é normalizado como texto. A prévia avalia a seleção específica e impede a confirmação quando não há destinos elegíveis. Inscrições expiradas são removidas somente se ainda pertencerem ao titular e mantiverem a chave de autenticação.
 
 ### Privacidade
 
@@ -40,6 +62,8 @@ Em **Configurações**, abra a seção de comunicação do envio em massa. Confi
 - Um identificador nos metadados não comprova o destino. A validação recusa chaves duplicadas, encaminhamento fixo, campos concorrentes conhecidos e listas de destinatários. Antes do POST, o painel compara o valor final ao contato autorizado. Confirme o contrato do serviço externo, pois ele pode ignorar o campo ou redistribuir a mensagem.
 
 ## Acompanhamento e recuperação
+
+Abra **Histórico de envios** no cabeçalho do card. A janela fica centralizada na tela. Role a lista para chegar à paginação ou voltar aos filtros. O título e os botões **Atualizar** e **Fechar** permanecem visíveis. O histórico carrega sob demanda, mantém filtros e página ao voltar dos detalhes e permite atualizar manualmente. **Acompanhar** fecha o modal e volta ao progresso. O botão de cancelamento fica disponível na fila ou em andamento até a solicitação de cancelamento. O percentual mede processamento. Apenas o estado do servidor encerra o acompanhamento. Um sucesso se recolhe após cinco segundos. Nos demais desfechos, veja os detalhes ou dispense o resumo.
 
 O histórico aceita busca, período, situação e canal. Abra uma campanha para consultar totais, horários e duração. Expanda **Resultados individuais** para pesquisar ou filtrar o diário, em páginas de 15. Os contadores aplicam filtros de situação. **Limpar filtros** recupera a listagem completa. O nome vem do perfil disponível. Ausências, registros antigos e contatos protegidos podem aparecer sem identificação. Os motivos são categorias sanitizadas, sem respostas externas.
 
@@ -77,15 +101,15 @@ O consumidor grava a tentativa antes da rede. Se cair sem registrar a resposta, 
 
 Caminhos relativos a `/api/system/bulk-notify`, com sessão administrativa e CSRF do painel.
 
-1. `GET /contacts` lista canais, motivos de indisponibilidade, variáveis e usuários elegíveis.
-2. `POST /preview` recebe `message` de até 8.000 caracteres, `target_audience` entre `active`, `blocked`, `all` e `specific` e, opcionalmente, `channels` entre `whatsapp`, `telegram`, `discord`, `webhook` e `push`. Para `specific`, envie `user_ids` com até 20.000 IDs. Para reenviar, passe `parent_id`. Para continuar, acrescente `resume: true`. Para teste, use apenas `message` e `test: true`.
-3. Após confirmação, faça POST no caminho base com os mesmos dados, `confirmation` da prévia e `idempotency_key` ou o cabeçalho `Idempotency-Key`. Se `review` estiver ativo, confirme explicitamente com `acknowledge: true`. Para teste, use `POST /test`, `confirm: true` e a chave no JSON. Use uma chave aleatória distinta por intenção. Se a resposta se perder, repita a mesma chave e o mesmo corpo. HTTP 202 indica registro na fila, 200 indica repetição e 409 sinaliza mudança de contexto ou conflito de chave.
+1. `GET /contacts` lista canais, motivos de indisponibilidade, variáveis e usuários elegíveis. Use `?refresh=1` para atualizar também o diretório de mídia. O campo `push` separa configuração, funcionamento, disponibilidade, usuários e dispositivos. `placeholders` contém metadados traduzidos. Para testes, `GET /test/channels` lista motivos, destinos mascarados e dispositivos administrativos sem consultar o diretório.
+2. `POST /preview` recebe `message` de até 8.000 caracteres, `target_audience` entre `active`, `blocked`, `all` e `specific` e, opcionalmente, `channels` entre `whatsapp`, `telegram`, `discord`, `webhook` e `push`. Para `specific`, envie `user_ids` com até 20.000 IDs. Para reenviar, passe `parent_id`. Para continuar, acrescente `resume: true`. Para teste, envie `message`, `test: true` e `channels` explícitos. Inclua `phone` apenas para WhatsApp e `device_id` inteiro apenas para Push. Público, IDs de destinatários, campanhas de origem e URLs arbitrárias são recusados.
+3. Após confirmação, faça POST no caminho base com os mesmos dados, `confirmation` da prévia e `idempotency_key` ou o cabeçalho `Idempotency-Key`. Para campanhas reais com `review` ativo, confirme explicitamente com `acknowledge: true`. Para teste, use `POST /test`, `confirm: true` e a chave no JSON. Discord e Webhook também exigem `confirm_shared: true`. Use uma chave aleatória distinta por intenção. Se a resposta se perder, repita a mesma chave e o mesmo corpo. HTTP 202 indica registro na fila, 200 indica repetição e 409 sinaliza mudança de contexto ou conflito de chave.
 4. `GET /<task_id>` consulta a situação. O GET na base aceita `page`, `q`, `from` e `to` em AAAA-MM-DD, `channel` e `status` em páginas de dez. `GET /<task_id>/deliveries` aceita `page`, `q`, `channel` e `status` para os registros individuais. As páginas começam em 1. A resposta individual inclui `total`, `page`, `pages` e `counts`. Os contadores preservam o filtro de usuário e canal ao alternar a situação.
 5. `POST /<task_id>/cancel` exige `{"confirm": true}`.
 
 ## Atualização e reversão
 
-A terceira rodada mantém a revisão Alembic `f62c97b1ae03`. Ela não exige migração adicional. Campanhas anteriores continuam consultáveis. Para evitar duplicações, não tente continuar ou reenviar pares sem assinatura verificável. Tarefas pendentes com confirmação antiga exigem nova revisão.
+Esta atualização mantém a revisão Alembic `f62c97b1ae03`. Ela não exige migração adicional. Campanhas anteriores continuam consultáveis. Para evitar duplicações, não tente continuar ou reenviar pares sem assinatura verificável. Tarefas pendentes com confirmação antiga exigem nova revisão.
 
 1. Conclua ou cancele as campanhas e aguarde a confirmação antes de parar as instâncias. Faça backup consistente do banco e da configuração. Não misture consumidores de versões diferentes. Prévias e tarefas assinadas com as regras anteriores precisam de nova validação.
 2. Atualize o código ou a imagem e os assets. Em instalação manual, execute `python -m pip install -r requirements.txt`, `python -m pip check`, `npm ci` e `npm run build`. O arranque por `run.py` executa `flask db upgrade`. Em instalação manual, aplique antes de iniciar os processos. A revisão `c731ba2de045` cria o histórico. A revisão incremental `f62c97b1ae03` acrescenta `bulk_targets`, `bulk_providers`, vaga única e próxima execução em `bulk_campaigns` e horário, contagem e motivo em `bulk_deliveries`. Não reconstrói `tasks`.
@@ -97,8 +121,15 @@ A terceira rodada mantém a revisão Alembic `f62c97b1ae03`. Ela não exige migr
 | Desktop de 1.440 px | Celular |
 | --- | --- |
 | ![Composição no tema claro](bulk-card-1440.png) | ![Composição escura em 390 px](bulk-card-390.png) |
+| ![Conclusão sem cancelamento](concluida-1440.png) | ![Teste com resultado parcial](parcial-390.png) |
 | ![Prévia com seleção reduzida](privacidade-1440.png) | ![Revisão do resumo em 360 px](privacidade-360.png) |
 | ![Histórico claro](bulk-history-1440.png) | ![Histórico escuro em 390 px](bulk-history-390.png) |
+
+Histórico com dez avisos e o dashboard já rolado em [1366 × 614](historico-longo-1366.png), [390 × 720](historico-longo-390.png) e [768 × 360](historico-longo-768.png).
+
+[Canais expandidos](canais-360.png) · [Placeholders](placeholders-360.png) · [Teste administrativo](teste-360.png)
+
+[Card em 360 px](bulk-card-360.png) · [768 px](bulk-card-768.png) · [1.024 px](bulk-card-1024.png) · [1.920 px](bulk-card-1920.png)
 
 O teste de segurança usa um nome fictício com a sequência literal `<img>` para verificar que o navegador não a interpreta como marcação.
 

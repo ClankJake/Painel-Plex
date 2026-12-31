@@ -57,7 +57,7 @@ class Transporte:
         self.aparelhos_aceitos = []
         self.canal = None
         base = base_pagamento(self.config)
-        if base:
+        if base and not plano.teste:
             anteriores = anteriores or {}
             ids = [uid for uid, canais in plano.destinos.items() if any(
                 LINKS & plano.campos[c] and anteriores.get((uid, c), ('waiting',))[0] == 'waiting'
@@ -125,6 +125,7 @@ class Transporte:
                 raise Recusada() from None
 
     def _push(self, uid, payload):
+        dono = None if self.plano.teste else uid
         aceitos = 0
         incerta = False
         for indice, aparelho in enumerate(self.plano.aparelhos[uid]):
@@ -135,13 +136,13 @@ class Transporte:
                                                     self, self.config)
                 aceitos += 1
                 if aparelho.get('id') is not None:
-                    self.aparelhos_aceitos.append((aparelho['id'], uid))
+                    self.aparelhos_aceitos.append((aparelho['id'], dono))
             except Adiar:
                 if incerta or aceitos:
                     raise Incerta() from None
                 raise
             except web_push.PushExpirado:
-                ext.data_manager.remover_push_subscription(aparelho['endpoint'], uid, auth=aparelho['auth'])
+                ext.data_manager.remover_push_subscription(aparelho['endpoint'], dono, auth=aparelho['auth'])
             except (web_push.PushRecusado, Recusada):
                 continue
             except Incerta:

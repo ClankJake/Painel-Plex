@@ -14,6 +14,7 @@ from ...extensions import db, limiter
 from ...models import Task, BulkCampaign, BulkDelivery, BulkTarget, UserProfile
 from ...services import audit
 from ...services.campanhas import execucao
+from ...services.campanhas.privacidade import catalogo_variaveis
 from ...services.campanhas.plano import Catalogo, CANAIS, VARIAVEIS, Alterada, Invalida
 from ...services.data_manager import get_app_timezone
 
@@ -84,7 +85,7 @@ def previa():
 
 @administrativo
 def contatos():
-    catalogo = Catalogo()
+    catalogo = Catalogo(atualizar=request.args.get('refresh') == '1')
     usuarios = []
     for uid, u in catalogo.usuarios.items():
         canais = catalogo.elegiveis(uid)
@@ -93,7 +94,16 @@ def contatos():
     motivos = dict(catalogo.motivos)
     for canal in catalogo.invalidos:
         motivos[canal] = motivos[canal] or _('Confira o campo de destino individual nas configurações.')
-    return jsonify(success=True, users=usuarios, channels=motivos, variables=VARIAVEIS)
+    push = dict(enabled=catalogo.config.get('PUSH_ENABLED') is True, operational=catalogo.push_operacional,
+                available=not motivos['push'],
+                users=len(catalogo.aparelhos), devices=sum(map(len, catalogo.aparelhos.values())))
+    return jsonify(success=True, users=usuarios, channels=motivos, variables=VARIAVEIS,
+                   placeholders=catalogo_variaveis(), push=push), 200, {'Cache-Control': 'no-store'}
+
+
+@administrativo
+def canais_teste():
+    return jsonify(success=True, **Catalogo(teste=True).opcoes), 200, {'Cache-Control': 'no-store'}
 
 
 @administrativo
@@ -152,7 +162,7 @@ def historico():
 
 def registrar(bp):
     for caminho, metodo, funcao in [
-            ('', 'POST', bulk_notify), ('/test', 'POST', teste_campanha),
+            ('/test/channels', 'GET', canais_teste), ('', 'POST', bulk_notify), ('/test', 'POST', teste_campanha),
             ('/<tid>/deliveries', 'GET', entregas), ('/preview', 'POST', previa), ('/contacts', 'GET', contatos),
             ('/<tid>/cancel', 'POST', cancelar), ('/<tid>', 'GET', estado_da_campanha), ('', 'GET', historico)]:
         nome = 'bulk_notify' if not caminho and metodo == 'POST' else 'bulk_' + funcao.__name__

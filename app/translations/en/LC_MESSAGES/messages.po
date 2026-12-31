@@ -2345,3 +2345,891 @@ msgstr "Normal active sessions"
 
 msgid "Eventos aguardando recuperação"
 msgstr "Events awaiting recovery"
+
+#: app/services/campanhas/execucao.py
+msgid "O teste usa exclusivamente o destino administrativo configurado."
+msgstr "Tests use only the approved administrative destination."
+
+#: app/blueprints/api/campanhas.py
+msgid "Use a ação de teste."
+msgstr "Use the test action."
+
+#: app/services/campanhas/execucao.py
+msgid "Informe a campanha original."
+msgstr "Specify the original campaign."
+
+#: app/services/campanhas/execucao.py
+msgid "O reenvio aceita apenas a campanha de origem."
+msgstr "Retries accept only the original campaign."
+
+#: app/services/campanhas/execucao.py
+msgid "Campanha indisponível para reenvio."
+msgstr "Campaign unavailable for retry."
+
+#: app/services/campanhas/execucao.py
+msgid "Ação de continuação inválida."
+msgstr "Invalid resume action."
+
+#: app/services/campanhas/execucao.py
+msgid "Use um novo teste administrativo."
+msgstr "Start a new administrative test."
+
+#: app/services/campanhas/execucao.py
+msgid "Apenas campanhas interrompidas ou canceladas permitem continuação."
+msgstr "Only interrupted or cancelled campaigns can be resumed."
+
+#: app/services/campanhas/execucao.py
+msgid "Não há um plano retido com envios comprovadamente não iniciados."
+msgstr "There is no retained plan with verified unattempted sends."
+
+#: app/services/campanhas/execucao.py
+msgid "Não há falhas confirmadas disponíveis para reenvio."
+msgstr "No confirmed failures available for retry."
+
+#: app/services/campanhas/plano.py
+msgid "Destinos alterados ou indisponíveis: %(n)s. Crie uma nova campanha."
+msgstr "Changed or unavailable destinations: %(n)s. Create a new campaign."
+
+#: app/services/campanhas/execucao.py
+msgid "Chave de envio inválida ou ausente."
+msgstr "Invalid or missing request key."
+
+#: app/services/campanhas/execucao.py
+msgid "Chave já utilizada por outra solicitação."
+msgstr "Key already used for another request."
+
+#: app/services/campanhas/execucao.py
+msgid "Confirme o envio de teste."
+msgstr "Confirm the test message."
+
+#: app/services/campanhas/execucao.py
+msgid "Confira a nova prévia e confirme o público novamente."
+msgstr "Review the new preview and confirm the audience again."
+
+#: app/services/campanhas/execucao.py
+msgid "Reenvio já solicitado."
+msgstr "Retry already requested."
+
+#: app/services/campanhas/execucao.py
+msgid "A campanha não está em andamento."
+msgstr "The campaign is not running."
+
+#: app/services/campanhas/plano.py
+msgid "Identificador de usuário inválido."
+msgstr "Invalid user ID."
+
+#: app/services/campanhas/plano.py
+msgid "Público inválido."
+msgstr "Invalid audience."
+
+#: app/services/campanhas/plano.py
+msgid "Escreva uma mensagem de até 8.000 caracteres."
+msgstr "Enter a message of up to 8,000 characters."
+
+#: app/services/campanhas/plano.py
+msgid "Remova credenciais e links privados. Para pagamentos, use {payment_link}."
+msgstr "Remove credentials and private links. For payments, use {payment_link}."
+
+#: app/services/campanhas/plano.py
+msgid "Selecione entre 1 e 20.000 usuários."
+msgstr "Select between 1 and 20,000 users."
+
+#: app/services/campanhas/plano.py
+msgid "Lista de usuários incompatível com o público."
+msgstr "User list does not match the audience."
+
+#: app/services/campanhas/plano.py
+msgid "Selecione canais válidos."
+msgstr "Select valid channels."
+
+#: app/services/campanhas/plano.py
+msgid "Desativado nas configurações"
+msgstr "Disabled in settings"
+
+#: app/services/campanhas/plano.py
+msgid "Serviço indisponível"
+msgstr "Service unavailable"
+
+#: app/services/campanhas/plano.py
+msgid "Chaves VAPID indisponíveis"
+msgstr "VAPID keys unavailable"
+
+#: app/services/campanhas/plano.py
+msgid "Modelo de mensagem inválido"
+msgstr "Invalid message template"
+
+#: app/services/campanhas/plano.py
+msgid "Token ausente ou inválido"
+msgstr "Missing or invalid token"
+
+#: app/services/campanhas/plano.py
+msgid "Endereço da API inválido"
+msgstr "Invalid API address"
+
+#: app/services/campanhas/plano.py
+msgid "Provedor inválido"
+msgstr "Invalid provider"
+
+#: app/services/campanhas/plano.py
+msgid "Inclua {phone} e {message} no modelo da API"
+msgstr "Include {phone} and {message} in the API template"
+
+#: app/services/campanhas/plano.py
+msgid "Verifique a instância e o modelo da API"
+msgstr "Check the instance and API template"
+
+#: app/services/campanhas/plano.py
+msgid "Endereço do webhook inválido"
+msgstr "Invalid webhook address"
+
+#: app/services/campanhas/plano.py
+msgid "Modelo JSON inválido"
+msgstr "Invalid JSON template"
+
+#: app/services/campanhas/plano.py
+msgid "Inclua {message} no modelo"
+msgstr "Include {message} in the template"
+
+#: app/services/campanhas/plano.py
+msgid "Há usuários fora deste servidor. Confira a seleção."
+msgstr "Some users are outside this server. Check the selection."
+
+#: app/templates/partials/campanhas.html
+msgid "Selecione pelo menos um canal disponível."
+msgstr "Select at least one available channel."
+
+#: app/services/campanhas/plano.py
+msgid "Nenhum usuário encontrado para esse público."
+msgstr "No users found for this audience."
+
+#: app/services/campanhas/plano.py
+msgid "Remova os links privados e credenciais do modelo de %(canal)s."
+msgstr "Remove private links and credentials from the %(canal)s template."
+
+#: app/services/campanhas/plano.py
+msgid "Confira os canais e remova os dados privados de destinos compartilhados."
+msgstr "Check the channels and remove private data from shared destinations."
+
+#: app/services/campanhas/plano.py
+msgid "Os destinos mudaram ou não podem ser verificados. Crie uma nova campanha."
+msgstr "Destinations changed or cannot be verified. Create a new campaign."
+
+#: app/services/campanhas/plano.py
+msgid "Os canais selecionados não permitem dados pessoais. Confira a prévia."
+msgstr "Selected channels do not allow personal data. Check the preview."
+
+#: app/services/campanhas/plano.py
+msgid "Nenhum destinatário com contato e dados necessários."
+msgstr "No recipients with the required contact details and data."
+
+#: app/services/campanhas/plano.py
+msgid "Confirme a seleção reduzida ou o resumo de privacidade na prévia."
+msgstr "Confirm the reduced selection or privacy summary in the preview."
+
+#: app/services/campanhas/plano.py
+msgid "Canal incompatível ou dados obrigatórios indisponíveis."
+msgstr "Incompatible channel or missing required data."
+
+#: app/templates/partials/campanhas.html
+msgid "Teste administrativo"
+msgstr "Administrative test"
+
+#: app/services/campanhas/plano.py
+msgid "Confira a finalidade e o campo de destino individual nas configurações."
+msgstr "Check the purpose and individual destination field in settings."
+
+#: app/services/campanhas/plano.py
+msgid "Dados privados em destino compartilhado ou não verificado."
+msgstr "Private data in a shared or unverified destination."
+
+#: app/services/campanhas/plano.py
+msgid "Modelo com dados protegidos."
+msgstr "Template with protected data."
+
+#: app/services/campanhas/privacidade.py
+msgid "Variável desconhecida: {%(nome)s}."
+msgstr "Unknown placeholder: {%(nome)s}."
+
+#: app/services/campanhas/privacidade.py
+msgid "Você quis dizer {%(nome)s}?"
+msgstr "Did you mean {%(nome)s}?"
+
+#: app/services/campanhas/privacidade.py
+msgid "Aviso do servidor"
+msgstr "Server notice"
+
+#: app/services/campanhas/privacidade.py
+msgid "Acesse sua conta para consultar seus dados."
+msgstr "Sign in to your account to view your details."
+
+#: app/services/campanhas/privacidade.py
+msgid "Saudação conforme o horário do painel"
+msgstr "Greeting based on the panel's local time"
+
+#: app/services/campanhas/privacidade.py
+msgid "Bom dia"
+msgstr "Good morning"
+
+#: app/services/campanhas/privacidade.py
+msgid "Nome curto do servidor de mídia"
+msgstr "Short name of the media server"
+
+#: app/services/campanhas/privacidade.py
+msgid "Data e hora do envio no fuso do painel"
+msgstr "Send date and time in the panel's time zone"
+
+#: app/services/campanhas/privacidade.py
+msgid "Nome do perfil ou, na ausência, nome de usuário"
+msgstr "Profile name or username if missing"
+
+#: app/services/campanhas/privacidade.py
+msgid "Nome de usuário no servidor de mídia"
+msgstr "Media server username"
+
+#: app/services/campanhas/privacidade.py
+msgid "E-mail do servidor ou do perfil"
+msgstr "Server or profile email address"
+
+#: app/services/campanhas/privacidade.py
+msgid "Telefone normalizado com código do país"
+msgstr "Normalized phone number with country code"
+
+#: app/services/campanhas/privacidade.py
+msgid "ID do usuário no Plex ou Jellyfin"
+msgstr "Plex or Jellyfin user ID"
+
+#: app/services/campanhas/privacidade.py
+msgid "ID do Discord. No modelo compartilhado, apenas para menção técnica."
+msgstr "Discord ID. Only for the technical mention in shared templates."
+
+#: app/services/campanhas/privacidade.py
+msgid "ID da conversa privada do Telegram"
+msgstr "Private Telegram chat ID"
+
+#: app/services/campanhas/privacidade.py
+msgid "Nome no Telegram ou ID da conversa vinculada"
+msgstr "Telegram name or linked chat ID"
+
+#: app/services/campanhas/privacidade.py
+msgid "Link individual para renovação"
+msgstr "Individual renewal link"
+
+#: app/services/campanhas/privacidade.py
+msgid "Preço de renovação do plano ou preço padrão"
+msgstr "Plan renewal price or default price"
+
+#: app/services/campanhas/privacidade.py
+msgid "Data de vencimento no fuso do painel"
+msgstr "Expiration date in the panel's time zone"
+
+#: app/services/campanhas/privacidade.py
+msgid "Dias até o vencimento, indisponível após vencer"
+msgstr "Days until expiration, unavailable after expiration"
+
+#: app/services/campanhas/privacidade.py
+msgid "Plano conforme o limite de telas"
+msgstr "Plan based on the screen limit"
+
+#: app/services/campanhas/privacidade.py
+msgid "2 Telas"
+msgstr "2 screens"
+
+#: app/services/campanhas/privacidade.py
+msgid "Equivalente a {%(nome)s}"
+msgstr "Alias for {%(nome)s}"
+
+#: app/services/campanhas/privacidade.py
+msgid "Somente em canais individuais. Web Push exibe um resumo protegido."
+msgstr "Individual channels only. Web Push displays a protected summary."
+
+#: app/templates/partials/campanhas.html
+msgid "Todos os canais"
+msgstr "All channels"
+
+#: app/services/campanhas/privacidade.py
+msgid "Gerais"
+msgstr "General"
+
+#: app/services/campanhas/privacidade.py
+msgid "Dados do usuário"
+msgstr "User details"
+
+#: app/services/campanhas/privacidade.py
+msgid "Assinatura e pagamento"
+msgstr "Subscription and payment"
+
+#: app/blueprints/api/campanhas.py
+msgid "Confira o campo de destino individual nas configurações."
+msgstr "Check the individual destination field in settings."
+
+#: app/services/campanhas/teste.py
+msgid "Configure uma conversa privada no Chat ID de Administração do Telegram."
+msgstr "Configure a private chat in the Telegram admin chat ID field."
+
+#: app/services/campanhas/teste.py
+msgid "Sem destino de teste seguro. Use um webhook compartilhado somente de texto."
+msgstr "No safe test destination. Use a shared text-only webhook."
+
+#: app/services/campanhas/teste.py
+msgid "Dispositivo nº %(id)s"
+msgstr "Device #%(id)s"
+
+#: app/services/campanhas/teste.py
+msgid "Nenhum dispositivo inscrito pelo administrador."
+msgstr "The administrator has no registered devices."
+
+#: app/services/campanhas/teste.py
+msgid "Destino compartilhado configurado"
+msgstr "Configured shared destination"
+
+#: app/services/campanhas/teste.py
+msgid "Destino incompatível com o canal de teste."
+msgstr "Destination incompatible with the test channel."
+
+#: app/services/campanhas/teste.py
+msgid "Informe um telefone de teste válido."
+msgstr "Enter a valid test phone number."
+
+#: app/services/campanhas/teste.py
+msgid "Selecione um dispositivo do administrador."
+msgstr "Select an administrator device."
+
+#: app/blueprints/api/campanhas.py
+msgid "Não foi possível processar a campanha."
+msgstr "Unable to process the campaign."
+
+#: app/blueprints/api/campanhas.py
+msgid "Solicitação muito grande."
+msgstr "Request too large."
+
+#: app/blueprints/api/campanhas.py
+msgid "JSON inválido."
+msgstr "Invalid JSON."
+
+#: app/blueprints/api/campanhas.py
+msgid "Confirme o envio administrativo de teste."
+msgstr "Confirm the administrative test message."
+
+#: app/blueprints/api/campanhas.py
+msgid "Sem nome"
+msgstr "Unnamed"
+
+#: app/blueprints/api/campanhas.py
+msgid "Campanha não encontrada."
+msgstr "Campaign not found."
+
+#: app/blueprints/api/campanhas.py
+msgid "Confirme o cancelamento."
+msgstr "Confirm cancellation."
+
+#: app/blueprints/api/campanhas.py
+msgid "Canal inválido."
+msgstr "Invalid channel."
+
+#: app/blueprints/api/campanhas.py
+msgid "Período ou página inválida."
+msgstr "Invalid period or page."
+
+#: app/blueprints/api/campanhas.py
+msgid "Página inválida."
+msgstr "Invalid page."
+
+#: app/blueprints/api/campanhas.py
+msgid "Nome protegido"
+msgstr "Protected name"
+
+#: app/templates/index.html
+msgid "Avisos em Massa"
+msgstr "Bulk notifications"
+
+#: app/templates/partials/campanhas.html
+msgid "Histórico de envios"
+msgstr "Send history"
+
+#: app/templates/index.html
+msgid "Mensagem a ser enviada"
+msgstr "Message to send"
+
+#: app/templates/index.html
+msgid "Ex: Olá {name}, o servidor entrará em manutenção em 1 hora."
+msgstr "Example: Hi {name}, server maintenance starts in an hour."
+
+#: app/templates/index.html
+msgid "Placeholders"
+msgstr "Placeholders"
+
+#: app/templates/index.html
+msgid "Canais de envio"
+msgstr "Delivery channels"
+
+#: app/templates/index.html
+msgid "Atualizar canais"
+msgstr "Refresh channels"
+
+#: app/templates/index.html
+msgid "Público-Alvo"
+msgstr "Audience"
+
+#: app/templates/index.html
+msgid "Apenas Ativos"
+msgstr "Active only"
+
+#: app/templates/index.html
+msgid "Apenas Bloqueados"
+msgstr "Blocked only"
+
+#: app/templates/index.html
+msgid "Todos (Geral)"
+msgstr "All users"
+
+#: app/templates/partials/campanhas.html
+msgid "Específicos"
+msgstr "Specific users"
+
+#: app/templates/index.html
+msgid "Selecionar usuários"
+msgstr "Select users"
+
+#: app/templates/index.html
+msgid "Preparando envio..."
+msgstr "Preparing to send…"
+
+#: app/templates/index.html
+msgid "Progresso do envio"
+msgstr "Send progress"
+
+#: app/templates/partials/campanhas.html
+msgid "Cancelar envio"
+msgstr "Cancel sending"
+
+#: app/templates/index.html
+msgid "Ver detalhes"
+msgstr "View details"
+
+#: app/templates/index.html
+msgid "Dispensar"
+msgstr "Dismiss"
+
+#: app/templates/partials/campanhas.html
+msgid "Revisar envio"
+msgstr "Review message"
+
+#: app/templates/partials/campanhas.html
+msgid "Enviar mensagem de teste"
+msgstr "Send test message"
+
+#: app/templates/partials/campanhas.html
+msgid "Ativos"
+msgstr "Active"
+
+#: app/templates/partials/campanhas.html
+msgid "Bloqueados"
+msgstr "Blocked"
+
+#: app/templates/index.html
+msgid "Sim, Enviar"
+msgstr "Yes, send"
+
+#: app/templates/index.html
+msgid "Enviando..."
+msgstr "Sending…"
+
+#: app/templates/partials/campanhas.html
+msgid "selecionados"
+msgstr "selected"
+
+#: app/templates/partials/campanhas.html
+msgid "Parcial"
+msgstr "Partial"
+
+#: app/templates/partials/campanhas.html
+msgid "Cancelada"
+msgstr "Cancelled"
+
+#: app/templates/partials/campanhas.html
+msgid "Todos"
+msgstr "All"
+
+#: app/templates/partials/campanhas.html
+msgid "Selecionados"
+msgstr "Selected"
+
+#: app/templates/partials/campanhas.html
+msgid "Elegíveis"
+msgstr "Eligible"
+
+#: app/templates/partials/campanhas.html
+msgid "Sem contato"
+msgstr "No contact"
+
+#: app/templates/partials/campanhas.html
+msgid "Processados"
+msgstr "Processed"
+
+#: app/templates/partials/campanhas.html
+msgid "Aceitos"
+msgstr "Accepted"
+
+#: app/templates/partials/campanhas.html
+msgid "Incerto"
+msgstr "Uncertain"
+
+#: app/templates/partials/campanhas.html
+msgid "Parciais"
+msgstr "Partial"
+
+#: app/templates/partials/campanhas.html
+msgid "Nenhuma campanha encontrada."
+msgstr "No campaigns found."
+
+#: app/templates/partials/campanhas.html
+msgid "Não foi possível carregar as campanhas."
+msgstr "Could not load campaigns."
+
+#: app/templates/partials/campanhas.html
+msgid "Prévia do envio"
+msgstr "Message preview"
+
+#: app/templates/partials/campanhas.html
+msgid "Nenhum destinatário compatível com a seleção."
+msgstr "No compatible recipients for this selection."
+
+#: app/templates/partials/campanhas.html
+msgid "selecionado"
+msgstr "selected"
+
+#: app/templates/partials/campanhas.html
+msgid "dispositivos"
+msgstr "devices"
+
+#: app/templates/partials/campanhas.html
+msgid "usuários inscritos"
+msgstr "subscribed users"
+
+#: app/templates/partials/campanhas.html
+msgid "Nenhum dispositivo inscrito"
+msgstr "No devices registered"
+
+#: app/templates/partials/campanhas.html
+msgid "Placeholders disponíveis"
+msgstr "Available placeholders"
+
+#: app/templates/partials/campanhas.html
+msgid "Pesquisar placeholders"
+msgstr "Search placeholders"
+
+#: app/templates/partials/campanhas.html
+msgid "Inserir"
+msgstr "Insert"
+
+#: app/templates/partials/campanhas.html
+msgid "Copiar"
+msgstr "Copy"
+
+#: app/templates/partials/campanhas.html
+msgid "Copiado"
+msgstr "Copied"
+
+#: app/templates/partials/campanhas.html
+msgid "A mensagem não pode ultrapassar 8.000 caracteres."
+msgstr "The message cannot exceed 8,000 characters."
+
+#: app/templates/partials/campanhas.html
+msgid "Não foi possível copiar."
+msgstr "Could not copy."
+
+#: app/templates/partials/campanhas.html
+msgid "Telefone de teste com DDI e DDD"
+msgstr "Test phone number with country and area codes"
+
+#: app/templates/partials/campanhas.html
+msgid "Confirmo o envio de teste aos destinos compartilhados selecionados."
+msgstr "I confirm sending a test to the selected shared destinations."
+
+#: app/templates/partials/campanhas.html
+msgid "Dispositivo do administrador"
+msgstr "Administrator device"
+
+#: app/templates/partials/campanhas.html
+msgid "Revisar teste"
+msgstr "Review test"
+
+#: app/templates/partials/campanhas.html
+msgid "Aceito pelo provedor"
+msgstr "Accepted by provider"
+
+#: app/templates/partials/campanhas.html
+msgid "Não selecionado"
+msgstr "Not selected"
+
+#: app/templates/partials/campanhas.html
+msgid "Nenhum canal disponível para teste."
+msgstr "No channels available for testing."
+
+#: app/templates/partials/campanhas.html
+msgid "Exemplos com dados fictícios"
+msgstr "Examples with fictional data"
+
+#: app/templates/partials/campanhas.html
+msgid "Os envios com dados obrigatórios ausentes serão excluídos."
+msgstr "Sends missing required data will be excluded."
+
+#: app/templates/partials/campanhas.html
+msgid "Reenviar falhas"
+msgstr "Retry failures"
+
+#: app/templates/partials/campanhas.html
+msgid "Detalhes da campanha"
+msgstr "Campaign details"
+
+#: app/templates/partials/campanhas.html
+msgid "Interromper os próximos envios? As tentativas já feitas serão preservadas."
+msgstr "Stop upcoming sends? Previous attempts will be preserved."
+
+#: app/templates/partials/campanhas.html
+msgid "Cancelamento solicitado"
+msgstr "Cancellation requested"
+
+#: app/templates/partials/campanhas.html
+msgid "Acompanhar"
+msgstr "Track"
+
+#: app/templates/partials/campanhas.html
+msgid "Sem comunicação. Tentando novamente…"
+msgstr "Connection lost. Retrying…"
+
+#: app/templates/partials/campanhas.html
+msgid "Tempo real desconectado. Consultando o servidor…"
+msgstr "Real-time connection lost. Polling the server…"
+
+#: app/templates/partials/campanhas.html
+msgid "Campanha antiga sem resultados detalhados."
+msgstr "Legacy campaign without detailed results."
+
+#: app/templates/partials/campanhas.html
+msgid "Campanha original"
+msgstr "Original campaign"
+
+#: app/templates/partials/campanhas.html
+msgid "Início"
+msgstr "Start"
+
+#: app/templates/partials/campanhas.html
+msgid "Término"
+msgstr "End"
+
+#: app/templates/partials/campanhas.html
+msgid "Mensagem indisponível"
+msgstr "Message unavailable"
+
+#: app/templates/partials/campanhas.html
+msgid "Canais"
+msgstr "Channels"
+
+#: app/templates/partials/campanhas.html
+msgid "A aceitação pela API não confirma a entrega ao destinatário."
+msgstr "Acceptance by the API does not confirm delivery to the recipient."
+
+#: app/templates/partials/campanhas.html
+msgid "Nova campanha vinculada"
+msgstr "New linked campaign"
+
+#: app/templates/partials/campanhas.html
+msgid "A tela bloqueada mostrará apenas o aviso abaixo. Os dados pessoais ficam protegidos na conta."
+msgstr "Only the notice below appears on the lock screen. Personal data stays protected in the account."
+
+#: app/templates/partials/campanhas.html
+msgid "Incompatíveis"
+msgstr "Incompatible"
+
+#: app/templates/partials/campanhas.html
+msgid "Sem dados obrigatórios"
+msgstr "Missing required data"
+
+#: app/templates/partials/campanhas.html
+msgid "Pessoas afetadas por variável"
+msgstr "People affected by placeholder"
+
+#: app/templates/partials/campanhas.html
+msgid "Dados privados bloqueados"
+msgstr "Private data blocked"
+
+#: app/templates/partials/campanhas.html
+msgid "Confirmar apenas os envios exibidos"
+msgstr "Confirm only the sends shown"
+
+#: app/templates/partials/campanhas.html
+msgid "Confira os destinos excluídos e os resumos de privacidade antes de confirmar."
+msgstr "Check excluded destinations and privacy summaries before confirming."
+
+#: app/templates/partials/campanhas.html
+msgid "O teste usa dados fictícios e ignora o público da campanha."
+msgstr "Tests use fictional data and ignore the campaign audience."
+
+#: app/templates/partials/campanhas.html
+msgid "Confirmar teste"
+msgstr "Confirm test"
+
+#: app/templates/partials/campanhas.html
+msgid "Continuar envios não iniciados"
+msgstr "Resume unattempted sends"
+
+#: app/templates/partials/campanhas.html
+msgid "Não há destinos comprovadamente sem tentativa disponíveis para continuar."
+msgstr "There are no verified unattempted destinations to resume."
+
+#: app/templates/partials/campanhas.html
+msgid "O prazo de retenção dos resultados individuais terminou."
+msgstr "The retention period for individual results has expired."
+
+#: app/templates/partials/campanhas.html
+msgid "Resultados individuais"
+msgstr "Individual results"
+
+#: app/templates/partials/campanhas.html
+msgid "Pesquisar por usuário"
+msgstr "Search by user"
+
+#: app/templates/partials/campanhas.html
+msgid "Todas as situações"
+msgstr "All statuses"
+
+#: app/templates/partials/campanhas.html
+msgid "Filtrar"
+msgstr "Filter"
+
+#: app/templates/partials/campanhas.html
+msgid "Destinos alterados"
+msgstr "Changed destinations"
+
+#: app/templates/partials/campanhas.html
+msgid "Envios estimados"
+msgstr "Estimated sends"
+
+#: app/templates/partials/campanhas.html
+msgid "Registros"
+msgstr "Records"
+
+#: app/templates/partials/campanhas.html
+msgid "Campanha filha"
+msgstr "Child campaign"
+
+#: app/templates/partials/campanhas.html
+msgid "Confirmar reenvio"
+msgstr "Confirm retry"
+
+#: app/templates/partials/campanhas.html
+msgid "Confirmar continuação"
+msgstr "Confirm resume"
+
+#: app/templates/partials/campanhas.html
+msgid "Destinatários"
+msgstr "Recipients"
+
+#: app/templates/partials/campanhas.html
+msgid "O destino ou os dados confirmados mudaram ou não puderam ser verificados. Confira o histórico e revise a seleção antes de enviar novamente."
+msgstr "The destination or confirmed data changed or could not be verified. Check the history and review the selection before sending again."
+
+#: app/templates/partials/campanhas.html
+msgid "Destinos alterados, removidos ou sem identidade verificável foram excluídos. Para incluí-los, crie outra campanha."
+msgstr "Changed, removed or unverifiable destinations were excluded. Create a new campaign to include them."
+
+#: app/templates/partials/campanhas.html
+msgid "Nenhum resultado individual encontrado."
+msgstr "No individual results found."
+
+#: app/templates/partials/campanhas.html
+msgid "Em processamento"
+msgstr "Processing"
+
+#: app/templates/partials/campanhas.html
+msgid "Aguardando provedor"
+msgstr "Waiting for provider"
+
+#: app/templates/partials/campanhas.html
+msgid "Aguardando a fila"
+msgstr "Waiting in queue"
+
+#: app/templates/partials/campanhas.html
+msgid "Provedor recusou o envio"
+msgstr "Provider rejected the request"
+
+#: app/templates/partials/campanhas.html
+msgid "Limite de tentativas atingido"
+msgstr "Attempt limit reached"
+
+#: app/templates/partials/campanhas.html
+msgid "Sem confirmação do provedor"
+msgstr "No confirmation from provider"
+
+#: app/templates/partials/campanhas.html
+msgid "Duração estimada, sem filas ou pausas do provedor"
+msgstr "Estimated duration excluding queues and provider delays"
+
+#: app/templates/partials/campanhas.html
+msgid "Caracteres"
+msgstr "Characters"
+
+#: app/templates/partials/campanhas.html
+msgid "Partes estimadas por mensagem"
+msgstr "Estimated parts per message"
+
+#: app/templates/partials/campanhas.html
+msgid "O conteúdo será encurtado neste canal."
+msgstr "Content will be shortened on this channel."
+
+#: app/templates/partials/campanhas.html
+msgid "4.096 caracteres por parte"
+msgstr "4,096 characters per part"
+
+#: app/templates/partials/campanhas.html
+msgid "2.000 no texto e 4.096 por descrição"
+msgstr "2,000 characters per message and 4,096 per description"
+
+#: app/templates/partials/campanhas.html
+msgid "80 no título e 300 no corpo"
+msgstr "80 characters for the title and 300 for the body"
+
+#: app/templates/partials/campanhas.html
+msgid "Limite definido pela integração"
+msgstr "Limit set by the integration"
+
+#: app/templates/partials/campanhas.html
+msgid "Limite definido pelo provedor"
+msgstr "Limit set by the provider"
+
+#: app/templates/partials/campanhas.html
+msgid "Resultados incertos e partes já aceitas não serão reenviados."
+msgstr "Uncertain results and previously accepted parts will not be resent."
+
+#: app/templates/partials/campanhas.html
+msgid "Pesquisar"
+msgstr "Search"
+
+#: app/templates/partials/campanhas.html
+msgid "Mensagem ou ID"
+msgstr "Message or ID"
+
+#: app/templates/partials/campanhas.html
+msgid "Situação"
+msgstr "Status"
+
+#: app/templates/partials/campanhas.html
+msgid "Canal"
+msgstr "Channel"
+
+#: app/templates/partials/campanhas.html
+msgid "Páginas de campanhas"
+msgstr "Campaign pages"
+
+#: app/templates/partials/campanhas.html
+msgid "O histórico mantém os totais. Mensagens e tentativas individuais ficam disponíveis por 90 dias."
+msgstr "History retains totals. Messages and individual attempts remain available for 90 days."
+
+#: app/services/campanhas/execucao.py
+msgid "Confirme o envio de teste aos destinos compartilhados."
+msgstr "Confirm the test message to shared destinations."
+
+#: app/templates/partials/campanhas.html
+msgid "Sem tentativa"
+msgstr "Not attempted"

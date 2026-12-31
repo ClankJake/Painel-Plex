@@ -1,9 +1,12 @@
 """Dashboard renderizado pelo Flask com relógio e rede controlados."""
 import os
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+import pytest
 from flask import render_template
 
 from app.models import User
@@ -12,7 +15,8 @@ from tests.test_estatisticas_no_navegador import _ficheiros_servidos
 from tests.test_campos_condicionais import navegador  # noqa: F401
 
 
-def test_selecao_previa_progresso_e_reconexao(app, navegador):
+@pytest.fixture
+def painel(app, navegador):
     with app.test_request_context('/'), patch('flask_login.utils._get_user',
                                                lambda: User(id='1', username='admin', role='admin')):
         pagina = render_template('index.html')
@@ -27,7 +31,10 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     andamento = dict(success=True, task_id='campanha-01', status='running', totals=totais, current=1, total=2,
                      message='Olá {name}', audience='specific', created='2026-01-01T12:00:00Z', channels=['telegram'])
 
-    diarios = []
+    diarios, historicos, testes, catalogos = [], [], [], []
+    from app.services.campanhas.privacidade import catalogo_variaveis
+    with app.test_request_context('/'):
+        placeholders = catalogo_variaveis()
 
     def responder(route):
         path = urlsplit(route.request.url).path
@@ -44,10 +51,23 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
         if arquivos.get(path):
             return route.fulfill(path=arquivos[path])
         if path == API + '/contacts':
+            catalogos.append(1)
             return route.fulfill(json=dict(success=True, channels=dict(telegram=None, push=None, whatsapp=None,
-                discord='Desativado nas configurações', webhook='Endereço do webhook inválido'),
-                variables=['name', 'price'], users=[dict(id=2, username='Ana', channels=['telegram']),
+                discord='Desativado nas configurações' if len(catalogos) == 1 else None, webhook='Endereço do webhook inválido'),
+                placeholders=placeholders, push=dict(users=2, devices=3), variables=['name', 'price'], users=[dict(id=2, username='Ana', channels=['telegram']),
                     dict(id=GUID, username='Bruno <img>', channels=['telegram'])]))
+        if path == API + '/test/channels':
+            return route.fulfill(json=dict(success=True, channels=dict(telegram=None, discord=None,
+                whatsapp=None, webhook='Indisponível', push=None), devices=[dict(id=7, label='Chrome')],
+                destinations=dict(telegram='••••12', discord='Compartilhado')))
+        if path == API + '/test':
+            testes.append(route.request.post_data_json)
+            return route.fulfill(json=dict(success=True, task_id='admin-02'))
+        if path == API + '/admin-02':
+            parcial = dict(totais, eligible=1, processed=1, partial=1, accepted=0,
+                channels=dict(telegram=dict(total=1, accepted=1), discord=dict(total=1, failed=1)))
+            return route.fulfill(json=dict(andamento, task_id='admin-02', audience='test', status='partial',
+                                            current=1, total=1, totals=parcial))
         if path == API + '/preview':
             if route.request.post_data_json.get('parent_id'):
                 plano = dict(selected=2, eligible=1, ignored=1, no_contact=0, changed=1,
@@ -65,7 +85,7 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                         push=dict(title='Aviso do servidor', body='Acesse sua conta para consultar seus dados.'),
                         whatsapp='Olá Ana, a manutenção de hoje começa às 22h.')))
             if route.request.post_data_json.get('test'):
-                return route.fulfill(json=dict(success=True, audience='test', confirmation='teste',
+                return route.fulfill(json=dict(success=True, audience='test', confirmation='teste', destinations=dict(telegram='••••12'),
                     totals=totais, warnings=[], samples=dict(telegram='Teste de exemplo')))
             return route.fulfill(json=dict(success=True, audience='specific', confirmation='assinatura',
                 telegram_parts=1, characters=47, estimated_seconds=1,
@@ -76,7 +96,9 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
                 return route.fulfill(status=503, json=dict(message='Erro de conexão'))
             return route.fulfill(json=dict(success=True, task_id='campanha-01'))
         if path == API:
-            return route.fulfill(json=dict(page=1, more=False, items=[andamento]))
+            historicos.append(route.request.url)
+            pagina_atual = 2 if 'page=2' in route.request.url else 1
+            return route.fulfill(json=dict(page=pagina_atual, more=pagina_atual == 1, items=[andamento]))
         if path == API + '/campanha-01/deliveries':
             diarios.append(route.request.url)
             return route.fulfill(json=dict(success=True, counts={'accepted':1,'waiting':1}, more=False, page=1, total=2, pages=1,
@@ -98,22 +120,43 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     p.goto('http://127.0.0.1/', wait_until='domcontentloaded')
     p.wait_for_selector('#send-bulk-notification-btn:enabled')
     p.fill('#bulk_message', 'Olá {name}, a manutenção de hoje começa às 22h.')
-    p.wait_for_selector('#bulk-results button')
-    for largura in [360, 390, 768, 1024, 1440]:
+    yield SimpleNamespace(p=p, andamento=andamento, historicos=historicos, testes=testes, envios=envios,
+                          diarios=diarios, consultas=consultas, totais=totais)
+    p.close()
+    assert not erros
+
+
+def test_card_historico_e_previa_responsivos(painel):
+    p, historicos = painel.p, painel.historicos
+    assert not historicos and not p.is_visible('#bulk-options')
+    assert p.locator('#bulk-options').evaluate('e => e.inert')
+    assert p.inner_text('#bulk-channel-count').startswith('3 ')
+    assert p.evaluate("Array.from(document.querySelectorAll('[id]'), e=>e.id).every((id,i,a)=>a.indexOf(id)===i)")
+    for largura in [360, 390, 768, 1024, 1440, 1920]:
         p.set_viewport_size(dict(width=largura, height=1260))
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         for seletor in ('#bulk-card', '#bulk-history'):
+            if seletor == '#bulk-history':
+                p.click('#bulk-open-history')
+                p.wait_for_selector('#bulk-results button')
+            # O Chart.js ajusta os canvas do dashboard no próximo quadro após o resize.
+            p.wait_for_function("document.documentElement.scrollWidth <= innerWidth + 1")
+            assert p.locator('[role=dialog]:visible').count() <= 1
             area = p.locator(seletor)
             assert area.evaluate('e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth')
             if os.getenv('BULK_CAPTURES'):
                 area.evaluate("e => e.scrollIntoView({block:'center',behavior:'instant'})")
+                if seletor == '#bulk-history':
+                    area = p.locator('#bulk-dialog .modal-content')
                 area.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'{seletor[1:]}-{largura}.png')
+        p.keyboard.press('Escape')
+        assert p.evaluate('document.activeElement.id') == 'bulk-open-history'
     p.click('#send-bulk-notification-btn')
     p.wait_for_selector('#bulk-dialog button:has-text("Confirmar apenas")')
     assert 'days_left' in p.inner_text('#bulk-dialog')
     assert 'tela bloqueada' in p.inner_text('#bulk-dialog')
     assert p.locator('#bulk-dialog .bulk-metrics dd').all_text_contents() == ['2', '2', '0', '1', '5']
-    for largura in [360, 390, 768, 1024, 1440]:
+    for largura in [360, 390, 768, 1024, 1440, 1920]:
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         p.set_viewport_size(dict(width=largura, height=1400))
         modal = p.locator('#bulk-dialog .modal-content')
@@ -124,14 +167,67 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     assert p.locator('#bulk-dialog .modal-body').evaluate('e => e.clientHeight > 0 && e.scrollHeight > e.clientHeight')
     assert p.locator('#bulk-dialog button.bg-blue-600').evaluate('e => e.getBoundingClientRect().bottom <= innerHeight')
     p.keyboard.press('Escape')
+
+
+def test_placeholders_e_atualizacao_dos_canais(painel):
+    p, envios = painel.p, painel.envios
     p.set_viewport_size(dict(width=360, height=800))
     assert p.inner_text('#bulk-length').endswith('/ 8000')
     p.click('#bulk-test')
-    p.wait_for_selector('#bulk-dialog button:text("Confirmar teste privado")')
+    p.wait_for_selector('#bulk-dialog input[value=telegram]')
+    assert p.is_disabled('#bulk-dialog button.bg-blue-600')
+    p.check('#bulk-dialog input[value=telegram]')
+    if os.getenv('BULK_CAPTURES'):
+        p.locator('#bulk-dialog .modal-content').screenshot(path=Path(os.environ['BULK_CAPTURES']) / 'teste-360.png')
+    p.click('#bulk-dialog button.bg-blue-600')
+    p.wait_for_selector('#bulk-dialog button:text("Confirmar teste")')
+    assert '••••12' in p.inner_text('#bulk-dialog')
     p.keyboard.press('Escape')
     assert not envios
+    original = p.input_value('#bulk_message')
+    p.set_viewport_size(dict(width=360, height=960))
+    p.locator('#bulk_message').evaluate('e=>e.setSelectionRange(4,10)')
+    p.click('#bulk-placeholders')
+    if os.getenv('BULK_CAPTURES'):
+        p.locator('#bulk-dialog .modal-content').screenshot(path=Path(os.environ['BULK_CAPTURES']) / 'placeholders-360.png')
+    p.fill('#bulk-dialog input', 'username')
+    assert p.locator('#bulk-dialog code').all_text_contents() == ['{username}']
+    p.click('#bulk-dialog button:text("Inserir")')
+    assert p.input_value('#bulk_message') == original[:4] + '{username}' + original[10:]
+    assert p.evaluate('document.activeElement.selectionStart') == 14
+    p.fill('#bulk_message', 'x' * 7999)
+    p.click('#bulk-placeholders')
+    p.locator('#bulk-dialog button:text("Inserir")').first.click()
+    assert p.is_visible('#bulk-dialog') and len(p.input_value('#bulk_message')) == 7999
+    p.keyboard.press('Escape')
+    p.fill('#bulk_message', original)
+    p.focus('#bulk-toggle')
+    p.keyboard.press('Space')
+    assert p.locator('#bulk-options').evaluate("e=>getComputedStyle(e).transitionDuration") == '0s'
+    if os.getenv('BULK_CAPTURES'):
+        p.clock.fast_forward(4500)
+        p.set_viewport_size(dict(width=360, height=1500))
+        p.locator('#bulk-card').evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+        p.locator('#bulk-card').screenshot(path=Path(os.environ['BULK_CAPTURES']) / 'canais-360.png')
+    p.set_viewport_size(dict(width=360, height=800))
     p.uncheck('#bulk-channels [value="push"]')
     p.uncheck('#bulk-channels [value="whatsapp"]')
+    p.click('#bulk-reload')
+    p.wait_for_selector('#bulk-reload:enabled')
+    assert p.input_value('#bulk_message') == original
+    assert p.is_enabled('#bulk-channels [value=discord]') and not p.is_checked('#bulk-channels [value=discord]')
+    p.click('#bulk-toggle')
+    assert not p.is_visible('#bulk-options')
+    assert p.inner_text('#bulk-summary') == 'Telegram'
+
+
+def test_selecao_previa_progresso_e_reconexao(painel):
+    p, envios, totais = painel.p, painel.envios, painel.totais
+    andamento, consultas = painel.andamento, painel.consultas
+    p.set_viewport_size(dict(width=360, height=800))
+    p.click('#bulk-toggle')
+    p.uncheck('#bulk-channels [value=push]')
+    p.uncheck('#bulk-channels [value=whatsapp]')
     p.check('#target_specific')
     p.click('#open-user-selection-modal-btn')
     assert p.evaluate("document.activeElement.id") == 'bulk-notify-search-input'
@@ -175,19 +271,48 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     assert p.evaluate('painel.last.task_id') == andamento['task_id']
     p.reload(wait_until='domcontentloaded')
     p.wait_for_selector('#bulk-progress-text:text("1/2")')
+    # Congele o relógio após a recarga. Assim nem o tempo da rede simulada
+    # nem o custo das asserções altera o instante em que o timer vence.
+    p.clock.pause_at(datetime.fromtimestamp(p.evaluate('Date.now()') / 1000 + 1, timezone.utc))
     andamento.update(status='completed', current=2)
     p.evaluate('painel.bulk_notification_end({task_id:"campanha-01",status:"completed"})')
     p.wait_for_selector('#bulk-progress-text:text("2/2")')
+    assert not p.is_visible('#bulk-stop') and p.is_disabled('#bulk-stop')
+    assert p.locator('#bulk-stop').evaluate('e => getComputedStyle(e).display') == 'none'
+    assert not p.evaluate("sessionStorage.getItem('painel.bulk.task')")
     antes = len(consultas)
+    p.evaluate('painel.bulk_notification_end({task_id:"campanha-01",status:"completed"})')
+    p.fill('#bulk_message', 'Próximo aviso')
+    p.clock.run_for(4999)
+    assert p.is_visible('#bulk-progress-container')
+    p.clock.run_for(1)
+    assert not p.is_visible('#bulk-progress-container')
+    assert p.input_value('#bulk_message') == 'Próximo aviso'
     p.clock.fast_forward(61000)
     assert len(consultas) == antes
-    andamento.update(status='running', current=1)
+    assert len(envios) == 2
+
+
+def test_historico_diario_cancelamento_e_reenvio(painel):
+    p, andamento = painel.p, painel.andamento
+    diarios, historicos = painel.diarios, painel.historicos
+    p.set_viewport_size(dict(width=360, height=800))
+    p.click('#bulk-open-history')
+    p.fill('#bulk-filter input[name=q]', 'Ana')
+    p.click('#bulk-filter button')
+    p.click('#bulk-next')
+    p.wait_for_selector('#bulk-page:text("2")')
+    p.click('#bulk-results button')
+    p.click('#bulk-dialog button:text("Histórico de envios")')
+    p.wait_for_selector('#bulk-page:text("2")')
+    assert p.input_value('#bulk-filter input[name=q]') == 'Ana'
+    assert 'page=2' in historicos[-1] and 'q=Ana' in historicos[-1]
     p.click('#bulk-results button')
     assert not diarios
     p.click('#bulk-dialog details summary')
     p.wait_for_selector('#bulk-dialog details strong')
     assert len(diarios) == 1 and not p.locator('#bulk-dialog img').count()
-    for largura in (360, 390, 768, 1024, 1440):
+    for largura in (360, 390, 768, 1024, 1440, 1920):
         p.set_viewport_size(dict(width=largura, height=980))
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         modal = p.locator('#bulk-dialog .modal-content')
@@ -220,6 +345,193 @@ def test_selecao_previa_progresso_e_reconexao(app, navegador):
     assert 'crie outra campanha' in p.inner_text('#bulk-dialog')
     assert p.locator('#bulk-dialog button:has-text("Confirmar apenas")').count() == 1
     p.keyboard.press('Escape')
-    assert len(envios) == 2
-    assert not erros
-    p.close()
+    assert not painel.envios
+
+
+def test_estados_terminais_consulta_atrasada_e_novo_acompanhamento(painel):
+    p, andamento = painel.p, painel.andamento
+    # A resposta de uma consulta anterior chega depois de outro evento.
+    p.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = (url, opts) => {
+            if (window.atrasar && String(url).endsWith('/campanha-01')) {
+                window.atrasar = false;
+                return new Promise(resolve => window.liberar = () => resolve(new Response(JSON.stringify({
+                    task_id:'campanha-01', status:'running', current:0, total:1, totals:{}
+                }))));
+            }
+            return original(url, opts);
+        };
+        window.toasts = [];
+        new MutationObserver(() => toasts.push(document.querySelector('#toast').textContent))
+            .observe(document.querySelector('#toast'), {childList:true});
+    }""")
+
+    def acompanhar():
+        andamento.update(status='pending', current=1, total=1, retry_count=0)
+        p.click('#bulk-open-history')
+        p.click('#bulk-results button')
+        p.click('#bulk-dialog button:text("Acompanhar")')
+        p.wait_for_selector('#bulk-progress-text:has-text("Na fila")')
+        assert not p.is_visible('#bulk-dialog') and p.is_visible('#bulk-stop')
+        assert p.inner_text('#bulk-progress-percent') == '100%'
+
+    def encerrar(status, texto):
+        andamento.update(status=status)
+        p.evaluate("""estado => {
+            const evento = {task_id:'campanha-01', status:estado};
+            painel.bulk_notification_end(evento);
+            painel.bulk_notification_end(evento);
+        }""", status)
+        p.wait_for_selector(f'#bulk-progress-text:has-text("{texto}")')
+        assert p.is_disabled('#bulk-stop') and not p.is_visible('#bulk-stop')
+        assert p.locator('#bulk-stop').evaluate('e => getComputedStyle(e).display') == 'none'
+
+    acompanhar()
+    p.evaluate('window.atrasar=true; painel.connect()')
+    p.wait_for_function('!!window.liberar')
+    encerrar('completed', 'Concluída')
+    p.evaluate('liberar()')
+    assert '1/1' in p.inner_text('#bulk-progress-text')
+    assert p.evaluate("toasts.filter(t=>t==='Concluída').length") == 1
+    if os.getenv('BULK_CAPTURES'):
+        p.set_viewport_size(dict(width=1440, height=1300))
+        p.locator('#bulk-card').evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+        p.locator('#bulk-card').screenshot(path=Path(os.environ['BULK_CAPTURES']) / 'concluida-1440.png')
+    # Um novo acompanhamento invalida o timer de recolhimento.
+    acompanhar()
+    p.clock.fast_forward(6000)
+    assert p.is_visible('#bulk-stop')
+    for status, texto in [('failed', 'Falhou'), ('cancelled', 'Cancelada'),
+                          ('interrupted', 'Interrompida'), ('partial', 'Parcial')]:
+        if status != 'failed':
+            acompanhar()
+        encerrar(status, texto)
+        p.clock.fast_forward(6000)
+        assert p.is_visible('#bulk-details') and p.is_visible('#bulk-dismiss')
+        p.click('#bulk-dismiss')
+        assert not p.is_visible('#bulk-progress-container')
+
+
+def test_teste_multicanal_com_confirmacao_e_resultado_parcial(painel):
+    p, testes = painel.p, painel.testes
+    p.fill('#bulk_message', 'Mensagem de teste')
+    p.click('#bulk-test')
+    p.check('#bulk-dialog input[value=telegram]')
+    p.check('#bulk-dialog input[value=discord]')
+    p.click('#bulk-dialog button.bg-blue-600')
+    p.wait_for_selector('#bulk-dialog button:text("Confirmar teste")')
+    assert p.is_disabled('#bulk-dialog button.bg-blue-600')
+    p.check('#bulk-dialog input[type=checkbox]')
+    p.click('#bulk-dialog button.bg-blue-600')
+    p.wait_for_selector('#bulk-test-results:has-text("Aceito pelo provedor")')
+    assert 'Discord — Falhou' in p.inner_text('#bulk-test-results')
+    assert 'Parcial' in p.inner_text('#bulk-progress-text')
+    assert len(testes) == 1 and testes[0]['channels'] == ['telegram', 'discord']
+    assert testes[0]['confirm_shared'] is True
+    assert 'user_ids' not in testes[0] and 'target_audience' not in testes[0]
+    assert p.input_value('#bulk_message') == 'Mensagem de teste'
+    if os.getenv('BULK_CAPTURES'):
+        p.clock.fast_forward(5000)
+        p.set_viewport_size(dict(width=390, height=1500))
+        p.evaluate("document.documentElement.classList.add('dark')")
+        p.locator('#bulk-card').evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+        p.locator('#bulk-card').screenshot(path=Path(os.environ['BULK_CAPTURES']) / 'parcial-390.png')
+
+
+def test_expansao_com_movimento_e_teclado(painel):
+    p = painel.p
+    p.emulate_media(reduced_motion='no-preference')
+    p.click('#bulk-toggle')
+    assert p.locator('#bulk-options').evaluate("""e => {
+        const estilo = getComputedStyle(e);
+        return estilo.transitionProperty.includes('grid-template-rows') &&
+            parseFloat(estilo.transitionDuration) >= .2 && parseFloat(estilo.transitionDuration) <= .3
+    }""")
+    p.wait_for_function("document.querySelector('#bulk-options').getAnimations().length === 0")
+    assert p.locator('#bulk-options').evaluate('e=>e.clientHeight >= e.firstElementChild.scrollHeight')
+    p.click('#bulk-toggle')
+    p.keyboard.press('Tab')
+    assert p.evaluate('!document.activeElement.closest("#bulk-options")')
+    p.click('#bulk-placeholders')
+    p.keyboard.press('Shift+Tab')
+    assert p.evaluate("document.activeElement === document.querySelector('#bulk-dialog .modal-body + div button')")
+    p.keyboard.press('Escape')
+    assert p.evaluate("document.activeElement.id") == 'bulk-placeholders'
+
+
+def test_cancelamento_pendente_e_historico_aberto(painel):
+    p = painel.p
+    p.click('#bulk-open-history')
+    p.click('#bulk-results button')
+    p.click('#bulk-dialog button:text("Acompanhar")')
+    p.wait_for_selector('#bulk-stop')
+    p.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = (url, opts) => String(url).endsWith('/cancel')
+            ? new Promise(resolve => window.cancelarAgora = () => resolve(original(url, opts)))
+            : original(url, opts);
+    }""")
+    p.click('#bulk-stop')
+    p.click('#bulk-dialog button.bg-rose-600')
+    p.wait_for_function('!!window.cancelarAgora')
+    assert p.is_disabled('#bulk-stop') and not p.is_visible('#bulk-stop')
+    p.click('#bulk-open-history')
+    p.wait_for_selector('#bulk-results .xp-badge:text("Em andamento")')
+    p.evaluate('cancelarAgora()')
+    p.wait_for_selector('#bulk-results .xp-badge:text("Cancelada")')
+    p.keyboard.press('Escape')
+    assert p.is_visible('#bulk-dismiss') and not p.is_visible('#bulk-stop')
+    assert 'Aceitos 1' in p.inner_text('#bulk-counts')
+
+
+@pytest.mark.parametrize('largura,altura,movimento', [
+    (1366, 614, 'no-preference'), (390, 720, 'no-preference'), (768, 360, 'reduce'),
+])
+def test_historico_longo_com_dashboard_rolado(painel, largura, altura, movimento):
+    p = painel.p
+    p.set_viewport_size(dict(width=largura, height=altura))
+    p.emulate_media(reduced_motion=movimento)
+    itens = [dict(painel.andamento, task_id=f'aviso-{i:02d}', message=f'Comunicado de manutenção {i}',
+                  status='completed', current=2, totals=dict(painel.totais, processed=2, accepted=2))
+             for i in range(1, 11)]
+    p.route('**/bulk-notify?*', lambda rota: rota.fulfill(json=dict(page=1, more=True, items=itens)))
+    # Aguarde a animação de entrada, cujo transform persiste depois do último quadro.
+    p.locator('#dashboardContainer').evaluate('e => Promise.all(e.getAnimations().map(a => a.finished))')
+    p.locator('#bulk-open-history').evaluate("e => e.scrollIntoView({block:'center', behavior:'instant'})")
+    inicio = p.evaluate('scrollY')
+    assert inicio > 0
+    p.locator('#bulk-open-history').press('Enter')
+    p.wait_for_selector('#bulk-results button:nth-child(10)', state='attached')
+    if os.getenv('BULK_CAPTURES'):
+        p.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'historico-longo-{largura}.png')
+    fundo = p.locator('#bulk-dialog')
+    assert fundo.bounding_box() == dict(x=0, y=0, width=largura, height=altura)
+    caixa = fundo.locator('.modal-content').bounding_box()
+    assert abs(caixa['y'] + caixa['height'] / 2 - altura / 2) <= 1
+    assert caixa['y'] >= 0 and caixa['x'] >= 0 and caixa['x'] + caixa['width'] <= largura + 1
+    titulo = fundo.locator('h3')
+    fechar = fundo.get_by_role('button', name='Fechar', exact=True)
+    assert titulo.evaluate('e => e.clientHeight >= e.scrollHeight')
+    assert fechar.bounding_box()['y'] + fechar.bounding_box()['height'] <= altura
+    posicoes = titulo.bounding_box(), fechar.bounding_box()
+    corpo = fundo.locator('.modal-body')
+    assert corpo.evaluate('e => e.scrollHeight > e.clientHeight && e.scrollWidth <= e.clientWidth + 1')
+    # A distância percorrida com a roda do mouse varia entre navegadores.
+    corpo.hover()
+    p.mouse.wheel(0, 240)
+    p.wait_for_function("document.querySelector('#bulk-dialog .modal-body').scrollTop > 0")
+    corpo.evaluate('e => e.scrollTop = e.scrollHeight')
+    proxima = p.locator('#bulk-next').bounding_box()
+    assert proxima['y'] + proxima['height'] <= fechar.bounding_box()['y']
+    assert (titulo.bounding_box(), fechar.bounding_box()) == posicoes
+    p.mouse.wheel(0, -240)
+    p.wait_for_function("""() => {
+        const e = document.querySelector('#bulk-dialog .modal-body');
+        return e.scrollTop + e.clientHeight < e.scrollHeight - 1;
+    }""")
+    corpo.evaluate('e => e.scrollTop = 0')
+    assert p.evaluate('scrollY') == inicio
+    fechar.click()
+    assert not fundo.is_visible()
+    assert p.evaluate('document.activeElement.id') == 'bulk-open-history'

@@ -447,3 +447,61 @@ def test_polling_de_campanha_longa_nao_esgota_limite_padrao(lote, monkeypatch):
         resposta = lote.client.get(API+'/'+tid)
         assert resposta.status_code == 200 and resposta.json['status'] == 'running'
         assert resposta.json['duration'] >= 480
+
+
+def test_catalogo_push_separa_credenciais_modelos_e_inscricoes(lote, monkeypatch):
+    from app.services.push_manager import PushManager
+    gestor = PushManager(ext.data_manager)
+    monkeypatch.setattr(ext, 'push_manager', gestor)
+
+    def catalogo(**config):
+        lote.config(**config)
+        return lote.client.get(API + '/contacts').json
+
+    assert not catalogo(PUSH_ENABLED=False)['push']['enabled']
+    sem_chaves = catalogo(PUSH_ENABLED=True, PUSH_VAPID_PUBLIC_KEY='', PUSH_VAPID_PRIVATE_KEY='')
+    assert 'VAPID' in sem_chaves['channels']['push']
+    chaves = web_push.gerar_par_de_chaves()
+    # Simula uma gravação em outro processo. O gestor não recebeu reload.
+    ligado = catalogo(PUSH_VAPID_PUBLIC_KEY=chaves['publica'], PUSH_VAPID_PRIVATE_KEY=chaves['privada'],
+                      PUSH_BULK_TITLE_TEMPLATE='', PUSH_BULK_MESSAGE_TEMPLATE='')
+    assert gestor.disponivel and ligado['channels']['push'] is None
+    assert ligado['push'] == dict(users=0, devices=0, enabled=True, available=True, operational=True)
+    assert chaves['privada'] not in str(ligado)
+    assert 'inválido' in catalogo(PUSH_BULK_MESSAGE_TEMPLATE='texto')['channels']['push']
+    assert 'inválido' in catalogo(PUSH_BULK_MESSAGE_TEMPLATE='{message}',
+                                  PUSH_BULK_TITLE_TEMPLATE='{inexistente}')['channels']['push']
+    lote.config(PUSH_BULK_TITLE_TEMPLATE='')
+    dados = dict(DADOS, channels=['push'], message='Aviso')
+    assert lote.client.post(API + '/preview', json=dados).json['totals']['eligible'] == 0
+    assert lote.client.post(API, json=confirmar(lote, dados)).status_code == 400
+    assert not Task.query.count()
+    assert not catalogo(PUSH_ENABLED=False)['push']['operational'] and not gestor.disponivel
+
+
+def test_push_diretorio_sem_perfil_dispositivos_invalidos_e_outro_servidor(lote, monkeypatch):
+    lote.config(TELEGRAM_ENABLED=False, PUSH_ENABLED=True, MEDIA_SERVER_TYPE='plex')
+    monkeypatch.setattr(ext, 'push_manager', Mock(disponivel=True))
+    aparelho = dict(auth=web_push.b64url(b'a'*16), p256dh=web_push.gerar_par_de_chaves()['publica'])
+    def inscricao(i, dono):
+        return dict(aparelho, id=i, media_user_id=dono, endpoint=f'https://fcm.googleapis.com/wp/{i}')
+    itens = [inscricao(1, '2'), inscricao(2, 2), inscricao(3, None), inscricao(4, GUID),
+             inscricao(5, '55'), dict(inscricao(6, 2), endpoint='https://exemplo.invalid/'),
+             dict(inscricao(7, 2), auth='xxx')]
+    monkeypatch.setattr(ext.data_manager, 'get_all_push_subscriptions', lambda: itens)
+    monkeypatch.setattr(ext.data_manager, 'perfis_para_campanha',
+                        lambda: [dict(media_user_id=GUID, media_server_type='jellyfin')])
+    resposta = lote.client.get(API + '/contacts').json
+    assert resposta['users'] == [dict(id='2', username='Ana', channels=['push'])]
+    assert resposta['push']['users'] == 1 and resposta['push']['devices'] == 2
+    assert 'fcm.googleapis' not in str(resposta)
+    itens[:] = itens[-2:]
+    assert lote.client.get(API + '/contacts').json['push']['devices'] == 0
+
+
+def test_metadados_de_todas_as_variaveis(lote):
+    from app.services.campanhas.privacidade import VARIAVEIS
+    lista = lote.client.get(API + '/contacts').json['placeholders']
+    assert sorted(v['name'] for v in lista) == list(VARIAVEIS)
+    assert len({v['category'] for v in lista}) == 3
+    assert all(v['example'] and v['restriction'] and v['description'] for v in lista)
