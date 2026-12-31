@@ -308,7 +308,7 @@ class DataManager:
             corte = (datetime.now(timezone.utc) - timedelta(minutes=RESERVED_COUPON_MAX_AGE_MINUTES)).isoformat()
             if PixPayment.query.filter(func.upper(PixPayment.coupon_code) == codigo,
                     PixPayment.deleted_at.is_(None), or_(PixPayment.status == 'PROCESSANDO',
-                    (PixPayment.status == 'ATIVA') & (PixPayment.created_at >= corte))).first():
+                    (PixPayment.status == 'ATIVA') & or_(PixPayment.operation_id.isnot(None), PixPayment.created_at >= corte))).first():
                 raise ValueError("Cupom reservado.")
         return cupom
 
@@ -381,7 +381,7 @@ class DataManager:
             query = db.session.query(func.count(PixPayment.txid)).filter(
                 func.upper(PixPayment.coupon_code) == normalizado,
                 PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
+                or_(PixPayment.operation_id.isnot(None), PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
                 PixPayment.deleted_at.is_(None),
             )
             return int(query.scalar() or 0)
@@ -407,7 +407,7 @@ class DataManager:
                 PixPayment.media_user_id == media_user_id,
                 func.upper(PixPayment.coupon_code) == normalizado,
                 PixPayment.status.in_(('ATIVA', 'PROCESSANDO')),
-                or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
+                or_(PixPayment.operation_id.isnot(None), PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= cutoff),
                 PixPayment.deleted_at.is_(None),
             ).first()
             return existe is not None
@@ -1030,7 +1030,7 @@ class DataManager:
             PixPayment.referral_credit_used > 0,
             PixPayment.txid.not_in(select(Task.payload).where(
                 Task.name == 'pix_sem_saldo', Task.payload.isnot(None))),
-            or_(PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= corte),
+            or_(PixPayment.operation_id.isnot(None), PixPayment.status == 'PROCESSANDO', PixPayment.created_at >= corte),
             PixPayment.deleted_at.is_(None),
         )
         if exclude_txid:
@@ -1246,7 +1246,8 @@ class DataManager:
                 pendencias.registrar('seerr', uid)
 
     @db_transaction
-    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False, xp_basis=None):
+    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False,
+                                     xp_basis=None, request_key=None, original_cents=None):
         """O débito, o vencimento e o recibo da renovação gratuita têm o mesmo commit."""
         if not math.isfinite(credito) or credito < 0 or credito != round(credito, 2):
             raise ValueError("Crédito inválido.")
@@ -1268,7 +1269,7 @@ class DataManager:
             value=0.0, provider='Manual', status='CONCLUIDA', screens=profile_data.get('screen_limit'),
             created_at=datetime.now(timezone.utc).isoformat(), coupon_code=coupon_code,
             description="Renovação com crédito de indicação" if credito else "Renovação Cupom 100%",
-            referral_credit_used=credito,
+            referral_credit_used=credito, request_key=request_key, original_cents=original_cents,
         ))
 
     def _salvar_perfil(self, media_user_id, profile_data, *, xp_change=None):
@@ -1680,7 +1681,8 @@ class DataManager:
 
     @db_transaction
     def create_pix_payment(self, txid, media_user_id, username, value, provider, screens, external_reference, coupon_code=None,
-                           *, referral_credit_used=0.0, is_proration=False):
+                           *, referral_credit_used=0.0, is_proration=False, operation_id=None,
+                           request_key=None, original_cents=None):
         if referral_credit_used:
             self._travar_saldo(media_user_id)
         payment = db.session.get(PixPayment, txid, populate_existing=True)
@@ -1696,7 +1698,8 @@ class DataManager:
             referral_credit_used = self._validar_reserva(media_user_id, referral_credit_used, txid)
         if coupon_code:
             self._cupom_privado(coupon_code, media_user_id)
-        payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration)
+        payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration,
+                             operation_id=operation_id, request_key=request_key, original_cents=original_cents)
         payment.media_user_id = media_user_id
         payment.username = username
         payment.value = value
@@ -1866,7 +1869,7 @@ class DataManager:
             return bool(mudou)
         if status == 'PROCESSANDO':
             return self.confirmar_recebimento_pix(txid)
-        if status not in ('CONCLUIDA', 'FALHOU'):
+        if status not in ('CONCLUIDA', 'FALHOU', 'EXPIRADA', 'CANCELADA'):
             return False
         novo = 'PROCESSANDO' if status == 'CONCLUIDA' else status
         mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
@@ -2507,7 +2510,9 @@ class DataManager:
         Implementa proteção contra erros de tipo de JSON.
         """
         if not row: return None
-        d = {c.name: getattr(row, c.name) for c in row.__table__.columns}
+        # O código pagável e as chaves internas não fazem parte de relatórios nem históricos.
+        ocultos = {'pix_code', 'request_key', 'operation_id'} if isinstance(row, PixPayment) else set()
+        d = {c.name: getattr(row, c.name) for c in row.__table__.columns if c.name not in ocultos}
         
         if process_json:
             # 🚀 OTIMIZAÇÃO: Proteção Type-Safe. Previne que json.loads quebre se a DB (ex: Postgres) já devolver um List

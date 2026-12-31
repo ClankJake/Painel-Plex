@@ -7,6 +7,7 @@ from typing import Dict, Any, Optional
 from efipay import EfiPay
 from flask_babel import gettext as _
 
+from .pix import validade
 from ..config import load_or_create_config
 from ..utils.log_sanitizer import mask_token, mask_secret, mask_url_credentials
 
@@ -138,7 +139,7 @@ class EfiManager:
                           referral_credit_used=0.0, is_proration=False) -> Dict[str, Any]:
         """Gera uma cobrança PIX imediata (QR Code e Copia/Cola)."""
         if not self.efi:
-            return {"success": False, "message": _("O provedor de pagamentos Efí não está disponível no momento.")}
+            return {"success": False, "not_sent": True, "message": _("O provedor de pagamentos Efí não está disponível no momento.")}
         
         app_title = self.config.get("APP_TITLE", "Painel Plex")
         username = user_info.get('username', 'Desconhecido')
@@ -159,77 +160,15 @@ class EfiManager:
             ]
         }
         
-        try:
-            logger.info(f"Efí: A solicitar nova cobrança PIX de R$ {price:.2f} para o utilizador '{username}'.")
-            response = self.efi.pix_create_immediate_charge(body=body)
-            
-            # Validação defensiva da resposta
-            if not isinstance(response, dict):
-                logger.error(f"Efí: Resposta inválida da API (esperado dicionário, recebido {type(response)}). Possível erro de certificado SSL.")
-                return {"success": False, "message": _("Erro interno ao comunicar com o servidor de pagamentos. Verifique o certificado SSL.")}
-
-            txid = response.get('txid')
-
-            if not txid:
-                # Extrai informações detalhadas de erro se o txid não estiver presente
-                error_title = response.get('title', response.get('nome', 'Erro Desconhecido'))
-                error_detail = response.get('detail', response.get('mensagem', 'Nenhum TXID retornado pela API.'))
-                
-                if 'erros' in response and isinstance(response['erros'], list):
-                    erros_lista = [err.get('mensagem', '') for err in response['erros']]
-                    error_detail += " | Detalhes: " + " - ".join(erros_lista)
-                
-                logger.error(f"Efí: A API recusou a criação da cobrança. Motivo: {error_title} - {error_detail}. Resposta bruta: {response}")
-                return {"success": False, "message": f"{error_title}: {error_detail}"}
-                
-            # Salva o pagamento localmente como 'ATIVA'
-            self.data_manager.create_pix_payment(
-                txid=txid,
-                media_user_id=user_info.get('media_user_id'),
-                username=username,
-                value=price,
-                provider='EFI',
-                screens=screens,
-                external_reference=None,
-                coupon_code=coupon_code,
-                referral_credit_used=referral_credit_used,
-                is_proration=is_proration,
-            )
-            
-            # 🛡️ PROTEÇÃO: Valida se 'loc.id' existe antes de pedir o QR Code
-            loc_id = response.get('loc', {}).get('id')
-            if not loc_id:
-                logger.error(f"Efí: Resposta sem ID de Location ('loc.id') para o TXID {mask_token(txid)}.")
-                return {"success": False, "message": _("Cobrança gerada, mas o provedor não retornou o identificador do QR Code.")}
-
-            # Solicita a imagem do QR Code usando o locator ID
-            qr_code_response = self.efi.pix_generate_qrcode(params={'id': loc_id})
-            
-            logger.info(f"Efí: Cobrança criada com sucesso. TXID: {mask_token(txid)}")
-            
-            return {
-                "success": True,
-                "txid": txid,
-                "pix_copy_paste": qr_code_response.get('qrcode'),
-                "qr_code_image": qr_code_response.get('imagemQrcode')
-            }
-            
-        except Exception as e:
-            error_message = _("Ocorreu uma falha de comunicação com o sistema bancário. Tente novamente mais tarde.")
-            
-            # Tenta extrair a mensagem de erro formatada pela biblioteca efipay
-            try:
-                if hasattr(e, 'response') and getattr(e, 'response') is not None:
-                    error_data = e.response.json()
-                    logger.error(f"Efí Exceção HTTP Detalhada: {error_data}")
-                    
-                    if 'erros' in error_data and isinstance(error_data['erros'], list) and len(error_data['erros']) > 0:
-                        error_message = error_data['erros'][0].get('mensagem', error_message)
-            except Exception:
-                pass # Falha silenciosa na extração de erro, mantém a mensagem padrão
-            
-            logger.error(f"Efí: Erro não tratado durante a criação da cobrança PIX: {e}", exc_info=True)
-            return {"success": False, "message": error_message}
+        txid = user_info['operation_id']
+        response = self.efi.pix_create_charge(params={'txid': txid}, body=body)
+        if not isinstance(response, dict) or response.get('txid') != txid:
+            return {"success": False}
+        code = response.get('pixCopiaECola')
+        loc = (response.get('loc') or {}).get('id')
+        if not code and loc:
+            code = self.efi.pix_generate_qrcode(params={'id': loc}).get('qrcode')
+        return dict(success=True, txid=txid, pix_copy_paste=code, expires_at=validade(response))
 
     def detail_pix_charge(self, txid: str) -> Dict[str, Any]:
         """
@@ -248,5 +187,5 @@ class EfiManager:
             return {"success": True, "data": response}
             
         except Exception as e:
-            logger.error(f"Efí: Falha ao tentar consultar o status do TXID {mask_token(txid)}: {e}")
+            logger.error(f"Efí: Falha ao tentar consultar o status do TXID {mask_token(txid)} ({type(e).__name__})")
             return {"success": False, "message": str(e)}

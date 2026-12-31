@@ -279,7 +279,7 @@ def test_migracao_pendencia_legada(tmp_path):
         assert conn.execute('SELECT owner_id FROM coupons').fetchone()==('2',)
         assert conn.execute('SELECT value, coupon_code FROM pix_payments').fetchall()==[(20,'PRIVADO')]
         assert conn.execute('SELECT units FROM xp_store_entries').fetchone()==(-300000000,)
-        assert conn.execute('SELECT version_num FROM alembic_version').fetchall()==[('c50ae81f94d2',)]
+        assert conn.execute('SELECT version_num FROM alembic_version').fetchall()==[('d3b2174fa900',)]
         assert not conn.execute('PRAGMA foreign_key_check').fetchall()
 
 

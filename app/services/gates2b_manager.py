@@ -3,7 +3,7 @@
 import logging
 import requests
 import re
-import uuid
+from .pix import validade
 import time
 from flask import url_for, current_app
 import hmac
@@ -148,7 +148,7 @@ class Gates2bManager:
         if not self.auth_token:
             self.reload_credentials()
             if not self.auth_token:
-                return {"success": False, "message": "O serviço de pagamento Gates2b não está configurado corretamente."}
+                return {"success": False, "not_sent": True, "message": "O serviço de pagamento Gates2b não está configurado corretamente."}
         
         # 💰 Valor mínimo da Gates2b: pedidos abaixo do mínimo configurado na conta
         # devolvem HTTP 400. Validamos antes de chamar a API para dar ao utilizador
@@ -158,7 +158,7 @@ class Gates2bManager:
         if float(price) < minimo:
             logger.warning(f"Cobrança Gates2b recusada localmente: R$ {float(price):.2f} é inferior ao mínimo de R$ {minimo:.2f}.")
             return {
-                "success": False,
+                "success": False, "not_sent": True,
                 "message": _("O valor mínimo aceito pelo gateway é de R$ %(min).2f. Ajuste o preço do plano ou o desconto aplicado.", min=minimo)
             }
 
@@ -177,7 +177,7 @@ class Gates2bManager:
         # idempotência — repetir o mesmo pedido (ex: após um timeout de rede, em que
         # a cobrança pode já ter sido criada) devolve a existente em vez de gerar
         # uma segunda cobrança ao mesmo cliente.
-        external_reference = str(uuid.uuid4())
+        external_reference = user_info['operation_id']
 
         # 📌 Payload do endpoint /charge (o antigo /payments foi descontinuado em
         # 01/09/2026). O /charge suporta vários métodos de pagamento; aqui pedimos
@@ -201,11 +201,10 @@ class Gates2bManager:
         # gateway — uma causa comum de "paguei e não renovou".
         webhook_url = self._build_webhook_url()
         if not webhook_url:
-            return {"success": False, "message": _("Configure a URL base para confirmar pagamentos Gates2b.")}
+            return {"success": False, "not_sent": True, "message": _("Configure a URL base para confirmar pagamentos Gates2b.")}
         payload["webhookUrl"] = f"{webhook_url}?assinatura={assinatura_retorno(external_reference)}"
 
         try:
-            logger.info(f"A criar cobrança PIX na Gates2b para o utilizador '{user_info['username']}' no valor de {price:.2f}.")
             response = requests.post(endpoint, json=payload, headers=headers, timeout=15)
             response.raise_for_status()
             data = response.json() or {}
@@ -243,50 +242,10 @@ class Gates2bManager:
             # Código copia-e-cola: 'qr_text' (real) ou 'pix.brCode' (documentado)
             pix_copy_paste = checkout.get("qr_text") or pix.get("brCode")
 
-            # Imagem: 'qr_image' (real, base64 puro) ou 'pix.qrCodeImage' (documentado, já com prefixo)
-            qr_image = checkout.get("qr_image") or pix.get("qrCodeImage")
-
-            if charge_id and pix_copy_paste:
-                # Guardamos o ID DA COBRANÇA ('chg_...') como identificador interno:
-                # é ele que identifica o recurso na API e o que as notificações
-                # referem. O txId do PIX é apenas informativo.
-                logger.info(f"Cobrança Gates2b criada com sucesso. Charge ID: {mask_token(charge_id)}")
-                self.data_manager.create_pix_payment(
-                    txid=charge_id,
-                    media_user_id=user_info['media_user_id'],
-                    username=user_info['username'],
-                    value=price,
-                    provider='GATES2B',
-                    screens=screens,
-                    external_reference=external_reference,
-                    coupon_code=coupon_code,
-                    referral_credit_used=referral_credit_used,
-                    is_proration=is_proration,
-                )
-
-                # O 'qrCodeImage' já vem com o prefixo 'data:image/png;base64,'.
-                # Só o acrescentamos se vier em base64 puro, para não duplicar.
-                if qr_image and not str(qr_image).startswith('data:'):
-                    qr_image = f"data:image/png;base64,{qr_image}"
-
-                return {
-                    "success": True,
-                    "txid": charge_id,
-                    "pix_copy_paste": pix_copy_paste,
-                    "qr_code_image": qr_image
-                }
-            else:
-                error_message = data.get("message") or "Resposta da Gates2b sem os dados do PIX."
-                logger.error(f"Falha ao criar cobrança PIX na Gates2b: {data}")
-                return {"success": False, "message": error_message}
-
-        except requests.exceptions.HTTPError as e:
-            error_text = e.response.text
-            logger.error(f"Erro HTTP ao comunicar com a Gates2b: {e}. Resposta: {error_text}")
-            return {"success": False, "message": f"Erro do gateway de pagamento: {error_text}"}
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Erro de comunicação ao criar cobrança na Gates2b: {e}", exc_info=True)
-            return {"success": False, "message": "Ocorreu um erro ao comunicar com o serviço de pagamentos Gates2b."}
+            return dict(success=bool(charge_id), txid=charge_id, pix_copy_paste=pix_copy_paste,
+                        expires_at=validade(charge_obj) or validade(data))
+        except requests.exceptions.HTTPError as erro:
+            return dict(success=False, rejected=erro.response.status_code in (400, 401, 403, 422))
 
     def detail_pix_charge(self, txid):
         """Consulta a conta do gateway. BPIX guardava o id da invoice à parte."""

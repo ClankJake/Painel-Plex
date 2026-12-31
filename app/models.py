@@ -390,6 +390,12 @@ class PixPayment(db.Model):
     created_at = db.Column(db.String, nullable=False)
     screens = db.Column(db.Integer, nullable=True)
     external_reference = db.Column(db.String, unique=True, nullable=True)
+    # O identificador local existe mesmo se o banco não devolver o txid.
+    operation_id = db.Column(db.String(32), unique=True, index=True)
+    request_key = db.Column(db.String(64), unique=True, index=True)
+    pix_code = db.Column(db.Text)
+    expires_at = db.Column(db.String)
+    original_cents = db.Column(db.Integer)
     description = db.Column(db.String(100), nullable=True)
     # 📌 REGISTO HISTÓRICO, não uma referência viva: guarda o código do cupão tal
     # como foi usado nesta cobrança. Deixou de ser uma chave estrangeira para
