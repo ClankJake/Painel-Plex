@@ -143,6 +143,8 @@ def apply(session, profile, state, source, cursor, config, now, manifests, repor
             season = seasons.season_at(at, active, past)
             current = season is active and (active is not None or not custom)
             credit(profile, state, total, total if current else 0)
+            if not reason:
+                store_earn(session, uid, config, 'play', key, total, at, active)
             events.append(dict(media_user_id=uid, event_id=key, source=source,
                                event_type='ignored' if reason else 'play', reason=reason, details=details,
                                occurred_at=at, created_at=now,
@@ -276,8 +278,12 @@ def reward_achievements(session, profile, grants, config, now):
         return
     state = account(session, profile, now)
     active = None
-    if config.get('XP_RESET_ENABLED') and config.get('ACHIEVEMENT_XP_SEASONAL') is True:
-        active, _ = seasons.reconcile(session, config, now)
+    store_season = None
+    seasonal = config.get('ACHIEVEMENT_XP_SEASONAL') is True
+    if config.get('XP_RESET_ENABLED') and (seasonal or (
+            config.get('XP_STORE_ENABLED') and not config.get('XP_STORE_CARRY', True))):
+        store_season, _ = seasons.reconcile(session, config, now)
+        active = store_season if seasonal else None
         if active and (active.status != 'active' or active.start_date > now or
                        (active.end_date and now >= active.end_date)):
             active = None
@@ -306,8 +312,60 @@ def reward_achievements(session, profile, grants, config, now):
         if not result.rowcount:
             continue
         credit(profile, state, units, units if competitive else 0)
+        store_earn(session, uid, config, 'achievement', event_id, units, now, store_season)
         available -= units
         grant['paid'] = units
         grant['limited'] = requested-units
         grant['limits'] = limits
     notices.levels(session, config, profile, before, active)
+
+
+# O saldo da loja é a soma dos lançamentos, nunca uma coluna de progressão.
+# Uma unidade pode ainda ter centésimos após a conversão por porcentagem.
+def store_balance(session, uid):
+    from sqlalchemy import func
+    from ...models import StoreEntry as Entry
+    units, fraction = session.execute(select(func.sum(Entry.units), func.sum(Entry.hundredths))
+                                      .where(Entry.user_id == uid)).one()
+    return (int(units or 0) * 100 + int(fraction or 0)) // 100
+
+
+def store_post(session, uid, event, source, units, *, hundredths=0, rate=None, reason=None):
+    """Dentro de transaction(). A restrição única também protege reprocessamentos."""
+    from ...models import StoreEntry
+    if units < 0 and store_balance(session, uid) + units < 0:
+        raise ValueError('Saldo insuficiente.')
+    if not -(2**63) < units < 2**63:
+        raise ValueError('Valor fora do intervalo.')
+    session.add(StoreEntry(user_id=uid, event_id=event, source=source, units=units,
+                           hundredths=hundredths, rate=rate, reason=reason))
+
+
+def store_earn(session, uid, config, kind, key, total, at, active):
+    if not config.get('XP_STORE_ENABLED') or not config.get('XP_ENABLED', True) or total <= 0:
+        return
+    switch = {'mission': 'MISSIONS', 'streak': 'MISSIONS', 'achievement': 'ACHIEVEMENTS',
+              'adjustment': 'ADJUSTMENTS'}.get(kind)
+    if switch and not config.get('XP_STORE_' + switch, False):
+        return
+    since = config.get('XP_STORE_SINCE')
+    if since and at < datetime.fromisoformat(since):
+        return
+    if not config.get('XP_STORE_CARRY', True) and config.get('XP_RESET_ENABLED') and (
+            not active or at < active.start_date):
+        return
+    rate = config.get('XP_STORE_RATE', 100)
+    if rate:
+        units, rest = divmod(total * rate, 100)
+        store_post(session, uid, 'xp:' + key, kind, units, hundredths=rest, rate=rate)
+
+
+def close_store_season(session, season_id):
+    from ...models import StoreEntry as Entry
+    from sqlalchemy import func
+    totals = select(Entry.user_id, func.sum(Entry.units), func.sum(Entry.hundredths)).where(
+        Entry.user_id.is_not(None)).group_by(Entry.user_id)
+    for uid, units, rest in session.execute(totals).all():
+        if units or rest:
+            session.add(Entry(user_id=uid, event_id=f'season:{season_id}', source='season_reset',
+                              units=-units, hundredths=-rest))

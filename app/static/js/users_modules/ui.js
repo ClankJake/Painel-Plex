@@ -481,7 +481,7 @@ export function quantidadeTelas(n) {
 }
 
 function limiteDoCartao(user) {
-    const telas = Number(user.screen_limit);
+    const telas = Number(user.effective_screens ?? user.screen_limit);
     const definido = telas > 0 ? quantidadeTelas(telas) : i18n.unlimited;
     const estado = user.limit_state;
     if (!estado || estado === 'individual' || estado === 'unlimited') return definido;

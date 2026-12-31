@@ -120,7 +120,7 @@ def pending_days(s, uid, start, today, policies):
 
 
 def award(s, p, state, c, now, season, touched, policies, past):
-    from .ledger import credit
+    from .ledger import credit, store_earn
     uid, today = p.media_user_id, local(now).date()
     # A primeira passagem cobre também as reproduções elegíveis da
     # versão anterior. Depois, basta o intervalo pendente e os atrasos.
@@ -156,6 +156,7 @@ def award(s, p, state, c, now, season, touched, policies, past):
                 active = target is season and (season is not None or not c.get('XP_RESET_ENABLED'))
                 competitive = active or (target and target.status == 'closing')
                 credit(p, state, units, units if active else 0)
+                store_earn(s, uid, c, m['event_type'], m['key'], units, at, season)
                 s.add(E(media_user_id=uid, source='xp', event_id=m['key'], event_type=m['event_type'],
                         occurred_at=at, bonus_units=units, total_units=units, season_units=units if competitive else 0,
                         season_id=target.id if target else None, rule_version=m['version'], reason=m['name'],

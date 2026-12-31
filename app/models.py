@@ -114,6 +114,7 @@ class Task(db.Model):
     )
 
 class Coupon(db.Model):
+    owner_id = db.Column(UserId(), nullable=True)
     __tablename__ = 'coupons'
     id = db.Column(db.Integer, primary_key=True)
     code = db.Column(db.String, unique=True, nullable=False, index=True)
@@ -926,3 +927,82 @@ class BulkDelivery(db.Model):
     reason = db.Column(db.String(32))
     retry_id = db.Column(db.String(36))
     __table_args__ = (db.Index('ix_bulk_retry', 'task_id', 'status', 'retry_id'),)
+
+
+class RewardItem(db.Model):
+    __tablename__ = 'reward_items'
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=False)
+    description = db.Column(db.String(500), nullable=False, default='')
+    icon = db.Column(db.String(16), nullable=False, default='🎁')
+    reward_type = db.Column(db.String(24), nullable=False)
+    payload = db.Column(db.JSON, nullable=False)
+    cost_xp = db.Column(db.Integer, nullable=False)
+    max_stock = db.Column(db.Integer)
+    stock_used = db.Column(db.Integer, nullable=False, default=0)
+    max_per_user = db.Column(db.Integer)
+    limit_period = db.Column(db.String(12), nullable=False, default='lifetime')
+    cooldown_days = db.Column(db.Integer, nullable=False, default=0)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    version = db.Column(db.Integer, nullable=False, default=1)
+    archived_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
+    updated_at = db.Column(db.DateTime, nullable=False, default=agora_utc, onupdate=agora_utc)
+    __table_args__ = (
+        db.CheckConstraint('cost_xp > 0 AND stock_used >= 0 AND (max_stock IS NULL OR stock_used <= max_stock)',
+                           name='ck_reward_stock'),
+    )
+
+
+class RewardRedemption(db.Model):
+    __tablename__ = 'reward_redemptions'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', ondelete='SET NULL', onupdate='CASCADE'))
+    reward_item_id = db.Column(db.Integer, db.ForeignKey('reward_items.id'), nullable=False)
+    idempotency_key = db.Column(db.String(128), nullable=False)
+    snapshot = db.Column(db.JSON, nullable=False)
+    reward_type = db.Column(db.String(24), nullable=False)
+    cost_xp = db.Column(db.Integer, nullable=False)
+    season_id = db.Column(db.Integer)
+    status = db.Column(db.String(16), nullable=False, default='pending')
+    days = db.Column(db.Integer, nullable=False, default=0)
+    coupon_id = db.Column(db.Integer, unique=True)
+    delivered_at = db.Column(db.DateTime)
+    last_attempt = db.Column(db.DateTime)
+    recovery_started = db.Column(db.DateTime)
+    last_error = db.Column(db.String(200))
+    review_reason = db.Column(db.String(200))
+    resolved_by = db.Column(UserId())
+    revision = db.Column(db.Integer, nullable=False, default=1, server_default='1')
+    redemption_details = db.Column(db.JSON, nullable=False, default=dict)
+    response = db.Column(db.JSON)
+    next_attempt = db.Column(db.DateTime)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    expires_at = db.Column(db.DateTime)
+    reverted_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
+    __table_args__ = (
+        db.UniqueConstraint('user_id', 'idempotency_key', name='uq_reward_intent'),
+        db.CheckConstraint("status IN ('pending','processing','completed','failed','refunded','expired','manual_review','closed')",
+                           name='ck_reward_status'),
+        db.Index('ix_reward_user_item', 'user_id', 'reward_item_id', 'created_at'),
+        db.Index('ix_reward_expiry', 'status', 'expires_at'),
+        db.Index('ix_reward_due', 'next_attempt'),
+        db.Index('ix_reward_period', 'created_at'),
+    )
+
+
+class StoreEntry(db.Model):
+    """Lançamentos assinados. Até o resto da conversão percentual é aditivo."""
+    __tablename__ = 'xp_store_entries'
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(UserId(), db.ForeignKey('user_profiles.media_user_id', ondelete='SET NULL', onupdate='CASCADE'))
+    event_id = db.Column(db.String(160), nullable=False)
+    source = db.Column(db.String(24), nullable=False)
+    units = db.Column(db.BigInteger, nullable=False)
+    hundredths = db.Column(db.Integer, nullable=False, default=0)
+    rate = db.Column(db.Integer)
+    reason = db.Column(db.String(300))
+    created_at = db.Column(db.DateTime, nullable=False, default=agora_utc)
+    __table_args__ = (db.UniqueConstraint('user_id', 'event_id', name='uq_store_entry'),)

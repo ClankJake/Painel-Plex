@@ -464,6 +464,9 @@ def _handle_settings():
             return jsonify(success=False, message=str(exc)), 400
         config_to_update.update(achievement_changes)
         config_to_update.update(xp_changes)
+        if xp_changes.get('XP_STORE_ENABLED') and not old_config.get('XP_STORE_ENABLED'):
+            from ...models import agora_utc
+            config_to_update['XP_STORE_SINCE'] = agora_utc().isoformat()
         if xp_changes:
             from time import time
             from ...services.xp.mission_rules import record

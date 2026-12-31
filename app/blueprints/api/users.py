@@ -225,7 +225,10 @@ def get_account_details():
     # vazios ou um "Não disponível", a interface identifica-o e esconde o que
     # não se lhe aplica.
     e_administrador = current_user.is_admin()
+    from ...services.xp.screens import effective_limit
+    from ...services.xp.store import reactivation_pending
     screens = profile.get('screen_limit') or 0
+    effective = effective_limit(media_user_id, screens)
 
     return jsonify({
         "success": True, 
@@ -234,8 +237,10 @@ def get_account_details():
         "thumb": thumb,
         "is_admin": e_administrador,
         "join_date": join_date, 
-        "screen_limit": _("%(num)d Tela(s)", num=screens) if screens > 0 else _("Ilimitado"),
+        "screen_limit": _("%(num)d Tela(s)", num=effective) if effective > 0 else _("Ilimitado"),
         "screens": screens,
+        "effective_screens": effective,
+        "reactivation_pending": reactivation_pending(media_user_id, profile.get('expiration_job_id')),
         "inactive": profile.get('status') == 'inactive',
         "libraries_available": libraries_data.get('success', 'libraries' in libraries_data),
         "libraries": libraries_data.get('libraries', []),
@@ -1473,6 +1478,10 @@ def _sync_plex_and_local_profiles(all_plex_users_list, admin_username, versoes=N
         
         all_users_to_return.append(user_data)
 
+    from ...services.xp.screens import extras, effective_limit
+    counts = extras([u['id'] for u in all_users_to_return])
+    for user in all_users_to_return:
+        user['effective_screens'] = effective_limit(user['id'], user['screen_limit'], counts)
     return all_users_to_return
 
 def _momento_do_vencimento(local_datetime_str, config):

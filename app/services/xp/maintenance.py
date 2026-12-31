@@ -7,7 +7,7 @@ from ... import extensions
 from ...config import load_or_create_config
 from ...models import Task, XPEvent as E, XPAccount, XPSeason, UserProfile as P, agora_utc
 from . import UNIT, seasons
-from .ledger import transaction, account, credit, invalidate
+from .ledger import transaction, account, credit, invalidate, store_earn
 
 
 def adjust(uid, amount, reason, token, c):
@@ -27,6 +27,7 @@ def adjust(uid, amount, reason, token, c):
             # Fora da janela não há competição. O ajuste vale só no vitalício.
             seasonal = 0
         credit(profile, state, units, seasonal)
+        store_earn(s, uid, c, 'adjustment', key, units, now, active)
         from .notices import queue
         queue(s, c, profile, 'ADJUST', active, event=key, xp_reward=amount)
         s.add(E(media_user_id=uid, event_id=key, source='admin', event_type='adjustment',

@@ -279,7 +279,8 @@ class PricingManager:
             return False, _("Você já usou este cupom.")
 
         coupon = self.data_manager.get_coupon_by_code(coupon_code)
-        if not coupon:
+        from ..utils.identity import same_user
+        if not coupon or (coupon.get('owner_id') and not same_user(coupon['owner_id'], media_user_id)):
             return False, _("Cupom inválido ou não encontrado.")
             
         if not coupon.get('is_active'):
@@ -296,7 +297,7 @@ class PricingManager:
         # utilizador via "Cupão aplicado com sucesso!" sem qualquer desconto.
         if coupon.get('discount_type') not in self.VALID_DISCOUNT_TYPES:
             logger.error(
-                f"Cupão '{coupon.get('code')}' tem um tipo de desconto inválido "
+                "Cupão tem um tipo de desconto inválido "
                 f"('{coupon.get('discount_type')}') e foi recusado."
             )
             return False, _("Cupom inválido ou não encontrado.")
@@ -307,7 +308,7 @@ class PricingManager:
             if not math.isfinite(float(coupon.get('value'))) or float(coupon.get('value')) <= 0:
                 raise ValueError
         except (TypeError, ValueError):
-            logger.error(f"Cupão '{coupon.get('code')}' tem um valor inválido ({coupon.get('value')}) e foi recusado.")
+            logger.error(f"Cupão tem um valor inválido ({coupon.get('value')}) e foi recusado.")
             return False, _("Cupom inválido ou não encontrado.")
 
         # CORREÇÃO: Utilizar timezone.utc para comparar corretamente com a data ISO guardada na BD
@@ -324,10 +325,10 @@ class PricingManager:
                 if expires_at_dt.tzinfo is None:
                     expires_at_dt = expires_at_dt.replace(tzinfo=timezone.utc)
                     
-                if datetime.now(timezone.utc) > expires_at_dt:
+                if datetime.now(timezone.utc) >= expires_at_dt:
                     return False, _("Este cupom expirou.")
             except (ValueError, TypeError):
-                logger.warning(f"Erro ao analisar a data de expiração do cupão '{coupon_code}'.")
+                logger.warning("Erro ao analisar a data de expiração do cupão.")
 
         # 'max_uses' igual ou inferior a zero significa SEM LIMITE — é o que a
         # lista de cupões sempre mostrou ('∞') e o que o formulário envia quando o

@@ -246,7 +246,11 @@ def progress():
         b = board('season')
         active.update(balance=balance(profile.xp, state.remainder if state else 0), level=get_level_info(profile.xp, table(c, True)), levels=table(c, True),
                       position=db.session.scalar(select(b.c.position).where(b.c.media_user_id == uid)))
-    return jsonify(success=True, enabled=True, balance=balance(profile.lifetime_xp, state.lifetime_remainder if state else 0), level=get_level_info(profile.lifetime_xp, table(c)),
+    from ...models import RewardRedemption
+    store_available = uid == str(current_user.id) and (c.get('XP_STORE_ENABLED', False) or
+        db.session.scalar(select(RewardRedemption.id).where(RewardRedemption.user_id == uid).limit(1)) is not None)
+    return jsonify(success=True, enabled=True, store_available=store_available,
+                   balance=balance(profile.lifetime_xp, state.lifetime_remainder if state else 0), level=get_level_info(profile.lifetime_xp, table(c)),
                    missions=missions.current(db.session, uid, c, agora_utc()),
                    levels=table(c), season=active, summary=summary(uid),
                    synced=iso(state.synced_at) if state else None,

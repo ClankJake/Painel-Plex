@@ -673,6 +673,7 @@ def create_app() -> Flask:
     from .blueprints.api.system import system_api_bp
     from .blueprints.api.achievements import achievements_bp
     from .blueprints.api.xp import xp_bp
+    from .blueprints.api.xp_store import store_bp
     from .blueprints.api.users import users_api_bp
     from .blueprints.api.invites import invites_api_bp
     from .blueprints.api.payments import payments_api_bp
@@ -694,6 +695,7 @@ def create_app() -> Flask:
     app.register_blueprint(payments_api_bp, url_prefix='/api/payments')
     app.register_blueprint(achievements_bp, url_prefix='/api/achievements')
     app.register_blueprint(xp_bp, url_prefix='/api/xp')
+    app.register_blueprint(store_bp, url_prefix='/api')
     app.register_blueprint(stats_api_bp, url_prefix='/api/statistics')
     app.register_blueprint(notifications_api_bp, url_prefix='/api/notifications')
     app.register_blueprint(coupons_api_bp, url_prefix='/api/coupons') 

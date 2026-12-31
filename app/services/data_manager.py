@@ -185,7 +185,7 @@ class DataManager:
         # Começa pela escrita para serializar criações simultâneas no SQLite.
         # Ao restaurar a mesma linha, o ID, a contagem e os resgates são preservados.
         restaurados = Coupon.query.filter(
-            Coupon.id == candidato, Coupon.deleted_at.is_not(None)
+            Coupon.id == candidato, Coupon.deleted_at.is_not(None), Coupon.owner_id.is_(None)
         ).update({
             Coupon.code: codigo,
             Coupon.discount_type: detalhes.get('discount_type'),
@@ -215,14 +215,14 @@ class DataManager:
         return self._row_to_dict(coupon) if coupon else None
 
     def get_coupon_by_id(self, coupon_id, incluir_apagados=False):
-        consulta = Coupon.query.filter(Coupon.id == coupon_id)
+        consulta = Coupon.query.filter(Coupon.owner_id.is_(None), Coupon.id == coupon_id)
         if not incluir_apagados:
             consulta = consulta.filter(Coupon.deleted_at.is_(None))
         return self._row_to_dict(consulta.first())
 
     def get_all_coupons(self, apagados=False):
         estado = Coupon.deleted_at.is_not(None) if apagados else Coupon.deleted_at.is_(None)
-        coupons = (Coupon.query.filter(estado)
+        coupons = (Coupon.query.filter(estado, Coupon.owner_id.is_(None))
                    .order_by(Coupon.created_at.desc()).all())
         return [self._row_to_dict(c) for c in coupons]
 
@@ -238,7 +238,7 @@ class DataManager:
         toda a gente um segundo desconto.
         """
         coupon = Coupon.query.filter(
-            Coupon.id == coupon_id, Coupon.deleted_at.is_(None)
+            Coupon.owner_id.is_(None), Coupon.id == coupon_id, Coupon.deleted_at.is_(None)
         ).first()
         if coupon:
             coupon.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -252,7 +252,7 @@ class DataManager:
     @db_transaction
     def edit_coupon(self, coupon_id, code, changes):
         return Coupon.query.filter(
-            Coupon.id == coupon_id, Coupon.deleted_at.is_(None),
+            Coupon.owner_id.is_(None), Coupon.id == coupon_id, Coupon.deleted_at.is_(None),
             func.upper(Coupon.code) == normalize_coupon_code(code)
         ).update(changes, synchronize_session=False) == 1
 
@@ -265,12 +265,12 @@ class DataManager:
             func.upper(outro.code) == func.upper(Coupon.code), outro.deleted_at.is_(None)
         ).correlate(Coupon).exists()
         return Coupon.query.filter(
-            Coupon.id == coupon_id, Coupon.deleted_at.is_not(None), ~em_uso
+            Coupon.owner_id.is_(None), Coupon.id == coupon_id, Coupon.deleted_at.is_not(None), ~em_uso
         ).update({Coupon.deleted_at: None, Coupon.is_active: True}, synchronize_session=False) == 1
 
     @db_transaction
     def purge_coupon(self, coupon_id):
-        apagado = Coupon.query.filter(Coupon.id == coupon_id, Coupon.deleted_at.is_not(None))
+        apagado = Coupon.query.filter(Coupon.owner_id.is_(None), Coupon.id == coupon_id, Coupon.deleted_at.is_not(None))
         codigo = apagado.with_entities(Coupon.code).scalar_subquery()
         # O primeiro UPDATE adquire a escrita no SQLite. A desvinculação e a
         # exclusão só são confirmadas juntas, mesmo quando há uma restauração concorrente.
@@ -283,7 +283,7 @@ class DataManager:
     @db_transaction
     def toggle_coupon_active(self, coupon_id):
         coupon = Coupon.query.filter(
-            Coupon.id == coupon_id, Coupon.deleted_at.is_(None)
+            Coupon.owner_id.is_(None), Coupon.id == coupon_id, Coupon.deleted_at.is_(None)
         ).first()
         if coupon:
             coupon.is_active = not coupon.is_active
@@ -294,7 +294,25 @@ class DataManager:
     def record_coupon_usage(self, code, media_user_id):
         return self._registrar_cupom(code, media_user_id)
 
-    def _registrar_cupom(self, code, media_user_id):
+    def _cupom_privado(self, code, uid, *, confirmando=False):
+        """Reserva/uso atômico. A primeira escrita também serializa o SQLite."""
+        codigo = normalize_coupon_code(code)
+        privados = Coupon.query.filter(func.upper(Coupon.code) == codigo, Coupon.owner_id.is_not(None))
+        if not privados.update({Coupon.use_count: Coupon.use_count}, synchronize_session=False):
+            return None
+        cupom = privados.populate_existing().one()
+        if (cupom.owner_id != normalize_user_id(uid) or cupom.use_count or not cupom.is_active
+                or cupom.deleted_at or (not confirmando and cupom.expires_at and cupom.expires_at <= agora_utc())):
+            raise ValueError("Cupom indisponível.")
+        if not confirmando:
+            corte = (datetime.now(timezone.utc) - timedelta(minutes=RESERVED_COUPON_MAX_AGE_MINUTES)).isoformat()
+            if PixPayment.query.filter(func.upper(PixPayment.coupon_code) == codigo,
+                    PixPayment.deleted_at.is_(None), or_(PixPayment.status == 'PROCESSANDO',
+                    (PixPayment.status == 'ATIVA') & (PixPayment.created_at >= corte))).first():
+                raise ValueError("Cupom reservado.")
+        return cupom
+
+    def _registrar_cupom(self, code, media_user_id, *, confirmando=False):
         """
         Regista o uso de um cupão. É IDEMPOTENTE: registar duas vezes o mesmo par
         (utilizador, cupão) não faz nada e não levanta erro.
@@ -306,17 +324,18 @@ class DataManager:
         assinatura já ter sido renovada. O cliente pagava, era renovado, e a
         transação desaparecia do relatório financeiro e do CSV.
         """
+        self._cupom_privado(code, media_user_id, confirmando=confirmando)
         normalizado = normalize_coupon_code(code)
         coupon = Coupon.query.filter(
             func.upper(Coupon.code) == normalizado, Coupon.deleted_at.is_(None)
         ).first() if normalizado else None
         if not coupon or not media_user_id:
-            logger.warning(f"Tentativa de registar o uso de um cupão inválido ('{code}') ou para um utilizador inválido.")
+            logger.warning(f"Tentativa de registar o uso de um cupão inválido ({mask_code(code)}) ou para um utilizador inválido.")
             return False
 
         if self.has_user_used_coupon(media_user_id, normalizado):
             logger.info(
-                f"Uso do cupão '{coupon.code}' pelo utilizador ID {media_user_id} já estava registado. "
+                f"Uso do cupão '{mask_code(coupon.code)}' pelo utilizador ID {media_user_id} já estava registado. "
                 "Nada a fazer (registo idempotente)."
             )
             return False
@@ -324,7 +343,7 @@ class DataManager:
         coupon.use_count += 1
         new_usage = CouponUsage(media_user_id=media_user_id, coupon_id=coupon.id)
         db.session.add(new_usage)
-        logger.info(f"Uso do cupão '{coupon.code}' registado para o utilizador ID {media_user_id}. Contagem: {coupon.use_count}.")
+        logger.info(f"Uso do cupão '{mask_code(coupon.code)}' registado para o utilizador ID {media_user_id}. Contagem: {coupon.use_count}.")
         return True
 
     def has_user_used_coupon(self, media_user_id, code):
@@ -1061,6 +1080,9 @@ class DataManager:
         anterior = {campo: getattr(perfil, campo) for campo in (
             'trial_job_id', 'trial_end_date', 'expiration_job_id', 'username'
         )}
+        if (perfil.expiration_job_id or '').startswith('xp_end_'):
+            from .xp.store import subscription_change
+            subscription_change(db.session, perfil, {"expiration_date": vencimento.isoformat()}, source='referral')
         perfil.expiration_date = vencimento.isoformat()
         perfil.trial_end_date = perfil.trial_job_id = None
         return {**anterior, 'expiration_date': perfil.expiration_date}
@@ -1224,7 +1246,7 @@ class DataManager:
                 pendencias.registrar('seerr', uid)
 
     @db_transaction
-    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False):
+    def salvar_renovacao_com_credito(self, media_user_id, profile_data, *, txid, credito, coupon_code, reimportar=False, xp_basis=None):
         """O débito, o vencimento e o recibo da renovação gratuita têm o mesmo commit."""
         if not math.isfinite(credito) or credito < 0 or credito != round(credito, 2):
             raise ValueError("Crédito inválido.")
@@ -1234,7 +1256,8 @@ class DataManager:
             UserProfile.media_user_id == media_user_id, func.round(saldo - reservado, 2) >= credito
         ).update({UserProfile.referral_credit: func.round(saldo - credito, 2)}, synchronize_session=False):
             raise ValueError("Saldo de indicação insuficiente para renovar.")
-        perfil = self._salvar_perfil(media_user_id, profile_data)
+        perfil = self._salvar_perfil(media_user_id, profile_data,
+            xp_change={'source': 'credit', 'payment': txid, 'basis': xp_basis})
         if reimportar:
             self._agendar_seerr(perfil)
         pendencias.registrar('pix_indicacoes', txid)
@@ -1244,11 +1267,11 @@ class DataManager:
             txid=txid, media_user_id=media_user_id, username=perfil['username'],
             value=0.0, provider='Manual', status='CONCLUIDA', screens=profile_data.get('screen_limit'),
             created_at=datetime.now(timezone.utc).isoformat(), coupon_code=coupon_code,
-            description="Renovação com crédito de indicação" if credito else f"Renovação Cupom 100% ({coupon_code})",
+            description="Renovação com crédito de indicação" if credito else "Renovação Cupom 100%",
             referral_credit_used=credito,
         ))
 
-    def _salvar_perfil(self, media_user_id, profile_data):
+    def _salvar_perfil(self, media_user_id, profile_data, *, xp_change=None):
         """Cria ou atualiza o perfil local de um utilizador.
 
         ⚠️ **Criar exige um `username`** — a coluna é NOT NULL. Quem chama isto
@@ -1285,6 +1308,9 @@ class DataManager:
             profile.payment_token = secrets.token_urlsafe(32)
             profile.payment_token_expires_at = _validade_do_payment_token()
         
+        if not novo and 'expiration_date' in profile_data and (profile.expiration_job_id or '').startswith('xp_end_'):
+            from .xp.store import subscription_change
+            subscription_change(db.session, profile, profile_data, **(xp_change or {}))
         sincronizar_edicao(profile, profile_data)
         for key, value in profile_data.items():
             # Uma cópia antiga do perfil não pode desfazer uma sincronização.
@@ -1315,6 +1341,9 @@ class DataManager:
         ('xp_deliveries', 'media_user_id'),
         ('xp_events', 'media_user_id'),
         ('coupon_usages', 'media_user_id'),
+        ('coupons', 'owner_id'),
+        ('xp_store_entries', 'user_id'),
+        ('reward_redemptions', 'user_id'),
         ('blocked_users', 'media_user_id'),
         ('pix_payments', 'media_user_id'),
         ('notifications', 'media_user_id'),
@@ -1514,6 +1543,7 @@ class DataManager:
                                               username=profile.username, excluido_em=agora_utc()))
             from .telegram_vinculo import revogar
             revogar(media_user_id)
+            Coupon.query.filter_by(owner_id=profile.media_user_id).update({Coupon.is_active: False})
             db.session.delete(profile)
             return True
         return False
@@ -1668,6 +1698,8 @@ class DataManager:
             return self._row_to_dict(payment)
         if referral_credit_used:
             referral_credit_used = self._validar_reserva(media_user_id, referral_credit_used, txid)
+        if coupon_code:
+            self._cupom_privado(coupon_code, media_user_id)
         payment = PixPayment(txid=txid, referral_credit_used=referral_credit_used, is_proration=is_proration)
         payment.media_user_id = media_user_id
         payment.username = username
@@ -1739,8 +1771,21 @@ class DataManager:
             {PixPayment.status: 'PROCESSANDO'}, synchronize_session=False)
         if not mudou:
             return False
-        pendencias.registrar('pix', txid)
         pagamento = db.session.get(PixPayment, txid, populate_existing=True)
+        if pagamento.coupon_code:
+            try:
+                privado = self._cupom_privado(pagamento.coupon_code, pagamento.media_user_id, confirmando=True)
+                if privado and PixPayment.query.filter(
+                        PixPayment.status == 'PROCESSANDO', PixPayment.txid != txid,
+                        PixPayment.deleted_at.is_(None), func.upper(PixPayment.coupon_code) == privado.code,
+                        PixPayment.media_user_id == privado.owner_id).first():
+                    raise ValueError("Cupom em processamento.")
+            except ValueError:
+                # O recebimento é real. Preserve-o para revisão sem conceder acesso.
+                pendencias.registrar('pix_revisao', txid)
+                logger.warning("Pix com cupom privado indisponível encaminhado para revisão.")
+                return False
+        pendencias.registrar('pix', txid)
         if pagamento.referral_credit_used:
             # Um retorno tardio não pode tomar o saldo reservado por outro PIX.
             try:
@@ -1756,10 +1801,11 @@ class DataManager:
         return self._concluir_pix(txid)
 
     @db_transaction
-    def salvar_renovacao_pix(self, txid, uid, alteracoes, reimportar=False):
+    def salvar_renovacao_pix(self, txid, uid, alteracoes, reimportar=False, xp_basis=None):
         if not self._concluir_pix(txid, uid):
             raise ValueError("Pagamento já aplicado ou indisponível.")
-        perfil = self._salvar_perfil(uid, alteracoes)
+        perfil = self._salvar_perfil(uid, alteracoes,
+            xp_change={'source': 'pix', 'payment': txid, 'basis': xp_basis})
         pendencias.registrar('pix_indicacoes', txid)
         token = pendencias.registrar('pix_token', txid)
         token.result = self._resumo_do_token(perfil.get('payment_token'))
@@ -1803,7 +1849,7 @@ class DataManager:
             UserProfile.query.filter_by(media_user_id=uid).update(
                 {saldo: func.round(saldo - valor, 2)}, synchronize_session=False)
         if pagamento.coupon_code:
-            self._registrar_cupom(pagamento.coupon_code, uid)
+            self._registrar_cupom(pagamento.coupon_code, uid, confirmando=True)
         pendencias.concluir('pix', txid)
         pendencias.concluir('pix_sem_saldo', txid)
         return True
@@ -1834,10 +1880,11 @@ class DataManager:
         return bool(mudou)
 
     @db_transaction
-    def salvar_renovacao_manual(self, uid, campos, *, txid, nome, valor, descricao, mensagem, link):
+    def salvar_renovacao_manual(self, uid, campos, *, txid, nome, valor, descricao, mensagem, link, xp_basis=None):
         # As operações internas apenas adicionam dados à sessão. O decorador
         # confirma perfil, recibo e sino juntos, inclusive em caso de reenvio.
-        perfil = self._salvar_perfil(uid, campos)
+        perfil = self._salvar_perfil(uid, campos,
+            xp_change={'source': 'manual', 'payment': txid, 'basis': xp_basis})
         self.add_manual_payment(uid, nome, valor, descricao, datetime.now(timezone.utc).isoformat(), txid=txid)
         self._criar_notificacao(mensagem, 'success', link)
         return perfil

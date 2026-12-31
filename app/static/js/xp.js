@@ -1,3 +1,4 @@
+import {setupStore} from './xp_store.js';
 import {fetchAPI, formatarDataHora} from './utils.js';
 import {node, number, badge, metric, progress, levelCard, achievementIcon, disclosure} from './xp_ui.js';
 import {medals} from './medals.js';
@@ -237,6 +238,12 @@ async function load() {
         const profile = await fetchAPI(i.progress+'?'+args);
         if (request !== revision) return;
         data = profile;
+        const store = document.getElementById('xp-store');
+        if (!user && store) {
+            let saved = false;
+            try { saved = !!sessionStorage.getItem('xp:resgate:'+store.dataset.account); } catch { /* sem armazenamento */ }
+            if (data.store_available || saved) setupStore(store);
+        }
         const active = data.season;
         personal.replaceChildren();
         if (!data.enabled && !user) {

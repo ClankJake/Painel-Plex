@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from ....config import load_or_create_config
 from ... import pendencias
-from ..administracao import agendar_vencimento
+from ..administracao import agendar_vencimento, vencimento_com_dias
 from ..reativacao import reimportar_no_seerr, serializar_por_conta
 
 logger = logging.getLogger(__name__)
@@ -31,23 +31,7 @@ class PlexSubscriptionManager:
 
     @staticmethod
     def _vencimento_com_dias(vencimento, days):
-        local_tz = get_localzone()
-        now = datetime.now(local_tz)
-
-        base_date = None
-        if vencimento:
-            try:
-                parsed = datetime.fromisoformat(vencimento)
-                if parsed.tzinfo is None:
-                    parsed = parsed.replace(tzinfo=local_tz)
-                base_date = parsed.astimezone(local_tz)
-            except (ValueError, TypeError):
-                base_date = None
-
-        if not base_date or base_date < now:
-            base_date = now
-
-        return base_date + timedelta(days=int(days))
+        return vencimento_com_dias(vencimento, days, datetime.now(get_localzone()))
 
     def add_days_to_subscription(self, media_user_id, days, *, indicado=None, limite=0):
         """
@@ -181,6 +165,8 @@ class PlexSubscriptionManager:
         new_expiration_date = self._calculate_new_expiration_date(
             base_date, months_to_add, expiration_time_str, billing_day=billing_day
         )
+        xp_basis = self._xp_basis(profile, now, base_date, months_to_add, expiration_time_str,
+                                  base_date_str, is_reactivation) if pagamento_pix or pagamento_com_credito else None
         profile['expiration_date'] = new_expiration_date.isoformat()
         profile['billing_day'] = billing_day
 
@@ -208,6 +194,8 @@ class PlexSubscriptionManager:
         if screens is not None:
             campos += ('screen_limit',)
         alteracoes = {k: profile[k] for k in campos if k in profile}
+        if xp_basis:
+            opcoes['xp_basis'] = xp_basis
         if pagamento_pix:
             self.data_manager.salvar_renovacao_pix(pagamento_pix, media_user_id, alteracoes, **opcoes)
         elif pagamento_com_credito:
@@ -232,6 +220,14 @@ class PlexSubscriptionManager:
 
         return new_expiration_date
 
+    def _xp_basis(self, profile, now, base, months, time_str, override, reactivation):
+        """Compara o cálculo real com o da mesma renovação sem a prorrogação."""
+        if not (profile.get('expiration_job_id') or '').startswith('xp_end_') or override:
+            return None
+        day = self._resolve_billing_day(profile, now, None, reactivation)
+        control = self._calculate_new_expiration_date(now, months, time_str, billing_day=day)
+        return base.isoformat(), control.isoformat(), now.isoformat()
+
     def _renovar_manualmente(self, uid, perfil, meses, modo, data, hora, recibo):
         fuso = get_localzone()
         agora = datetime.now(fuso)
@@ -247,6 +243,9 @@ class PlexSubscriptionManager:
         dia = self._resolve_billing_day(perfil, base, data, reativar)
         vencimento = self._calculate_new_expiration_date(base, meses, hora, billing_day=dia)
         campos = dict(expiration_date=vencimento.isoformat(), billing_day=dia)
+        basis = self._xp_basis(perfil, agora, base, meses, hora, data, reativar)
+        if basis:
+            recibo = dict(recibo, xp_basis=basis)
         with agendar_vencimento(self.scheduler, uid, perfil, campos, vencimento):
             salvo = self.data_manager.salvar_renovacao_manual(uid, campos, **recibo)
 

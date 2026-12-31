@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from tzlocal import get_localzone
 
 from .. import extensions
+from .xp.screens import effective_limit
 from ..utils.periodo_de_teste import estado_do_teste, fim_do_teste
 
 
@@ -26,7 +27,7 @@ def dados_da_conta(perfil):
         except ValueError:
             vencimento = None
     return dict(nome=perfil.username, situacao=situacao, vencimento=vencimento or 'Não definido',
-                telas=perfil.screen_limit or 'Sem limite')
+                telas=effective_limit(perfil.media_user_id, perfil.screen_limit) or 'Sem limite')
 
 
 def estado_do_vencimento(fim, agora, config):
@@ -75,6 +76,6 @@ def dados_da_confirmacao(perfil, config):
         indicador, situacao = '', ''
     else:
         indicador, situacao = '🟢', 'Permanente'
-    return dict(indicador=indicador, situacao=situacao, telas=perfil.screen_limit or 'Sem limite',
+    return dict(indicador=indicador, situacao=situacao, telas=effective_limit(perfil.media_user_id, perfil.screen_limit) or 'Sem limite',
                 vencimento=fim.strftime('%d/%m/%Y às %H:%M') if fim else '',
                 tempo_restante=_tempo_restante((fim - agora).total_seconds()) if fim else '')

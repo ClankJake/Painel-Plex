@@ -140,13 +140,15 @@ class JellyfinStreamLimit:
             return {"success": False, "reason": motivo,
                     "message": _("O plugin não devolveu os limites."), "corrigidos": 0}
 
+        from ...xp.screens import effective_limit, extras
+        counts = extras([p.get('media_user_id') for p in perfis or []])
         corrigidos = 0
         for perfil in perfis or []:
             identificador = normalize_user_id(perfil.get('media_user_id'))
             if not identificador:
                 continue
 
-            desejado = max(0, int(perfil.get('screen_limit') or 0))
+            desejado = effective_limit(identificador, int(perfil.get('screen_limit') or 0), counts)
             if atuais.get(chave_de(identificador), 0) == desejado:
                 continue
             try:
@@ -154,7 +156,7 @@ class JellyfinStreamLimit:
                     if dados is not None:
                         db.session.expire_all()
                         atual = dados.get_user_profile(identificador)
-                        if not atual or int(atual.get('screen_limit') or 0) != desejado:
+                        if not atual or effective_limit(identificador, int(atual.get('screen_limit') or 0)) != desejado:
                             continue
                     if self.definir_limite(identificador, desejado):
                         corrigidos += 1
@@ -178,6 +180,11 @@ class JellyfinStreamLimit:
             logger.warning("Não foi possível verificar os limites do StreamLimiter (%s).", motivo)
             return None, None, motivo
 
+    def limite_individual(self, uid):
+        """None indica leitura inconclusiva. Zero indica ausência de limite próprio."""
+        mapa, _, _ = self._resposta_geral()
+        return None if mapa is None else mapa.get(chave_de(uid), 0)
+
     def informar_limites(self, usuarios):
         """Um único retrato do servidor. Ausência de evidência não significa zero."""
         try:
@@ -186,7 +193,7 @@ class JellyfinStreamLimit:
             instalado = None
         mapa, padrao, _motivo = self._resposta_geral() if instalado else (None, None, None)
         for usuario in usuarios:
-            local = usuario.get('screen_limit') or 0
+            local = usuario.get('effective_screens', usuario.get('screen_limit')) or 0
             proprio = (mapa or {}).get(chave_de(usuario['id']), 0)
             estado = 'unknown'
             efetivo = None

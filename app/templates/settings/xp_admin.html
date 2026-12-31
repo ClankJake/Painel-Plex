@@ -49,6 +49,7 @@
     </div>
 </details>
 
+{% include "settings/xp_store.html" %}
 {% include "settings/xp_monitor.html" %}
 <details data-expand class="xp-box xp-group text-sm" id="xp-admin"
     data-url="{{ url_for('xp.status') }}" data-impact="{{ url_for('xp.impact') }}"

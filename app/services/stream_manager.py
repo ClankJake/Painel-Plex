@@ -243,6 +243,8 @@ class StreamManager:
 
             id_to_username_map, admin_user_id = self._build_user_maps()
             active_user_ids = list(user_sessions_by_id.keys())
+            from .xp.screens import extras
+            counts = extras(active_user_ids)
             user_profiles = self.data_manager.get_user_profiles_by_id(active_user_ids)
             blocked_users_info = self.data_manager.get_blocked_users_dict()
 
@@ -261,7 +263,7 @@ class StreamManager:
                 else:
                     # Lógica Limpa de Contagem Unificada para Chromecast
                     unique_sessions = self._filter_duplicate_cast_sessions(user_session_list)
-                    self._enforce_screen_limits(user_id, username, unique_sessions, profile, config)
+                    self._enforce_screen_limits(user_id, username, unique_sessions, profile, config, counts)
 
         except NETWORK_ERRORS as e:
             # Servidor offline, sobrecarregado (503) ou inacessível: é uma
@@ -497,9 +499,10 @@ class StreamManager:
             with self._cut_lock:
                 self._cuts_in_flight.discard(key)
 
-    def _enforce_screen_limits(self, user_id, username, sessions, profile, config):
+    def _enforce_screen_limits(self, user_id, username, sessions, profile, config, counts=None):
         from app.extensions import cache
-        screen_limit = profile.get('screen_limit', 0)
+        from .xp.screens import effective_limit
+        screen_limit = effective_limit(user_id, profile.get('screen_limit', 0), counts)
         spam_timeout = self._janela_anti_repeticao(config)
 
         active_sessions = [s for s in sessions if not self._acabou_de_ser_cortada(s)]
