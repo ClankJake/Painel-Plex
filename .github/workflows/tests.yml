@@ -211,12 +211,15 @@ jobs:
       - run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
       - run: python -m playwright install --with-deps "${{ matrix.motor }}"
       - run: npm ci && npm run build
-      - name: Reproduzir o teste isolado antes da correção
-        env:
-          PAINEL_TRACES: traces-expansao/campanhas/isolado
-        run: python -m pytest tests/test_campanhas_navegador.py::test_card_historico_e_previa_responsivos -vv --tb=long
+      - name: Validar a estabilidade do resize
+        run: |
+          vezes=5
+          if [ "${{ matrix.motor }}" = webkit ]; then vezes=1; fi
+          for i in $(seq 1 "$vezes"); do
+            python -m pytest tests/test_campanhas_navegador.py::test_card_historico_e_previa_responsivos -vv --tb=long
+          done
       - if: ${{ !cancelled() }}
-        run: python -m pytest tests/test_campos_condicionais.py tests/test_campanhas_navegador.py -q
+        run: python -m pytest tests/test_campos_condicionais.py tests/test_campanhas_navegador.py -q --tb=short
       - uses: actions/upload-artifact@v4
         if: always()
         with:

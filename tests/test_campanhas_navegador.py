@@ -8,23 +8,36 @@ from urllib.parse import urlsplit
 
 import pytest
 from flask import render_template
+from flask_babel import force_locale
 
 from app.models import User
-from tests.layout_dashboard import salvar_falha
+from tests.layout_dashboard import salvar_falha, validar_layout
 from tests.test_campanhas import API, GUID
 from tests.test_estatisticas_no_navegador import _ficheiros_servidos
 from tests.test_campos_condicionais import navegador  # noqa: F401
 
 
+# Somente os casos que avançam ou pausam o tempo substituem requestAnimationFrame.
+com_relogio = pytest.mark.parametrize('painel', [dict(relogio=True)], indirect=True, ids=['relogio'])
+EMAIL = 'usuario.' + 'x' * 52 + '@example.invalid'
+MENSAGEM = 'Manutencao' * 40
+
+
 @pytest.fixture
 def painel(app, navegador, request):
-    with app.test_request_context('/'), patch('flask_login.utils._get_user',
-                                               lambda: User(id='1', username='admin', role='admin')):
+    opcoes = getattr(request, 'param', {})
+    idioma = opcoes.get('idioma', 'pt_BR')
+    longos = 'viewport' in opcoes
+    admin = User(id='1', username=EMAIL if longos else 'admin', role='admin')
+    with app.test_request_context('/'), force_locale(idioma), patch('flask_login.utils._get_user', lambda: admin):
         pagina = render_template('index.html')
     arquivos = _ficheiros_servidos(None)
-    p = navegador.new_page(locale='pt-BR', reduced_motion='reduce', service_workers='block')
+    p = navegador.new_page(locale=idioma.replace('_', '-'), service_workers='block',
+                           viewport=opcoes.get('viewport'), color_scheme=opcoes.get('tema', 'light'),
+                           reduced_motion=opcoes.get('movimento', 'reduce'))
     p.set_default_timeout(5000)
-    p.clock.install()
+    if opcoes.get('relogio'):
+        p.clock.install()
     erros, envios, consultas = [], [], []
     p.on('pageerror', lambda e: erros.append(str(e)))
     totais = dict(selected=2, eligible=2, ignored=0, processed=1, accepted=1, failed=0, partial=0, unknown=0,
@@ -36,6 +49,19 @@ def painel(app, navegador, request):
     from app.services.campanhas.privacidade import catalogo_variaveis
     with app.test_request_context('/'):
         placeholders = catalogo_variaveis()
+
+    usuarios = [dict(id=2, username='Ana', channels=['telegram']),
+                dict(id=GUID, username='Bruno <img>', channels=['telegram'])]
+    webhook = 'Endereço do webhook inválido'
+    resumo, sessoes = {}, []
+    if longos:
+        usuarios.extend(dict(id=i, username='Pessoa' * 16 + str(i), email=EMAIL, channels=['telegram'])
+                        for i in range(3, 15))
+        webhook += ' ' + 'ERRO' * 35
+        resumo = dict(active_users=26, blocked_users=8, total_users=34, upcoming_renewals=6,
+                      monthly_revenue=249.50, daily_revenue={1: 40, 6: 100, 15: 50, 21: 59.50})
+        sessoes = [dict(session_key='s1', state='paused', user=EMAIL, title='Filme' * 24,
+                        player='TV', platform='Android', duration=120000, viewOffset=30000)]
 
     def responder(route):
         path = urlsplit(route.request.url).path
@@ -54,9 +80,8 @@ def painel(app, navegador, request):
         if path == API + '/contacts':
             catalogos.append(1)
             return route.fulfill(json=dict(success=True, channels=dict(telegram=None, push=None, whatsapp=None,
-                discord='Desativado nas configurações' if len(catalogos) == 1 else None, webhook='Endereço do webhook inválido'),
-                placeholders=placeholders, push=dict(users=2, devices=3), variables=['name', 'price'], users=[dict(id=2, username='Ana', channels=['telegram']),
-                    dict(id=GUID, username='Bruno <img>', channels=['telegram'])]))
+                discord='Desativado nas configurações' if len(catalogos) == 1 else None, webhook=webhook),
+                placeholders=placeholders, push=dict(users=2, devices=3), variables=['name', 'price'], users=usuarios))
         if path == API + '/test/channels':
             return route.fulfill(json=dict(success=True, channels=dict(telegram=None, discord=None,
                 whatsapp=None, webhook='Indisponível', push=None), devices=[dict(id=7, label='Chrome')],
@@ -82,7 +107,7 @@ def painel(app, navegador, request):
                 return route.fulfill(json=dict(success=True, audience='active', confirmation='revisar',
                     totals=plano, warnings=['days_left'], review=True, push_summary=True,
                     characters=47, estimated_seconds=2, telegram_parts=1, samples=dict(
-                        telegram='<b>Aviso</b> Olá Ana, a manutenção de hoje começa às 22h. Faltam 7 dias para renovar.',
+                        telegram=MENSAGEM if longos else '<b>Aviso</b> Olá Ana, a manutenção de hoje começa às 22h. Faltam 7 dias para renovar.',
                         push=dict(title='Aviso do servidor', body='Acesse sua conta para consultar seus dados.'),
                         whatsapp='Olá Ana, a manutenção de hoje começa às 22h.')))
             if route.request.post_data_json.get('test'):
@@ -114,7 +139,7 @@ def painel(app, navegador, request):
             consultas.append(1)
             return route.fulfill(json=andamento)
         if path.startswith('/api/'):
-            return route.fulfill(json=dict(success=True, summary={}, sessions=[], logs=[], health={}, notifications=[]))
+            return route.fulfill(json=dict(success=True, summary=resumo, sessions=sessoes, logs=[], health={}, notifications=[]))
         route.abort()
 
     p.context.route('**/*', responder)
@@ -124,8 +149,8 @@ def painel(app, navegador, request):
     pasta = os.getenv('PAINEL_TRACES')
     if pasta:
         p.context.tracing.start(screenshots=True, snapshots=False, sources=False)
-    dados = SimpleNamespace(p=p, etapa='campanha', andamento=andamento, historicos=historicos, testes=testes, envios=envios,
-                          diarios=diarios, consultas=consultas, totais=totais)
+    dados = SimpleNamespace(p=p, etapa='campanha', opcoes=opcoes, andamento=andamento, totais=totais,
+                            historicos=historicos, testes=testes, envios=envios, diarios=diarios, consultas=consultas)
     yield dados
     if pasta and not p.is_closed():
         if erros or getattr(request.node, 'teste_falhou', False):
@@ -150,8 +175,7 @@ def test_card_historico_e_previa_responsivos(painel):
             if seletor == '#bulk-history':
                 p.click('#bulk-open-history')
                 p.wait_for_selector('#bulk-results button')
-            # O Chart.js ajusta os canvas do dashboard no próximo quadro após o resize.
-            p.wait_for_function("document.documentElement.scrollWidth <= innerWidth + 1")
+            validar_layout(painel, painel.etapa, seletor)
             assert p.locator('[role=dialog]:visible').count() <= 1
             area = p.locator(seletor)
             assert area.evaluate('e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth')
@@ -162,6 +186,7 @@ def test_card_historico_e_previa_responsivos(painel):
                 area.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'{seletor[1:]}-{largura}.png')
         p.keyboard.press('Escape')
         assert p.evaluate('document.activeElement.id') == 'bulk-open-history'
+        validar_layout(painel, 'fechado', '#bulk-card')
     p.click('#send-bulk-notification-btn')
     p.wait_for_selector('#bulk-dialog button:has-text("Confirmar apenas")')
     assert 'days_left' in p.inner_text('#bulk-dialog')
@@ -170,16 +195,19 @@ def test_card_historico_e_previa_responsivos(painel):
     for largura in [360, 390, 768, 1024, 1440, 1920]:
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         p.set_viewport_size(dict(width=largura, height=1400))
+        validar_layout(painel, 'previa', '#bulk-dialog .modal-content', '#bulk-dialog .modal-body')
         modal = p.locator('#bulk-dialog .modal-content')
         assert modal.evaluate('e => e.scrollWidth <= e.clientWidth + 1')
         if os.getenv('BULK_CAPTURES'):
             modal.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'privacidade-{largura}.png')
     p.set_viewport_size(dict(width=360, height=360))
+    validar_layout(painel, 'previa-baixa', '#bulk-dialog .modal-content')
     assert p.locator('#bulk-dialog .modal-body').evaluate('e => e.clientHeight > 0 && e.scrollHeight > e.clientHeight')
     assert p.locator('#bulk-dialog button.bg-blue-600').evaluate('e => e.getBoundingClientRect().bottom <= innerHeight')
     p.keyboard.press('Escape')
 
 
+@com_relogio
 def test_placeholders_e_atualizacao_dos_canais(painel):
     p, envios = painel.p, painel.envios
     p.set_viewport_size(dict(width=360, height=800))
@@ -232,6 +260,7 @@ def test_placeholders_e_atualizacao_dos_canais(painel):
     assert p.inner_text('#bulk-summary') == 'Telegram'
 
 
+@com_relogio
 def test_selecao_previa_progresso_e_reconexao(painel):
     p, envios, totais = painel.p, painel.envios, painel.totais
     andamento, consultas = painel.andamento, painel.consultas
@@ -325,6 +354,7 @@ def test_historico_diario_cancelamento_e_reenvio(painel):
     assert len(diarios) == 1 and not p.locator('#bulk-dialog img').count()
     for largura in (360, 390, 768, 1024, 1440, 1920):
         p.set_viewport_size(dict(width=largura, height=980))
+        validar_layout(painel, 'diario', '#bulk-dialog .modal-content', '#bulk-dialog .modal-body')
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         modal = p.locator('#bulk-dialog .modal-content')
         assert modal.evaluate('e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth')
@@ -359,6 +389,7 @@ def test_historico_diario_cancelamento_e_reenvio(painel):
     assert not painel.envios
 
 
+@com_relogio
 def test_estados_terminais_consulta_atrasada_e_novo_acompanhamento(painel):
     p, andamento = painel.p, painel.andamento
     # A resposta de uma consulta anterior chega depois de outro evento.
@@ -424,6 +455,7 @@ def test_estados_terminais_consulta_atrasada_e_novo_acompanhamento(painel):
         assert not p.is_visible('#bulk-progress-container')
 
 
+@com_relogio
 def test_teste_multicanal_com_confirmacao_e_resultado_parcial(painel):
     p, testes = painel.p, painel.testes
     p.fill('#bulk_message', 'Mensagem de teste')
@@ -516,6 +548,7 @@ def test_historico_longo_com_dashboard_rolado(painel, largura, altura, movimento
     p.wait_for_selector('#bulk-results button:nth-child(10)', state='attached')
     if os.getenv('BULK_CAPTURES'):
         p.screenshot(path=Path(os.environ['BULK_CAPTURES']) / f'historico-longo-{largura}.png')
+    validar_layout(painel, 'historico-longo', '#bulk-history', '#bulk-results', '#bulk-pages')
     fundo = p.locator('#bulk-dialog')
     assert fundo.bounding_box() == dict(x=0, y=0, width=largura, height=altura)
     caixa = fundo.locator('.modal-content').bounding_box()
@@ -546,3 +579,90 @@ def test_historico_longo_com_dashboard_rolado(painel, largura, altura, movimento
     fechar.click()
     assert not fundo.is_visible()
     assert p.evaluate('document.activeElement.id') == 'bulk-open-history'
+
+
+@com_relogio
+def test_canvas_antes_do_proximo_quadro(painel):
+    """Mesmo entre o resize e o redesenho, o bitmap antigo deve caber no novo card."""
+    p = painel.p
+    validar_layout(painel, 'desktop', '#dashboardContainer')
+    p.clock.pause_at(datetime.fromtimestamp(p.evaluate('Date.now()') / 1000 + 1, timezone.utc))
+    painel.etapa = 'resize-pendente'
+    p.set_viewport_size(dict(width=360, height=1260))
+    assert p.evaluate("""() => document.documentElement.scrollWidth <= innerWidth + 1 &&
+        [...document.querySelectorAll('#dashboardContainer canvas')].every(e =>
+            e.clientWidth <= e.parentElement.clientWidth + 1)""")
+    p.clock.resume()
+    validar_layout(painel, 'resize-concluido', '#dashboardContainer')
+
+
+def _modal(painel, etapa, botao, pronto, *componentes, fundo='#bulk-dialog', texto=None):
+    p = painel.p
+    painel.etapa = etapa
+    p.locator(botao).press('Enter')
+    p.wait_for_selector(pronto)
+    caixa = fundo + (' > div' if fundo == '#userSelectionModal' else ' .modal-content')
+    validar_layout(painel, etapa, fundo, caixa, fundo + ' .modal-body', *componentes)
+    assert p.locator(caixa).evaluate("""e => {
+        const r = e.getBoundingClientRect();
+        const corpo = e.querySelector('.modal-body');
+        const topo = e.querySelector('h3').getBoundingClientRect();
+        const acoes = corpo.nextElementSibling.getBoundingClientRect();
+        return Math.abs(r.x + r.width / 2 - innerWidth / 2) <= 1 &&
+               Math.abs(r.y + r.height / 2 - innerHeight / 2) <= 1 &&
+               topo.top >= 0 && corpo.clientHeight > 0 && acoes.bottom <= innerHeight;
+    }""")
+    if texto:
+        assert texto in p.text_content(fundo)
+    if fundo == '#userSelectionModal':
+        p.fill('#bulk-notify-search-input', EMAIL)
+        assert p.locator('#bulk-notify-selection-list input').count() == 12
+    p.keyboard.press('Escape')
+    assert not p.is_visible(fundo)
+    assert p.locator(botao).evaluate('e => document.activeElement === e')
+
+
+@pytest.mark.parametrize('painel', [
+    pytest.param(dict(viewport=dict(width=w, height=h), tema=tema, idioma=idioma, movimento=movimento),
+                 id=f'{w}x{h}-{tema}-{idioma}-{movimento}')
+    for w, h, tema, idioma, movimento in [
+        (320, 568, 'light', 'pt_BR', 'reduce'),
+        (360, 800, 'dark', 'en', 'no-preference'),
+        (375, 812, 'light', 'en', 'reduce'),
+        (390, 844, 'dark', 'pt_BR', 'no-preference'),
+        (412, 915, 'light', 'pt_BR', 'reduce'),
+        (430, 932, 'dark', 'en', 'reduce'),
+        (768, 360, 'dark', 'pt_BR', 'no-preference'),
+        (768, 1024, 'light', 'en', 'reduce'),
+        (1024, 768, 'dark', 'pt_BR', 'reduce'),
+        (1280, 720, 'light', 'en', 'no-preference'),
+        (1366, 614, 'dark', 'en', 'reduce'),
+        (1440, 900, 'light', 'pt_BR', 'no-preference'),
+        (1920, 1080, 'dark', 'pt_BR', 'reduce'),
+    ]
+], indirect=True)
+def test_dashboard_responsivo_com_textos_longos(painel):
+    p = painel.p
+    assert p.evaluate("document.documentElement.classList.contains('dark')") == (painel.opcoes['tema'] == 'dark')
+    assert p.inner_text('#bulk-open-history').strip() == (
+        'Send history' if painel.opcoes['idioma'] == 'en' else 'Histórico de envios')
+    p.wait_for_selector('.stream-card')
+    validar_layout(painel, 'inicial', 'body > header', '#summaryCards', '#active-streams-section',
+                   '#bulk-card', '#bulk-open-history', '#bulk-placeholders', '#send-bulk-notification-btn')
+    p.fill('#bulk_message', MENSAGEM)
+    assert p.inner_text('#bulk-length') == f'{len(MENSAGEM)} / 8000'
+    p.click('#bulk-toggle')
+    validar_layout(painel, 'canais', '#bulk-card', '#bulk_message', '#bulk-options', '#bulk-channels',
+                   '#bulk-summary', '#target-options')
+    assert p.locator('#bulk-channels :checked').count() == 3
+    _modal(painel, 'previa', '#send-bulk-notification-btn', '#bulk-dialog .bulk-metrics', texto=MENSAGEM)
+    if p.viewport_size['width'] in (320, 360, 768, 1280):
+        _modal(painel, 'placeholders', '#bulk-placeholders', '#bulk-dialog code')
+        _modal(painel, 'teste', '#bulk-test', '#bulk-dialog input[value=telegram]')
+        p.check('#target_specific')
+        _modal(painel, 'usuarios', '#open-user-selection-modal-btn', '#bulk-notify-selection-list input',
+               '#bulk-notify-selection-list', '#bulk-notify-confirm', fundo='#userSelectionModal')
+    painel.andamento['message'] = MENSAGEM
+    _modal(painel, 'historico', '#bulk-open-history', '#bulk-results button',
+           '#bulk-history', '#bulk-filter', '#bulk-results', '#bulk-pages')
+    assert not painel.envios and not painel.testes

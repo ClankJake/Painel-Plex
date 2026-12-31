@@ -55,3 +55,75 @@ def salvar_falha(painel, teste, pasta):
     p.context.tracing.stop(path=base.with_suffix('.zip'))
     p.screenshot(path=base.with_suffix('.png'))
     p.screenshot(path=f'{base}-completa.png', full_page=True)
+
+
+def validar_layout(painel, etapa, *seletores):
+    """Espere a geometria estabilizar, sem esperar que um overflow desapareça."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    p = painel.p
+    painel.etapa = etapa
+    # O predicado do Playwright precisa retornar um booleano a cada quadro.
+    estavel = p.evaluate_handle("""seletores => {
+        let anterior;
+        return () => {
+            const pronto = ['monthlyRevenueChart', 'userStatusChart'].every(id => {
+                const c = window.Chart?.getChart(id);
+                return c?.attached && c.width > 0 &&
+                    Math.abs(c.width - c.canvas.parentElement.clientWidth) <= 1 &&
+                    Math.abs(c.height - c.canvas.parentElement.clientHeight) <= 1;
+            });
+            if (!pronto || document.fonts.status !== 'loaded' || document.getAnimations().some(a =>
+                a.playState === 'running' && a.effect.getTiming().iterations !== Infinity)) {
+                anterior = null;
+                return false;
+            }
+            const atual = [innerWidth, innerHeight, document.documentElement.scrollWidth,
+                ...seletores.flatMap(s => {
+                    const e = document.querySelector(s);
+                    return e ? [e.clientWidth, e.clientHeight, e.scrollWidth, e.scrollHeight] : [];
+                })].join();
+            const igual = anterior === atual;
+            anterior = atual;
+            return igual;
+        };
+    }""", list(seletores))
+    try:
+        p.wait_for_function("verificar => verificar()", arg=estavel)
+    except PlaywrightTimeout as erro:
+        raise AssertionError(_diagnostico(painel, 'layout instável')) from erro
+    finally:
+        estavel.dispose()
+
+    falhas = p.evaluate("""seletores => {
+        const falhas = [];
+        function registrar(nome, esperado, encontrado) {
+            falhas.push([nome, esperado, encontrado, encontrado - esperado]);
+        }
+        if (!(document.documentElement.scrollWidth <= innerWidth + 1))
+            registrar('documento', innerWidth, document.documentElement.scrollWidth);
+        for (const s of seletores) {
+            const e = document.querySelector(s);
+            if (!e?.clientWidth) { falhas.push([s, 'ausente ou oculto']); continue; }
+            const {left, right} = e.getBoundingClientRect();
+            if (e.scrollWidth > e.clientWidth + 1) registrar(s, e.clientWidth, e.scrollWidth);
+            if (right > innerWidth) registrar(s + ' direita', innerWidth, right);
+            if (left < 0) registrar(s + ' esquerda', 0, left);
+            if (e instanceof HTMLCanvasElement) {
+                const largura = e.parentElement.clientWidth;
+                if (Math.abs(e.clientWidth - largura) > 1) registrar(s, largura, e.clientWidth);
+            }
+        }
+        return falhas;
+    }""", ['#monthlyRevenueChart', '#userStatusChart', *seletores])
+    assert not falhas, _diagnostico(painel, falhas)
+
+
+def _diagnostico(painel, falhas):
+    d = medir(painel.p, painel.etapa)
+    suspeitos = [(e['id'] or e['classes'] or e['tag'], e['right']) for e in d['suspeitos'][:5]]
+    graficos = [(g['id'], g['pai']['clientWidth'], g['grafico'][0]) for g in d['graficos']]
+    return (f"{d['motor']} {d['innerWidth']}x{d['innerHeight']} {d['tema']} {d['etapa']} "
+            f"// componente, esperado, encontrado, diferença (px) = {falhas} "
+            f"// documento = {d['scrollWidth']} ({d['diferenca']:+} px) "
+            f"// suspeitos e borda direita = {suspeitos} // gráfico, pai e largura = {graficos}")
