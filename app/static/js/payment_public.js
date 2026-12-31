@@ -12,7 +12,6 @@ const pix = byId('initiatePixButton');
 const input = byId('couponCodeInput');
 const apply = byId('applyCouponBtn');
 const couponStatus = byId('coupon-status');
-let key;
 let providers;
 let plan;
 let coupon;
@@ -29,18 +28,21 @@ async function request(url, body, fallback = i18n.loadError) {
     try {
         response = await fetch(url, {
             method: body ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json',
+                ...(url === urls.createChargeUrl ? { 'Idempotency-Key': operationKey() } : {}) },
             body: body ? JSON.stringify(body) : undefined
         });
         result = await response.json();
     } catch {
-        throw new Error(fallback);
+        throw Object.assign(new Error(fallback), { uncertain: true });
     } finally {
         clearTimeout(timer);
     }
     if (!response.ok || !result?.success) {
         const error = new Error(result?.message || fallback);
-        error.priceChanged = result?.price_changed === true;
+        error.priceChanged = response.status === 409 && result?.price_changed === true;
+        error.pending = result?.pending;
+        error.uncertain = response.status >= 500;
         throw error;
     }
     return result;
@@ -90,6 +92,10 @@ function updateSummary() {
     byId('btn-text-content').textContent = charging ? i18n.wait : amount === 0 ? i18n.activateFreeSubscription
         : label.replace('{price}', (amount / 100).toFixed(2).replace('.', ','));
     pix.disabled = charging || validating || !byId('refresh-prices').hidden;
+    if (amount > 0 && !Object.values(providers).some(Boolean)) {
+        pix.disabled = true;
+        byId('btn-text-content').textContent = i18n.noProvider;
+    }
     input.disabled = charging;
     apply.disabled = charging || validating || !input.value.trim() || Boolean(coupon);
     byId('plan-options').querySelectorAll('input').forEach(radio => { radio.disabled = charging; });
@@ -195,9 +201,10 @@ async function generate(provider) {
         showPix({ value: total() / 100, screens: plan.screens, ...result });
     } catch (error) {
         charging = false;
-        byId('refresh-prices').hidden = !error.priceChanged;
+        if (error.pending) return showPix(error.pending);
+        byId('refresh-prices').hidden = !error.priceChanged && !error.uncertain;
         updateSummary();
-        byId('charge-error').textContent = error.message;
+        byId('charge-error').textContent = error.uncertain ? i18n.unconfirmed : error.message;
     }
 }
 

@@ -566,11 +566,12 @@ const bindPaymentEvents = (providers, credit = 0) => {
     let quote;
     let coupon;
     let version = 0;
+    const generation = state.planVersion;
     let waiting = false;
     const prorata = () => Boolean(quote && document.getElementById('proration-toggle')?.checked !== false);
     const total = () => coupon?.price ?? (prorata()
         ? (quote.is_free ? 0 : Number(quote.amount))
-        : Math.max(0, Number(plan.dataset.price) - credit));
+        : Math.max(0, cents(plan.dataset.price) - cents(credit)) / 100);
 
     // O botão e o pedido usam a mesma escolha, inclusive após editar o cupom.
     function renderPrice() {
@@ -584,7 +585,9 @@ const bindPaymentEvents = (providers, credit = 0) => {
         const text = prorata() ? i18n.upgradeButton : i18n.generatePixForPrice;
         pix.textContent = free ? (prorata() ? i18n.upgradeFreeButton : i18n.activateFreeSubscription)
             : text.replace('{price}', amount.toFixed(2).replace('.', ','));
-        pix.disabled = !Number.isFinite(amount);
+        const unavailable = !free && !Object.values(providers).some(Boolean);
+        if (unavailable) pix.textContent = i18n.noProvider;
+        pix.disabled = unavailable || !Number.isFinite(amount);
         apply.disabled = !input.value.trim() || Boolean(prorata() && quote.is_free);
         apply.textContent = label;
     }
@@ -616,7 +619,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         pix.textContent = i18n.checkingPrice;
         try {
             const result = await fetchAPI(urls.upgradeQuoteUrl, 'POST', { screens });
-            if (request !== version) return;
+            if (request !== version || generation !== state.planVersion) return;
             if (!result?.success) throw new Error(result?.message || i18n.loadError);
             if (result.eligible) {
                 quote = result;
@@ -624,7 +627,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
                 document.getElementById('proration-toggle')?.addEventListener('change', invalidateCoupon);
             }
         } catch (error) {
-            if (request !== version) return;
+            if (request !== version || generation !== state.planVersion) return;
             if (state.requiresProrationForUpgrade) {
                 pix.textContent = i18n.generatePix;
                 offerRetry(status, i18n, () => choose(radio), error.message);
@@ -651,14 +654,14 @@ const bindPaymentEvents = (providers, credit = 0) => {
             const result = await fetchAPI(urls.validateCouponUrl, 'POST', {
                 code, screens: plan.value, proration: prorata(), include_credit: true
             });
-            if (request !== version) return;
+            if (request !== version || generation !== state.planVersion) return;
             if (!result?.success) throw new Error(result?.message || i18n.error);
             coupon = { code, price: Number(result.discounted_price), credit: Number(result.referral_credit_applied || 0) };
             status.innerHTML = `<span class="text-green-700 dark:text-green-400">${escapeHTML(result.message)}</span>`;
         } catch (error) {
             if (request === version) status.innerHTML = `<span class="text-red-600 dark:text-red-400">${escapeHTML(error.message)}</span>`;
         } finally {
-            if (request === version) renderPrice();
+            if (request === version && generation === state.planVersion) renderPrice();
         }
     });
 
@@ -666,7 +669,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         if (!plan || waiting || pix.disabled) return;
         handlePixGenerationRequest({
             screens: plan.value, coupon_code: coupon?.code || null, proration: prorata(),
-            expected_cents: Math.round((total() + Number.EPSILON) * 100)
+            expected_cents: cents(total())
         }, providers, total() === 0);
     });
 };
@@ -701,6 +704,8 @@ function finishPayment(result) {
 }
 
 function loadPlans() {
+    state.planVersion = (state.planVersion || 0) + 1;
+    document.getElementById('providerChoiceModal').close();
     state.paymentActive = false;
     document.getElementById('payment-result').hidden = true;
     const summary = document.getElementById('account-summary');
@@ -724,21 +729,37 @@ const executePixGeneration = async (payload) => {
     const originalText = btn.textContent;
     const controls = [...dom.paymentSection.querySelectorAll('input:enabled,button:enabled')];
     controls.forEach(control => { control.disabled = true; });
-    btn.innerHTML = `<svg class="animate-spin h-5 w-5 mr-2 inline-block" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> A processar...`;
-
+    btn.textContent = state.i18n.wait;
+    state.charging = true;
+    const control = new AbortController();
+    const timeout = setTimeout(() => control.abort(), 45000);
+    const notice = document.getElementById('payment-notice');
+    notice.textContent = '';
     try {
-        const result = await fetchAPI(state.urls.createChargeUrl, 'POST', payload);
-        
+        const result = await fetchAPI(state.urls.createChargeUrl, 'POST', payload, control.signal,
+            { 'Idempotency-Key': operationKey() });
         if (result && result.success) {
             if (result.free_renewal || result.free_upgrade) finishPayment(result);
             else showPix({ value: payload.expected_cents / 100, screens: payload.screens, ...result });
         } else {
-            throw new Error(result?.message || 'Erro desconhecido ao gerar pagamento.');
+            notice.textContent = result?.message || state.i18n.loadError;
+            controls.forEach(control => { control.disabled = false; });
+            btn.textContent = originalText;
         }
     } catch (error) {
-        showToast(error.message, 'error');
+        if (error.pending) return showPix(error.pending);
+        if (error.priceChanged || !error.status || error.status >= 500) {
+            notice.textContent = error.priceChanged ? state.i18n.priceChanged : state.i18n.checkCharge;
+            loadPlans();
+            loadReferralCard();
+            return;
+        }
+        notice.textContent = error.message;
         controls.forEach(control => { control.disabled = false; });
         btn.textContent = originalText;
+    } finally {
+        clearTimeout(timeout);
+        state.charging = false;
     }
 };
 

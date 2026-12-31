@@ -305,6 +305,7 @@
                     </h3>
                     <!-- mx-auto força o container de pagamentos ao centro -->
                     <div class="max-w-lg mx-auto">
+                        <p id="payment-notice" role="alert" class="mb-3 text-amber-800 dark:text-amber-200 empty:hidden"></p>
                         <div id="payment-section" class="space-y-4">
                             <p class="text-gray-500 dark:text-gray-400 flex items-center justify-center gap-2">
                                 <svg class="animate-spin h-4 w-4 text-yellow-500" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
@@ -532,6 +533,8 @@
         data-i18n-pay-with-gates2b="{{ _('Pagar via Gates2b') }}"
         data-i18n-cancel="{{ _('Cancelar') }}"
         data-i18n-wait="{{ _('Aguarde...') }}"
+        data-i18n-price-changed="{{ _('O total mudou. Confira os novos valores e aplique o cupom novamente antes de confirmar.') }}"
+        data-i18n-check-charge="{{ _('A confirmação demorou. Verifique se há uma cobrança em andamento antes de continuar.') }}"
         data-i18n-payment-confirmed="{{ _('Pagamento confirmado com sucesso!') }}"
         data-i18n-polling-confirmed="{{ _('Sucesso! A atualizar perfil...') }}"
         data-i18n-polling-error="{{ _('Não foi possível consultar o PIX. Tentando novamente…') }}"
