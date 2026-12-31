@@ -93,9 +93,7 @@ def get_public_user_profile_by_token(token):
             logger.warning("Vencimento inválido no perfil de pagamento.")
 
     from ...services.xp.screens import effective_limit
-    teste = fim_do_teste(profile) if estado_do_teste(profile) == 'a_decorrer' else None
     public_data = {
-        "trial_until": teste.astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M') if teste else None,
         "deferred_avatar": essencial and profile.status == 'active',
         "screens": profile.screen_limit or 0,
         "effective_screens": effective_limit(profile.media_user_id, profile.screen_limit),
@@ -133,7 +131,9 @@ def finalize_reactivation_route():
         if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
             return jsonify(success=False, message=_("Acesso bloqueado. Fale com o administrador.")), 403
         if perfil.status == 'active' and not perfil.pending_invite_link:
-            return jsonify(success=True, redirect_url=url_for('main.account_page'))
+            from .payments import _acesso
+            return jsonify(success=True, redirect_url=url_for('main.account_page'),
+                           **_acesso(extensions.data_manager._row_to_dict(perfil)))
         return _aceitar_convite(plex_token, payment_token, perfil.media_user_id)
 
 
@@ -151,7 +151,7 @@ def _aceitar_convite(plex_token, payment_token, uid):
 
         # Segurança: Verifica se o ID do Plex que aceitou o convite é o mesmo do perfil local
         if not same_user(profile.media_user_id, plex_user_obj.id):
-             logger.warning(f"Tentativa de reativação com conta incorreta. Token: {profile.media_user_id}, Login: {plex_user_obj.id}")
+             logger.warning("Tentativa de reativação com conta incorreta.")
              return jsonify({
                 "success": False, 
                 "message": _("A conta Plex utilizada ('%(plex_user)s') não corresponde à conta original deste perfil. Saia do Plex e entre com a conta original (%(local_user)s).", plex_user=plex_user_obj.username, local_user=profile.username)
@@ -185,7 +185,7 @@ def _aceitar_convite(plex_token, payment_token, uid):
         return jsonify({"success": False, "message": _("Erro de integridade ao sincronizar nome de usuário.")}), 409
     except Exception as e:
         extensions.db.session.rollback()
-        logger.error(f"Erro ao finalizar reativação local: {e}", exc_info=True)
+        logger.error("Erro ao finalizar reativação local (%s).", type(e).__name__)
         return jsonify({"success": False, "message": _("Erro ao atualizar sistema local.")}), 500
 
 # ==========================================

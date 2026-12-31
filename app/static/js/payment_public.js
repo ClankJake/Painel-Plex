@@ -12,7 +12,7 @@ const pix = byId('initiatePixButton');
 const input = byId('couponCodeInput');
 const apply = byId('applyCouponBtn');
 const couponStatus = byId('coupon-status');
-let providers;
+let providers, quoteRevision;
 let plan;
 let coupon;
 let version = 0;
@@ -42,6 +42,7 @@ async function request(url, body, fallback = i18n.loadError) {
         const error = new Error(result?.message || fallback);
         error.priceChanged = response.status === 409 && result?.price_changed === true;
         error.pending = result?.pending;
+        error.refresh = ['subscription_changed', 'reservation_changed'].includes(result?.code);
         error.uncertain = response.status >= 500;
         throw error;
     }
@@ -89,8 +90,7 @@ function showAccount(profile) {
     const days = profile.expiration_info?.days_left;
     const contract = profile.screens == null ? '' : profile.screens === 1 ? i18n.oneScreen : profile.screens
         ? i18n.currentPlan.replace('{n}', profile.screens) : i18n.unlimited;
-    byId('contract').textContent = [contract, profile.trial_until ? i18n.trial.replace('{date}', profile.trial_until) :
-        days === 0 ? i18n.today : days === 1 ? i18n.tomorrow :
+    byId('contract').textContent = [contract, days === 0 ? i18n.today : days === 1 ? i18n.tomorrow :
         days > 0 ? i18n.remaining.replace('{n}', days) : ''].filter(Boolean).join(' · ');
     const date = byId('user-expiration');
     if (date && profile.expiration_date_iso && profile.expiration_date_formatted) {
@@ -140,6 +140,7 @@ function setupOptions(options) {
         screens, price: cents(price), amount: cents(options.payable_prices?.[screens] ?? price)
     })).filter(p => /^\d+$/.test(p.screens) && p.price > 0 && Number.isSafeInteger(p.amount) && p.amount >= 0);
     providers = options.providers || {};
+    quoteRevision = options.quote_revision;
     if (!plans.length) throw new Error(i18n.noProvider);
     const list = byId('plan-options');
     list.replaceChildren();
@@ -229,15 +230,18 @@ async function generate(provider) {
     updateSummary();
     try {
         const result = await request(urls.createChargeUrl, {
-            token, screens: plan.screens, provider, coupon_code: coupon?.code || null, expected_cents: total()
+            token, screens: plan.screens, provider, quote_revision: quoteRevision, coupon_code: coupon?.code || null, expected_cents: total()
         }, i18n.chargeError);
         if (result.free_renewal) return finish(result);
         if (!result.txid && !result.payment_id) throw new Error(i18n.chargeError);
         showPix({ value: total() / 100, screens: plan.screens, ...result });
     } catch (error) {
         charging = false;
-        if (error.pending) return showPix(error.pending);
-        byId('refresh-prices').hidden = !error.priceChanged && !error.uncertain;
+        if (error.pending) {
+            byId('payment-section').classList.add('hidden');
+            return pendingCard(error.pending, showPix);
+        }
+        byId('refresh-prices').hidden = !error.priceChanged && !error.uncertain && !error.refresh;
         updateSummary();
         byId('charge-error').textContent = error.uncertain ? i18n.unconfirmed : error.message;
     }

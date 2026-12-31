@@ -179,6 +179,8 @@ def _aplicar_pagamento(payment):
     dados = extensions.data_manager
     servidor = extensions.media_server
     uid, txid = payment['media_user_id'], payment['txid']
+    if _bloqueio_manual(uid):
+        raise ValueError("Acesso bloqueado pelo administrador.")
     if payment.get('coupon_code'):
         coupon = dados.get_coupon_by_code(payment['coupon_code'])
         if coupon and coupon.get('owner_id') and (
@@ -312,12 +314,18 @@ def _process_successful_payment(txid):
 # ROTAS DE GERAÇÃO E ESTADO DE COBRANÇAS
 # ==========================================
 
+def _bloqueio_manual(uid):
+    bloqueio = extensions.data_manager.get_blocked_user(uid)
+    return bool(bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'))
+
+
+def _acesso_bloqueado():
+    return jsonify(success=False, code='blocked', message=_("Conta bloqueada. Entre em contato com o administrador.")), 403
+
+
 def _impedimento(perfil, publico):
     from ...services.xp.store import reactivation_pending
     uid = perfil['media_user_id']
-    bloqueio = extensions.data_manager.get_blocked_user(uid)
-    if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
-        return jsonify(success=False, code='blocked', message=_("Conta bloqueada. Entre em contato com o administrador.")), 403
     if perfil.get('pending_invite_link') or reactivation_pending(uid, perfil.get('expiration_job_id')):
         return jsonify(success=False, code='reactivation_pending',
                        message=_("A reativação ainda está em andamento.")), 409
@@ -373,15 +381,15 @@ def get_payment_options():
         return jsonify({"success": False, "message": _("Usuário não especificado ou token inválido.")}), 400
 
     config = load_or_create_config()
+    if _bloqueio_manual(user_profile['media_user_id']):
+        return _acesso_bloqueado()
     if anterior := pix.pendente(user_profile['media_user_id']):
         if pix.permitido(anterior, user_profile, is_public_request):
             return jsonify(success=True, prices={}, providers={}, pending=pix.resumo(anterior))
         return jsonify(success=False, code='other_payment',
                        message=_("Existe outra operação em andamento. Acesse Minha Conta.")), 409
     if user_profile.get('pending_invite_link'):
-        bloqueio = extensions.data_manager.get_blocked_user(user_profile['media_user_id'])
-        if not bloqueio or bloqueio.get('block_reason') in ('expired', 'trial_expired'):
-            return jsonify(success=True, prices={}, providers={}, reactivation=_acesso(user_profile))
+        return jsonify(success=True, prices={}, providers={}, reactivation=_acesso(user_profile))
     if impedimento := _impedimento(user_profile, is_public_request):
         return impedimento
     available_prices = extensions.pricing_manager.get_available_plans(user_profile, is_public_request)
@@ -409,7 +417,7 @@ def get_payment_options():
             for plan, price in available_prices.items()
         }}
     return jsonify({
-        **amounts, "gateway_available": any(enabled_providers.values()),
+        **amounts, "quote_revision": pix.versao(user_profile), "gateway_available": any(enabled_providers.values()),
         "success": True, "prices": available_prices, "providers": enabled_providers,
         "can_downgrade": True,
         # Indica que subir de plano agora exige o pro-rata (renovação a preço
@@ -557,6 +565,8 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
     if not profile:
         return jsonify({"success": False, "message": _("Perfil não encontrado.")}), 404
 
+    if _bloqueio_manual(media_user_id):
+        return _acesso_bloqueado()
     chave = pix.chave_pedido(media_user_id, publico)
     anterior = PixPayment.query.filter_by(request_key=chave).first() if chave else None
     anterior = anterior or pix.pendente(media_user_id)
@@ -577,6 +587,9 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
         return jsonify(success=False, message=_("Verifique a operação anterior em Minha Conta.")), 409
     if impedimento := _impedimento(profile, publico):
         return impedimento
+    if 'quote_revision' in data and data['quote_revision'] != pix.versao(profile):
+        return jsonify(success=False, code='subscription_changed',
+                       message=_("A assinatura mudou. Confira os dados atualizados antes de continuar.")), 409
     planos = extensions.pricing_manager.get_available_plans(profile, publico)
     if screens_str not in planos or (publico and data.get('proration')):
         return jsonify(success=False, message=_("Plano indisponível.")), 400
@@ -615,10 +628,6 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
                     "requires_proration": True,
                     "message": _("Para aumentar o número de telas agora, use a opção de pagar apenas a diferença. A troca de plano em uma renovação completa fica disponível perto do vencimento.")
                 }), 400
-            logger.info(
-                f"Upgrade a preço cheio permitido para '{username}': o pro-rata não está "
-                f"disponível ({alternativa.get('reason')})."
-            )
 
     price_calculation = extensions.pricing_manager.calculate_price(
         screens_str, coupon_code, media_user_id, apply_referral_credit=not is_proration_request
@@ -633,11 +642,6 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
 
     if is_proration_request and proration_quote:
         final_price = _valor_upgrade(proration_quote, price_calculation)
-        if price_calculation.get('coupon_applied'):
-            logger.info(
-                f"Cupão aplicado ao upgrade pro-rata de '{username}': "
-                f"R$ {proration_quote['amount']:.2f} -> R$ {final_price:.2f}"
-            )
         # Crédito de indicações não se acumula aqui (o valor já é reduzido).
         referral_credit_to_use = 0.0
 
@@ -657,15 +661,9 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
     if is_proration_request and final_price <= 0:
         try:
             with trava_por_chave('acesso', media_user_id):
-                profile_up = extensions.data_manager.get_user_profile(media_user_id)
-                anterior = profile_up.get('screen_limit')
                 extensions.data_manager.aplicar_upgrade_gratuito(media_user_id, screens, coupon_code)
             recuperar_efeito('telas', media_user_id)
 
-            logger.info(
-                f"Upgrade pro-rata sem custo para '{username}': {anterior} -> {screens} telas. "
-                f"Vencimento mantido em {profile_up.get('expiration_date')}."
-            )
             extensions.data_manager.create_notification(
                 message=_("O seu plano foi atualizado para %(screens)d tela(s)!", screens=screens),
                 category='success', link=url_for('main.account_page'), media_user_id=media_user_id
@@ -762,8 +760,12 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
                        message=_("Escolha um provedor de pagamento disponível."))
 
     original = proration_quote['amount'] if is_proration_request else price_calculation['original_price']
-    operacao = pix.reservar(user_info, final_price, provider, screens, coupon_code,
-                           referral_credit_to_use, is_proration_request, original, chave)
+    try:
+        operacao = pix.reservar(user_info, final_price, provider, screens, coupon_code,
+                               referral_credit_to_use, is_proration_request, original, chave)
+    except ValueError:
+        return jsonify(success=False, code='reservation_changed',
+                       message=_("A reserva mudou. Confira as opções de pagamento novamente.")), 409
     user_info['operation_id'] = operacao
     try:
         result = charge_func(
@@ -831,19 +833,22 @@ def get_payment_status_route(txid):
             if not payment:
                 return jsonify(success=False, status='NOT_FOUND'), 404
     status = payment['status']
-    revisao = status in _LEGADOS and pendencias.existe('pix_revisao', payment.get('txid', txid))
+    chave = payment.get('txid', txid)
+    revisao = status in _LEGADOS and pendencias.existe('pix_revisao', chave)
     confirmado = status in ('PROCESSANDO', 'CONCLUIDA') or revisao
+    revisao = revisao or pendencias.existe('pix_divergencia', chave) or (
+        autorizado and status != 'CONCLUIDA' and _bloqueio_manual(payment['media_user_id']))
     extra = {}
     if autorizado and status == 'CONCLUIDA':
         extra = _acesso(extensions.data_manager.get_user_profile(payment['media_user_id']))
         extra['is_proration'] = payment.get('is_proration', False)
-    if autorizado and status == 'ATIVA':
+    if autorizado and status == 'ATIVA' and not revisao:
         extra.update(expires_at=linha.expires_at, uncertain=not linha.pix_code)
         if request.headers.get('X-Resume-Pix') == '1' and not indisponivel:
             extra.update(pix.codigo_pix(linha))
     return jsonify(success=True, status=status, financial_confirmed=confirmado,
                    applied=None if revisao else status == 'CONCLUIDA', requires_review=revisao,
-                   unavailable=indisponivel, can_retry=(not revisao and status in ('EXPIRADA','CANCELADA','FALHOU')),
+                   unavailable=indisponivel and not (confirmado or revisao), can_retry=(not revisao and status in ('EXPIRADA','CANCELADA','FALHOU')),
                    **extra)
 
 
@@ -859,6 +864,7 @@ def _confirmar_retorno(payment, provider, valor, moeda='BRL'):
         if moeda != 'BRL' or not recebido.is_finite() or recebido != Decimal(str(payment['value'])):
             raise ValueError
     except (InvalidOperation, ValueError):
+        extensions.data_manager.registrar_divergencia_pix(payment['txid'])
         logger.warning("Valor divergente ou ausente no retorno %s.", mask_token(payment['txid']))
         return False
     if payment['status'] in _LEGADOS:
@@ -918,6 +924,8 @@ def _consultar_gateway(payment):
             return None
         estado = str(dados.get('international_status') or dados.get('status') or '').strip().upper()
         if provider == 'MERCADOPAGO':
+            if str(dados.get('id', remote)) != str(remote) or dados.get('payment_method_id', 'pix') != 'pix':
+                return None
             if dados.get('external_reference') and dados['external_reference'] != referencia:
                 return None
             if provisoria:
@@ -1037,7 +1045,7 @@ def efi_webhook():
             
             if txid:
                 payment = extensions.data_manager.get_pix_payment(txid)
-                if payment and payment['provider'] == 'EFI' and payment['status'] == 'ATIVA':
+                if payment and payment['provider'] == 'EFI' and payment['status'] in ('ATIVA', 'FALHOU', 'EXPIRADA', 'CANCELADA'):
                     _consultar_gateway(payment)
 
     except Exception as e:
@@ -1079,7 +1087,13 @@ def mercadopago_webhook():
         if not mp_status_result.get("success"):
             return jsonify(status="received"), 200
 
-        status = mp_status_result.get("data", {}).get("status")
+        detalhes = mp_status_result.get('data') or {}
+        if (str(detalhes.get('id', payment_id)) != str(payment_id)
+                or detalhes.get('payment_method_id', 'pix') != 'pix'
+                or (detalhes.get('external_reference')
+                    and detalhes['external_reference'] != payment.get('external_reference'))):
+            return jsonify(status='received'), 200
+        status = detalhes.get('status')
 
         if status == "approved":
             logger.info(f"Pagamento {mask_token(payment_id)} confirmado via Webhook Mercado Pago. A iniciar renovação.")
@@ -1244,7 +1258,7 @@ def add_manual_payment_route():
         pendencias.registrar('pix_indicacoes', payment['txid'])
         extensions.db.session.commit()
         recuperar_efeito('pix_indicacoes', payment['txid'])
-        logger.info(f"Pagamento manual de R$ {value} adicionado com sucesso para '{user['username']}' pelo Admin.")
+        logger.info("Pagamento manual adicionado pelo administrador.")
         audit.registar('pagamento.adicionar_manual', alvo_tipo='pagamento',
                        alvo_id=payment.get('txid') if isinstance(payment, dict) else None,
                        detalhes={'media_user_id': media_user_id, 'username': user['username'],

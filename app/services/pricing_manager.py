@@ -364,15 +364,11 @@ class PricingManager:
         except AttributeError:
             # DataManagers mais simples (ex: testes) podem não implementar o método.
             return 0
-        except Exception:
-            return 0
 
     def _tem_cobranca_aberta_com_cupao(self, media_user_id, coupon_code):
         try:
             return bool(self.data_manager.has_user_pending_coupon_charge(media_user_id, coupon_code))
         except AttributeError:
-            return False
-        except Exception:
             return False
 
     def _apply_discount(self, original_price, coupon):

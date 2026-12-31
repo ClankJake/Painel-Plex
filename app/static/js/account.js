@@ -790,6 +790,7 @@ function loadPlans() {
             dom.paymentSection.hidden = true;
             return pendingCard(options.pending, showPix);
         }
+        state.quoteRevision = options.quote_revision;
         state.requiresProrationForUpgrade = !!options.requires_proration_for_upgrade;
         setupPaymentSection(options.prices, options.providers, options.can_downgrade, options.available_credit);
     });
@@ -808,7 +809,8 @@ const executePixGeneration = async (payload) => {
     const notice = document.getElementById('payment-notice');
     notice.textContent = '';
     try {
-        const result = await fetchAPI(state.urls.createChargeUrl, 'POST', payload, control.signal,
+        const result = await fetchAPI(state.urls.createChargeUrl, 'POST',
+            { ...payload, quote_revision: state.quoteRevision }, control.signal,
             { 'Idempotency-Key': operationKey() });
         if (result && result.success) {
             if (result.free_renewal || result.free_upgrade) finishPayment(result);
@@ -819,7 +821,17 @@ const executePixGeneration = async (payload) => {
             btn.textContent = originalText;
         }
     } catch (error) {
-        if (error.pending) return showPix(error.pending);
+        if (error.pending) {
+            state.paymentActive = true;
+            dom.paymentSection.hidden = true;
+            return pendingCard(error.pending, showPix);
+        }
+        if (['subscription_changed', 'reservation_changed'].includes(error.code)) {
+            notice.textContent = error.message;
+            refreshAccount().catch(() => showToast(state.i18n.loadError, 'error'));
+            loadPlans();
+            return;
+        }
         if (error.priceChanged || !error.status || error.status >= 500) {
             notice.textContent = error.priceChanged ? state.i18n.priceChanged : state.i18n.checkCharge;
             loadPlans();

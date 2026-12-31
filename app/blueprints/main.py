@@ -8,7 +8,7 @@ from pathlib import Path
 from flask import Blueprint, current_app, render_template, redirect, url_for, flash, request, session
 from flask_login import login_required, current_user
 from flask_babel import get_locale, gettext as _
-from tzlocal import get_localzone
+from ..services.data_manager import get_app_timezone
 
 from ..services.resumo_da_conta import dias_ate_vencimento
 from ..services.referral_manager import normalizar_codigo
@@ -320,9 +320,7 @@ def payment_page(token):
         if fim:
             # ⚠️ No fuso do PAINEL e com a HORA: um teste mede-se em horas, e
             # "termina em 20/09/2026" não diz a quem lê quando fica sem acesso.
-            fim_do_periodo_de_teste = fim.astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M')
-
-    logger.info(f"Página de pagamento pública acedida para o perfil '{username}' (Status: {profile.status}).")
+            fim_do_periodo_de_teste = fim.astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M')
 
     from ..services.pix import pendente
     if not is_reactivation and profile.expiration_date and not profile.pending_invite_link and not pendente(profile.media_user_id):
@@ -379,8 +377,8 @@ def payment_page(token):
                 else:
                     return redirect(url_for('auth.login', next=url_for('main.account_page')))
                     
-        except (ValueError, TypeError) as e:
-             logger.error(f"Erro ao processar cálculos de datas de expiração no portal de pagamentos para '{username}': {e}")
+        except (ValueError, TypeError):
+            logger.warning("Não foi possível interpretar o vencimento da assinatura.")
 
     return render_template('payment_public.html', token=token, username=username,
                            is_reactivation=is_reactivation, teste=teste,

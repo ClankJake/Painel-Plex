@@ -18,7 +18,7 @@ STATUS = '/api/payments/status/'
 def pedido(config_file, data_manager, request, client, monkeypatch):
     indice = request.session.items.index(request.node)
     monkeypatch.setitem(client.environ_base, 'REMOTE_ADDR', f'198.18.{indice // 256}.{indice % 256}')
-    config_file(IS_CONFIGURED=True, EFI_ENABLED=True, MERCADOPAGO_ENABLED=True,
+    config_file(IS_CONFIGURED=True, EFI_ENABLED=True, MERCADOPAGO_ENABLED=True, GATES2B_ENABLED=True,
                 SCREEN_PRICES={'2': '40.00'}, REFERRAL_ENABLED=True)
     perfil = data_manager.set_user_profile('77', dict(username='Ana', email='ana@test', screen_limit=2, referral_credit=5))
     return dict(screens='2', provider='EFI', token=perfil['payment_token'], expected_cents=3500)
@@ -108,3 +108,88 @@ def test_historico_paginado_ordenacao_e_erro(client, pedido, data_manager, monke
         assert body['pagination']['has_more'] == (page == 1)
     monkeypatch.setattr(extensions.data_manager, 'get_payments_by_user', Mock(side_effect=RuntimeError()))
     assert client.get(url + '1').status_code == 503
+
+
+def test_aba_anterior_a_renovacao_exige_nova_confirmacao(pedido, data_manager, client, monkeypatch):
+    _autenticar(client, '77', 'user')
+    gerar = Mock(return_value={'success': False})
+    monkeypatch.setattr(extensions.efi_manager, 'create_pix_charge', gerar)
+    pedido.pop('token')
+    pedido['quote_revision'] = client.get(OPCOES).get_json()['quote_revision']
+    data_manager.add_manual_payment('77', 'Ana', 40, 'Renovação', '2026-04-20', txid='renovou')
+    tentativa = client.post(CRIAR, json=pedido)
+    assert tentativa.status_code == 409 and tentativa.get_json()['code'] == 'subscription_changed'
+    gerar.assert_not_called()
+    pedido['quote_revision'] = client.get(OPCOES).get_json()['quote_revision']
+    assert client.post(CRIAR, json=pedido).get_json()['uncertain']
+    gerar.assert_called_once()
+
+
+def test_divergencia_nao_oferece_segundo_pix(pedido, client, monkeypatch):
+    efi = Mock()
+    monkeypatch.setattr(extensions.efi_manager, 'efi', efi)
+    efi.pix_create_charge.side_effect = lambda params, body: dict(**params, pixCopiaECola='copia')
+    txid = client.post(CRIAR, json=pedido).get_json()['txid']
+    efi.pix_detail_charge.return_value = dict(status='CONCLUIDA', txid=txid, pix=[{'valor': '34.99'}])
+    resposta = client.get(STATUS + txid, headers={'X-Resume-Pix': '1'}).get_json()
+    assert resposta['requires_review'] and not resposta['financial_confirmed']
+    assert not resposta['can_retry'] and 'pix_copy_paste' not in resposta
+    efi.pix_detail_charge.return_value = dict(status='REMOVIDA_PELO_PSP')
+    assert client.get(STATUS + txid).get_json()['requires_review']
+    assert client.post(CRIAR, json=pedido).status_code == 409
+    efi.pix_create_charge.assert_called_once()
+
+
+def test_concorrencia_entre_sessoes_reserva_somente_um_pix(app, pedido, data_manager):
+    from tests.test_recuperacao import disputar
+
+    def emitir(i):
+        chave = 'operacao' + str(i)
+        try:
+            data_manager.create_pix_payment(chave, '77', 'Ana', 40, 'EFI', 2, chave, operation_id=chave)
+            return True
+        except ValueError:
+            return False
+
+    assert sum(disputar(app, emitir)) == 1
+    assert PixPayment.query.count() == 1
+
+
+def test_ultima_vaga_do_cupom_entre_contas(app, pedido, data_manager):
+    from tests.test_recuperacao import disputar
+    data_manager.set_user_profile('78', dict(username='Bia', screen_limit=2))
+    data_manager.create_coupon(dict(code='UNICO', discount_type='fixed', value=5, max_uses=1))
+
+    def emitir(i):
+        chave = 'operacao' + str(i)
+        try:
+            data_manager.create_pix_payment(chave, str(77 + i), 'Assinante', 35, 'EFI', 2, chave,
+                                            coupon_code='UNICO', operation_id=chave)
+            return True
+        except ValueError:
+            return False
+
+    assert sum(disputar(app, emitir)) == 1
+    assert data_manager.get_reserved_coupon_uses('UNICO') == 1
+
+
+def test_gates_timeout_webhook_duplicado(pedido, client, monkeypatch):
+    from app.blueprints.api import payments
+    from app.services.gates2b_manager import assinatura_retorno
+    from app.services import pendencias
+
+    emitir = Mock(side_effect=TimeoutError())
+    monkeypatch.setattr(extensions.gates2b_manager, 'create_pix_charge', emitir)
+    monkeypatch.setattr(payments, 'threading', Mock())
+    pedido['provider'] = 'GATES2B'
+    ref = client.post(CRIAR, json=pedido).get_json()['txid']
+    assert client.post(CRIAR, json=pedido).status_code == 409
+    url = '/api/payments/webhook/gates2b?assinatura=' + assinatura_retorno(ref)
+    for _ in range(2):
+        assert client.post(url, json=dict(chargeId='remoto', externalReference=ref,
+                           status='PAID', grossAmount='35.00', currency='BRL')).status_code == 200
+    dados = client.get(STATUS + ref).get_json()
+    assert dados['financial_confirmed'] and not dados['applied'] and not dados['requires_review']
+    assert pendencias.pendentes('pix') == ['remoto']
+    payments.threading.Thread.assert_called_once()
+    emitir.assert_called_once()

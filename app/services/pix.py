@@ -1,12 +1,13 @@
 """Reserva durável e recuperação do PIX. Uma consulta nunca emite cobrança."""
 import base64
+import hmac
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 from uuid import uuid4
 
 import qrcode
-from flask import request, session
+from flask import current_app, request, session
 from flask_login import current_user
 from sqlalchemy import or_, select
 
@@ -15,6 +16,18 @@ from ..models import PixPayment, Task
 from ..utils.identity import same_user
 from . import pendencias
 from .pricing_manager import dinheiro
+
+
+def versao(perfil):
+    """Uma aba aberta antes de outra renovação precisa recarregar as opções."""
+    ultimo = PixPayment.query.filter_by(
+        media_user_id=perfil['media_user_id'], deleted_at=None, status='CONCLUIDA',
+    ).order_by(PixPayment.created_at.desc(), PixPayment.txid.desc()).first()
+    dados = (perfil['media_user_id'], perfil.get('expiration_date'), perfil.get('screen_limit'),
+             perfil.get('status'), ultimo.txid if ultimo else None)
+    chave = current_app.secret_key
+    return hmac.digest(chave.encode() if isinstance(chave, str) else chave,
+                       repr(dados).encode(), 'sha256').hex()
 
 
 def chave_pedido(uid, publico):
@@ -65,7 +78,7 @@ def vincular(operacao, txid, codigo=None, vencimento=None):
 
 
 def pendente(uid):
-    revisao = select(Task.payload).where(Task.name == 'pix_revisao')
+    revisao = select(Task.payload).where(Task.name.in_(('pix_revisao', 'pix_divergencia')))
     return PixPayment.query.filter(
         PixPayment.media_user_id == uid, PixPayment.deleted_at.is_(None),
         or_(PixPayment.status == 'PROCESSANDO', PixPayment.txid.in_(revisao),
@@ -98,7 +111,7 @@ def resumo(linha):
     return dict(txid=linha.txid, screens=linha.screens, value=linha.value,
                 status=linha.status, expires_at=linha.expires_at, is_proration=linha.is_proration,
                 financial_confirmed=linha.status in ('PROCESSANDO', 'CONCLUIDA') or revisao,
-                applied=linha.status == 'CONCLUIDA', requires_review=revisao,
+                applied=linha.status == 'CONCLUIDA', requires_review=revisao or pendencias.existe('pix_divergencia', linha.txid),
                 uncertain=linha.status == 'ATIVA' and not linha.pix_code)
 
 
