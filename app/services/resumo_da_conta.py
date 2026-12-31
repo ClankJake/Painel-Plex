@@ -1,14 +1,13 @@
 """Dados da assinatura exibidos nos canais de autoatendimento."""
 from datetime import datetime, timezone
 
-from tzlocal import get_localzone
-
 from .. import extensions
 from .xp.screens import effective_limit
 from ..utils.periodo_de_teste import estado_do_teste, fim_do_teste
 
 
 def dados_da_conta(perfil):
+    from .data_manager import get_app_timezone
     situacao = 'Ativa' if perfil.status == 'active' else 'Inativa'
     teste_atual = estado_do_teste(perfil)
     if teste_atual:
@@ -17,13 +16,10 @@ def dados_da_conta(perfil):
         situacao = 'Bloqueada'
     vencimento = None
     if teste_atual:
-        vencimento = fim_do_teste(perfil).astimezone(get_localzone()).strftime('%d/%m/%Y às %H:%M')
+        vencimento = fim_do_teste(perfil).astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M')
     elif perfil.expiration_date:
         try:
-            fim = datetime.fromisoformat(perfil.expiration_date)
-            if not fim.tzinfo:
-                fim = fim.replace(tzinfo=timezone.utc)
-            vencimento = fim.astimezone(get_localzone()).strftime('%d/%m/%Y')
+            vencimento = vencimento_local(perfil.expiration_date).strftime('%d/%m/%Y')
         except ValueError:
             vencimento = None
     return dict(nome=perfil.username, situacao=situacao, vencimento=vencimento or 'Não definido',
@@ -51,6 +47,29 @@ def estado_do_vencimento(fim, agora, config):
         return 'expired', None
     dias = (fim.date() - agora.date()).days
     return ('expiring' if dias <= int(config.get('DAYS_TO_NOTIFY_EXPIRATION', 7)) else 'active'), dias
+
+
+def dias_para_aviso(valor, antecedencia, agora=None):
+    """A antecedência inclui o primeiro dia configurado e o dia do vencimento."""
+    if not valor or not antecedencia or antecedencia <= 0:
+        return None
+    try:
+        agora = agora or datetime.now(timezone.utc)
+        fim = vencimento_local(valor)
+        if fim <= agora:
+            return None
+        dias = (fim.date() - agora.astimezone(fim.tzinfo).date()).days
+        return dias if 0 <= dias <= antecedencia else None
+    except (ValueError, TypeError):
+        return None
+
+
+def assinantes_para_aviso(dados, antecedencia):
+    if not antecedencia or antecedencia <= 0:
+        return []
+    agora = datetime.now(timezone.utc)
+    return [uid for uid, perfil in dados.get_all_user_expirations().items()
+            if dias_para_aviso(perfil.get('expiration_date'), antecedencia, agora) is not None]
 
 
 def _tempo_restante(segundos):

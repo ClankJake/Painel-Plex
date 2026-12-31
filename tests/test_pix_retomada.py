@@ -193,3 +193,27 @@ def test_gates_timeout_webhook_duplicado(pedido, client, monkeypatch):
     assert pendencias.pendentes('pix') == ['remoto']
     payments.threading.Thread.assert_called_once()
     emitir.assert_called_once()
+
+
+@pytest.mark.parametrize('servidor', ['plex', 'jellyfin'])
+def test_aviso_e_dia_da_conta_no_fuso_do_painel(monkeypatch, servidor, config_file):
+    from app.services.media_server.plex.backend import PlexManager
+    from app.services.media_server.jellyfin.backend import JellyfinManager
+    from app.services import resumo_da_conta
+
+    monkeypatch.setenv('TZ', 'America/Manaus')
+    config_file(DAYS_TO_NOTIFY_EXPIRATION=1)
+    agora = datetime(2030, 8, 2, 3, 58, tzinfo=timezone.utc)
+    relogio = Mock(wraps=datetime)
+    relogio.now.return_value = agora
+    monkeypatch.setattr(resumo_da_conta, 'datetime', relogio)
+    gestor = PlexManager if servidor == 'plex' else JellyfinManager
+    teste = Mock()
+    perfis = {'77': dict(expiration_date='2030-08-02T04:03:00'),
+              '78': dict(expiration_date='2030-08-02T03:50:00Z'),
+              '79': dict(expiration_date='2030-08-03T04:01:00Z')}
+    teste.data_manager.get_all_user_expirations.return_value = perfis
+    teste.data_manager.get_user_profile.return_value = perfis['77']
+    assert gestor.get_users_within_notification_window(teste) == ['77']
+    gestor.send_expiration_notification_if_needed(teste, {'id': '77'})
+    teste.notifier_manager.send_expiration_notification.assert_called_once_with({'id': '77'}, 1, perfis['77'])

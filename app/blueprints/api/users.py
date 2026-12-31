@@ -13,7 +13,6 @@ from datetime import date, datetime, timezone, timedelta
 from flask import Blueprint, jsonify, request, url_for, current_app, session
 from flask_login import current_user
 from flask_babel import gettext as _, format_date
-from tzlocal import get_localzone
 from pydantic import ValidationError, BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from apscheduler.jobstores.base import JobLookupError
@@ -246,7 +245,7 @@ def get_account_details():
     join_date = _("Não disponível")
     if join_date_str := extensions.data_manager.get_user_claim_date(media_user_id):
         try: 
-            local_tz = get_localzone()
+            local_tz = get_app_timezone()
             join_date = format_date(datetime.fromisoformat(join_date_str).astimezone(local_tz), 'd \'de\' MMMM \'de\' yyyy')
         except (ValueError, TypeError): 
             pass
@@ -992,9 +991,8 @@ def notify_user_route(user):
     if not profile.get('expiration_date'):
         return jsonify({"success": False, "message": _("Usuário sem data de vencimento.")})
     
-    local_tz = get_localzone()
-    exp_date = datetime.fromisoformat(profile['expiration_date']).astimezone(local_tz).date()
-    days_left = (exp_date - datetime.now(local_tz).date()).days
+    from ...services.resumo_da_conta import dias_ate_vencimento
+    days_left = dias_ate_vencimento(profile['expiration_date'])
     extensions.media_server.notifier_manager.send_expiration_notification(user, days_left, profile)
     
     logger.info(f"Admin '{current_user.username}' disparou uma notificação manual de vencimento para '{user['username']}'.")
