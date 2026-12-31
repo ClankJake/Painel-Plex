@@ -30,12 +30,27 @@ def dados_da_conta(perfil):
                 telas=effective_limit(perfil.media_user_id, perfil.screen_limit) or 'Sem limite')
 
 
+def vencimento_local(valor):
+    from .data_manager import get_app_timezone
+    fim = datetime.fromisoformat(valor)
+    if fim.tzinfo is None:
+        fim = fim.replace(tzinfo=timezone.utc)
+    return fim.astimezone(get_app_timezone())
+
+
+def dias_ate_vencimento(valor, agora=None):
+    from .data_manager import get_app_timezone
+    fuso = get_app_timezone()
+    hoje = (agora or datetime.now(fuso)).astimezone(fuso).date()
+    return (vencimento_local(valor).date() - hoje).days
+
+
 def estado_do_vencimento(fim, agora, config):
     """Mesma janela de aviso na página da conta e no Telegram."""
-    if fim < agora:
+    if fim <= agora:
         return 'expired', None
     dias = (fim.date() - agora.date()).days
-    return ('expiring' if dias < int(config.get('DAYS_TO_NOTIFY_EXPIRATION', 7)) else 'active'), dias
+    return ('expiring' if dias <= int(config.get('DAYS_TO_NOTIFY_EXPIRATION', 7)) else 'active'), dias
 
 
 def _tempo_restante(segundos):

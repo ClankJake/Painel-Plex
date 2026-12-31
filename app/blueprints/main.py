@@ -10,6 +10,7 @@ from flask_login import login_required, current_user
 from flask_babel import get_locale, gettext as _
 from tzlocal import get_localzone
 
+from ..services.resumo_da_conta import dias_ate_vencimento
 from ..services.referral_manager import normalizar_codigo
 from ..models import TelegramVinculo, UserProfile, agora_utc
 from .auth import admin_required  # Otimizado: Importação direta do módulo irmão auth.py
@@ -326,14 +327,7 @@ def payment_page(token):
     if not is_reactivation and profile.expiration_date:
         try:
             # Lida de forma segura com datas Naive (Sem TZ) vs Aware (Com TZ) guardadas na base de dados
-            exp_dt = datetime.fromisoformat(profile.expiration_date)
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-                
-            exp_date = exp_dt.astimezone(timezone.utc).date()
-            today = datetime.now(timezone.utc).date()
-            
-            days_left = (exp_date - today).days
+            days_left = dias_ate_vencimento(profile.expiration_date)
             renewal_window = int(config.get("DAYS_TO_NOTIFY_EXPIRATION", 7))
             grace_period = int(config.get("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7))
 

@@ -368,11 +368,16 @@ class TestGetAvailablePlans:
 
         assert gestor.get_available_plans({"screen_limit": 5}, is_public_request=True) == {"5": "9.90"}
 
-    def test_publico_cai_para_o_plano_mais_barato(self, app_context, configurar):
+    @pytest.mark.parametrize('telas', [0, 4])
+    def test_publico_nao_substitui_pelo_plano_mais_barato(self, app_context, configurar, telas):
         configurar(SCREEN_PRICES={"2": "18.00", "3": "25.00"}, RENEWAL_PRICE="")
         gestor = PricingManager(FakeDataManager())
 
-        assert gestor.get_available_plans({"screen_limit": 0}, is_public_request=True) == {"2": "18.0"}
+        assert gestor.get_available_plans({"screen_limit": telas}, is_public_request=True) == {}
+        configurar(SCREEN_PRICES={"1": "10.00"}, RENEWAL_PRICE="21.50")
+        perfil = {"screen_limit": telas, "effective_screens": telas + 1}
+        assert gestor.get_available_plans(perfil, True) == {str(telas): "21.50"}
+        assert gestor.get_available_plans(perfil)[str(telas)] == "21.50"
 
     def test_publico_sem_qualquer_preco_configurado(self, app_context, configurar):
         configurar(SCREEN_PRICES={}, RENEWAL_PRICE="")
@@ -413,3 +418,13 @@ class TestGetAvailablePlans:
         gestor = PricingManager(FakeDataManager())
 
         assert gestor.get_available_plans({"screen_limit": 0}) == {"0": "10.00"}
+
+
+def test_janela_no_fuso_do_painel(monkeypatch):
+    from app.services.resumo_da_conta import dias_ate_vencimento
+    agora = datetime.fromisoformat('2026-09-30T23:50:00+00:00')
+    monkeypatch.setenv('TZ', 'America/Manaus')
+    assert dias_ate_vencimento('2026-10-01T00:05:00', agora) == 0
+    assert dias_ate_vencimento('2026-10-01T04:01:00+00:00', agora) == 1
+    monkeypatch.setenv('TZ', 'UTC')
+    assert dias_ate_vencimento('2026-10-01T00:05:00', agora) == 1

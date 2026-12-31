@@ -25,6 +25,8 @@ from ...services.data_manager import get_app_timezone, normalize_coupon_code
 from ...utils.log_sanitizer import mask_token
 from ...utils.identity import normalize_user_id
 from ...services import audit
+from ...services.pricing_manager import dinheiro
+from ...services.resumo_da_conta import dias_ate_vencimento
 
 logger = logging.getLogger(__name__)
 payments_api_bp = Blueprint('payments_api', __name__)
@@ -310,17 +312,47 @@ def _process_successful_payment(txid):
 # ROTAS DE GERAÇÃO E ESTADO DE COBRANÇAS
 # ==========================================
 
+def _impedimento(perfil, publico):
+    from ...services.xp.store import reactivation_pending
+    uid = perfil['media_user_id']
+    bloqueio = extensions.data_manager.get_blocked_user(uid)
+    if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
+        return jsonify(success=False, code='blocked', message=_("Conta bloqueada. Entre em contato com o administrador.")), 403
+    if perfil.get('pending_invite_link') or reactivation_pending(uid, perfil.get('expiration_job_id')):
+        return jsonify(success=False, code='reactivation_pending',
+                       message=_("A reativação ainda está em andamento.")), 409
+    if publico and perfil.get('status') != 'inactive' and perfil.get('expiration_date'):
+        config = load_or_create_config()
+        try:
+            dias = dias_ate_vencimento(perfil['expiration_date'])
+            if -int(config.get("PAYMENT_LINK_GRACE_PERIOD_DAYS", 7)) <= dias <= int(config.get("DAYS_TO_NOTIFY_EXPIRATION", 7)):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return jsonify(success=False, code='outside_window',
+                       message=_("Renovação indisponível por este link. Acesse Minha Conta.")), 403
+
+
+def _token_do_pedido(data):
+    if 'token' in data or 'token' in request.args:
+        return data.get('token', request.args.get('token')) or ''
+    if request.referrer and '/pay/' in request.referrer:
+        return request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
+    return None
+
+
 @payments_api_bp.route('/options')
 @limiter.limit("20 per minute")
 def get_payment_options():
     token = request.args.get('token')
-    is_public_request = bool(token)
+    is_public_request = token is not None
     user_profile = None
-
-    if token:
-        profile_from_token = extensions.data_manager.perfil_por_payment_token(token)
-        if profile_from_token:
-            user_profile = extensions.data_manager._row_to_dict(profile_from_token)
+    if is_public_request:
+        profile_from_token, erro = extensions.data_manager.validar_payment_token(token)
+        if erro:
+            return jsonify(success=False, code=erro,
+                           message=_("Link inválido ou expirado. Solicite um novo link.")), 410 if erro == 'expired_token' else 400
+        user_profile = extensions.data_manager._row_to_dict(profile_from_token)
     elif current_user.is_authenticated:
         user_profile = extensions.data_manager.get_user_profile(normalize_user_id(current_user.id))
 
@@ -329,6 +361,8 @@ def get_payment_options():
         # página da conta tratava como falha de todo o carregamento — o
         # administrador não conseguia abrir a "Minha Conta". Não ter planos não
         # é um erro do pedido: é a resposta certa para quem não compra nada.
+        if not user_profile and not current_user.is_admin():
+            return jsonify(success=False, code='missing_profile', message=_("Perfil não encontrado.")), 404
         if not user_profile:
             return jsonify({"success": True, "prices": {}, "providers": {},
                             "can_downgrade": False,
@@ -339,11 +373,16 @@ def get_payment_options():
         return jsonify({"success": False, "message": _("Usuário não especificado ou token inválido.")}), 400
 
     config = load_or_create_config()
+    if impedimento := _impedimento(user_profile, is_public_request):
+        return impedimento
     available_prices = extensions.pricing_manager.get_available_plans(user_profile, is_public_request)
     
     if not available_prices:
-        return jsonify({"success": False, "message": _("Nenhum plano de renovação disponível.")}), 404
-        
+        if not config.get('SCREEN_PRICES') and not config.get('RENEWAL_PRICE'):
+            return jsonify(success=False, code='no_prices', message=_("Nenhum preço configurado. Fale com o administrador.")), 404
+        return jsonify(success=False, code='plan_unavailable',
+                       message=_("O plano contratado está indisponível. Acesse Minha Conta ou fale com o administrador.")), 404
+
     enabled_providers = {
         "efi": config.get("EFI_ENABLED"), 
         "mercadopago": config.get("MERCADOPAGO_ENABLED"),
@@ -357,11 +396,11 @@ def get_payment_options():
     amounts = {"available_credit": credit}
     if is_public_request:
         amounts = {"payable_prices": {
-            plan: round(max(0.0, float(price) - credit), 2)
+            plan: float(max(0, dinheiro(price) - dinheiro(credit)))
             for plan, price in available_prices.items()
         }}
     return jsonify({
-        **amounts,
+        **amounts, "gateway_available": any(enabled_providers.values()),
         "success": True, "prices": available_prices, "providers": enabled_providers,
         "can_downgrade": True,
         # Indica que subir de plano agora exige o pro-rata (renovação a preço
@@ -376,13 +415,11 @@ def validate_coupon_route():
     if not isinstance(data, dict):
         return jsonify(success=False, message=_("Dados inválidos.")), 400
 
-    token = data.get('token') or request.args.get('token')
-    if not token and request.referrer and '/pay/' in request.referrer:
-        token = request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
+    token = _token_do_pedido(data)
         
     media_user_id = None
     
-    if token:
+    if token is not None:
         profile = extensions.data_manager.perfil_por_payment_token(token)
         if profile:
             media_user_id = profile.media_user_id
@@ -463,13 +500,11 @@ def create_charge_route():
     if not isinstance(data, dict):
         return jsonify(success=False, message=_("Dados inválidos.")), 400
 
-    token = data.get('token') or request.args.get('token')
-    if not token and request.referrer and '/pay/' in request.referrer:
-        token = request.referrer.split('/pay/')[-1].split('?')[0].split('/')[0]
+    token = _token_do_pedido(data)
 
     media_user_id, username = None, None
 
-    if token:
+    if token is not None:
         profile_model = extensions.data_manager.perfil_por_payment_token(token)
         if profile_model:
             media_user_id, username = profile_model.media_user_id, profile_model.username
@@ -509,26 +544,13 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
     if not profile:
         return jsonify({"success": False, "message": _("Perfil não encontrado.")}), 404
 
+    if impedimento := _impedimento(profile, publico):
+        return impedimento
     planos = extensions.pricing_manager.get_available_plans(profile, publico)
     if screens_str not in planos or (publico and data.get('proration')):
         return jsonify(success=False, message=_("Plano indisponível.")), 400
 
     user_email = profile.get('email')
-    if not user_email:
-        try:
-            if plex_user := extensions.media_server.get_user_by_id(media_user_id):
-                user_email = plex_user.get('email')
-        # ⚠️ Um `except:` NU aqui era pior do que parece: sob gevent ele apanha
-        # também o `GreenletExit`, que é como um greenlet é morto — engoli-lo faz
-        # o worker deixar de conseguir encerrar aquele pedido. E apanhava
-        # KeyboardInterrupt e SystemExit, que nunca são nossos para tratar.
-        except Exception as e:
-            # O email é opcional para gerar a cobrança, por isso não se desiste.
-            logger.warning(
-                f"Não foi possível obter o email de '{username}' no servidor de "
-                f"mídia; a cobrança segue sem ele: {e}"
-            )
-
     user_info = {
         "media_user_id": media_user_id, "username": username,
         "name": profile.get('name', username), "email": user_email
@@ -590,9 +612,9 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
 
     # O saldo reservado e os preços podem mudar entre abrir o link e confirmar.
     # O valor do navegador nunca define a cobrança: apenas impede uma divergência.
-    final_price = round(final_price, 2)
+    final_price = float(dinheiro(final_price))
     if 'expected_cents' in data:
-        if type(data['expected_cents']) is not int or data['expected_cents'] != round(final_price * 100):
+        if type(data['expected_cents']) is not int or data['expected_cents'] != int(dinheiro(final_price) * 100):
             return jsonify(success=False, price_changed=True,
                            message=_("O total mudou. Atualize os valores e confira o total antes de continuar.")), 409
 

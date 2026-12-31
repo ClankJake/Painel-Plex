@@ -21,7 +21,7 @@ from apscheduler.jobstores.base import JobLookupError
 from ... import extensions
 from ...models import TelegramVinculo
 from ...services.telegram_vinculo import situacao
-from ...services.resumo_da_conta import estado_do_vencimento
+from ...services.resumo_da_conta import estado_do_vencimento, vencimento_local
 from ...config import load_or_create_config
 from ..auth import admin_required, login_required
 from .decorators import user_lookup_by_id, validate_json
@@ -1340,9 +1340,8 @@ def _get_expiration_details(profile, config):
     expiration_info = {"date": None, "days_left": None, "status": "active"}
     if exp_str := profile.get('expiration_date'):
         try:
-            local_tz = get_localzone()
-            exp_dt_aware = datetime.fromisoformat(exp_str)
-            exp_dt_local = exp_dt_aware.astimezone(local_tz)
+            local_tz = get_app_timezone()
+            exp_dt_local = vencimento_local(exp_str)
             expiration_info["date"] = format_date(exp_dt_local.date(), 'd \'de\' MMMM \'de\' yyyy')
             
             expiration_info["status"], expiration_info["days_left"] = estado_do_vencimento(

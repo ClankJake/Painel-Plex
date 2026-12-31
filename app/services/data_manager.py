@@ -1570,26 +1570,22 @@ class DataManager:
         verificação de validade obrigava a lembrar-se dela em cinco sítios — e
         o sítio esquecido não dava erro, dava um token eterno.
         """
-        if not token:
-            return None
+        return self.validar_payment_token(token)[0]
 
+    def validar_payment_token(self, token):
+        if not isinstance(token, str) or not token:
+            return None, 'invalid_token'
         perfil = UserProfile.query.filter_by(payment_token=token).first()
         if not perfil:
-            return None
-
+            return None, 'invalid_token'
         validade = perfil.payment_token_expires_at
         # Sem validade gravada é um perfil anterior a esta mudança: vale, e é
         # renovado no próximo link que lhe for enviado. Invalidar de repente os
         # links que já estão no telemóvel de toda a gente seria uma migração a
         # cortar o acesso a quem quer pagar.
-        if validade and validade < datetime.now(timezone.utc).replace(tzinfo=None):
-            logger.info(
-                f"Token de pagamento expirado para '{perfil.username}': "
-                "é preciso um link novo."
-            )
-            return None
-
-        return perfil
+        if validade and validade <= datetime.now(timezone.utc).replace(tzinfo=None):
+            return None, 'expired_token'
+        return perfil, None
 
     @db_transaction
     def tokens_para_campanha(self, ids, config):
