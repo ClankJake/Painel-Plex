@@ -1684,6 +1684,8 @@ class DataManager:
         if not consulta.update({Coupon.use_count: Coupon.use_count}, synchronize_session=False):
             raise ValueError("Cupom indisponível.")
         cupom = consulta.populate_existing().one()
+        if cupom.expires_at and cupom.expires_at <= agora_utc():
+            raise ValueError("Cupom expirado.")
         if (self.has_user_used_coupon(uid, codigo) or self.has_user_pending_coupon_charge(uid, codigo)
                 or (cupom.max_uses and cupom.use_count + self.get_reserved_coupon_uses(codigo) >= cupom.max_uses)):
             raise ValueError("Cupom indisponível.")
@@ -1772,7 +1774,11 @@ class DataManager:
                 PixPayment.status.in_(('ATIVA', 'CANCELADA', 'EXPIRADA', 'FALHOU')),
                 PixPayment.deleted_at.is_(None)).update({PixPayment.status: PixPayment.status},
                                                       synchronize_session=False):
-            pendencias.registrar('pix_divergencia', txid)
+            if not pendencias.existe('pix_divergencia', txid):
+                pendencias.registrar('pix_divergencia', txid)
+                self._criar_notificacao(
+                    _("O banco informou um PIX com valor ou moeda divergente. Confira a transação antes de liberar o acesso."),
+                    'warning', '/financial')
 
     @db_transaction
     def registrar_revisao_pix(self, txid, estado):
@@ -1791,7 +1797,7 @@ class DataManager:
     def confirmar_recebimento_pix(self, txid):
         """Uma única confirmação financeira, recuperável mesmo se o worker cair."""
         mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
-            {PixPayment.status: 'PROCESSANDO'}, synchronize_session=False)
+            {PixPayment.status: 'PROCESSANDO', PixPayment.pix_code: None}, synchronize_session=False)
         if not mudou:
             return False
         pendencias.concluir('pix_divergencia', txid)
@@ -1886,7 +1892,7 @@ class DataManager:
         if status == 'REVERTIDO':
             mudou = PixPayment.query.filter(
                 PixPayment.txid == txid, PixPayment.status != 'REVERTIDO'
-            ).update({PixPayment.status: status}, synchronize_session=False)
+            ).update({PixPayment.status: status, PixPayment.pix_code: None}, synchronize_session=False)
             if mudou:
                 pendencias.concluir('pix', txid)
                 pendencias.concluir('pix_sem_saldo', txid)
@@ -1900,8 +1906,9 @@ class DataManager:
         if status not in ('CONCLUIDA', 'FALHOU', 'EXPIRADA', 'CANCELADA'):
             return False
         novo = 'PROCESSANDO' if status == 'CONCLUIDA' else status
-        mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).update(
-            {PixPayment.status: novo}, synchronize_session=False)
+        mudou = PixPayment.query.filter_by(txid=txid, status='ATIVA', deleted_at=None).filter(
+            ~db.session.query(Task.id).filter_by(name='pix_divergencia', payload=txid).exists()
+        ).update({PixPayment.status: novo, PixPayment.pix_code: None}, synchronize_session=False)
         if mudou and status == 'CONCLUIDA':
             return self._concluir_pix(txid)
         return bool(mudou)

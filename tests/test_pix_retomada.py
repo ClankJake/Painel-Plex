@@ -136,6 +136,8 @@ def test_divergencia_nao_oferece_segundo_pix(pedido, client, monkeypatch):
     assert not resposta['can_retry'] and 'pix_copy_paste' not in resposta
     efi.pix_detail_charge.return_value = dict(status='REMOVIDA_PELO_PSP')
     assert client.get(STATUS + txid).get_json()['requires_review']
+    assert PixPayment.query.one().status == 'ATIVA'
+    assert extensions.data_manager.get_available_referral_credit('77') == 0
     assert client.post(CRIAR, json=pedido).status_code == 409
     efi.pix_create_charge.assert_called_once()
 
@@ -217,3 +219,135 @@ def test_aviso_e_dia_da_conta_no_fuso_do_painel(monkeypatch, servidor, config_fi
     assert gestor.get_users_within_notification_window(teste) == ['77']
     gestor.send_expiration_notification_if_needed(teste, {'id': '77'})
     teste.notifier_manager.send_expiration_notification.assert_called_once_with({'id': '77'}, 1, perfis['77'])
+
+
+def test_efi_recusa_autenticacao_antes_de_emitir(pedido, client, data_manager, monkeypatch):
+    from efipay.exceptions import UnauthorizedError
+
+    sdk = Mock()
+    sdk.pix_create_charge.return_value = UnauthorizedError(401)
+    monkeypatch.setattr(extensions.efi_manager, 'efi', sdk)
+    retorno = client.post(CRIAR, json=pedido).get_json()
+    assert not retorno['success'] and 'txid' not in retorno
+    assert PixPayment.query.one().status == 'FALHOU'
+    assert data_manager.get_available_referral_credit('77') == 5
+
+
+def test_renovacao_gratuita_com_cupom_chave_duplicada(client, pedido, data_manager, monkeypatch):
+    from app.services.media_server.plex.subscription_manager import PlexSubscriptionManager
+
+    _autenticar(client, '77', 'user')
+    data_manager.create_coupon(dict(code='GRATIS', discount_type='percentage', value=100, max_uses=1))
+    renovar = Mock(wraps=PlexSubscriptionManager(data_manager).renew_subscription)
+    monkeypatch.setattr(extensions.media_server, 'renew_subscription', renovar)
+    monkeypatch.setattr(extensions.media_server.notifier_manager, 'send_renewal_notification', Mock())
+    gerar = Mock()
+    monkeypatch.setattr(extensions.efi_manager, 'create_pix_charge', gerar)
+    campos = dict(screens='2', coupon_code='GRATIS', expected_cents=0)
+    for _ in range(2):
+        resp = client.post(CRIAR, json=campos, headers={'Idempotency-Key': 'gratuito'})
+        assert resp.get_json()['free_renewal']
+    renovar.assert_called_once()
+    gerar.assert_not_called()
+    assert data_manager.get_coupon_by_code('GRATIS')['use_count'] == 1
+    assert data_manager.get_available_referral_credit('77') == 5
+    assert PixPayment.query.count() == 1
+
+
+def test_migracao_de_pagamentos_em_instalacao_existente(tmp_path):
+    import sqlite3
+    from tests.test_arranque_migracoes import executar
+
+    executar(tmp_path, '-m', 'flask', 'db', 'upgrade', 'c50ae81f94d2')
+    caminho = tmp_path / 'app_data.db'
+    with sqlite3.connect(caminho) as conn:
+        conn.executemany("""INSERT INTO pix_payments
+          (txid, media_user_id, username, value, provider, created_at, screens, external_reference,
+           status, coupon_code, referral_credit_used, is_proration, deleted_at)
+           VALUES (?, '77', 'Assinante', 25.5, 'EFI', '2025-09-30', 2, ?, ?, 'TESTE', 2, 0, ?)""",
+           [('a', 'antiga1', 'ATIVA', None), ('b', 'antiga2', 'CONCLUIDA', None),
+            ('c', 'antiga3', 'FALHOU', '2025-10-02')])
+        colunas = ','.join(c[1] for c in conn.execute('PRAGMA table_info(pix_payments)'))
+        consulta = f'SELECT {colunas} FROM pix_payments ORDER BY txid'
+        originais = conn.execute(consulta).fetchall()
+    executar(tmp_path, '-m', 'flask', 'db', 'upgrade')
+    with sqlite3.connect(caminho) as conn:
+        assert conn.execute(consulta).fetchall() == originais
+        assert not conn.execute('PRAGMA foreign_key_check').fetchall()
+        assert conn.execute('SELECT count(operation_id), count(pix_code) FROM pix_payments').fetchone() == (0, 0)
+    executar(tmp_path, '-m', 'flask', 'db', 'downgrade', 'c50ae81f94d2')
+    with sqlite3.connect(caminho) as conn:
+        assert conn.execute(consulta).fetchall() == originais
+
+
+@pytest.mark.parametrize('provedor', ['MERCADOPAGO', 'GATES2B'])
+def test_codigo_disponivel_apenas_na_consulta(pedido, client, monkeypatch, provedor):
+    from app.services import pix
+
+    pedido['provider'] = provedor
+    emitir = Mock(return_value=dict(success=True, txid='1234'))
+    detalhes = Mock()
+    if provedor == 'MERCADOPAGO':
+        monkeypatch.setattr(extensions.mercado_pago_manager, 'create_pix_payment', emitir)
+        monkeypatch.setattr(extensions.mercado_pago_manager, 'get_payment_details', detalhes)
+    else:
+        monkeypatch.setattr(extensions.gates2b_manager, 'create_pix_charge', emitir)
+        monkeypatch.setattr(extensions.gates2b_manager, 'detail_pix_charge', detalhes)
+    assert client.post(CRIAR, json=pedido).get_json()['uncertain']
+    ref = PixPayment.query.one().operation_id
+    if provedor == 'MERCADOPAGO':
+        dados = dict(id=1234, status='pending', external_reference=ref, payment_method_id='pix',
+                     transaction_amount=35, currency_id='BRL',
+                     point_of_interaction={'transaction_data': {'qr_code': 'copia'}})
+    else:
+        dados = dict(id='1234', status='PENDING', externalReference=ref, currency='BRL',
+                     grossAmount='35.00', checkoutMeta={'qr_text': 'copia'})
+    detalhes.return_value = dict(success=True, data=dados)
+    resposta = client.get(STATUS + '1234', headers={'X-Resume-Pix': '1'}).get_json()
+    assert resposta['pix_copy_paste'] == 'copia' and resposta['expires_at'] is None
+    assert 'pix_copy_paste' not in client.get(STATUS + '1234').get_json()
+    emitir.assert_called_once()
+    assert extensions.data_manager.confirmar_recebimento_pix('1234')
+    pix.vincular(ref, '1234', 'resposta atrasada')
+    assert PixPayment.query.one().pix_code is None
+
+
+def test_cancelamento_repetido_nao_vira_estorno(client, pedido, monkeypatch):
+    sdk = Mock()
+    monkeypatch.setattr(extensions.mercado_pago_manager, 'sdk', sdk)
+    monkeypatch.setattr(extensions.mercado_pago_manager, 'validate_webhook_signature', Mock(return_value=(True, None)))
+    sdk.payment.return_value.create.return_value = dict(status=201, response=dict(id=123,
+        point_of_interaction={'transaction_data': {'qr_code': 'copia'}}))
+    pedido['provider'] = 'MERCADOPAGO'
+    assert client.post(CRIAR, json=pedido).get_json()['txid'] == '123'
+    sdk.payment.return_value.get.return_value = dict(status=200, response=dict(status='cancelled', id=123))
+    for _ in range(2):
+        resposta = client.post('/api/payments/webhook/mercadopago', json={'type': 'payment', 'data': {'id': 123}})
+        assert resposta.status_code == 200
+    assert PixPayment.query.one().status == 'CANCELADA'
+    assert client.get(STATUS + '123').get_json()['can_retry']
+
+
+def test_consultas_concorrentes_apos_pagamento(app, client, pedido, monkeypatch, data_manager):
+    from app.blueprints.api import payments
+    from app.services import pendencias
+    from tests.test_recuperacao import disputar
+
+    sdk = Mock()
+    monkeypatch.setattr(extensions.efi_manager, 'efi', sdk)
+    monkeypatch.setattr(payments, 'threading', Mock())
+    sdk.pix_create_charge.side_effect = lambda params, body: dict(**params, pixCopiaECola='copia')
+    txid = client.post(CRIAR, json=pedido).get_json()['txid']
+    sdk.pix_detail_charge.return_value = dict(txid=txid, status='CONCLUIDA', pix=[{'valor': '35.00'}])
+    def consulta(i):
+        navegador = app.test_client()
+        _autenticar(navegador, '77', 'user')
+        return navegador.get(STATUS + txid, environ_base={'REMOTE_ADDR': f'192.0.2.{150 + i}'}).get_json()
+
+    for retorno in disputar(app, consulta):
+        assert retorno['financial_confirmed'] and not retorno['applied'] and not retorno['can_retry']
+    assert pendencias.pendentes('pix') == [txid]
+    payments.threading.Thread.assert_called_once()
+    assert data_manager.concluir_pagamento_pix(txid)
+    assert not data_manager.concluir_pagamento_pix(txid)
+    assert data_manager.get_user_profile('77')['referral_credit'] == 0

@@ -753,7 +753,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
         'GATES2B': ('GATES2B_ENABLED', extensions.gates2b_manager.create_pix_charge if hasattr(extensions, 'gates2b_manager') else None)
     }
 
-    config_key, charge_func = provider_map.get(provider, (None, None))
+    config_key, charge_func = provider_map.get(provider, (None, None)) if isinstance(provider, str) else (None, None)
 
     if not charge_func or not config.get(config_key):
         return jsonify(success=False, code='provider_unavailable',
@@ -783,7 +783,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
         logger.warning("Criação de PIX inconclusiva em %s (%s).", provider, type(erro).__name__)
     linha = PixPayment.query.filter_by(operation_id=operacao).populate_existing().one()
     resposta = pix.resumo(linha)
-    if linha.status == 'ATIVA':
+    if linha.status == 'ATIVA' and not resposta['requires_review']:
         resposta.update(pix.codigo_pix(linha))
     if provider == 'MERCADOPAGO':
         resposta['payment_id'] = linha.txid
@@ -901,6 +901,30 @@ def _confirmar_gates(pagamento, dados):
                               dados.get('grossAmount', dados.get('amount')), dados.get('currency', 'BRL'))
 
 
+def _recuperar_codigo(linha, dados):
+    """Alguns bancos fornecem o código apenas na consulta de detalhes."""
+    if linha.provider == 'EFI':
+        codigo = dados.get('pixCopiaECola')
+        if not codigo and (dados.get('loc') or {}).get('id'):
+            codigo = extensions.efi_manager.pix_copia_e_cola(dados['loc']['id'])
+    elif linha.provider == 'MERCADOPAGO':
+        if (dados.get('external_reference') != linha.operation_id or dados.get('currency_id') != 'BRL'
+                or dados.get('payment_method_id') != 'pix'
+                or Decimal(str(dados.get('transaction_amount'))) != Decimal(str(linha.value))):
+            return
+        codigo = ((dados.get('point_of_interaction') or {}).get('transaction_data') or {}).get('qr_code')
+    elif linha.provider == 'GATES2B':
+        if (dados.get('externalReference') != linha.operation_id or dados.get('currency') != 'BRL'
+                or Decimal(str(dados.get('grossAmount'))) != Decimal(str(linha.value))):
+            return
+        info = dados.get('checkoutMeta') or (dados.get('attempt') or {}).get('checkoutMeta') or {}
+        codigo = info.get('qr_text') or (info.get('pix') or {}).get('brCode')
+    else:
+        return
+    if codigo:
+        pix.vincular(linha.operation_id, linha.txid, codigo, pix.validade(dados))
+
+
 def _consultar_gateway(payment):
     """Somente uma resposta conclusiva libera a reserva. None indica consulta inconclusiva."""
     provider, txid = payment['provider'], payment['txid']
@@ -951,15 +975,12 @@ def _consultar_gateway(payment):
                 valor = sum(Decimal(str(p['valor'])) for p in pagamentos) if pagamentos else dados.get('valor', {}).get('original')
                 return _confirmar_retorno(payment, provider, valor)
             if estado == 'ATIVA':
-                linha = extensions.db.session.get(PixPayment, txid)
-                if linha and linha.operation_id and not linha.pix_code:
-                    codigo = dados.get('pixCopiaECola')
-                    if not codigo and (dados.get('loc') or {}).get('id'):
-                        codigo = extensions.efi_manager.efi.pix_generate_qrcode(params={'id': dados['loc']['id']}).get('qrcode')
-                    pix.vincular(linha.operation_id, txid, codigo, pix.validade(dados))
+                if dados.get('pix'):
+                    # Existe um recebimento, mas o banco ainda não encerrou a cobrança.
+                    return None
                 # A Efí pode continuar respondendo ATIVA após o fim do calendário.
                 fim = pix.validade(dados)
-                if fim and datetime.fromisoformat(fim) <= datetime.now(timezone.utc) and not dados.get('pix'):
+                if fim and datetime.fromisoformat(fim) <= datetime.now(timezone.utc):
                     estado = 'EXPIRADA'
         elif dados.get('externalReference') and referencia and dados['externalReference'] != referencia:
             return None
@@ -976,6 +997,9 @@ def _consultar_gateway(payment):
             extensions.data_manager.update_pix_payment_status(txid, terminal[estado])
             return False
         if estado in ('ATIVA', 'PENDING', 'WAITING_PAYMENT', 'OPEN', 'ACTIVE'):
+            linha = extensions.db.session.get(PixPayment, txid)
+            if linha and linha.operation_id and linha.status == 'ATIVA' and not linha.pix_code:
+                _recuperar_codigo(linha, dados)
             return False
     except Exception as erro:
         extensions.db.session.rollback()
@@ -1052,7 +1076,7 @@ def efi_webhook():
                     _consultar_gateway(payment)
 
     except Exception as e:
-        logger.error(f"Erro no processamento do Webhook Efí: {e}", exc_info=True)
+        logger.error("Falha no webhook Efí (%s).", type(e).__name__)
         return jsonify(status="error", message="Server Error"), 500
         
     return jsonify(status="received"), 200
@@ -1111,11 +1135,12 @@ def mercadopago_webhook():
         elif status == "cancelled" and payment['status'] == 'ATIVA':
             estado = 'EXPIRADA' if mp_status_result['data'].get('status_detail') == 'expired' else 'CANCELADA'
             extensions.data_manager.update_pix_payment_status(str(payment_id), estado)
-        elif status in ("refunded", "charged_back", "cancelled"):
+        elif status in ("refunded", "charged_back") or (
+                status == "cancelled" and payment['status'] in ('PROCESSANDO', 'CONCLUIDA')):
             _handle_mercadopago_reversal(payment_id, status)
 
     except Exception as e:
-        logger.error(f"Erro no Webhook Mercado Pago: {e}", exc_info=True)
+        logger.error("Falha no webhook Mercado Pago (%s).", type(e).__name__)
         return jsonify(status="error", message="Server Error"), 500
     return jsonify(status="received"), 200
 
@@ -1137,10 +1162,8 @@ def _handle_mercadopago_reversal(payment_id, status):
 
         if not extensions.data_manager.update_pix_payment_status(payment_id, 'REVERTIDO'):
             return
-        logger.warning(
-            f"⚠️ Pagamento {mask_token(payment_id)} de '{payment.get('username')}' foi {rotulo} "
-            f"(valor: R$ {payment.get('value', 0):.2f}). O acesso NÃO foi revogado automaticamente."
-        )
+        logger.warning("Reversão de pagamento %s (%s). Acesso mantido para revisão.",
+                       mask_token(payment_id), rotulo)
 
         extensions.data_manager.create_notification(
             message=_("Pagamento de %(username)s foi %(estado)s (R$ %(valor).2f). Verifique se o acesso deve ser revogado.",
@@ -1201,7 +1224,7 @@ def gates2b_webhook():
             # Sem identificador não há nada a fazer — registamos para diagnóstico.
             logger.warning(f"Webhook Gates2b sem identificador reconhecível. Campos recebidos: {list(data.keys())}")
     except Exception as e:
-        logger.error(f"Erro no Webhook Gates2b: {e}", exc_info=True)
+        logger.error("Falha no webhook Gates2b (%s).", type(e).__name__)
         return jsonify(status="error", message="Server Error"), 500
     return jsonify(status="received"), 200
 

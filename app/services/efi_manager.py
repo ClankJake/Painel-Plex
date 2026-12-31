@@ -5,6 +5,8 @@ import logging
 from typing import Dict, Any, Optional
 
 from efipay import EfiPay
+from efipay.exceptions import CertificateError, EndpointError, UnauthorizedError
+from gevent import Timeout
 from flask_babel import gettext as _
 
 from .pix import validade
@@ -133,7 +135,7 @@ class EfiManager:
             logger.info("Webhook da Efí configurado com sucesso.")
             
         except Exception as e:
-            logger.error(f"Falha ao tentar registar o Webhook na Efí para a chave {mask_secret(pix_key)}: {e}", exc_info=True)
+            logger.error("Falha ao registrar o webhook Efí (%s).", type(e).__name__)
 
     def create_pix_charge(self, user_info: Dict[str, Any], price: float, screens: int, coupon_code: Optional[str] = None, *,
                           referral_credit_used=0.0, is_proration=False) -> Dict[str, Any]:
@@ -161,14 +163,25 @@ class EfiManager:
         }
         
         txid = user_info['operation_id']
-        response = self.efi.pix_create_charge(params={'txid': txid}, body=body)
+        # O SDK não define timeout nos requests. No servidor gevent a espera
+        # precisa terminar sem perder o txid que já foi reservado no banco.
+        with Timeout(15, TimeoutError()):
+            response = self.efi.pix_create_charge(params={'txid': txid}, body=body)
+        if isinstance(response, (CertificateError, EndpointError, UnauthorizedError)):
+            return dict(success=False, not_sent=True, message=_("O provedor Efí está indisponível."))
+        if isinstance(response, dict) and response.get('status') in (400, 401, 403, 422):
+            return dict(success=False, rejected=True)
         if not isinstance(response, dict) or response.get('txid') != txid:
             return {"success": False}
         code = response.get('pixCopiaECola')
         loc = (response.get('loc') or {}).get('id')
         if not code and loc:
-            code = self.efi.pix_generate_qrcode(params={'id': loc}).get('qrcode')
+            code = self.pix_copia_e_cola(loc)
         return dict(success=True, txid=txid, pix_copy_paste=code, expires_at=validade(response))
+
+    def pix_copia_e_cola(self, loc):
+        with Timeout(10, TimeoutError()):
+            return self.efi.pix_generate_qrcode(params={'id': loc}).get('qrcode')
 
     def detail_pix_charge(self, txid: str) -> Dict[str, Any]:
         """
@@ -178,7 +191,8 @@ class EfiManager:
             return {"success": False, "message": "Cliente Efí não inicializado."}
         
         try:
-            response = self.efi.pix_detail_charge(params={'txid': txid})
+            with Timeout(10, TimeoutError()):
+                response = self.efi.pix_detail_charge(params={'txid': txid})
             
             if not isinstance(response, dict):
                 logger.error(f"Efí: Resposta inválida ao consultar detalhes do TXID {mask_token(txid)}.")

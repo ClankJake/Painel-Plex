@@ -9,7 +9,7 @@ from uuid import uuid4
 import qrcode
 from flask import current_app, request, session
 from flask_login import current_user
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 
 from .. import extensions
 from ..models import PixPayment, Task
@@ -66,7 +66,8 @@ def vincular(operacao, txid, codigo=None, vencimento=None):
         return None
     campos = {PixPayment.txid: str(txid)}
     if codigo and isinstance(codigo, str) and len(codigo) <= 2048:
-        campos[PixPayment.pix_code] = codigo
+        # O webhook pode concluir a cobrança antes de a resposta de criação chegar.
+        campos[PixPayment.pix_code] = case((PixPayment.status == 'ATIVA', codigo), else_=None)
     if vencimento:
         campos[PixPayment.expires_at] = vencimento
     mudou = PixPayment.query.filter(
@@ -119,6 +120,9 @@ def codigo_pix(linha):
     if not linha.pix_code:
         return {}
     imagem = BytesIO()
-    qrcode.make(linha.pix_code).save(imagem, format='PNG')
+    try:
+        qrcode.make(linha.pix_code).save(imagem, format='PNG')
+    except (qrcode.exceptions.DataOverflowError, ValueError):
+        return dict(pix_copy_paste=linha.pix_code)
     return dict(pix_copy_paste=linha.pix_code,
                 qr_code_image='data:image/png;base64,' + base64.b64encode(imagem.getvalue()).decode('ascii'))
