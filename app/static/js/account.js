@@ -252,11 +252,36 @@ const renderProfileBaseInfo = (data, expiration) => {
         ? formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
         : expiration.date || (expired ? i18n.unavailable : i18n.noExpiration);
 
+    if (data.deferred && document.getElementById('xp-store')) {
+        loadExtra('benefits', 'benefits', renderBenefits);
+    }
     if (!data.deferred) {
         renderLibraries(data);
         renderStats(data);
     }
 };
+
+function renderBenefits({ coupons, screens }) {
+    const target = document.getElementById('benefits');
+    if (!coupons && !screens.length) return;
+    const rows = screens.map(date => target.dataset.until.replace('{date}', date));
+    if (coupons) rows.push(target.dataset.coupons.replace('{n}', coupons));
+    for (const text of rows) {
+        const line = document.createElement('p');
+        line.textContent = text;
+        target.append(line);
+    }
+    const link = document.createElement('button');
+    link.className = 'font-semibold py-3 text-blue-700 dark:text-blue-300';
+    link.textContent = target.dataset.link;
+    link.onclick = () => {
+        document.getElementById('account-overview-tab').click();
+        const store = document.getElementById('xp-store');
+        store.open = true;
+        store.querySelector('summary').focus();
+    };
+    target.append(link);
+}
 
 function loadExtra(part, id, render) {
     const url = new URL(state.urls.getAccountDetailsUrl, location.href);
@@ -888,6 +913,12 @@ const initTabs = () => {
     }
     const tabs = [...dom.tabContainer.querySelectorAll('.tab-button:not(.hidden)')];
     const loaded = new Set();
+    state.invalidatePlans = () => {
+        if (state.paymentActive || state.charging || !loaded.has('payment')) return;
+        state.planVersion++;
+        if (document.getElementById('tab-payment').classList.contains('active')) loadPlans();
+        else loaded.delete('payment');
+    };
     const activate = (tab, updateUrl = true) => {
         const key = tab.dataset.tab;
         for (const button of tabs) {
@@ -1067,15 +1098,29 @@ document.addEventListener('DOMContentLoaded', async () => {
     initializeConfigAndDOM();
     try {
         let initializing = true, requested = false;
+        let refreshTimer;
+        const afterRedemption = () => {
+            clearTimeout(refreshTimer);
+            refreshTimer = setTimeout(async () => {
+                try {
+                    if (await refreshAccount()) {
+                        state.invalidatePlans?.();
+                        loadReferralCard();
+                    }
+                } catch (error) {
+                    if (error.name !== 'AbortError') showToast(state.i18n.loadError, 'error');
+                }
+            }, 80);
+        };
         document.addEventListener('xp:account',()=>{
             if (initializing) requested = true;
-            else refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
+            else afterRedemption();
         });
         const data = await refreshAccount();
         state.initialized = true;
         initializing = false;
         if (requested) {
-            refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
+            afterRedemption();
         }
         if (dom.accountContent.style.display !== 'none') {
             if (!data.is_admin) {

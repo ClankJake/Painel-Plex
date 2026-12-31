@@ -329,7 +329,7 @@ export function setupStore(root) {
             remember(null);
             misses = attempts = 0;
             const success = row.status === 'completed';
-            if (row.type !== 'discount_coupon') account();
+            account();
             const fresh = await load(statuses[row.status]+' · '+row.name);
             if (visibleHistory) {
                 await history(...visibleHistory);

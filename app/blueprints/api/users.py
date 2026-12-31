@@ -196,6 +196,23 @@ def get_account_details():
     profile = extensions.data_manager.get_user_profile(media_user_id) or {}
 
     parte = request.args.get('part')
+    if parte == 'benefits':
+        from ...models import Coupon, RewardRedemption, agora_utc
+        from ...services.xp.screens import active_screens
+        from ...models import PixPayment
+        agora = agora_utc()
+        reservados = extensions.db.select(PixPayment.coupon_code).where(
+            PixPayment.coupon_code.isnot(None), PixPayment.media_user_id == media_user_id,
+            PixPayment.status.in_(('ATIVA', 'PROCESSANDO')), PixPayment.deleted_at.is_(None))
+        cupons = Coupon.query.filter(
+            Coupon.owner_id == media_user_id, Coupon.deleted_at.is_(None), Coupon.is_active.is_(True),
+            Coupon.use_count == 0, Coupon.code.not_in(reservados),
+            (Coupon.expires_at.is_(None) | (Coupon.expires_at > agora))).count()
+        telas = RewardRedemption.query.filter(RewardRedemption.user_id == media_user_id,
+                                              *active_screens(agora)).order_by(RewardRedemption.expires_at)
+        return jsonify(success=True, coupons=cupons, screens=[
+            row.expires_at.replace(tzinfo=timezone.utc).astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M')
+            for row in telas])
     if parte in ('libraries', 'stats', 'avatar'):
         try:
             if parte == 'avatar':
