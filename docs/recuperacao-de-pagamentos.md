@@ -1,9 +1,59 @@
 # Conciliação e recuperação de pagamentos
 
-O agendador consulta até oito cobranças por lote a cada cinco minutos, em
-ordem de identificador. A varredura inclui Efí, Mercado Pago, Gates2b e BPIX.
+O agendador consulta até oito cobranças por lote a cada cinco minutos. Quando
+há fila nas duas categorias, até seis vagas são para cobranças ativas e pelo
+menos duas são para retornos tardios. Cada fila avança por identificador.
+A varredura inclui Efí, Mercado Pago, Gates2b e BPIX.
 Mantenha o banco com a tabela `tasks` nos backups e restaure-o junto com os
 perfis e os recibos. As pendências usam a estrutura existente.
+
+## Atualização de instalações existentes
+
+Faça backup do volume de configuração e do banco antes de atualizar. A imagem
+Docker já executa `flask db upgrade` no início. Em instalações manuais, execute
+esse comando na nova versão antes de iniciar o servidor e recompile os recursos
+com `npm ci` e `npm run build`. A revisão `d3b2174fa900` sucede `c50ae81f94d2`.
+Ela acrescenta colunas opcionais à tabela `pix_payments`, índices únicos para
+a operação e o pedido e os estados `EXPIRADA` e `CANCELADA`. Não exige alteração
+dos preços, planos, credenciais ou endereços de webhook.
+
+O downgrade recusa estados que a versão anterior não representa e operações
+novas em aberto. Evite restaurar um backup anterior a uma cobrança recebida
+sem antes conciliar as transações posteriores. O backup também pode conter
+códigos PIX ainda válidos e deve ter acesso restrito.
+
+## Retomar um pagamento
+
+Na Minha Conta, abra Pagamentos. No portal, retorne pelo mesmo link válido.
+Quando houver um PIX disponível, confira o plano e o valor antes de continuar.
+O servidor consulta o provedor antes de reapresentar o código. Se a confirmação
+já chegou, acompanhe a aplicação e, quando necessário, confirme a conta Plex.
+A validade só aparece quando há uma data de expiração com fuso confiável.
+
+O link público permite apenas a renovação das telas contratadas. O adicional
+temporário de XP altera o limite de uso. Para trocar de plano ou acompanhar um
+upgrade proporcional, entre na Minha Conta. O pagamento concluído pode invalidar
+o link original. Se isso ocorrer, consulte a assinatura e o histórico na conta.
+
+## Conferir uma tentativa de emissão sem resposta
+
+A reserva local é gravada antes da requisição ao banco. O mesmo identificador
+serve de txid na Efí e de referência externa nos outros dois provedores. O
+Mercado Pago aceita a busca pela referência e a Gates2b pode informar o vínculo
+no webhook assinado. Para a Gates2b, sem o id remoto e sem um retorno assinado
+com a referência externa, é preciso conferir a tentativa no provedor.
+
+Não oriente o assinante a repetir o pagamento se a emissão ficou incerta.
+Uma falha de rede, a falta do QR e o fim do contador não comprovam a baixa
+bancária. Uma reserva nova mantém o crédito e a vaga de cupom até a baixa ou
+confirmação. Para cobranças anteriores à atualização, o código pode não estar
+disponível e as janelas de reserva antigas continuam valendo.
+
+A tarefa `pix_divergencia` identifica um retorno com valor ou moeda incompatível.
+O resumo financeiro administrativo sinaliza `amount_mismatch` em `pending_review`.
+Essa divergência, por si só, não confirma o pagamento. Compare com o extrato antes
+de qualquer ajuste. Um novo retorno válido da cobrança ativa pode concluir a
+conciliação. Não divulgue códigos, tokens ou links de pagamento no suporte.
 
 ## Decidir se falta uma renovação
 
