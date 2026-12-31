@@ -92,6 +92,15 @@ export function renderSummaryCardsSkeleton() {
 // GRÁFICOS (CHART.JS)
 // ==========================================
 
+// Se o ResizeObserver disparar no último quadro da animação, o Chart.js pode
+// adiar o resize até um desenho que não acontece. Confira o pai ao terminar.
+function ajustarGrafico({ chart }) {
+    const largura = chart.canvas?.parentElement?.clientWidth;
+    if (chart.attached && largura && Math.abs(chart.width - largura) > 1) {
+        chart.resize();
+    }
+}
+
 export function renderCharts(summary) {
     const colors = getChartColors();
     const { i18n } = state;
@@ -119,6 +128,7 @@ export function renderCharts(summary) {
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
+                    animation: { onComplete: ajustarGrafico },
                     plugins: { legend: { display: false } },
                     scales: {
                         y: { beginAtZero: true, ticks: { color: colors.textColor, callback: val => formatCurrency(val) }, grid: { color: colors.gridColor } },
@@ -146,6 +156,7 @@ export function renderCharts(summary) {
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
+                    animation: { onComplete: ajustarGrafico },
                     plugins: { legend: { position: 'bottom', labels: { color: colors.textColor, font: { size: 14 } } } }
                 }
             });

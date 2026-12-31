@@ -11,7 +11,7 @@ from flask import render_template
 from flask_babel import force_locale
 
 from app.models import User
-from tests.layout_dashboard import salvar_falha, validar_layout
+from tests.layout_dashboard import salvar_falha, validar_layout, verificar_larguras
 from tests.test_campanhas import API, GUID
 from tests.test_estatisticas_no_navegador import _ficheiros_servidos
 from tests.test_campos_condicionais import navegador  # noqa: F401
@@ -27,7 +27,7 @@ MENSAGEM = 'Manutencao' * 40
 def painel(app, navegador, request):
     opcoes = getattr(request, 'param', {})
     idioma = opcoes.get('idioma', 'pt_BR')
-    longos = 'viewport' in opcoes
+    longos = opcoes.get('textos_longos', False)
     admin = User(id='1', username=EMAIL if longos else 'admin', role='admin')
     with app.test_request_context('/'), force_locale(idioma), patch('flask_login.utils._get_user', lambda: admin):
         pagina = render_template('index.html')
@@ -148,16 +148,19 @@ def painel(app, navegador, request):
     p.fill('#bulk_message', 'Olá {name}, a manutenção de hoje começa às 22h.')
     pasta = os.getenv('PAINEL_TRACES')
     if pasta:
-        p.context.tracing.start(screenshots=True, snapshots=False, sources=False)
+        # Durante saltos do relógio, grave as ações e tire as capturas apenas na falha.
+        p.context.tracing.start(screenshots=not opcoes.get('relogio'), snapshots=False, sources=False)
     dados = SimpleNamespace(p=p, etapa='campanha', opcoes=opcoes, andamento=andamento, totais=totais,
                             historicos=historicos, testes=testes, envios=envios, diarios=diarios, consultas=consultas)
     yield dados
-    if pasta and not p.is_closed():
-        if erros or getattr(request.node, 'teste_falhou', False):
-            salvar_falha(dados, request.node.name, pasta)
-        else:
-            p.context.tracing.stop()
-    p.close()
+    try:
+        if pasta and not p.is_closed():
+            if erros or getattr(request.node, 'teste_falhou', False):
+                salvar_falha(dados, request.node.name, pasta)
+            else:
+                p.context.tracing.stop()
+    finally:
+        p.close()
     assert not erros
 
 
@@ -354,8 +357,8 @@ def test_historico_diario_cancelamento_e_reenvio(painel):
     assert len(diarios) == 1 and not p.locator('#bulk-dialog img').count()
     for largura in (360, 390, 768, 1024, 1440, 1920):
         p.set_viewport_size(dict(width=largura, height=980))
-        validar_layout(painel, 'diario', '#bulk-dialog .modal-content', '#bulk-dialog .modal-body')
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
+        validar_layout(painel, 'diario', '#bulk-dialog .modal-content', '#bulk-dialog .modal-body')
         modal = p.locator('#bulk-dialog .modal-content')
         assert modal.evaluate('e => e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().right <= innerWidth')
         if os.getenv('BULK_CAPTURES'):
@@ -589,9 +592,7 @@ def test_canvas_antes_do_proximo_quadro(painel):
     p.clock.pause_at(datetime.fromtimestamp(p.evaluate('Date.now()') / 1000 + 1, timezone.utc))
     painel.etapa = 'resize-pendente'
     p.set_viewport_size(dict(width=360, height=1260))
-    assert p.evaluate("""() => document.documentElement.scrollWidth <= innerWidth + 1 &&
-        [...document.querySelectorAll('#dashboardContainer canvas')].every(e =>
-            e.clientWidth <= e.parentElement.clientWidth + 1)""")
+    verificar_larguras(painel, '#dashboardContainer')
     p.clock.resume()
     validar_layout(painel, 'resize-concluido', '#dashboardContainer')
 
@@ -623,7 +624,8 @@ def _modal(painel, etapa, botao, pronto, *componentes, fundo='#bulk-dialog', tex
 
 
 @pytest.mark.parametrize('painel', [
-    pytest.param(dict(viewport=dict(width=w, height=h), tema=tema, idioma=idioma, movimento=movimento),
+    pytest.param(dict(viewport=dict(width=w, height=h), tema=tema, idioma=idioma, movimento=movimento,
+                      textos_longos=True),
                  id=f'{w}x{h}-{tema}-{idioma}-{movimento}')
     for w, h, tema, idioma, movimento in [
         (320, 568, 'light', 'pt_BR', 'reduce'),

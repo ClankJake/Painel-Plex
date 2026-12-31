@@ -20,7 +20,7 @@ def medir(p, etapa):
         const suspeitos = [];
         for (const e of document.querySelectorAll('body *')) {
             const r = e.getBoundingClientRect();
-            if (!r.width || r.right <= innerWidth && e.scrollWidth <= e.clientWidth + 1) continue;
+            if (!r.width || r.right <= innerWidth && (!e.clientWidth || e.scrollWidth <= e.clientWidth + 1)) continue;
             if (getComputedStyle(e).overflowX !== 'visible' && r.right <= innerWidth) continue;
             const ancestrais = [];
             for (let a = e.parentElement; a && a !== document.body; a = a.parentElement)
@@ -44,15 +44,23 @@ def medir(p, etapa):
 
 
 def salvar_falha(painel, teste, pasta):
+    from playwright.sync_api import Error as PlaywrightError
+
     p = painel.p
-    dados = medir(p, painel.etapa)
-    nome = f"{dados['motor']}-{teste}-{dados['innerWidth']}x{dados['innerHeight']}-{painel.etapa}"
+    motor = os.getenv('PAINEL_MOTOR', 'chromium')
+    nome = f"{motor}-{teste}-{p.viewport_size['width']}x{p.viewport_size['height']}-{painel.etapa}"
     base = Path(pasta) / 'campanhas' / nome
     base.parent.mkdir(parents=True, exist_ok=True)
+    # Preserve o trace mesmo se a página deixar de responder.
+    p.context.tracing.stop(path=base.with_suffix('.zip'))
+    try:
+        dados = medir(p, painel.etapa)
+    except PlaywrightError as erro:
+        print(f'{nome} sem acesso ao DOM ({erro})')
+        return
     base.with_suffix('.json').write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding='utf-8')
     print(nome, dados['tema'], dados['scrollWidth'], 'px', dados['diferenca'], 'px de diferença',
           [(g['id'], g['clientWidth'], g['pai']['clientWidth']) for g in dados['graficos']])
-    p.context.tracing.stop(path=base.with_suffix('.zip'))
     p.screenshot(path=base.with_suffix('.png'))
     p.screenshot(path=f'{base}-completa.png', full_page=True)
 
@@ -95,7 +103,11 @@ def validar_layout(painel, etapa, *seletores):
     finally:
         estavel.dispose()
 
-    falhas = p.evaluate("""seletores => {
+    verificar_larguras(painel, *seletores)
+
+
+def verificar_larguras(painel, *seletores):
+    falhas = painel.p.evaluate("""seletores => {
         const falhas = [];
         function registrar(nome, esperado, encontrado) {
             falhas.push([nome, esperado, encontrado, encontrado - esperado]);
