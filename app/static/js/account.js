@@ -228,13 +228,23 @@ const renderProfileBaseInfo = (data, expiration) => {
     state.currentScreens = data.screens ?? (parseInt(data.screen_limit, 10) || 0);
     document.getElementById('user-join-date').textContent = data.join_date || i18n.unavailable;
     document.getElementById('user-screen-limit').textContent = data.effective_screens || state.currentScreens || data.screen_limit;
-    const trial = data.is_on_trial || data.block_reason === 'trial_expired';
-    const expired = data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
-    const awaiting = data.reactivation_pending;
+    const trial = data.trial_ended || data.is_on_trial || data.block_reason === 'trial_expired';
+    const expired = data.trial_ended || data.is_blocked || data.inactive || (!trial && expiration.status === 'expired');
+    const awaiting = data.reactivation_pending || data.invite_pending;
     const expiring = awaiting || expiration.status === 'expiring';
+    const renew = document.getElementById('account-renew');
+    renew.disabled = Boolean(data.reactivation_pending && !data.invite_pending);
+    document.getElementById('renew-label').textContent = data.pending_payment || state.paymentActive ? i18n.track :
+        data.invite_pending ? i18n.invitePending : awaiting ? i18n.reactivating :
+        trial ? (expired ? i18n.activate : i18n.subscribe) : expired ? i18n.reactivate :
+        expiration.days_left === 0 ? i18n.renewToday : expiring ? i18n.renewNow : i18n.managePlan;
+    document.getElementById('user-plan').textContent = state.currentScreens
+        ? state.currentScreens + ' ' + (state.currentScreens === 1 ? i18n.screenSingular : i18n.screenPlural)
+        : i18n.unlimited;
     const plan = document.getElementById('user-screen-limit-note');
     plan.hidden = !(data.effective_screens > state.currentScreens);
-    plan.textContent = plan.hidden ? '' : i18n.baseScreens.replace('{screens}',state.currentScreens);
+    plan.textContent = plan.hidden ? '' : i18n.baseScreens.replace('{screens}',state.currentScreens) +
+        ' · ' + i18n.extraScreens.replace('{n}', data.effective_screens - state.currentScreens);
     const days = document.getElementById('user-expiration-note');
     days.hidden = awaiting || trial || expired || !(expiration.days_left > 0);
     days.textContent = days.hidden ? '' : expiration.days_left === 1 ? i18n.expiresTomorrow :
@@ -250,7 +260,7 @@ const renderProfileBaseInfo = (data, expiration) => {
     caption.dataset.label ||= caption.textContent;
     caption.textContent = trial ? i18n.trialUntil : caption.dataset.label;
     document.getElementById('user-expiration').textContent = trial
-        ? formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
+        ? data.trial_formatted || formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
         : expiration.date || (expired ? i18n.unavailable : i18n.noExpiration);
 
     if (data.deferred && document.getElementById('xp-store')) {
@@ -736,6 +746,7 @@ const handlePixGenerationRequest = (payload, providers, isFree) => {
 
 function showPix(result) {
     state.paymentActive = true;
+    document.getElementById('renew-label').textContent = state.i18n.track;
     dom.paymentSection.hidden = true;
     openPix(result, state.urls.paymentStatusUrl, finishPayment, loadPlans);
 }
@@ -935,6 +946,10 @@ const initTabs = () => {
             button.tabIndex = selected ? 0 : -1;
             document.getElementById(button.getAttribute('aria-controls')).classList.toggle('active', selected);
         }
+        if (dom.tabContainer.scrollWidth > dom.tabContainer.clientWidth) {
+            dom.tabContainer.scrollLeft = tab.offsetLeft - dom.tabContainer.offsetLeft -
+                (dom.tabContainer.clientWidth - tab.offsetWidth) / 2;
+        }
         if (updateUrl) history.replaceState(history.state, '', '#' + key);
         if (loaded.has(key)) return;
         loaded.add(key);
@@ -1112,6 +1127,12 @@ async function refreshAccount() {
 
 document.addEventListener('DOMContentLoaded', async () => {
     initializeConfigAndDOM();
+    for (const summary of document.querySelectorAll('#main-account-content summary[aria-controls]')) {
+        const detail = summary.parentElement;
+        const sync = () => summary.setAttribute('aria-expanded', String(detail.open));
+        detail.addEventListener('toggle', sync);
+        sync();
+    }
     try {
         let initializing = true, requested = false;
         let refreshTimer;
