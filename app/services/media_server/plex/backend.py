@@ -17,6 +17,7 @@ from .history import PlexHistoryManager
 from .sessions import PlexSessionsProvider, thumb_source
 from ..listagem import validar_lista
 from ..administracao import salvar_limite
+from ...data_manager import get_app_timezone
 from ..base import MediaServerCapabilities
 from ..reativacao import confirmar_retorno
 
@@ -28,9 +29,6 @@ from ....utils.identity import normalize_user_id
 from ....utils.image_proxy import proxied_image_url
 
 logger = logging.getLogger(__name__)
-
-# --- HELPER DE FUSO HORÁRIO ---
-from ...data_manager import get_app_timezone
 
 
 class PlexManager:

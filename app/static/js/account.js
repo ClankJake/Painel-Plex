@@ -244,7 +244,8 @@ const renderProfileBaseInfo = (data, expiration) => {
     const plan = document.getElementById('user-screen-limit-note');
     plan.hidden = !(data.effective_screens > state.currentScreens);
     const extras = data.effective_screens - state.currentScreens;
-    plan.textContent = plan.hidden ? '' : extras === 1 ? i18n.extraScreen : i18n.extraScreens.replace('{n}', extras);
+    const temporary = extras === 1 ? i18n.extraScreen : i18n.extraScreens.replace('{n}', extras);
+    plan.textContent = plan.hidden ? '' : document.getElementById('user-plan').textContent + ' + ' + temporary;
     const days = document.getElementById('user-expiration-note');
     days.hidden = awaiting || trial || expired || !(expiration.days_left > 0);
     days.textContent = days.hidden ? '' : expiration.days_left === 1 ? i18n.expiresTomorrow :

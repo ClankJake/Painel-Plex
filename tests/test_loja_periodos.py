@@ -459,6 +459,16 @@ def test_upgrade_preserva_encerramento_e_auditoria(tmp_path):
           INSERT INTO audit_logs (timestamp,ator_id,acao,alvo_tipo,alvo_id)
             VALUES (CURRENT_TIMESTAMP,'7','loja.intervencao','resgate','1');
         """)
+        # A revisão seguinte altera apenas a estrutura PIX e a versão do Alembic.
+        def fora_do_pix(db):
+            return [sql for sql in db.iterdump()
+                    if 'pix_payments' not in sql and 'alembic_version' not in sql]
+
+        legado = fora_do_pix(conn)
+    executar(tmp_path, '-m', 'flask', 'db', 'upgrade')
+    with sqlite3.connect(path) as conn:
+        assert fora_do_pix(conn) == legado
+        assert conn.execute('SELECT version_num FROM alembic_version').fetchone() == ('d3b2174fa900',)
         before = list(conn.iterdump())
     executar(tmp_path, '-m', 'flask', 'db', 'upgrade')
     with sqlite3.connect(path) as conn:
