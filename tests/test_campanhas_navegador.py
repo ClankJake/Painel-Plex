@@ -302,6 +302,7 @@ def test_selecao_previa_progresso_e_reconexao(painel):
             p.wait_for_selector('#send-bulk-notification-btn:enabled')
             assert p.input_value('#bulk_message').startswith('Olá')
     p.wait_for_selector('#bulk-progress-text:text("1/2")')
+    validar_layout(painel, 'progresso', '#bulk-card', '#bulk-progress-container', '#bulk-progress-bar', '#bulk-stop')
     assert envios[0] == envios[1] and envios[1]['channels'] == ['telegram']
     assert set(envios[0]['user_ids']) == {GUID, '2'}
     p.evaluate("painel.bulk_notification_end({task_id:'outra', status:'completed'})")
@@ -471,6 +472,7 @@ def test_teste_multicanal_com_confirmacao_e_resultado_parcial(painel):
     p.check('#bulk-dialog input[type=checkbox]')
     p.click('#bulk-dialog button.bg-blue-600')
     p.wait_for_selector('#bulk-test-results:has-text("Aceito pelo provedor")')
+    validar_layout(painel, 'resultado-parcial', '#bulk-progress-container', '#bulk-test-results', '#bulk-actions')
     assert 'Discord — Falhou' in p.inner_text('#bulk-test-results')
     assert 'Parcial' in p.inner_text('#bulk-progress-text')
     assert len(testes) == 1 and testes[0]['channels'] == ['telegram', 'discord']
