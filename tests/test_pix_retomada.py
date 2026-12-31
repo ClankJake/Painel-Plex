@@ -367,3 +367,35 @@ def test_conta_plex_incorreta_nao_aceita_convite(pedido, client, data_manager, m
     assert resposta.status_code == 400
     aceitar.assert_not_called()
     assert data_manager.get_user_profile('77')['status'] == 'inactive'
+
+
+def test_resumo_administrativo_separa_divergencia_de_expiracao(pedido, data_manager, client, config_file):
+    config_file(IS_CONFIGURED=True, ADMIN_USER='dono', ADMIN_USER_ID='1')
+    _autenticar(client, '1', 'admin')
+    for txid in ('velha', 'nova'):
+        data_manager.create_pix_payment(txid, '77', 'Ana', 35, 'EFI', 2, txid, operation_id=txid)
+        if txid == 'velha':
+            data_manager.update_pix_payment_status(txid, 'EXPIRADA')
+        else:
+            data_manager.registrar_divergencia_pix(txid)
+    item, = client.get('/api/payments/financial/summary').get_json()['pending_review']
+    assert item['txid'] == 'nova' and item['amount_mismatch'] and not item['confirmed_for_review']
+
+
+def test_lote_prioriza_ativas_e_continua_revisando_as_antigas(pedido, data_manager, monkeypatch):
+    from app.blueprints.api import payments
+
+    monkeypatch.setattr(payments, '_cursor_conciliacao', '')
+    monkeypatch.setattr(payments, '_cursor_legados', '')
+    for i in range(10):
+        for prefixo in ('antiga', 'nova'):
+            chave = prefixo + str(i)
+            data_manager.create_pix_payment(chave, '77', 'Ana', 25, 'EFI', 2, chave)
+            if prefixo == 'antiga':
+                data_manager.update_pix_payment_status(chave, 'EXPIRADA')
+    consultas = []
+    monkeypatch.setattr(payments, '_consultar_gateway', lambda item: consultas.append(item['txid']))
+    payments.conciliar_cobrancas()
+    assert consultas == [f'nova{i}' for i in range(6)] + ['antiga0', 'antiga1']
+    payments.conciliar_cobrancas()
+    assert consultas[8:] == [f'nova{i}' for i in range(6, 10)] + [f'antiga{i}' for i in range(2, 6)]

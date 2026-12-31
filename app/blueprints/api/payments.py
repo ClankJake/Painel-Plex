@@ -1008,22 +1008,30 @@ def _consultar_gateway(payment):
 
 
 _cursor_conciliacao = ''
+_cursor_legados = ''
 
 
 def conciliar_cobrancas():
-    """Varre lotes sem depender de o cliente manter a página aberta."""
-    global _cursor_conciliacao
-    linhas = PixPayment.query.filter(
-        PixPayment.deleted_at.is_(None), PixPayment.status.in_(('ATIVA', *_LEGADOS)),
-        PixPayment.provider.in_(_GATEWAYS),
+    """Prioriza as ativas. Até oito consultas por lote, incluindo retornos tardios."""
+    global _cursor_conciliacao, _cursor_legados
+    consulta = extensions.db.session.query(PixPayment.txid).filter(
+        PixPayment.deleted_at.is_(None), PixPayment.provider.in_(_GATEWAYS),
         ~extensions.db.session.query(Task.id).filter(
             Task.name.in_(('pix', 'pix_revisao')), Task.payload == PixPayment.txid
         ).exists(),
-        PixPayment.txid > _cursor_conciliacao,
-    ).order_by(PixPayment.txid).limit(8).all()
-    for pagamento in linhas:
-        _consultar_gateway(extensions.data_manager._row_to_dict(pagamento))
-    _cursor_conciliacao = linhas[-1].txid if len(linhas) == 8 else ''
+    ).order_by(PixPayment.txid)
+    ativas = consulta.filter(PixPayment.status == 'ATIVA', PixPayment.txid > _cursor_conciliacao).limit(8).all()
+    vagas = max(2, 8 - len(ativas))
+    antigas = consulta.filter(PixPayment.status.in_(_LEGADOS), PixPayment.txid > _cursor_legados).limit(vagas).all()
+    ativas = ativas[:8 - len(antigas)]
+    # O vínculo com o id definitivo pode mudar a chave primária durante o lote.
+    # Guardar as chaves antes da primeira consulta evita acessar uma linha expirada.
+    for (txid,) in ativas + antigas:
+        pagamento = extensions.data_manager.get_pix_payment(txid)
+        if pagamento:
+            _consultar_gateway(pagamento)
+    _cursor_conciliacao = ativas[-1][0] if ativas and len(ativas) + len(antigas) == 8 else ''
+    _cursor_legados = antigas[-1][0] if len(antigas) == vagas else ''
 
 
 # ==========================================
@@ -1243,17 +1251,21 @@ def get_financial_summary_route():
     # ⚠️ Estreitado de um `except:` nu: sob gevent ele apanhava o GreenletExit.
     except (ValueError, TypeError):
         year, month, renewal_days = datetime.now().year, datetime.now().month, 7
+    def tarefa(tipo):
+        return extensions.db.session.query(Task.id).filter(Task.name == tipo, Task.payload == PixPayment.txid).exists()
+
+    revisao = tarefa('pix_revisao')
+    divergencia = tarefa('pix_divergencia')
     return jsonify({
-        "success": True, 
+        "success": True,
         "summary": extensions.data_manager.get_financial_summary(year, month, renewal_days=renewal_days),
         "pending_review": [
             dict(txid=p.txid, username=p.username, value=p.value, status=p.status, created_at=p.created_at,
-                 confirmed_for_review=bool(revisao))
-            for p, revisao in extensions.db.session.query(PixPayment, Task.id).outerjoin(
-                Task, (Task.payload == PixPayment.txid) & (Task.name == 'pix_revisao')
-            ).filter(
-                PixPayment.status.in_(_LEGADOS), PixPayment.deleted_at.is_(None)
-            ).order_by(Task.id.is_(None), PixPayment.created_at).limit(100)
+                 confirmed_for_review=bool(confirmado), amount_mismatch=bool(divergente))
+            for p, confirmado, divergente in extensions.db.session.query(PixPayment, revisao, divergencia).filter(
+                PixPayment.deleted_at.is_(None),
+                PixPayment.status.in_(('FALHOU', 'PROCESSANDO')) | revisao | divergencia,
+            ).order_by(revisao.desc(), divergencia.desc(), PixPayment.created_at).limit(100)
         ],
         "query_date": {"year": year, "month": month}
     })
