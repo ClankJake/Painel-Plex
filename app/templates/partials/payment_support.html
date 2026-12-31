@@ -1,0 +1,4 @@
+{% if config.get('AUTO_BOT_SUPPORT') %}
+<a class="block text-blue-700 dark:text-blue-300 font-semibold py-3" rel="noreferrer" target="_blank"
+   href="https://t.me/{{ config.AUTO_BOT_SUPPORT.lstrip('@')|urlencode }}">{{ _('Falar com o suporte') }}</a>
+{% endif %}

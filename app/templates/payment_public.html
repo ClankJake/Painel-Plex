@@ -78,38 +78,15 @@
                         </div>
                         <p id="coupon-status" role="status" class="text-sm mt-2 empty:hidden"></p>
                     </form>
-                    <dl class="border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2 tabular-nums">
-                        <div id="coupon-line" class="hidden flex items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
-                            <dt>{{ _('Desconto do cupom') }}</dt><dd></dd>
-                        </div>
-                        <div id="credit-line" class="hidden flex items-baseline justify-between text-sm text-emerald-700 dark:text-emerald-300">
-                            <dt>{{ _('Crédito de indicação') }}</dt><dd></dd>
-                        </div>
-                        <div class="flex flex-wrap gap-2 items-baseline justify-between font-bold">
-                            <dt>{{ _('Total a pagar') }}</dt><dd id="payment-total" class="text-xl" aria-live="polite"></dd>
-                        </div>
-                    </dl>
+                    {% include 'partials/payment_summary.html' %}
                     <button id="initiatePixButton" type="button" class="w-full bg-emerald-700 hover:bg-emerald-800 rounded-xl py-3 px-3 text-white font-bold">
                         <span id="btn-text-content"></span>
                     </button>
                     <p id="charge-error" role="alert" class="empty:hidden text-sm text-red-700 dark:text-red-300"></p>
                     <button id="refresh-prices" type="button" hidden class="w-full p-2 text-blue-700 dark:text-blue-300 font-semibold">{{ _('Atualizar valores') }}</button>
                 </section>
-                <section id="pix-display" class="hidden text-center space-y-4">
-                    <h2 id="pix-title" tabindex="-1" class="text-xl font-bold">{{ _('Pague com PIX') }}</h2>
-                    <p id="pix-amount" class="text-2xl font-extrabold tabular-nums"></p>
-                    <div id="pix-tools" class="space-y-4">
-                        <img id="pix-qr-code" hidden class="w-52 max-w-full mx-auto rounded-xl p-3 bg-white border border-gray-200" alt="{{ _('QR Code PIX') }}">
-                        <p class="text-sm text-gray-600 dark:text-gray-300">{{ _('No app do seu banco, use o QR Code ou escolha PIX Copia e Cola.') }}</p>
-                        <input type="text" id="pix-copy-paste" aria-label="{{ _('PIX Copia e Cola') }}" readonly class="w-full p-3 font-mono text-sm rounded-xl bg-gray-100 dark:bg-gray-800">
-                        <button type="button" id="copy-pix-code" class="w-full bg-yellow-400 hover:bg-yellow-300 text-gray-950 py-3 font-semibold rounded-xl">{{ _('Copiar código PIX') }}</button>
-                        <p id="copy-status" role="status" class="empty:hidden text-sm"></p>
-                    </div>
-                    <div class="pt-4 border-t border-gray-200 dark:border-gray-700 text-sm">
-                        <p id="polling-status" role="status" class="text-gray-600 dark:text-gray-300"></p>
-                        <button type="button" id="check-payment" class="text-blue-700 dark:text-blue-300 font-semibold mt-1 p-2">{{ _('Conferir pagamento') }}</button>
-                    </div>
-                </section>
+                {% include 'partials/payment_pending.html' %}
+                {% include 'partials/pix.html' %}
                 <section id="success-display" class="hidden text-center space-y-4">
                     <svg class="w-14 h-14 text-emerald-600 mx-auto" stroke="currentColor" stroke-width="1.8" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
                     <h2 id="success-title" tabindex="-1" class="text-2xl font-bold"></h2>
@@ -134,11 +111,7 @@
         </div>
     </div>
 </main>
-<dialog id="providerChoiceModal" aria-labelledby="provider-heading" class="p-5 w-[calc(100%-2rem)] max-w-sm m-auto rounded-2xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white backdrop:bg-gray-950/60">
-    <h2 id="provider-heading" class="font-bold text-xl">{{ _('Escolha o provedor do PIX') }}</h2>
-    <div id="provider-options" class="space-y-2 my-4"></div>
-    <form method="dialog"><button id="cancel-provider" class="w-full rounded-xl p-3 font-semibold bg-gray-100 dark:bg-gray-700">{{ _('Cancelar') }}</button></form>
-</dialog>
+{% include 'partials/payment_provider.html' %}
     <script id="payment-public-script"
         type="module"
         src="{{ url_for('static', filename='js/payment_public.js') }}"

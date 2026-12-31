@@ -1,6 +1,8 @@
+import { openPix, pendingCard } from './payments/payment_card.js';
+import { cents, paymentSummary, chooseProvider, operationKey } from './payments/payment_summary.js';
 import { iniciarTelegram } from './telegram.js';
 import { initWatchHistory, loadDevices, loadPayments, loadSection, offerRetry } from './account_lists.js';
-import { fetchAPI, showToast, createModal, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
+import { fetchAPI, showToast, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
          soDigitos, separarCodigoDoPais, paisesComOPadrao, juntarTelefone } from './utils.js';
 
 // ==========================================
@@ -21,7 +23,7 @@ const state = {
     urls: {},
     i18n: {},
     config: {},
-    pollingIntervalId: null,
+    paymentActive: false,
     requestVersion: 0,
     currentRequestFilter: 'all',
 
@@ -504,8 +506,7 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
     const paymentCard = document.getElementById('payment-card');
     if (!dom.paymentSection || !paymentCard) return;
 
-    const anyProviderEnabled = providers && Object.values(providers).some(enabled => enabled);
-    if (!anyProviderEnabled || !prices || Object.keys(prices).length === 0) {
+    if (!prices || Object.keys(prices).length === 0) {
         dom.paymentSection.innerHTML = `<p class="text-gray-500 dark:text-gray-400">${state.i18n.noProvider}</p>`;
         return;
     }
@@ -545,11 +546,13 @@ const setupPaymentSection = (prices, providers, canDowngrade, credit) => {
             </div>
             <div id="coupon-status" role="status" class="text-xs font-medium mt-2 min-h-[20px]"></div>
         </div>
-        <p id="price-credit" hidden class="text-sm text-emerald-700 dark:text-emerald-300"></p>
         <button id="initiatePixButton" class="w-full mt-6 btn bg-green-600 hover:bg-green-500 text-white text-lg py-3 shadow-lg shadow-green-500/30 disabled:opacity-50 disabled:shadow-none transition-all" disabled>${state.i18n.generatePix}</button>
     `;
 
-    bindPaymentEvents(providers, credit);
+    const summary = document.getElementById('account-summary');
+    summary.hidden = true;
+    dom.paymentSection.before(summary);
+    bindPaymentEvents(providers || {}, credit);
 };
 
 const bindPaymentEvents = (providers, credit = 0) => {
@@ -573,9 +576,10 @@ const bindPaymentEvents = (providers, credit = 0) => {
     function renderPrice() {
         const amount = total();
         const applied = coupon?.credit ?? (prorata() ? 0 : Math.min(credit, Number(plan.dataset.price)));
-        const creditInfo = document.getElementById('price-credit');
-        creditInfo.hidden = !applied;
-        creditInfo.textContent = i18n.creditUsed.replace('{amount}', applied.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+        const summary = document.getElementById('account-summary');
+        pix.before(summary);
+        summary.hidden = false;
+        paymentSummary(cents(prorata() ? quote.amount : plan.dataset.price), cents(amount), cents(applied));
         const free = amount === 0;
         const text = prorata() ? i18n.upgradeButton : i18n.generatePixForPrice;
         pix.textContent = free ? (prorata() ? i18n.upgradeFreeButton : i18n.activateFreeSubscription)
@@ -601,7 +605,7 @@ const bindPaymentEvents = (providers, credit = 0) => {
         const request = ++version;
         coupon = quote = null;
         status.textContent = input.value = '';
-        document.getElementById('price-credit').hidden = true;
+        document.getElementById('account-summary').hidden = true;
         renderProrationBox(null);
         waiting = false;
         input.disabled = false;
@@ -667,41 +671,52 @@ const bindPaymentEvents = (providers, credit = 0) => {
     });
 };
 
-const handlePixGenerationRequest = async (payload, providers, isFree) => {
-    const activeProviders = Object.keys(providers).filter(p => providers[p]).map(p => p.toUpperCase());
-    if (isFree) {
-        await executePixGeneration(payload); // Ignora provedores se for gratuito
-        return;
-    }
-
-    if (activeProviders.length === 1) {
-        payload.provider = activeProviders[0];
-        await executePixGeneration(payload);
-    } else if (activeProviders.length > 1) {
-        // Modal de escolha se houver +1 gateway configurado
-        const buttonsHtml = activeProviders.map(p => {
-            // Mesma correção: os provedores chegam em MAIÚSCULAS (ver .toUpperCase acima).
-            const colors = p === 'MERCADOPAGO' ? 'bg-blue-600 hover:bg-blue-500' : p === 'GATES2B' ? 'bg-purple-600 hover:bg-purple-500' : 'bg-green-600 hover:bg-green-500';
-            const name = p === 'MERCADOPAGO' ? state.i18n.payWithMp : p === 'GATES2B' ? (state.i18n.payWithGates2b || 'Pagar com Gates2b') : state.i18n.payWithEfi;
-            return `<button data-provider="${p}" class="btn ${colors} text-white w-full mb-2 shadow-md">${name}</button>`;
-        }).join('');
-
-        const modal = createModal('providerChoiceModal', state.i18n.chooseProvider, `<div class="pt-2">${buttonsHtml}</div>`, `<button id="cancel-provider" class="btn bg-gray-200 dark:bg-gray-700 w-full mt-2">${state.i18n.cancel}</button>`);
-        
-        if (modal) {
-            modal.querySelectorAll('button[data-provider]').forEach(btn => {
-                btn.onclick = async () => {
-                    modal.classList.add('hidden');
-                    payload.provider = btn.dataset.provider;
-                    await executePixGeneration(payload);
-                };
-            });
-            modal.querySelector('#cancel-provider').onclick = () => modal.classList.add('hidden');
-        }
-    } else {
-        showToast(state.i18n.noProvider, "error");
-    }
+const handlePixGenerationRequest = (payload, providers, isFree) => {
+    if (isFree) executePixGeneration(payload);
+    else chooseProvider(providers, state.i18n, provider => executePixGeneration({ ...payload, provider }));
 };
+
+function showPix(result) {
+    state.paymentActive = true;
+    dom.paymentSection.hidden = true;
+    openPix(result, state.urls.paymentStatusUrl, finishPayment, loadPlans);
+}
+
+function finishPayment(result) {
+    state.paymentActive = false;
+    dom.paymentSection.hidden = true;
+    dom.pixDisplay.classList.add('hidden');
+    const panel = document.getElementById('payment-result');
+    panel.hidden = false;
+    document.getElementById('result-title').textContent = result.message || state.i18n.paymentConfirmed;
+    document.getElementById('result-info').textContent = result.user_status === 'inactive' || result.access_pending
+        ? state.i18n.reactivationNote : result.expiration_date_formatted || '';
+    const invite = document.getElementById('account-invite');
+    invite.hidden = !/^https:\/\/([a-z0-9-]+\.)*plex\.tv\//i.test(result.invite_link);
+    if (!invite.hidden) invite.href = result.invite_link;
+    document.getElementById('back-to-plans').onclick = loadPlans;
+    panel.focus();
+    refreshAccount().catch(() => showToast(state.i18n.loadError, 'error'));
+    loadPayments(state);
+}
+
+function loadPlans() {
+    state.paymentActive = false;
+    document.getElementById('payment-result').hidden = true;
+    const summary = document.getElementById('account-summary');
+    summary.hidden = true;
+    dom.paymentSection.before(summary);
+    dom.paymentSection.hidden = false;
+    loadSection(dom.paymentSection, state.urls.getPaymentOptionsUrl, state.i18n, options => {
+        if (options.pending) {
+            state.paymentActive = true;
+            dom.paymentSection.hidden = true;
+            return pendingCard(options.pending, showPix);
+        }
+        state.requiresProrationForUpgrade = !!options.requires_proration_for_upgrade;
+        setupPaymentSection(options.prices, options.providers, options.can_downgrade, options.available_credit);
+    });
+}
 
 const executePixGeneration = async (payload) => {
     const btn = document.getElementById('initiatePixButton');
@@ -715,17 +730,8 @@ const executePixGeneration = async (payload) => {
         const result = await fetchAPI(state.urls.createChargeUrl, 'POST', payload);
         
         if (result && result.success) {
-            if (result.free_renewal || result.free_upgrade) {
-                // Upgrade abaixo do mínimo cobrável: aplicado de imediato, sem PIX.
-                showToast(result.message, 'success');
-                setTimeout(() => window.location.reload(), 2500);
-            } else {
-                dom.paymentSection.style.display = 'none';
-                dom.pixDisplay.style.display = 'block';
-                document.getElementById('pix-qr-code').src = result.qr_code_image;
-                document.getElementById('pix-copy-paste').value = result.pix_copy_paste;
-                startPaymentPolling(result.payment_id || result.txid);
-            }
+            if (result.free_renewal || result.free_upgrade) finishPayment(result);
+            else showPix({ value: payload.expected_cents / 100, screens: payload.screens, ...result });
         } else {
             throw new Error(result?.message || 'Erro desconhecido ao gerar pagamento.');
         }
@@ -734,44 +740,6 @@ const executePixGeneration = async (payload) => {
         controls.forEach(control => { control.disabled = false; });
         btn.textContent = originalText;
     }
-};
-
-const startPaymentPolling = (txid) => {
-    if (state.pollingIntervalId) clearInterval(state.pollingIntervalId);
-    const pollingStatus = document.getElementById('polling-status');
-    const waiting = pollingStatus.innerHTML;
-    let checking = false;
-
-    state.pollingIntervalId = setInterval(async () => {
-        if (checking || document.hidden) return;
-        checking = true;
-        try {
-            const statusUrl = state.urls.paymentStatusUrl
-                ? state.urls.paymentStatusUrl.replace('__TXID__', txid)
-                : `/api/payments/status/${txid}`; // fallback de segurança, caso a URL não tenha sido injetada
-            const result = await fetchAPI(statusUrl);
-            if (!result?.success) throw new Error(state.i18n.pollingError);
-            if (result.status === 'CONCLUIDA') {
-                clearInterval(state.pollingIntervalId);
-                showToast(state.i18n.paymentConfirmed, "success");
-                
-                if (pollingStatus) {
-                    pollingStatus.innerHTML = `
-                        <div class="flex flex-col items-center justify-center p-4 bg-green-50 dark:bg-green-900/30 rounded-lg border border-green-200 dark:border-green-800">
-                            <svg class="w-12 h-12 text-green-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                            <span class="text-green-700 dark:text-green-400 font-bold text-lg">${state.i18n.pollingConfirmed}</span>
-                        </div>`;
-                }
-                setTimeout(() => window.location.reload(), 3000);
-            } else if (pollingStatus.textContent === state.i18n.pollingError) {
-                pollingStatus.innerHTML = waiting;
-            }
-        } catch {
-            pollingStatus.textContent = state.i18n.pollingError;
-        } finally {
-            checking = false;
-        }
-    }, 4000); // 4 segundos é ideal para APIs de pagamento
 };
 
 // ==========================================
@@ -887,10 +855,7 @@ const initTabs = () => {
         if (key === 'requests') fetchRequests();
         if (key === 'payment') {
             loadPayments(state);
-            loadSection(dom.paymentSection, state.urls.getPaymentOptionsUrl, state.i18n, options => {
-                state.requiresProrationForUpgrade = !!options.requires_proration_for_upgrade;
-                setupPaymentSection(options.prices, options.providers, options.can_downgrade, options.available_credit);
-            });
+            loadPlans();
         }
     };
     const fromUrl = () => activate(tabs.find(t => t.dataset.tab === location.hash.slice(1)) || tabs[0], false);
@@ -1006,17 +971,6 @@ const initPasswordChange = () => {
 };
 
 const initGlobalEventListeners = () => {
-    // Cópia de chave PIX
-    document.getElementById('copy-pix-code')?.addEventListener('click', async () => {
-        const input = document.getElementById('pix-copy-paste');
-        const success = await copyToClipboard(input.value);
-        if (success) {
-            showToast(state.i18n.codeCopied, 'success');
-        } else {
-            showToast(state.i18n.error || 'Erro', 'error');
-        }
-    });
-
     // Toggle de Privacidade (Leaderboard)
     dom.privacyToggle?.addEventListener('change', async (e) => {
         const isHidden = e.target.checked;

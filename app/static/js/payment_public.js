@@ -1,4 +1,6 @@
-import { copyToClipboard, lerConfiguracaoDoScript } from './utils.js';
+import { openPix, pendingCard } from './payments/payment_card.js';
+import { cents, money, paymentSummary, chooseProvider, operationKey } from './payments/payment_summary.js';
+import { lerConfiguracaoDoScript } from './utils.js';
 import { bindPlexPopup } from './plex_popup.js';
 
 const { urls, i18n } = lerConfiguracaoDoScript('payment-public-script');
@@ -6,15 +8,11 @@ const byId = id => document.getElementById(id);
 const container = byId('paymentContainer');
 const reactivation = container.dataset.isReactivation === 'true';
 const token = urls.token;
-const formatMoney = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-const money = cents => formatMoney.format(cents / 100);
-const cents = value => Math.round(Number(value) * 100);
-const providerNames = { EFI: i18n.payWithEfi, MERCADOPAGO: i18n.payWithMp, GATES2B: i18n.payWithGates2b };
 const pix = byId('initiatePixButton');
 const input = byId('couponCodeInput');
 const apply = byId('applyCouponBtn');
 const couponStatus = byId('coupon-status');
-const dialog = byId('providerChoiceModal');
+let key;
 let providers;
 let plan;
 let coupon;
@@ -87,13 +85,7 @@ const total = () => coupon?.amount ?? plan.amount;
 function updateSummary() {
     const amount = total();
     const credit = coupon?.credit ?? plan.price - plan.amount;
-    const discount = Math.max(0, plan.price - credit - amount);
-    for (const [id, value] of [['coupon-line', discount], ['credit-line', credit]]) {
-        const line = byId(id);
-        line.classList.toggle('hidden', value <= 0);
-        line.querySelector('dd').textContent = '− ' + money(value);
-    }
-    byId('payment-total').textContent = money(amount);
+    paymentSummary(plan.price, amount, credit);
     const label = reactivation ? i18n.reactivateForPrice : i18n.generatePixForPrice;
     byId('btn-text-content').textContent = charging ? i18n.wait : amount === 0 ? i18n.activateFreeSubscription
         : label.replace('{price}', (amount / 100).toFixed(2).replace('.', ','));
@@ -117,8 +109,8 @@ function setupOptions(options) {
     const plans = Object.entries(options.prices || {}).map(([screens, price]) => ({
         screens, price: cents(price), amount: cents(options.payable_prices?.[screens] ?? price)
     })).filter(p => /^\d+$/.test(p.screens) && p.price > 0 && Number.isSafeInteger(p.amount) && p.amount >= 0);
-    providers = Object.keys(providerNames).filter(key => options.providers?.[key.toLowerCase()]);
-    if (!plans.length || !providers.length) throw new Error(i18n.noProvider);
+    providers = options.providers || {};
+    if (!plans.length) throw new Error(i18n.noProvider);
     const list = byId('plan-options');
     list.replaceChildren();
     plans.forEach((option, index) => {
@@ -147,15 +139,6 @@ function setupOptions(options) {
     plan = plans[0];
     input.value = '';
     clearCoupon();
-    byId('provider-options').replaceChildren(...providers.map(provider => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.dataset.provider = provider;
-        button.textContent = providerNames[provider];
-        button.className = 'w-full rounded-xl px-4 py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold';
-        button.onclick = () => { dialog.close(); generate(provider); };
-        return button;
-    }));
 }
 
 input.addEventListener('input', clearCoupon);
@@ -189,9 +172,14 @@ byId('coupon-form').addEventListener('submit', async event => {
 });
 
 pix.onclick = () => {
-    if (total() > 0 && providers.length > 1) dialog.showModal();
-    else generate(total() > 0 ? providers[0] : undefined);
+    if (total() === 0) generate();
+    else chooseProvider(providers, i18n, generate);
 };
+
+function showPix(result) {
+    step(1);
+    openPix(result, urls.getPaymentStatusBaseUrl, finish, load);
+}
 
 async function generate(provider) {
     if (charging || validating) return;
@@ -203,87 +191,14 @@ async function generate(provider) {
             token, screens: plan.screens, provider, coupon_code: coupon?.code || null, expected_cents: total()
         }, i18n.chargeError);
         if (result.free_renewal) return finish(result);
-        const txid = result.payment_id || result.txid;
-        if (!txid || !result.pix_copy_paste) throw new Error(i18n.chargeError);
-        byId('pix-amount').textContent = money(total());
-        byId('pix-copy-paste').value = result.pix_copy_paste;
-        const qr = byId('pix-qr-code');
-        if (result.qr_code_image) {
-            qr.onload = () => { qr.hidden = false; };
-            qr.src = result.qr_code_image;
-        }
-        step(1);
-        byId('pix-title').focus();
-        monitorPayment(txid);
+        if (!result.txid && !result.payment_id) throw new Error(i18n.chargeError);
+        showPix({ value: total() / 100, screens: plan.screens, ...result });
     } catch (error) {
         charging = false;
         byId('refresh-prices').hidden = !error.priceChanged;
         updateSummary();
         byId('charge-error').textContent = error.message;
     }
-}
-
-byId('copy-pix-code').onclick = async () => {
-    const field = byId('pix-copy-paste');
-    const ok = await copyToClipboard(field.value);
-    byId('copy-status').textContent = ok ? i18n.codeCopied : i18n.copyFailed;
-    if (!ok) {
-        field.focus();
-        field.select();
-    }
-};
-
-function monitorPayment(txid) {
-    const url = urls.getPaymentStatusBaseUrl.replace('__TXID__', encodeURIComponent(txid));
-    const button = byId('check-payment');
-    const status = byId('polling-status');
-    status.textContent = i18n.pending;
-    let timer;
-    let checking = false;
-    let finished = false;
-    let failures = 0;
-    function stop() {
-        finished = true;
-        clearTimeout(timer);
-        document.removeEventListener('visibilitychange', visibility);
-        button.hidden = true;
-    }
-    function visibility() {
-        clearTimeout(timer);
-        if (!document.hidden) check();
-    }
-    async function check() {
-        if (checking || finished || document.hidden) return;
-        clearTimeout(timer);
-        checking = button.disabled = true;
-        status.textContent = i18n.wait;
-        try {
-            const result = await request(url);
-            failures = 0;
-            if (['PROCESSANDO', 'FALHOU', 'EXPIRADA', 'CANCELADA'].includes(result.status)) {
-                byId('pix-tools').hidden = true;
-                byId('pix-title').textContent = i18n.paymentStatus;
-            }
-            if (result.status === 'CONCLUIDA') {
-                stop();
-                finish(result);
-            } else if (['FALHOU', 'EXPIRADA', 'CANCELADA'].includes(result.status)) {
-                stop();
-                status.textContent = i18n.paymentReview;
-            } else {
-                status.textContent = result.status === 'PROCESSANDO' ? i18n.processing : i18n.pending;
-            }
-        } catch {
-            failures++;
-            status.textContent = failures >= 3 ? i18n.unconfirmed : i18n.pollingError;
-        } finally {
-            checking = button.disabled = false;
-            if (!finished && !document.hidden) timer = setTimeout(check, Math.min(30000, 5000 * (failures + 1)));
-        }
-    }
-    button.onclick = check;
-    document.addEventListener('visibilitychange', visibility);
-    timer = setTimeout(check, 5000);
 }
 
 function finish({ user_status, invite_link }) {
@@ -323,9 +238,13 @@ async function load() {
         ]);
         byId('refresh-prices').hidden = true;
         showAccount(profile.profile);
-        setupOptions(options);
+        charging = false;
         step(0);
         container.classList.remove('hidden');
+        if (options.pending) {
+            byId('payment-section').classList.add('hidden');
+            pendingCard(options.pending, showPix);
+        } else setupOptions(options);
     } catch (error) {
         byId('errorMessage').textContent = error.message;
         byId('errorContainer').classList.remove('hidden');
