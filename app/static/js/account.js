@@ -1,5 +1,6 @@
+import { bindPlexPopup } from './plex_popup.js';
 import { openPix, pendingCard } from './payments/payment_card.js';
-import { cents, paymentSummary, chooseProvider, operationKey } from './payments/payment_summary.js';
+import { cents, paymentSummary, chooseProvider, operationKey, accessProgress } from './payments/payment_summary.js';
 import { iniciarTelegram } from './telegram.js';
 import { initWatchHistory, loadDevices, loadPayments, loadSection, sectionData, offerRetry } from './account_lists.js';
 import { fetchAPI, showToast, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
@@ -745,14 +746,19 @@ function finishPayment(result) {
     dom.pixDisplay.classList.add('hidden');
     const panel = document.getElementById('payment-result');
     panel.hidden = false;
-    document.getElementById('result-title').textContent = result.message || state.i18n.paymentConfirmed;
-    document.getElementById('result-info').textContent = result.user_status === 'inactive' || result.access_pending
-        ? state.i18n.reactivationNote : result.expiration_date_formatted || '';
+    document.getElementById('result-title').textContent = result.resume_invite
+        ? state.i18n.invitePending : result.message || state.i18n.paymentConfirmed;
+    state.receipt = result;
+    const { pending } = accessProgress(result);
+    const plex = document.getElementById('reactivate-plex-login-btn');
+    if (plex) plex.hidden = !result.invite_link;
+    document.getElementById('back-to-plans').hidden = pending;
     const invite = document.getElementById('account-invite');
     invite.hidden = !/^https:\/\/([a-z0-9-]+\.)*plex\.tv\//i.test(result.invite_link);
     if (!invite.hidden) invite.href = result.invite_link;
     document.getElementById('back-to-plans').onclick = loadPlans;
     panel.focus();
+    if (result.resume_invite) return;
     refreshAccount().catch(() => showToast(state.i18n.loadError, 'error'));
     loadPayments(state);
 }
@@ -767,6 +773,7 @@ function loadPlans() {
     dom.paymentSection.before(summary);
     dom.paymentSection.hidden = false;
     loadSection(dom.paymentSection, state.urls.getPaymentOptionsUrl, state.i18n, options => {
+        if (options.reactivation) return finishPayment({ ...options.reactivation, resume_invite: true });
         if (options.pending) {
             state.paymentActive = true;
             dom.paymentSection.hidden = true;
@@ -1052,6 +1059,15 @@ const initPasswordChange = () => {
 };
 
 const initGlobalEventListeners = () => {
+    bindPlexPopup({
+        button: document.getElementById('reactivate-plex-login-btn'), urls: state.urls, i18n: state.i18n,
+        onError(message) { document.getElementById('plex-error').textContent = message; },
+        async onSuccess(data) {
+            const result = await fetchAPI(state.urls.finalizeReactivation, 'POST', { account: true, plex_token: data.token });
+            if (!result?.success) throw new Error(state.i18n.authCheckError);
+            finishPayment({ ...state.receipt, invite_link: null, resume_invite: false, ...result });
+        }
+    });
     // Toggle de Privacidade (Leaderboard)
     dom.privacyToggle?.addEventListener('change', async (e) => {
         const isHidden = e.target.checked;

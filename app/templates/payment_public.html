@@ -92,6 +92,8 @@
                     <svg class="w-14 h-14 text-emerald-600 mx-auto" stroke="currentColor" stroke-width="1.8" fill="none" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/></svg>
                     <h2 id="success-title" tabindex="-1" class="text-2xl font-bold"></h2>
                     <p id="success-message" class="text-gray-600 dark:text-gray-300"></p>
+                    {% include 'partials/payment_progress.html' %}
+                    {% include 'partials/payment_support.html' %}
                     <div id="reactivation-action-area" class="hidden">
                         {% if media_server.capabilities.convites_nativos %}
                         <button type="button" id="reactivate-plex-login-btn" class="w-full py-3 px-4 bg-yellow-400 hover:bg-yellow-300 text-gray-950 rounded-xl font-bold"><span>{{ _('Entrar no Plex') }}</span></button>
@@ -155,6 +157,8 @@
         data-i18n-screen-plural="{{ _('Telas') }}"
         data-i18n-expires-on="{{ _('Vence em:') }}"
         data-i18n-expired-on="{{ _('Vencido em:') }}"
+        data-i18n-free-confirmed="{{ _('Renovação gratuita confirmada') }}"
+        data-i18n-invite-pending="{{ _('Confirme seu convite') }}"
         data-i18n-reactivation-success-title="{{ _('Conta Reativada com Sucesso!') }}"
         data-i18n-reactivation-success-message="{{ _('Seu pagamento foi confirmado. Você já pode acessar o seu painel.') }}"
         data-i18n-renewal-success-title="{{ _('Renovação Confirmada!') }}"

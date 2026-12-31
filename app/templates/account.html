@@ -325,7 +325,13 @@
                         {% include 'partials/pix.html' %}
                         <section id="payment-result" hidden role="status" tabindex="-1" class="space-y-3 text-center">
                             <h3 class="text-xl font-bold" id="result-title"></h3>
-                            <p id="result-info"></p>
+                            {% include 'partials/payment_progress.html' %}
+                            {% if media_server.capabilities.convites_nativos %}
+                            <button id="reactivate-plex-login-btn" type="button" hidden class="btn bg-yellow-400 text-gray-950"><span>{{ _('Confirmar conta Plex') }}</span></button>
+                            <button type="button" id="cancel-plex" hidden class="p-3">{{ _('Cancelar') }}</button>
+                            <p id="plex-error" role="alert" class="text-sm text-red-700 dark:text-red-300 empty:hidden"></p>
+                            {% endif %}
+                            {% include 'partials/payment_support.html' %}
                             <a id="account-invite" hidden class="text-blue-700 dark:text-blue-300 font-semibold" target="_blank" rel="noreferrer">{{ _('Aceitar convite Plex') }}</a>
                             <button id="back-to-plans" type="button" class="btn bg-gray-100 dark:bg-gray-700">{{ _('Voltar aos planos') }}</button>
                         </section>
@@ -337,7 +343,15 @@
                         <svg class="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path></svg>
                         {{ _('Histórico de Transações') }}
                     </h3>
-                    <div id="payment-history-container" class="max-h-96 overflow-y-auto pr-2">
+                    <dialog id="payment-details" aria-labelledby="transaction-title" class="m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl p-5 bg-white dark:bg-gray-800 dark:text-white backdrop:bg-gray-950/60">
+                        <h3 id="transaction-title" class="text-lg font-bold">{{ _('Detalhes da transação') }}</h3>
+                        <div id="transaction-info" class="space-y-2 py-4 text-sm"></div>
+                        <form method="dialog"><button class="btn w-full bg-gray-100 dark:bg-gray-700" autofocus>{{ _('Fechar') }}</button></form>
+                    </dialog>
+                    <div id="payment-history-container" data-more="{{ _('Ver mais') }}" data-details="{{ _('Detalhes') }}"
+                         data-upgrade="{{ _('Upgrade proporcional') }}" data-renewal="{{ _('Renovação') }}"
+                         data-free="{{ _('Renovação gratuita') }}" data-discount="{{ _('Desconto do cupom') }}"
+                         data-credit="{{ _('Crédito de indicação') }}" data-original="{{ _('Valor original') }}">
                         <!-- Injetado por JS -->
                     </div>
                 </div>
@@ -501,6 +515,15 @@
         data-i18n-password-required="{{ _('Preencha todos os campos.') }}"
         data-i18n-show-password="{{ _('Mostrar a senha') }}"
         data-i18n-hide-password="{{ _('Esconder a senha') }}"
+        {% include 'partials/plex_messages.html' %}
+        data-urls-check-plex-pin="{{ url_for('auth.check_plex_pin_for_token', client_id='__CLIENT_ID__', pin_id=999999) }}"
+        data-urls-redirect-to-auth="{{ url_for('auth.redirect_to_auth') }}"
+        data-urls-finalize-reactivation="{{ url_for('users_api.finalize_reactivation_route') }}"
+        data-i18n-waiting-auth="{{ _('Aguardando confirmação…') }}"
+        data-i18n-activating="{{ _('Confirmando…') }}"
+        data-i18n-auth-denied="{{ _('A autenticação foi cancelada ou falhou.') }}"
+        data-i18n-auth-check-error="{{ _('Não foi possível confirmar sua conta Plex.') }}"
+        data-i18n-invite-pending="{{ _('Convite pendente') }}"
         data-get-payment-options-url="{{ url_for('payments_api.get_payment_options') }}"
         data-create-charge-url="{{ url_for('payments_api.create_charge_route') }}"
         data-get-payment-history-url="{{ url_for('users_api.get_user_payments_history', media_user_id=current_user.id) }}"

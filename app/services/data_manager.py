@@ -1262,6 +1262,9 @@ class DataManager:
         if reimportar:
             self._agendar_seerr(perfil)
         pendencias.registrar('pix_indicacoes', txid)
+        if request_key:
+            token = pendencias.registrar('pix_token', txid)
+            token.result = self._resumo_do_token(perfil.get('payment_token'))
         if coupon_code and not self._registrar_cupom(coupon_code, media_user_id):
             raise ValueError("Cupom indisponível.")
         db.session.add(PixPayment(
@@ -1894,13 +1897,12 @@ class DataManager:
         db.session.add(payment)
         return self._row_to_dict(payment)
 
-    def get_payments_by_user(self, media_user_id):
-        try:
-            return [self._row_to_dict(p) for p in PixPayment.query
-                    .filter_by(media_user_id=media_user_id, status='CONCLUIDA')
-                    .filter(PixPayment.deleted_at.is_(None))
-                    .order_by(PixPayment.created_at.desc()).all()]
-        except Exception: return []
+    def get_payments_by_user(self, media_user_id, *, offset=0, limit=None):
+        query = (PixPayment.query.filter_by(media_user_id=media_user_id, status='CONCLUIDA', deleted_at=None)
+                 .order_by(PixPayment.created_at.desc(), PixPayment.txid.desc()))
+        if limit is not None:
+            query = query.offset(offset).limit(limit)
+        return [self._row_to_dict(p) for p in query.all()]
 
     @db_transaction
     def delete_pix_payment(self, txid):

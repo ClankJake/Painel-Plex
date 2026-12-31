@@ -111,6 +111,10 @@ def finalize_reactivation_route():
     data = request.json
     plex_token = data.get('plex_token')
     payment_token = data.get('payment_token')
+    if 'payment_token' not in data and data.get('account') is True and current_user.is_authenticated:
+        atual = extensions.data_manager.get_user_profile(normalize_user_id(current_user.id))
+        if atual and atual.get('pending_invite_link'):
+            payment_token = extensions.data_manager.garantir_payment_token(current_user.id)
 
     if not plex_token or not payment_token:
         return jsonify({"success": False, "message": _("Dados incompletos.")}), 400
@@ -123,15 +127,18 @@ def finalize_reactivation_route():
         perfil = extensions.data_manager.perfil_por_payment_token(payment_token)
         if not perfil:
             return jsonify(success=False, message=_("Perfil local não encontrado.")), 404
+        bloqueio = extensions.data_manager.get_blocked_user(perfil.media_user_id)
+        if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
+            return jsonify(success=False, message=_("Acesso bloqueado. Fale com o administrador.")), 403
         if perfil.status == 'active' and not perfil.pending_invite_link:
             return jsonify(success=True, redirect_url=url_for('main.account_page'))
-        return _aceitar_convite(plex_token, payment_token)
+        return _aceitar_convite(plex_token, payment_token, perfil.media_user_id)
 
 
-def _aceitar_convite(plex_token, payment_token):
-    result = extensions.media_server.invites.accept_invite_via_token(plex_token)
+def _aceitar_convite(plex_token, payment_token, uid):
+    result = extensions.media_server.invites.accept_invite_via_token(plex_token, expected_id=uid)
     if not result.get('success'):
-        return jsonify(result), 400
+        return jsonify(success=False, message=_("Não foi possível confirmar o convite. Verifique a conta Plex e tente novamente.")), 400
 
     plex_user_obj = result.get('user')
     
@@ -166,8 +173,10 @@ def _aceitar_convite(plex_token, payment_token):
         extensions.media_server.invalidate_user_cache()
         reimportar_no_seerr(extensions.media_server, perfil_atual)
 
-        logger.info(f"Reativação finalizada com sucesso para o utilizador público: {profile.username}")
-        return jsonify({"success": True, "message": _("Conta reativada com sucesso!"), "redirect_url": url_for('main.account_page')})
+        logger.info("Reativação concluída.")
+        from .payments import _acesso
+        return jsonify(success=True, message=_("Convite confirmado."), redirect_url=url_for('main.account_page'),
+                       **_acesso(perfil_atual))
 
     except IntegrityError:
         extensions.db.session.rollback()
@@ -1354,7 +1363,22 @@ def get_user_payments_history(media_user_id):
     # autenticado conseguia ler o histórico de pagamentos de qualquer outra pessoa.
     if not current_user.is_admin() and str(current_user.id) != str(media_user_id):
         return jsonify({"success": False, "message": _("Acesso não autorizado.")}), 403
-    return jsonify({"success": True, "payments": extensions.data_manager.get_payments_by_user(media_user_id)})
+    page = request.args.get('page', 1, type=int)
+    size = request.args.get('limit', 10, type=int)
+    if not 1 <= size <= 50 or not 1 <= page <= 1000000:
+        return jsonify(success=False, message=_("Página inválida.")), 400
+    paginar = 'page' in request.args or 'limit' in request.args
+    try:
+        rows = extensions.data_manager.get_payments_by_user(
+            media_user_id, offset=(page - 1) * size, limit=size + 1 if paginar else None)
+    except Exception as erro:
+        extensions.db.session.rollback()
+        logger.warning("Histórico de pagamentos indisponível (%s).", type(erro).__name__)
+        return jsonify(success=False, message=_("Histórico de pagamentos temporariamente indisponível.")), 503
+    campos = ('txid', 'created_at', 'screens', 'description', 'value', 'status', 'provider', 'is_proration',
+              'referral_credit_used', 'coupon_code', 'original_cents')
+    pagamentos = [{k: p.get(k) for k in campos} for p in (rows[:size] if paginar else rows)]
+    return jsonify(success=True, payments=pagamentos, pagination=dict(page=page, has_more=paginar and len(rows) > size))
 
 # ==========================================
 # FUNÇÕES AUXILIARES (HELPERS PRIVADOS)

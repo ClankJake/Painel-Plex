@@ -1,5 +1,5 @@
 import { openPix, pendingCard } from './payments/payment_card.js';
-import { cents, money, paymentSummary, chooseProvider, operationKey } from './payments/payment_summary.js';
+import { cents, money, paymentSummary, chooseProvider, operationKey, accessProgress } from './payments/payment_summary.js';
 import { lerConfiguracaoDoScript } from './utils.js';
 import { bindPlexPopup } from './plex_popup.js';
 
@@ -224,15 +224,18 @@ async function generate(provider) {
     }
 }
 
-function finish({ user_status, invite_link }) {
-    const pending = user_status === 'inactive' || (reactivation && user_status !== 'active');
+let receipt;
+function finish(data) {
+    receipt = data;
+    const { invite_link } = data;
+    const { pending, invite } = accessProgress(data);
     const plex = byId('reactivate-plex-login-btn');
-    byId('reactivation-action-area').classList.toggle('hidden', !pending);
-    byId('default-login-btn-container').classList.toggle('hidden', pending);
-    byId('success-title').textContent = pending ? i18n.reactivationCheckEmailTitle :
-        reactivation ? i18n.reactivationSuccessTitle : i18n.renewalSuccessTitle;
-    byId('success-message').textContent = pending ? (plex ? i18n.reactivationCheckEmailMessage : i18n.pendingAccess) :
-        reactivation ? i18n.reactivationSuccessMessage : i18n.renewalSuccessMessage;
+    byId('reactivation-action-area').classList.toggle('hidden', !pending || Boolean(plex && !invite));
+    byId('default-login-btn-container').classList.toggle('hidden', Boolean(pending && plex && invite));
+    byId('success-title').textContent = data.resume_invite ? i18n.invitePending : data.free_renewal ? i18n.freeConfirmed :
+        pending ? i18n.reactivationCheckEmailTitle : reactivation ? i18n.reactivationSuccessTitle : i18n.renewalSuccessTitle;
+    byId('success-message').textContent = pending ? (plex && invite ? i18n.reactivationCheckEmailMessage : i18n.pendingAccess) :
+        reactivation && !data.free_renewal ? i18n.reactivationSuccessMessage : i18n.renewalSuccessMessage;
     if (pending && plex && /^https:\/\/([a-z0-9-]+\.)*plex\.tv\//i.test(invite_link) && !invite_link.includes('app.plex.tv/desktop')) {
         byId('reactivation-invite-link-btn').href = invite_link;
         byId('reactivation-invite-link-area').classList.remove('hidden');
@@ -246,8 +249,8 @@ bindPlexPopup({
     onError(message) { byId('plex-error').textContent = message; },
     async onSuccess(data) {
         if (!data.token) throw new Error(i18n.authCheckError);
-        await request(urls.finalizeReactivation, { plex_token: data.token, payment_token: token }, i18n.authCheckError);
-        finish({ user_status: 'active' });
+        const updated = await request(urls.finalizeReactivation, { plex_token: data.token, payment_token: token }, i18n.authCheckError);
+        finish({ ...receipt, user_status: 'active', invite_link: null, resume_invite: false, ...updated });
     }
 });
 
@@ -268,6 +271,7 @@ async function load() {
         charging = false;
         step(0);
         container.classList.remove('hidden');
+        if (options.reactivation) return finish({ ...options.reactivation, resume_invite: true });
         if (options.pending) {
             byId('payment-section').classList.add('hidden');
             pendingCard(options.pending, showPix);

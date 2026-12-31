@@ -32,3 +32,24 @@ export function chooseProvider(providers, i18n, generate) {
 
 export const operationKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
     value => value.toString(16).padStart(2, '0')).join('');
+
+export function accessProgress(data) {
+    const el = id => document.getElementById('access-' + id);
+    const invite = Boolean(data.invite_link || (data.user_status === 'inactive' && data.invite_link === undefined));
+    const pending = data.user_status !== 'active' || invite || data.access_pending === true;
+    const upgrade = data.free_upgrade || data.is_proration;
+    el('paid').hidden = Boolean(data.free_renewal || data.free_upgrade || data.resume_invite);
+    el('plan').hidden = Boolean(upgrade || data.resume_invite);
+    el('upgrade').hidden = !upgrade;
+    el('invite').hidden = !invite || !document.getElementById('reactivate-plex-login-btn');
+    el('wait').hidden = !pending;
+    el('ready').hidden = pending;
+    const end = el('end');
+    end.hidden = !data.expiration_date_formatted;
+    if (!end.hidden) end.textContent = end.dataset.date.replace('{date}', data.expiration_date_formatted);
+    const screens = el('screens');
+    screens.hidden = data.effective_screens == null;
+    if (!screens.hidden) screens.textContent = data.effective_screens
+        ? screens.dataset.screens.replace('{n}', data.effective_screens) : screens.dataset.unlimited;
+    return { pending, invite };
+}

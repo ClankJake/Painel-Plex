@@ -395,7 +395,7 @@ class JellyfinAccountManager(InvitationLifecycle):
     # NÃO APLICÁVEL A ESTE SERVIDOR
     # =========================================================================
 
-    def accept_invite_via_token(self, token):
+    def accept_invite_via_token(self, token, *, expected_id=None):
         """O Plex tem convites pendentes que o utilizador aceita; aqui não.
 
         Uma conta criada pelo painel já tem acesso no momento em que existe.

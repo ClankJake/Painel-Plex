@@ -1,3 +1,4 @@
+import { money, cents } from './payments/payment_summary.js';
 import { escapeHTML, fetchAPI, formatarDataHora } from './utils.js';
 
 const muted = 'text-sm text-center py-6 text-gray-500 dark:text-gray-400';
@@ -92,24 +93,64 @@ export function loadDevices({ urls, i18n }) {
 }
 
 export function loadPayments({ urls, i18n }) {
-    const container = document.getElementById('payment-history-container');
-    const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-    loadSection(container, urls.getPaymentHistoryUrl, i18n, ({ payments }) => {
-        container.innerHTML = payments.map(p => {
-            const description = p.description || [p.provider, p.screens > 0 ? `${p.screens} ${p.screens === 1 ? i18n.screenSingular : i18n.screenPlural}` : ''].filter(Boolean).join(' · ');
-            return `<article class="${row}">
-                <div class="flex-1 min-w-0 space-y-1">
-                    <h4 class="${heading}">${escapeHTML(description)}</h4>
-                    <p class="${small}">${escapeHTML(formatarDataHora(p.created_at))}</p>
-                    ${p.coupon_code ? `<span class="text-xs font-medium break-all text-indigo-600 dark:text-indigo-300">🏷 ${escapeHTML(p.coupon_code)}</span>` : ''}
-                </div>
-                <div class="text-right">
-                    <p class="${heading} tabular-nums">${currency.format(p.value)}</p>
-                    <span class="text-xs text-emerald-700 dark:text-emerald-300">${p.status === 'CONCLUIDA' ? i18n.completed : escapeHTML(p.status)}</span>
-                </div>
-            </article>`;
-        }).join('') || `<p class="${muted}">${i18n.noPaymentsFound}</p>`;
-    });
+    const root = document.getElementById('payment-history-container');
+    const labels = root.dataset;
+    const dialog = document.getElementById('payment-details');
+    const generation = root.historyVersion = (root.historyVersion || 0) + 1;
+    root.replaceChildren();
+
+    function transaction(p) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = row + ' text-left w-full';
+        const kind = p.is_proration ? labels.upgrade : p.value === 0 ? labels.free : labels.renewal;
+        const description = p.description || [p.provider, p.screens > 0 ? p.screens + ' ' +
+            (p.screens === 1 ? i18n.screenSingular : i18n.screenPlural) : ''].filter(Boolean).join(' · ');
+        const date = formatarDataHora(p.created_at);
+        button.innerHTML = `<span class="flex-1 min-w-0">
+            <strong class="block ${heading}">${escapeHTML(kind)}</strong>
+            <span class="block ${small}">${escapeHTML(description)}</span>
+            <span class="${small}">${escapeHTML(date)}</span>
+        </span><span class="text-right">
+            <strong class="block tabular-nums">${money(cents(p.value))}</strong>
+            <span class="text-sm text-blue-700 dark:text-blue-300">${escapeHTML(labels.details)}</span>
+        </span>`;
+        button.onclick = () => {
+            const credit = cents(p.referral_credit_used || 0);
+            const discount = p.original_cents - credit - cents(p.value);
+            const lines = [kind, description, date, p.coupon_code,
+                Number.isInteger(p.original_cents) && labels.original + ' · ' + money(p.original_cents),
+                p.coupon_code && discount > 0 && labels.discount + ' · ' + money(discount),
+                credit > 0 && labels.credit + ' · ' + money(credit),
+                i18n.completed + ' · ' + money(cents(p.value))];
+            document.getElementById('transaction-info').replaceChildren(...lines.filter(Boolean).map(text => {
+                const line = document.createElement('p');
+                line.textContent = text;
+                return line;
+            }));
+            dialog.showModal();
+        };
+        return button;
+    }
+
+    function load(page, target) {
+        const url = new URL(urls.getPaymentHistoryUrl, location.href);
+        url.searchParams.set('page', page);
+        loadSection(target, url.href, i18n, ({ payments, pagination }) => {
+            if (root.historyVersion !== generation) return;
+            target.replaceChildren(...payments.map(transaction));
+            if (page === 1 && !payments.length) target.innerHTML = `<p class="${muted}">${escapeHTML(i18n.noPaymentsFound)}</p>`;
+            if (!pagination?.has_more) return;
+            const next = document.createElement('div');
+            const more = document.createElement('button');
+            more.className = 'btn bg-gray-100 dark:bg-gray-700 mt-3 w-full';
+            more.textContent = labels.more;
+            more.onclick = () => load(page + 1, next);
+            next.append(more);
+            root.append(next);
+        });
+    }
+    load(1, root);
 }
 
 function historyTable(items, i18n) {

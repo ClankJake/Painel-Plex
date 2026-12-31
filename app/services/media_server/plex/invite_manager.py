@@ -537,12 +537,14 @@ class PlexInviteManager(InvitationLifecycle):
 
         return {"success": False, "message": _("O convite não apareceu no sistema a tempo. Por favor, tente aceitá-lo manualmente no seu email.")}
 
-    def accept_invite_via_token(self, plex_token):
+    def accept_invite_via_token(self, plex_token, *, expected_id=None):
         """
         Aceita um convite pendente usando o token do utilizador (usado no ecrã de pagamento para reativação).
         """
         try:
             user_account = MyPlexAccount(token=plex_token)
+            if expected_id is not None and str(user_account.id) != str(expected_id):
+                return {"success": False, "message": _("Use a conta Plex vinculada à assinatura.")}
             accept_result = self._accept_invite_v2(user_account)
             
             if not accept_result.get('success'):
@@ -557,5 +559,5 @@ class PlexInviteManager(InvitationLifecycle):
             return {"success": True, "message": _("Convite aceito com sucesso."), "user": user_account}
             
         except Exception as e:
-            logger.error(f"Erro ao processar aceite manual via token: {e}")
+            logger.error("Falha ao confirmar convite (%s).", type(e).__name__)
             return {"success": False, "message": str(e)}

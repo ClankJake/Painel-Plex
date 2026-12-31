@@ -93,3 +93,18 @@ def test_essencial_independente_de_servicos(client, pedido, monkeypatch):
     for parte in ('libraries', 'avatar', 'stats'):
         assert client.get(conta + parte).status_code == 503
     assert client.get(OPCOES).get_json()['prices']['2']
+
+
+def test_historico_paginado_ordenacao_e_erro(client, pedido, data_manager, monkeypatch):
+    _autenticar(client, '77', 'user')
+    for chave in ('b', 'a', 'c'):
+        data_manager.add_manual_payment('77', 'Ana', 20, 'Plano', '2026-01-01', txid=chave)
+    data_manager.delete_pix_payment('b')
+    url = '/api/users/payments/77?limit=1&page='
+    for page, chave in enumerate(('c', 'a'), 1):
+        body = client.get(url + str(page)).get_json()
+        item, = body['payments']
+        assert item['txid'] == chave and 'external_reference' not in item
+        assert body['pagination']['has_more'] == (page == 1)
+    monkeypatch.setattr(extensions.data_manager, 'get_payments_by_user', Mock(side_effect=RuntimeError()))
+    assert client.get(url + '1').status_code == 503

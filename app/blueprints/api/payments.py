@@ -378,6 +378,10 @@ def get_payment_options():
             return jsonify(success=True, prices={}, providers={}, pending=pix.resumo(anterior))
         return jsonify(success=False, code='other_payment',
                        message=_("Existe outra operação em andamento. Acesse Minha Conta.")), 409
+    if user_profile.get('pending_invite_link'):
+        bloqueio = extensions.data_manager.get_blocked_user(user_profile['media_user_id'])
+        if not bloqueio or bloqueio.get('block_reason') in ('expired', 'trial_expired'):
+            return jsonify(success=True, prices={}, providers={}, reactivation=_acesso(user_profile))
     if impedimento := _impedimento(user_profile, is_public_request):
         return impedimento
     available_prices = extensions.pricing_manager.get_available_plans(user_profile, is_public_request)
@@ -671,11 +675,12 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
 
             return jsonify({
                 "success": True, "free_upgrade": True,
+                **_acesso(extensions.data_manager.get_user_profile(media_user_id)),
                 "message": _("Plano atualizado para %(screens)d tela(s)! O seu vencimento não foi alterado.", screens=screens)
             })
         except Exception as e:
-            logger.error(f"Erro ao aplicar upgrade pro-rata sem custo: {e}", exc_info=True)
-            return jsonify({"success": False, "message": str(e)}), 500
+            logger.error("Falha no upgrade gratuito (%s).", type(e).__name__)
+            return jsonify(success=False, message=_("Não foi possível confirmar o upgrade agora.")), 500
 
     if final_price <= 0:
         try:
@@ -706,6 +711,7 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
             media_user_id = recibo['media_user_id']
 
             recuperar_efeito('pix_indicacoes', recibo['txid'])
+            recuperar_efeito('pix_token', recibo['txid'])
 
             refreshed_profile = extensions.data_manager.get_user_profile(media_user_id)
             try:
@@ -733,11 +739,11 @@ def _criar_cobranca_do_usuario(data, media_user_id, username, *, publico=False):
                 "success": True, 
                 "free_renewal": True, 
                 **_acesso(refreshed_profile),
-                "message": _("Assinatura ativada gratuitamente!")
+                "message": _("Renovação gratuita confirmada.")
             })
             
         except Exception as e:
-            logger.error(f"Erro na renovação gratuita: {e}", exc_info=True)
+            logger.error("Falha na renovação gratuita (%s).", type(e).__name__)
             extensions.db.session.rollback()
             return jsonify({"success": False, "message": _("Ocorreu um erro interno ao ativar.")}), 500
 
@@ -795,6 +801,8 @@ def _acesso(profile):
         fim = vencimento_local(profile.get('expiration_date')).strftime('%d/%m/%Y')
     except (TypeError, ValueError):
         fim = None
+    if bloqueio and bloqueio.get('block_reason') not in ('expired', 'trial_expired'):
+        convite = None
     return dict(user_status=status, invite_link=convite, expiration_date_formatted=fim,
                 effective_screens=effective_limit(uid, profile.get('screen_limit')),
                 access_pending=bool(bloqueio or pendencias.existe('telas', uid)))
@@ -828,6 +836,7 @@ def get_payment_status_route(txid):
     extra = {}
     if autorizado and status == 'CONCLUIDA':
         extra = _acesso(extensions.data_manager.get_user_profile(payment['media_user_id']))
+        extra['is_proration'] = payment.get('is_proration', False)
     if autorizado and status == 'ATIVA':
         extra.update(expires_at=linha.expires_at, uncertain=not linha.pix_code)
         if request.headers.get('X-Resume-Pix') == '1' and not indisponivel:

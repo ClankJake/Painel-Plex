@@ -324,7 +324,8 @@ def payment_page(token):
 
     logger.info(f"Página de pagamento pública acedida para o perfil '{username}' (Status: {profile.status}).")
 
-    if not is_reactivation and profile.expiration_date:
+    from ..services.pix import pendente
+    if not is_reactivation and profile.expiration_date and not profile.pending_invite_link and not pendente(profile.media_user_id):
         try:
             # Lida de forma segura com datas Naive (Sem TZ) vs Aware (Com TZ) guardadas na base de dados
             days_left = dias_ate_vencimento(profile.expiration_date)
