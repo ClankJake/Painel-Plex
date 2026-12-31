@@ -93,7 +93,9 @@ def get_public_user_profile_by_token(token):
             logger.warning("Vencimento inválido no perfil de pagamento.")
 
     from ...services.xp.screens import effective_limit
+    teste = fim_do_teste(profile) if estado_do_teste(profile) == 'a_decorrer' else None
     public_data = {
+        "trial_until": teste.astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M') if teste else None,
         "deferred_avatar": essencial and profile.status == 'active',
         "screens": profile.screen_limit or 0,
         "effective_screens": effective_limit(profile.media_user_id, profile.screen_limit),

@@ -87,9 +87,10 @@ function showAccount(profile) {
         avatar.src = profile.thumb;
     }
     const days = profile.expiration_info?.days_left;
-    const contract = profile.screens == null ? '' : profile.screens
+    const contract = profile.screens == null ? '' : profile.screens === 1 ? i18n.oneScreen : profile.screens
         ? i18n.currentPlan.replace('{n}', profile.screens) : i18n.unlimited;
-    byId('contract').textContent = [contract, days === 0 ? i18n.today :
+    byId('contract').textContent = [contract, profile.trial_until ? i18n.trial.replace('{date}', profile.trial_until) :
+        days === 0 ? i18n.today : days === 1 ? i18n.tomorrow :
         days > 0 ? i18n.remaining.replace('{n}', days) : ''].filter(Boolean).join(' · ');
     const date = byId('user-expiration');
     if (date && profile.expiration_date_iso && profile.expiration_date_formatted) {

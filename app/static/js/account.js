@@ -88,7 +88,7 @@ const renderStatusBanner = (data, expiration) => {
                 break;
         }
     } else if (data.is_on_trial) {
-        const fim = formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable });
+        const fim = data.trial_formatted || formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable });
         bannerHtml = `<div class="bg-blue-100 dark:bg-blue-900/30 border-l-4 border-blue-500 text-blue-800 dark:text-blue-200 p-4 rounded-lg shadow-md">
             <h3 class="font-bold">${escapeHTML(i18n.trialActive)}</h3>
             <p>${escapeHTML(i18n.trialEndsAt.replace('{date}', fim))}</p>
@@ -243,8 +243,8 @@ const renderProfileBaseInfo = (data, expiration) => {
         : i18n.unlimited;
     const plan = document.getElementById('user-screen-limit-note');
     plan.hidden = !(data.effective_screens > state.currentScreens);
-    plan.textContent = plan.hidden ? '' : i18n.baseScreens.replace('{screens}',state.currentScreens) +
-        ' · ' + i18n.extraScreens.replace('{n}', data.effective_screens - state.currentScreens);
+    const extras = data.effective_screens - state.currentScreens;
+    plan.textContent = plan.hidden ? '' : extras === 1 ? i18n.extraScreen : i18n.extraScreens.replace('{n}', extras);
     const days = document.getElementById('user-expiration-note');
     days.hidden = awaiting || trial || expired || !(expiration.days_left > 0);
     days.textContent = days.hidden ? '' : expiration.days_left === 1 ? i18n.expiresTomorrow :
