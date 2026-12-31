@@ -10,13 +10,14 @@ import pytest
 from flask import render_template
 
 from app.models import User
+from tests.layout_dashboard import salvar_falha
 from tests.test_campanhas import API, GUID
 from tests.test_estatisticas_no_navegador import _ficheiros_servidos
 from tests.test_campos_condicionais import navegador  # noqa: F401
 
 
 @pytest.fixture
-def painel(app, navegador):
+def painel(app, navegador, request):
     with app.test_request_context('/'), patch('flask_login.utils._get_user',
                                                lambda: User(id='1', username='admin', role='admin')):
         pagina = render_template('index.html')
@@ -120,8 +121,17 @@ def painel(app, navegador):
     p.goto('http://127.0.0.1/', wait_until='domcontentloaded')
     p.wait_for_selector('#send-bulk-notification-btn:enabled')
     p.fill('#bulk_message', 'Olá {name}, a manutenção de hoje começa às 22h.')
-    yield SimpleNamespace(p=p, andamento=andamento, historicos=historicos, testes=testes, envios=envios,
+    pasta = os.getenv('PAINEL_TRACES')
+    if pasta:
+        p.context.tracing.start(screenshots=True, snapshots=False, sources=False)
+    dados = SimpleNamespace(p=p, etapa='campanha', andamento=andamento, historicos=historicos, testes=testes, envios=envios,
                           diarios=diarios, consultas=consultas, totais=totais)
+    yield dados
+    if pasta and not p.is_closed():
+        if erros or getattr(request.node, 'teste_falhou', False):
+            salvar_falha(dados, request.node.name, pasta)
+        else:
+            p.context.tracing.stop()
     p.close()
     assert not erros
 
@@ -136,6 +146,7 @@ def test_card_historico_e_previa_responsivos(painel):
         p.set_viewport_size(dict(width=largura, height=1260))
         p.evaluate("dark => document.documentElement.classList.toggle('dark', dark)", largura in (390, 1024))
         for seletor in ('#bulk-card', '#bulk-history'):
+            painel.etapa = seletor[1:]
             if seletor == '#bulk-history':
                 p.click('#bulk-open-history')
                 p.wait_for_selector('#bulk-results button')

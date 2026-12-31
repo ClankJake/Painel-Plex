@@ -211,7 +211,12 @@ jobs:
       - run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
       - run: python -m playwright install --with-deps "${{ matrix.motor }}"
       - run: npm ci && npm run build
-      - run: python -m pytest tests/test_campos_condicionais.py tests/test_campanhas_navegador.py -q
+      - name: Reproduzir o teste isolado antes da correção
+        env:
+          PAINEL_TRACES: traces-expansao/campanhas/isolado
+        run: python -m pytest tests/test_campanhas_navegador.py::test_card_historico_e_previa_responsivos -vv --tb=long
+      - if: ${{ !cancelled() }}
+        run: python -m pytest tests/test_campos_condicionais.py tests/test_campanhas_navegador.py -q
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -219,3 +224,11 @@ jobs:
           path: traces-expansao/*.zip
           retention-days: 7
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: campanhas-${{ matrix.motor }}
+          path: traces-expansao/campanhas/
+          retention-days: 7
+          if-no-files-found: ignore
