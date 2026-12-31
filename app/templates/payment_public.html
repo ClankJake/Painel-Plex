@@ -41,6 +41,7 @@
                         </div>
                         <div class="min-w-0">
                             <h2 class="font-bold text-xl mb-1" id="user-username">{{ username }}</h2>
+                            <button type="button" hidden id="retry-avatar" class="text-sm py-3 text-blue-700 dark:text-blue-300">{{ _('Tentar carregar foto') }}</button>
                             <span id="access-badge" class="inline-flex px-2 py-1 rounded-md text-xs font-semibold
                                 {% if is_reactivation or teste == 'terminado' %}bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200
                                 {% elif teste %}bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200
@@ -122,7 +123,7 @@
         data-urls-redirect-to-auth="{{ url_for('auth.redirect_to_auth') }}"
         data-urls-finalize-reactivation="{{ url_for('users_api.finalize_reactivation_route') }}"
 
-        data-get-public-profile-url="{{ url_for('users_api.get_public_user_profile_by_token', token=token) }}"
+        data-get-public-profile-url="{{ url_for('users_api.get_public_user_profile_by_token', token=token, part='essential') }}"
         data-get-payment-options-url="{{ url_for('payments_api.get_payment_options') }}"
         data-create-charge-url="{{ url_for('payments_api.create_charge_route') }}"
         data-get-payment-status-base-url="{{ url_for('payments_api.get_payment_status_route', txid='__TXID__') }}"

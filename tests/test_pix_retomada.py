@@ -77,3 +77,19 @@ def test_token_vazio_expirado_ou_plano_removido(client, pedido, data_manager):
     resposta = client.get(OPCOES, query_string={'token': pedido['token']})
     assert resposta.status_code == 410 and 'Ana' not in resposta.text
     assert PixPayment.query.count() == 0
+
+
+def test_essencial_independente_de_servicos(client, pedido, monkeypatch):
+    _autenticar(client, '77', 'user')
+    indisponivel = Mock(side_effect=ConnectionError())
+    monkeypatch.setattr(extensions.media_server, 'get_user_by_id', indisponivel)
+    monkeypatch.setattr(extensions.media_server, 'get_user_libraries', indisponivel)
+    monkeypatch.setattr(extensions.stats_manager, 'get_user_watch_details', indisponivel)
+    conta = '/api/users/account/details?part='
+    assert client.get(conta + 'essential').get_json()['screens'] == 2
+    perfil = '/api/users/public-profile-by-token/' + pedido['token']
+    assert client.get(perfil + '?part=essential').get_json()['profile']['screens'] == 2
+    indisponivel.assert_not_called()
+    for parte in ('libraries', 'avatar', 'stats'):
+        assert client.get(conta + parte).status_code == 503
+    assert client.get(OPCOES).get_json()['prices']['2']

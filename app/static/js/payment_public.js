@@ -60,6 +60,22 @@ function step(index) {
     byId('user-info-header').classList.toggle('hidden', index === 2);
 }
 
+let loadVersion = 0;
+async function loadAvatar(profile, id) {
+    const retry = byId('retry-avatar');
+    retry.hidden = true;
+    const url = new URL(urls.getPublicProfileUrl, location.href);
+    url.searchParams.set('part', 'avatar');
+    try {
+        const result = await request(url);
+        if (id === loadVersion) showAccount({ ...profile, thumb: result.profile.thumb });
+    } catch {
+        if (id !== loadVersion) return;
+        retry.hidden = false;
+        retry.onclick = () => loadAvatar(profile, id);
+    }
+}
+
 function showAccount(profile) {
     const name = profile.username || urls.username;
     byId('user-username').textContent = name;
@@ -236,6 +252,8 @@ bindPlexPopup({
 });
 
 async function load() {
+    const id = ++loadVersion;
+    container.classList.add('hidden');
     byId('loadingIndicator').classList.remove('hidden');
     byId('errorContainer').classList.add('hidden');
     try {
@@ -243,7 +261,9 @@ async function load() {
             request(urls.getPublicProfileUrl),
             request(urls.getPaymentOptionsUrl + '?' + new URLSearchParams({ token }))
         ]);
+        if (id !== loadVersion) return;
         byId('refresh-prices').hidden = true;
+        if (profile.profile.deferred_avatar) loadAvatar(profile.profile, id);
         showAccount(profile.profile);
         charging = false;
         step(0);
@@ -253,10 +273,12 @@ async function load() {
             pendingCard(options.pending, showPix);
         } else setupOptions(options);
     } catch (error) {
+        if (id !== loadVersion) return;
+        container.classList.add('hidden');
         byId('errorMessage').textContent = error.message;
         byId('errorContainer').classList.remove('hidden');
     } finally {
-        byId('loadingIndicator').classList.add('hidden');
+        if (id === loadVersion) byId('loadingIndicator').classList.add('hidden');
     }
 }
 

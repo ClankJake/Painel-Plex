@@ -129,6 +129,8 @@
                         </span>
                     </h3>
                     <p class="text-sm text-gray-500 dark:text-gray-400 break-all" id="user-email"></p>
+                    <div id="account-avatar-state"></div>
+                    <div id="account-stats-state"></div>
                     <p id="user-admin-note" class="hidden text-sm mt-1 text-gray-500 dark:text-gray-400">{{ _('Dono do servidor, sem assinatura ou limite de telas.') }}</p>
                 </div>
                 {% if not current_user.is_admin() %}
@@ -199,6 +201,7 @@
             <!-- ========================================== -->
             <div id="tab-overview" role="tabpanel" aria-labelledby="account-overview-tab" tabindex="0" class="tab-content {% if not current_user.is_admin() %}active{% endif %} space-y-6">
 
+                <div id="referral-state" class="empty:hidden"></div>
                 <section id="referral-card" aria-labelledby="referral-title" class="hidden bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-emerald-200 dark:border-emerald-800 overflow-hidden">
                     <header class="bg-emerald-800 px-5 py-4 text-white">
                         <h3 id="referral-title" class="font-bold text-xl">{{ _('Indique e Ganhe') }}</h3>
@@ -481,7 +484,7 @@
            duas respostas diferentes para "de que país é este número" no mesmo
            painel foi exatamente o que pôs o DDI duas vezes à vista aqui. #}
         data-config-default-country-code="{{ config.WHATSAPP_DEFAULT_COUNTRY_CODE or '55' }}"
-        data-get-account-details-url="{{ url_for('users_api.get_account_details') }}"
+        data-get-account-details-url="{{ url_for('users_api.get_account_details', part='essential') }}"
         data-get-account-requests-url="{{ url_for('users_api.get_account_requests') }}"
         data-update-account-profile-url="{{ url_for('users_api.update_account_profile') }}"
         data-get-account-devices-url="{{ url_for('users_api.get_account_devices') }}"

@@ -70,12 +70,15 @@ def get_public_user_profile_by_token(token):
     user_thumb = None
     username = profile.username
 
-    if profile.status == 'active':
+    essencial = request.args.get('part') == 'essential'
+    if not essencial and profile.status == 'active':
         try:
             user = extensions.media_server.get_user_by_id(profile.media_user_id)
             user_thumb = (user or {}).get('thumb')
         except Exception as error:
-            logger.warning("Avatar indisponível no pagamento público: %s", error)
+            logger.warning("Avatar indisponível no pagamento público (%s).", type(error).__name__)
+            if request.args.get('part') == 'avatar':
+                return jsonify(success=False, message=_("Avatar temporariamente indisponível.")), 503
 
     expiration_date_formatted = None
     expiration_date_iso = None
@@ -85,11 +88,16 @@ def get_public_user_profile_by_token(token):
             if exp_date.tzinfo is None:
                 exp_date = exp_date.replace(tzinfo=timezone.utc)
             expiration_date_iso = exp_date.isoformat()
-            expiration_date_formatted = exp_date.astimezone(get_localzone()).strftime('%d/%m/%Y')
+            expiration_date_formatted = exp_date.astimezone(get_app_timezone()).strftime('%d/%m/%Y')
         except (ValueError, TypeError):
             logger.warning("Vencimento inválido no perfil de pagamento.")
 
+    from ...services.xp.screens import effective_limit
     public_data = {
+        "deferred_avatar": essencial and profile.status == 'active',
+        "screens": profile.screen_limit or 0,
+        "effective_screens": effective_limit(profile.media_user_id, profile.screen_limit),
+        "expiration_info": _get_expiration_details({'expiration_date': profile.expiration_date}, load_or_create_config()),
         "username": username,
         "thumb": user_thumb,
         "expiration_date_formatted": expiration_date_formatted,
@@ -187,6 +195,22 @@ def get_account_details():
     # administrador abria a "Minha Conta".
     profile = extensions.data_manager.get_user_profile(media_user_id) or {}
 
+    parte = request.args.get('part')
+    if parte in ('libraries', 'stats', 'avatar'):
+        try:
+            if parte == 'avatar':
+                return jsonify(success=True, thumb=_avatar_atualizado(media_user_id, estrito=True))
+            if parte == 'stats':
+                stats = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
+                if stats.get('success', 'details' in stats):
+                    return jsonify(success=True, watch_stats=stats.get('details', {}))
+            else:
+                dados = extensions.media_server.get_user_libraries(media_user_id) or {}
+                if dados.get('success', 'libraries' in dados):
+                    return jsonify(success=True, libraries=dados.get('libraries', []))
+        except Exception as erro:
+            logger.warning("Seção %s indisponível (%s).", parte, type(erro).__name__)
+        return jsonify(success=False, message=_("Seção temporariamente indisponível.")), 503
     is_blocked_info = extensions.data_manager.get_blocked_user(media_user_id)
 
     expiration_info = _get_expiration_details(profile, config)
@@ -200,23 +224,26 @@ def get_account_details():
             pass
 
     # Falhas nos serviços opcionais não devem impedir o acesso ao perfil e à renovação.
-    try:
-        libraries_data = extensions.media_server.get_user_libraries(media_user_id) or {}
-    except Exception as erro:
-        logger.warning("Bibliotecas indisponíveis na página da conta: %s", erro)
-        libraries_data = {}
-    try:
-        watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
-    except Exception as erro:
-        logger.warning("Estatísticas indisponíveis na página da conta: %s", erro)
-        watch_data = {}
+    # Sem parâmetro, mantém a resposta completa para clientes anteriores.
+    libraries_data, watch_data, thumb = {}, {}, current_user.thumb
+    if parte != 'essential':
+        try:
+            libraries_data = extensions.media_server.get_user_libraries(media_user_id) or {}
+        except Exception as erro:
+            logger.warning("Bibliotecas indisponíveis na página da conta: %s", erro)
+            libraries_data = {}
+        try:
+            watch_data = extensions.stats_manager.get_user_watch_details(media_user_id=media_user_id) or {}
+        except Exception as erro:
+            logger.warning("Estatísticas indisponíveis na página da conta: %s", erro)
+            watch_data = {}
 
-    # 🐛 O avatar da sessão é uma FOTOGRAFIA do momento do login: quem colocasse
-    # uma imagem de perfil no servidor depois de entrar continuava a ver o "?"
-    # até voltar a autenticar-se. Esta rota já fala com o servidor, por isso
-    # aproveita-se para trazer o avatar atual — e para o gravar na sessão, que é
-    # de onde o cabeçalho (base.html) o lê em todas as outras páginas.
-    thumb = _avatar_atualizado(media_user_id)
+        # 🐛 O avatar da sessão é uma FOTOGRAFIA do momento do login: quem colocasse
+        # uma imagem de perfil no servidor depois de entrar continuava a ver o "?"
+        # até voltar a autenticar-se. Esta rota já fala com o servidor, por isso
+        # aproveita-se para trazer o avatar atual — e para o gravar na sessão, que é
+        # de onde o cabeçalho (base.html) o lê em todas as outras páginas.
+        thumb = _avatar_atualizado(media_user_id)
 
     trial_end = fim_do_teste(profile)
 
@@ -229,6 +256,8 @@ def get_account_details():
     from ...services.xp.store import reactivation_pending
     screens = profile.get('screen_limit') or 0
     effective = effective_limit(media_user_id, screens)
+    from ...services.pix import pendente
+    pagamento = pendente(media_user_id) if not e_administrador and profile else None
 
     return jsonify({
         "success": True, 
@@ -240,6 +269,11 @@ def get_account_details():
         "screen_limit": _("%(num)d Tela(s)", num=effective) if effective > 0 else _("Ilimitado"),
         "screens": screens,
         "effective_screens": effective,
+        "deferred": parte == 'essential',
+        "pending_payment": bool(pagamento),
+        "invite_pending": bool(profile.get('pending_invite_link')),
+        "trial_ended": estado_do_teste(profile) == 'terminado',
+        "trial_formatted": trial_end.astimezone(get_app_timezone()).strftime('%d/%m/%Y às %H:%M') if trial_end else None,
         "reactivation_pending": reactivation_pending(media_user_id, profile.get('expiration_job_id')),
         "inactive": profile.get('status') == 'inactive',
         "libraries_available": libraries_data.get('success', 'libraries' in libraries_data),
@@ -1309,7 +1343,7 @@ def get_user_payments_history(media_user_id):
 # FUNÇÕES AUXILIARES (HELPERS PRIVADOS)
 # ==========================================
 
-def _avatar_atualizado(media_user_id):
+def _avatar_atualizado(media_user_id, *, estrito=False):
     """O avatar que o servidor tem AGORA, e atualiza a sessão se tiver mudado.
 
     Devolve o da sessão quando o servidor não sabe responder — é melhor um
@@ -1319,7 +1353,9 @@ def _avatar_atualizado(media_user_id):
     try:
         utilizador = extensions.media_server.get_user_by_id(media_user_id)
     except Exception as e:
-        logger.debug(f"Não foi possível atualizar o avatar de {media_user_id}: {e}")
+        if estrito:
+            raise
+        logger.debug("Avatar indisponível (%s).", type(e).__name__)
         return atual
 
     novo = (utilizador or {}).get('thumb')

@@ -1,7 +1,7 @@
 import { openPix, pendingCard } from './payments/payment_card.js';
 import { cents, paymentSummary, chooseProvider, operationKey } from './payments/payment_summary.js';
 import { iniciarTelegram } from './telegram.js';
-import { initWatchHistory, loadDevices, loadPayments, loadSection, offerRetry } from './account_lists.js';
+import { initWatchHistory, loadDevices, loadPayments, loadSection, sectionData, offerRetry } from './account_lists.js';
 import { fetchAPI, showToast, copyToClipboard, lerConfiguracaoDoScript, escapeHTML, formatarDataHora,
          soDigitos, separarCodigoDoPais, paisesComOPadrao, juntarTelefone } from './utils.js';
 
@@ -113,9 +113,13 @@ async function loadReferralCard() {
     const card = document.getElementById('referral-card');
     if (!card || !state.urls.referralInfoUrl) return;
 
-    try {
-        const data = await fetchAPI(state.urls.referralInfoUrl);
-        if (!data.success || !data.enabled) return;
+    const target = document.getElementById('referral-state');
+    return loadSection(target, state.urls.referralInfoUrl, state.i18n, data => {
+        card.classList.add('hidden');
+        if (!data.enabled) return;
+        for (const id of ['referral-actions', 'referral-credit-box', 'referral-credit-reserved',
+                          'referral-history', 'referral-limit']) document.getElementById(id).classList.add('hidden');
+        document.getElementById('referral-empty').classList.remove('hidden');
         if (!data.pode_indicar) {
             card.classList.remove('hidden');
             return;
@@ -154,6 +158,7 @@ async function loadReferralCard() {
         document.getElementById('referral-confirmed').textContent = data.total_confirmed || 0;
 
         const lista = document.getElementById('referral-list');
+        lista.replaceChildren();
         const rotulos = {
             rewarded: state.i18n.referralConfirmedLabel,
             held: state.i18n.referralHeldLabel,
@@ -178,32 +183,39 @@ async function loadReferralCard() {
             document.getElementById('referral-history').classList.remove('hidden');
         }
 
-        document.getElementById('copy-referral-link')?.addEventListener('click', async () => {
+        document.getElementById('copy-referral-link').onclick = async () => {
             const ok = await copyToClipboard(data.link);
             showToast(ok ? (state.i18n.referralLinkCopied || 'Link copiado!') : (state.i18n.error || 'Erro'), ok ? 'success' : 'error');
-        });
+        };
 
         document.getElementById('referral-actions').classList.remove('hidden');
         card.classList.remove('hidden');
-    } catch (error) {
-        // Silencioso: o programa de indicações é um extra e nunca deve estragar a
-        // página de conta se a chamada falhar.
-        console.warn('Não foi possível carregar o programa de indicações:', error);
-    }
+    });
 }
 
-const renderProfileBaseInfo = (data, expiration) => {
-    const { i18n } = state;
+function renderAvatar(data) {
     const avatar = document.getElementById('user-thumb');
-    document.getElementById('avatar-initial').textContent = Array.from(data.username || '?')[0].toUpperCase();
     if (data.thumb) {
         avatar.onerror = () => { avatar.hidden = true; };
         avatar.src = data.thumb;
         avatar.hidden = false;
     }
+}
+
+const renderProfileBaseInfo = (data, expiration) => {
+    const { i18n } = state;
+    document.getElementById('avatar-initial').textContent = Array.from(data.username || '?')[0].toUpperCase();
+    if (!state.initialized) renderAvatar(data);
     document.getElementById('user-username').textContent = data.username;
     document.getElementById('user-email').textContent = data.email || '';
-    dom.privacyToggle.checked = Boolean(data.hide_from_leaderboard);
+    if (!state.initialized) dom.privacyToggle.checked = Boolean(data.hide_from_leaderboard);
+    if (data.deferred && !state.initialized) {
+        loadExtra('avatar', 'account-avatar-state', renderAvatar);
+        if (!data.is_admin) {
+            loadExtra('libraries', 'library-list', renderLibraries);
+            loadExtra('stats', 'account-stats-state', renderStats);
+        }
+    }
     if (data.is_admin) {
         const badge = document.getElementById('user-admin-badge');
         badge.classList.remove('hidden');
@@ -240,11 +252,28 @@ const renderProfileBaseInfo = (data, expiration) => {
         ? formatarDataHora(data.trial_end_date, { ausente: i18n.unavailable })
         : expiration.date || (expired ? i18n.unavailable : i18n.noExpiration);
 
+    if (!data.deferred) {
+        renderLibraries(data);
+        renderStats(data);
+    }
+};
+
+function loadExtra(part, id, render) {
+    const url = new URL(state.urls.getAccountDetailsUrl, location.href);
+    url.searchParams.set('part', part);
+    loadSection(document.getElementById(id), url.href, state.i18n, render);
+}
+
+function renderLibraries(data) {
+    const { i18n } = state;
     const libraryList = document.getElementById('library-list');
     libraryList.innerHTML = (data.libraries || []).map(lib =>
         `<span class="break-all bg-blue-100 text-blue-800 text-xs font-medium px-2.5 py-1 rounded-lg dark:bg-blue-900/40 dark:text-blue-300">${escapeHTML(lib)}</span>`
     ).join('') || `<p class="text-gray-500 dark:text-gray-400 text-sm">${data.libraries_available === false ? i18n.noLibrariesData : i18n.noSharedLibrary}</p>`;
 
+}
+
+function renderStats(data) {
     // 🎮 Sistema de XP/Nível: reaproveita 'level_info' já calculado pelo backend
     // dentro de watch_stats (o mesmo objeto usado na página de Estatísticas).
     const levelInfo = data.watch_stats && data.watch_stats.level_info;
@@ -426,7 +455,7 @@ async function fetchRequests(append = false) {
 
     try {
         const url = `${state.urls.getAccountRequestsUrl}?filter=${encodeURIComponent(state.currentRequestFilter)}&skip=${state.requestsSkip}&limit=20`;
-        const data = await fetchAPI(url);
+        const data = await sectionData(container, url);
 
         if (version !== state.requestVersion) return;
         if (data.overseerr_disabled) {
@@ -483,7 +512,7 @@ async function fetchRequests(append = false) {
     } catch (error) {
         if (version !== state.requestVersion) return;
         const target = append ? document.getElementById('requests-load-more-wrapper') : container;
-        offerRetry(target, state.i18n, () => fetchRequests(append), error.message);
+        offerRetry(target, state.i18n, () => fetchRequests(append), state.i18n.loadError);
     }
 }
 
@@ -1016,7 +1045,9 @@ const initGlobalEventListeners = () => {
 let accountRevision = 0;
 async function refreshAccount() {
     const version = ++accountRevision;
+    state.profileRequest?.abort();
     const controller = new AbortController();
+    state.profileRequest = controller;
     const timeout = setTimeout(()=>controller.abort(),15000);
     try {
         const data = await fetchAPI(state.urls.getAccountDetailsUrl,'GET',null,controller.signal);
@@ -1041,6 +1072,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             else refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
         });
         const data = await refreshAccount();
+        state.initialized = true;
         initializing = false;
         if (requested) {
             refreshAccount().catch(()=>showToast(state.i18n.loadError,'error'));
